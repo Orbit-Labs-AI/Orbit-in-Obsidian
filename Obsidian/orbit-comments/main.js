@@ -71,7 +71,8 @@ class OrbitCommentsPlugin extends Plugin {
   async onload() {
     this.active = true; this.bubbles = new Map(); this.sourceSnapshots = new Map(); this.toolbars = new Map(); this.drafts = new Map(); this.composeDrafts = new Map();
     this.discussions = new Set(); this.rails = new Set(); this.readingRails = new Map(); this.readingSections = new Map(); this.sectionMemo = new WeakMap();
-    // The floating composer or thread when the margin cannot show one; a detached thread waiting for a new passage.
+    // The floating composer or thread when the margin cannot show one; a thread waiting for its new passage (the
+    // re-select tool, also used to attach a lost thread again).
     this.popover = new CommentPopover(this); this.reattaching = null;
     this.settings = settingsFrom(null);
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
@@ -124,6 +125,12 @@ class OrbitCommentsPlugin extends Plugin {
       displayQuote: topicId => comments().displayQuote(topicId),
       resolve: (id, resolved, options) => comments().resolve(id, resolved, options),
       reattach: (id, anchor, options) => comments().reattach(id, anchor, options),
+      // The re-select tool: changeRange(topicId, capturedAnchor) moves a thread to a new passage (owner: journal anchor;
+      // anyone else who may edit the note: a "selected" position hint). Silent. startRangeChange(topicId) starts it in
+      // the open note: the next selection's toolbar action becomes "Use as the new range".
+      changeRange: async (id, anchor, options) => { const result = await comments().changeRange(id, anchor, options); this.forgetCommentRange?.(id); return result; },
+      canChangeRange: id => { try { return Boolean(this.provider()?.comments?.canChangeRange?.(id)); } catch { return false; } },
+      startRangeChange: id => this.startRangeChange(id),
       react: (id, value, options) => comments().react(id, value, options),
       reactions: id => comments().reactions(id) });
     this.ensureProvider();
@@ -293,28 +300,61 @@ class OrbitCommentsPlugin extends Plugin {
     if (board?.version !== 1 || typeof board.openPosts !== "function") throw new Error("Enable Orbit Board to see all comments.");
     return board.openPosts({ text: path || "", path: path || "" });
   }
-  // Reattaching a thread whose passage is gone: the next passage captured in that note becomes its anchor.
-  startReattach(id, path) {
-    this.reattaching = this.reattaching?.id === id ? null : { id, path };
-    for (const rail of this.rails) rail.requestSync();
+  // The re-select tool (R7): the next passage selected in the thread's note becomes its range. Calling it again for the
+  // same thread cancels. Offered on the thread's note in the margin, its popover and, while a thread is active, the
+  // selection toolbar; a lost thread offers it to attach its passage again.
+  startRangeChange(id, path = "") {
+    if (this.reattaching?.id === id) { this.cancelRangeChange(); return false; }
+    const api = this.provider(), location = api?.comments.location(id), root = api?.get("comment", id);
+    path ||= location?.path || root?.values.anchor?.path || "";
+    if (!api?.comments.canChangeRange?.(id) || !path) throw new Error("Only members who may edit the document can change a comment's range.");
+    this.reattaching = { id, path };
+    this.rangeChanged();
+    new Notice(t("Select the new passage in the document, then click “Use as the new range”."));
+    return true;
   }
-  selectionLabel() { return this.reattaching ? "Attach the thread here" : ""; }
+  startReattach(id, path) { return this.startRangeChange(id, path); }
+  cancelRangeChange() { if (!this.reattaching) return; this.reattaching = null; this.rangeChanged(); }
+  rangeChanged() {
+    for (const rail of this.rails) rail.requestSync();
+    this.popover?.refreshRange?.();
+    for (const toolbar of this.toolbars.values()) if (toolbar.snapshot) toolbar.show(toolbar.snapshot);
+  }
+  // The toolbar's main action while a thread waits for its new passage (only on that thread's note).
+  selectionLabel(snapshot = null) { return this.reattaching && (!snapshot?.path || snapshot.path === this.reattaching.path) ? "Use as the new range" : ""; }
+  // A second toolbar action while a thread of the selection's note is open (its margin note, its popover, or the
+  // underline under the cursor): move that thread to the selection.
+  selectionExtra(snapshot = null) {
+    if (this.reattaching || !snapshot?.path || snapshot.refused) return null;
+    const id = this.activeThread(snapshot.path);
+    return id ? { label: "Change range", activate: () => { this.reattaching = { id, path: snapshot.path }; } } : null;
+  }
+  activeThread(path) {
+    const api = this.provider(), able = id => Boolean(id) && Boolean(api?.comments.canChangeRange?.(id)) && api.comments.location(id)?.path === path;
+    if (able(this.popover?.topicId)) return this.popover.topicId;
+    for (const rail of this.rails || []) if (rail.alive && rail.path === path) for (const id of [rail.activeId, rail.cursorTopic]) if (able(id)) return id;
+    return "";
+  }
   // The one guarded append for a captured anchor, shared by margin draft notes and the popover composer.
   async postCapture(capture, text, reattachId = "") {
     const api = this.provider();
     if (!this.active || !capture || api !== capture.api || api?.getActor() !== capture.actor) throw new Error("Identity or view changed. Recapture the passage; your text is kept.");
     if (!reattachId && !String(text || "").trim()) throw new Error("Enter a comment first.");
-    if (reattachId) return api.comments.reattach(reattachId, capture.anchor, { expectedSourceHash: capture.anchor.documentHash, expectedHeads: api.get("comment", reattachId)?.heads });
+    if (reattachId) return api.comments.changeRange(reattachId, capture.anchor);
     return api.comments.add({ topicKind: "document", anchor: capture.anchor, text, expectedSourceHash: capture.anchor.documentHash, expectedTopicHeads: [] });
   }
   // A visible margin takes the new comment as a draft note; otherwise a popover beside the selection does. A pending
   // reattach takes the passage directly (the selection and its click are the confirmation).
   async stageCapture(anchor, api, actor, { view = null, kind = "editor", element = null, ref = null, geometry = null } = {}) {
     const reattach = this.reattaching;
-    if (reattach && reattach.path === anchor.path && anchor.kind === "range") {
+    if (reattach && reattach.path === anchor.path) {
+      if (anchor.kind !== "range") throw new Error("Select the new passage first.");
       this.reattaching = null;
-      await this.postCapture({ anchor, api, actor }, "", reattach.id);
-      for (const rail of this.rails) rail.requestSync();
+      try { await this.postCapture({ anchor, api, actor }, "", reattach.id); }
+      finally { this.rangeChanged(); }
+      // Editors drop the range they followed for this thread, so no hint of the old passage is written after the choice.
+      this.forgetCommentRange?.(reattach.id);
+      await api.comments.refresh();
       return this.reveal({ topicId: reattach.id });
     }
     for (const rail of this.rails || []) {
@@ -433,16 +473,28 @@ class OrbitCommentsPlugin extends Plugin {
     }
     for (const [view, rail] of this.readingRails) if (!wanted.has(view)) { rail.destroy(); this.readingRails.delete(view); }
   }
-  // Packed (settled) resolved threads whose root is anchored at `path`, from Identity's storage tiers (index facts
-  // only, nothing loaded): 0 without them. A renamed note's older threads keep their old path and are not counted.
+  // The paths a note had (its own first): packed threads keep the path they were captured at, so a renamed or moved
+  // note also counts and loads those of its earlier paths (Identity's moves).
+  pathsOf(path) {
+    let earlier = [];
+    try { earlier = this.provider()?.moves?.history?.(path) || []; } catch { earlier = []; }
+    return [...new Set([path, ...earlier.map(move => move?.from).filter(item => typeof item === "string" && item)])];
+  }
+  // Packed (settled) resolved threads whose root is anchored at `path` or one of its earlier paths, from Identity's
+  // storage tiers (index facts only, nothing loaded): 0 without them.
   coldThreads(path) {
-    try { const api = this.provider(); return path && typeof api?.coldTopics === "function" ? Number(api.coldTopics({ kind: "thread", path })?.count) || 0 : 0; }
-    catch { return 0; }
+    try {
+      const api = this.provider();
+      return path && typeof api?.coldTopics === "function" ? this.pathsOf(path).reduce((sum, item) => sum + (Number(api.coldTopics({ kind: "thread", path: item })?.count) || 0), 0) : 0;
+    } catch { return 0; }
   }
   // Loads them for this session (until restart); resolves with how many loaded, and rejects with the pack problem.
   async thawThreads(path) {
     const api = this.requireProvider();
-    return path && typeof api.thaw === "function" ? api.thaw({ kind: "thread", path }) : 0;
+    if (!path || typeof api.thaw !== "function") return 0;
+    let loaded = 0;
+    for (const item of this.pathsOf(path)) loaded += Number(await api.thaw({ kind: "thread", path: item })) || 0;
+    return loaded;
   }
   // The margin of a Markdown view in its current mode, if it has one.
   railOf(view) {
@@ -756,9 +808,9 @@ module.exports = {
   "Paused until {time}": "暂停到 {time}",
   "Conflicts to resolve": "待处理的冲突",
   "and {count} more": "另有 {count} 项",
-  "@{login} is editing “{section}”": "@{login} 正在编辑「{section}」",
-  "@{login} is editing this note": "@{login} 正在编辑这篇笔记",
-  "@{login} is editing": "@{login} 正在编辑",
+  "@{name} is editing “{section}”": "@{name} 正在编辑「{section}」",
+  "@{name} is editing this note": "@{name} 正在编辑这篇笔记",
+  "@{name} is editing": "@{name} 正在编辑",
   "{count} people are editing": "{count} 人正在编辑",
   // Follow-up: own other device's presence, team layout at startup only.
   "You are editing “{section}” on another device": "你在另一台设备上正在编辑「{section}」",
@@ -1150,7 +1202,9 @@ module.exports = {
   "Reviewed page": "审阅页面",
   "Choose Approve or Request changes; the page's review state and banner update too.": "选择“通过”或“需修改”，页面的审阅状态和横幅会同步更新。",
   "Only the page's reviewers give a verdict here.": "只有页面的审阅人可以在这里给出审阅意见。",
-  "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。"
+  "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。",
+  "Related document “{from}” moved to “{to}”": "关联文档「{from}」已移动到「{to}」",
+  "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」"
 };
 
 },
@@ -1287,6 +1341,7 @@ module.exports = {
   "Change linked decision": "更改关联决策",
   "Change prerequisites": "更改前置任务",
   "Change permissions": "更改编辑权限",
+  "Source note “{from}” moved to “{to}”": "来源文档「{from}」已移动到「{to}」",
 };
 
 },
@@ -1742,7 +1797,6 @@ module.exports = {
   "Show in the document": "在文档中查看",
   "This passage appears more than once in the document.": "这段文字在文档中出现了多次，无法确定是哪一处。",
   "The commented text was changed or removed.": "被评论的原文已被修改或删除。",
-  "Reattach": "重新关联",
   // Margin notes.
   "Collapse thread": "收起讨论",
   "1 reply": "1 条回复",
@@ -1764,13 +1818,20 @@ module.exports = {
   "Show resolved threads": "显示已解决的讨论",
   "Keep resolved threads as notes in the margin. Board's Posts lists them either way.": "在页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
   "Comments settings were not saved.": "评论设置未保存。",
-  // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost, reattaching.
+  // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost.
   "Enable Orbit Comments to open document comments.": "请启用 Orbit Comments 以打开文档评论。",
   "Enable Orbit Board to see all comments.": "请启用 Orbit Board 以查看全部评论。",
   "Show all comments on the Board": "在看板中查看全部评论",
   "The commented text was deleted.": "被评论的文字已删除。",
-  "Attach the thread here": "将讨论关联到这里",
-  "Select the new passage in the document, then click “Attach the thread here”.": "请在文档中选中新的文字，然后点击“将讨论关联到这里”。"
+  // The re-select tool (Bug Fix 3): a thread's passage changed by hand, silently, by anyone who may edit the note.
+  "Change range": "重新选择范围",
+  "Use as the new range": "设为新的范围",
+  "Select the new passage in the document, then click “Use as the new range”.": "请在文档中选中新的文字，然后点击“设为新的范围”。",
+  "Select the new passage first.": "请先选中新的文字。",
+  "A comment on the whole document has no range to change.": "针对整篇文档的评论没有可更改的范围。",
+  "Select the new passage in the thread's document.": "请在这条讨论所在的文档中选择新的文字。",
+  "Only members who may edit the document can change a comment's range.": "只有可以编辑该文档的成员才能更改评论范围。",
+  "This passage is too long to keep as a comment range.": "这段文字太长，无法作为评论范围。"
 };
 
 },
@@ -2206,6 +2267,17 @@ module.exports = {
 module.exports = {
   "Add document author": "添加文档作者",
   "No document authors": "尚无文档作者",
+  "Choose document authors": "选择文档作者",
+  "Remove {name} from the document authors": "从文档作者中移除 {name}",
+  "Contributors must be a list of GitHub logins.": "作者必须是 GitHub 账号列表。",
+  "Normalize document properties": "规范文档属性",
+  "Document properties normalized.": "文档属性已规范。",
+  "Document properties are already in order.": "文档属性已经符合规范。",
+  "Still missing: {keys}": "仍缺少：{keys}",
+  "Drawings keep their own properties; nothing was changed.": "绘图文件保留自己的属性，未做任何修改。",
+  "Split Explorer is still loading. Try again in a moment.": "分区资源管理器仍在加载，请稍后再试。",
+  "Automatically record document authors": "自动记录文档作者",
+  "Notes you create on this device in the Human section record you as author at once. When you edit a note's text in the Human section, you join its authors and its update date becomes today, without interrupting your typing. Notes from Git and imports are never relabeled.": "在本机人类分区新建的笔记会立即记录你为作者。你在人类分区编辑笔记正文时，会自动加入作者并把更新日期设为今天，不会打断输入。从 Git 拉取或导入的笔记不会被改动。",
   "Enable local reminders": "启用本机提醒",
   "Enable the matching collaboration plugin to open this reminder.": "请启用对应的协作插件，再打开这条提醒。",
   "Local reminders are not ready.": "本机提醒尚未就绪。",
@@ -2304,7 +2376,6 @@ module.exports = {
   "Simplified Chinese": "简体中文",
   "English": "English",
   "Attribute new notes from the folder menu": "从文件夹菜单创建带署名的笔记",
-  "Automatically attribute locally created notes": "自动为本机新建的笔记署名",
   "Default new-note folder": "新笔记的默认文件夹",
   "Notes": "笔记",
   "Additional excluded folders": "额外排除的文件夹",
@@ -2467,7 +2538,6 @@ module.exports = {
   "Privacy": "隐私",
   "Read from the GitHub noreply address in this vault's Git user.email. There is no manual login, role or token.": "读取此仓库 Git 配置中 user.email 的 GitHub noreply 地址。不能手动指定用户名，也没有角色或令牌。",
   "The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions.": "队友看到并用来 @ 你的名字。修改别名不会改变 Git 用户名，之前的提及也仍然有效。",
-  "Notes you create on this device record you as author. Notes from Git, imports and existing notes are never relabeled.": "在本机新建的笔记会记录你为作者。从 Git 拉取、导入的笔记和已有笔记不会被改动。",
   "Adds “New attributed Markdown note” to the folder context menu.": "在文件夹右键菜单中加入“新建带署名的 Markdown 笔记”。",
   "Where “Create attributed Markdown note” starts. An existing folder, without a trailing /; empty means the vault root.": "“创建带署名的 Markdown 笔记”默认使用的文件夹。填写已有文件夹，末尾不加 /；留空表示仓库根目录。",
   "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.": "每行一个文件夹（相对于仓库根目录），不区分大小写。Orbit Identity 不会在这些文件夹及其子文件夹中创建笔记或添加署名。Obsidian 的“排除的文件”设置同样生效。",
@@ -3116,6 +3186,14 @@ class CommentPopover {
       if (location.status === "attached" && location.deleted) quote.textContent = t("The commented text was deleted.");
       else void api.comments.displayQuote?.(topicId).then(markdown => { if (this.current === current && markdown) { quote.replaceChildren(); void liveMarkdown(plugin.app, owner, quote, path).update(markdown); } });
     }
+    // The re-select tool for members who may edit the note; while the thread waits for its new passage, a hint and Cancel.
+    if (!whole) {
+      const row = current.rangeRow = node(content, "div", "orbit-comments-popover-range");
+      current.rangeText = node(row, "span", "");
+      current.rangeButton = node(row, "button", "orbit-ui-btn mod-quiet mod-small"); current.rangeButton.type = "button";
+      current.rangeButton.addEventListener("click", () => { void plugin.run(async () => { plugin.startRangeChange(topicId, path); }); });
+      this.refreshRange();
+    }
     const slot = node(content, "div", "orbit-comments-popover-thread");
     current.discussion = plugin.track(renderDiscussion(slot, { app: plugin.app, owner, topicKind: "document", topicId, sourcePath: path, drafts: plugin.drafts,
       initiallyOpen: true, collapsed: false, foldStyle: "none" }));
@@ -3123,6 +3201,17 @@ class CommentPopover {
     current.panel.show(true);
     if (commentId) plugin.flashComment(slot, commentId, current.discussion);
     return current;
+  }
+  // The thread's Change range row follows the plugin's re-select state and the member's rights.
+  refreshRange() {
+    const current = this.current; if (!current?.rangeRow) return;
+    const waiting = this.plugin.reattaching?.id === current.topicId;
+    let able = false;
+    try { able = Boolean(this.plugin.provider()?.comments?.canChangeRange?.(current.topicId)); } catch { able = false; }
+    current.rangeRow.hidden = !able && !waiting;
+    current.rangeText.textContent = waiting ? t("Select the new passage in the document, then click “Use as the new range”.") : "";
+    current.rangeText.hidden = !waiting;
+    current.rangeButton.textContent = t(waiting ? "Cancel" : "Change range");
   }
   close() {
     const current = this.current; if (!current) return;
@@ -4241,8 +4330,11 @@ const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /
 const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 // Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u");
-// Hint sources: an editor that followed the text outranks a passage the owner's device confirmed; both outrank the anchor.
-const RANK = { mapped: 2, confirmed: 1 };
+// Hint sources: a range a member chose by hand ("selected", the re-select tool) outranks an editor that followed the
+// text, which outranks a passage the owner's device confirmed; all outrank the anchor.
+const RANK = { selected: 3, mapped: 2, confirmed: 1 };
+// Edge alignment: quote head/tail lengths tried, and how much of the quote a trimmed span must keep.
+const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
 // One refresh resolves every thread of a note against the same text: keep its normalized form and hash.
 let cache = { raw: null, text: "", hash: "" };
 function textOf(raw) {
@@ -4339,6 +4431,29 @@ function trimmed(text, from, to, quote) {
   if (!/\s$/.test(quote)) while (to > from && /\s/.test(text[to - 1])) to--;
   return [from, to];
 }
+// Text typed right before or after a passage never joins it (R4): a recovered span whose start (end) differs from the
+// quote's is cut to where the quote's head (tail) occurs in it, as long as the rest keeps most of the quote's length.
+// Edits inside the passage stay inside; a head or tail that was itself edited leaves that edge as it is.
+function aligned(text, from, to, quote) {
+  const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP);
+  if (gap === quote || quote.length < ALIGNED) return [from, to];
+  let start = 0, end = gap.length;
+  if (commonPrefix(gap, quote) < ALIGNED) for (const size of EDGE) {
+    if (size > quote.length) continue;
+    const at = gap.indexOf(quote.slice(0, size));
+    if (at === -1) continue;
+    if (at > 0 && gap.length - at >= keep) start = at;
+    break;
+  }
+  if (commonSuffix(gap, quote) < ALIGNED) for (const size of EDGE) {
+    if (size > quote.length) continue;
+    const at = gap.lastIndexOf(quote.slice(-size));
+    if (at === -1) continue;
+    if (at + size < gap.length && at + size - start >= keep) end = at + size;
+    break;
+  }
+  return start === 0 && end === gap.length ? [from, to] : trimmed(text, from + start, from + end, quote);
+}
 // The window beside one surviving context whose tokens best match the old quote (grown one token at a time, so the cost
 // stays linear in the bounded window).
 function approximate(text, basis, quote, edge, forward) {
@@ -4395,6 +4510,7 @@ function locateBasis(text, basis, matterEnd, memo) {
       const start = sorted[i];
       // Contexts that overlap by a few characters met over a deleted passage (a space next to it went too).
       let [from, to] = start.at < end.at ? [start.at, start.at] : trimmed(text, end.at, start.at, basis.quote);
+      if (to > from && basis.quote) [from, to] = aligned(text, from, to, basis.quote);
       if (to > from && !plausibleGap(text, from, to, basis, matterEnd)) continue;
       const before = Math.max(end.size, commonSuffix(basis.prefix, text.slice(Math.max(0, end.at - basis.prefix.length), end.at)));
       const after = Math.max(start.size, commonPrefix(basis.suffix, text.slice(start.at, start.at + basis.suffix.length)));
@@ -4407,13 +4523,13 @@ function locateBasis(text, basis, matterEnd, memo) {
     for (const end of ends.list.slice(0, 20)) {
       const found = approximate(text, basis, quote, end.at, true);
       if (!found) continue;
-      const [from, to] = trimmed(text, found.from, found.to, basis.quote);
+      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
     }
     for (const start of starts.list.slice(0, 20)) {
       const found = approximate(text, basis, quote, start.at, false);
       if (!found) continue;
-      const [from, to] = trimmed(text, found.from, found.to, basis.quote);
+      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
     }
   }
@@ -4444,10 +4560,28 @@ function strictly(text, bases) {
   }
   return { status: ambiguous ? "ambiguous" : "detached" };
 }
+// Where one basis is in the current text: its own offsets when recorded for this text, else its clear best place.
+function placeOf(text, hash, basis) {
+  if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return { from: basis.from, to: basis.to };
+  return locateBasis(text, basis, frontMatterEnd(text), new Map())?.found || null;
+}
+// Ranges overlap, or contain each other; a point (deleted passage) meets a range it touches.
+const meets = (a, b) => a.from === a.to || b.from === b.to ? a.from <= b.to && b.from <= a.to : a.from < b.to && b.from < a.to;
+// After a range chosen by hand, only the newest choice counts, plus later hints that follow that same passage: from the
+// device that chose it (its editor follows the choice), or whose place overlaps the chosen passage in the current text.
+// A later hint of the old passage (a build that ignores "selected" files, or an editor that mapped the old range before
+// the choice arrived) never takes the thread back, whatever its clock says.
+function afterChoice(text, hash, hints, chosen, order) {
+  const pick = hints.filter(hint => hint.source === "selected" && String(hint.at || "") === chosen).sort(order)[0];
+  const span = placeOf(text, hash, pick);
+  return hints.filter(hint => hint === pick || (hint.source !== "selected" && String(hint.at || "") >= chosen
+    && ((hint.writer === pick.writer && hint.device === pick.device) || (span && (place => place && meets(place, span))(placeOf(text, hash, hint))))));
+}
 // Resolves a comment anchor against the current note. Bases are the record anchor plus valid position hints for this
 // anchor revision (anchor-hints.js). A basis recorded for exactly this text attaches at its offsets (`exact`; an
 // editor's hint before a confirmed one before the anchor). Otherwise every basis proposes its best place and the
-// strongest wins (ties: editor hints, then confirmed ones, then the anchor; the clock decides last). Returns
+// strongest wins (ties: chosen ranges, editor hints, confirmed ones, then the anchor; the clock decides last). A
+// "selected" hint (a range a member chose by hand) retires the anchor and every hint written before it. Returns
 // { status: "attached" | "ambiguous" | "detached", from, to, line, exact, quote, strong }, with `deleted` when only the
 // place of a deleted passage is known; `strong` says both contexts or a well-anchored quote agreed. With
 // `{ strict: true }` only exact bases and unique quotes with unchanged context attach. Pure and deterministic.
@@ -4457,7 +4591,12 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
   const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
   const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
-  const bases = [...(Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision)).sort(order), anchor];
+  let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
+  // A range chosen by hand replaces the passage: hints written before the newest choice, and the record anchor, no
+  // longer say where the thread is (a chosen passage that is gone leaves the thread lost, never back on its old text).
+  const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
+  if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
+  const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
   for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
   if (strict) return strictly(text, bases);
   const matterEnd = frontMatterEnd(text), memo = new Map();
@@ -5051,6 +5190,13 @@ function metaLine(data, context = {}) {
   }
   return parts.length ? `${parts.join(" · ")} ${META}` : "";
 }
+// True when a task block's meta line names its parent with another title than `title` (the parent was renamed since).
+function staleParentLabel(text, title) {
+  const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row)), prefix = `${LABEL.parent}：`;
+  if (!line?.startsWith(prefix) || typeof title !== "string" || !title) return false;
+  const shown = line.slice(prefix.length);
+  return !(shown.startsWith(`[${linkLabel(title)}](`) || shown.startsWith(`${linkLabel(title)} · `) || shown.startsWith(`${linkLabel(title)} ${META}`));
+}
 function parentContext(parsed, data, context = {}) {
   if (!data.parentId || context.parent !== undefined) return context;
   const parent = parsed?.tasks.find(task => task.data.id === data.parentId);
@@ -5270,7 +5416,7 @@ function syncComments(raw, id, comments) {
   const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
   return raw.slice(0, start) + next + raw.slice(end);
 }
-module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
+module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
 
 },
 "orbit-collab-core/core.js": (module, exports) => {
@@ -7345,6 +7491,8 @@ class CommentsService {
     // and the last line where each thread was attached (a detached thread opens there).
     this.hints = new AnchorHints(this.app, { onChange: () => this.schedule() });
     this.hintQueue = new Map(); this.hintWritten = new Map(); this.confirmations = new Map(); this.lastLines = new Map();
+    // When this device last changed each thread's range by hand: hints queued before it are of the old passage.
+    this.chosen = new Map();
   }
   get workspace() { return this.plugin.workspaceService; }
   get journal() { return this.plugin.journal; }
@@ -7353,7 +7501,8 @@ class CommentsService {
   start() {
     if (this.started || this.disposed) return;
     this.started = true;
-    this.refs = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed"].map(event => this.app.workspace.on(event, () => this.schedule()));
+    // Moves (Identity's PathMoves) let threads of a renamed or moved note find it again, also after a reload.
+    this.refs = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-moves:changed"].map(event => this.app.workspace.on(event, () => this.schedule()));
     // Hints arrive from other members through Git as file changes in their own folder.
     const vault = this.app.vault;
     if (typeof vault?.on === "function") {
@@ -7372,6 +7521,11 @@ class CommentsService {
     if (this.disposed) return;
     clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(() => {}); }, 150);
   }
+  // Identity's document moves (path-moves.js): where the note a thread was captured in lives now, or null.
+  movedPath(path) {
+    try { const moves = this.plugin.moves || this.plugin.api?.moves; const found = typeof moves?.resolve === "function" ? moves.resolve(path) : null; return typeof found === "string" && found ? found : null; }
+    catch { return null; }
+  }
   healthy() { return !this.disposed && !this.plugin.disposed && !this.workspace.scopeError && !this.workspace.diagnostics.length && !this.journal.errors().length && this.plugin.settingsTrusted !== false; }
   locate(id, anchor) {
     if (!this.healthy() || !anchor) return { status: "detached" };
@@ -7382,20 +7536,24 @@ class CommentsService {
       if (matches.length > 1) return { status: "ambiguous" };
       if (matches.length === 1 && (!binding || binding.signature !== signature || binding.file === matches[0].file)) {
         const doc = matches[0];
-        if (this.validDocument(doc)) { this.bindings.set(id, { signature, file: doc.file }); return { status: "located", doc }; }
+        if (this.validDocument(doc)) { this.bindings.set(id, { signature, file: doc.file, path: doc.source.path }); return { status: "located", doc }; }
       }
     } else if (binding?.signature === signature) {
       const doc = docs.find(doc => doc.file === binding.file);
       if (doc && this.validDocument(doc)) return { status: "located", doc };
-      // Do not transfer identity to a replacement, even when the path is reused.
+      // A rename that Obsidian saw as a new file (a Git pull) is followed only along a proven move away from the bound
+      // path; identity never transfers to a replacement, even when the path is reused.
+      const moved = binding.path ? this.movedPath(binding.path) : null, next = moved && moved !== binding.path ? this.workspace.documents.get(moved) : null;
+      if (next && this.validDocument(next)) { this.bindings.set(id, { signature, file: next.file, path: next.source.path }); return { status: "located", doc: next }; }
       return { status: "detached" };
     } else {
-      // After a reload or on another device, the page at the captured path keeps its threads through later edits. This
-      // binds the page only: a range still attaches solely to its exact unique quotation with exact context
-      // (resolveAnchor), so text that changed shows a detached range, never a guessed one.
-      const doc = this.workspace.documents.get(anchor.path);
+      // After a reload or on another device, the page at the captured path keeps its threads through later edits; a page
+      // that was renamed or moved since (Git rename detection or this session's renames, folders included) is followed
+      // to where it lives now. This binds the page only: the passage is then found by resolveAnchor.
+      const moved = this.workspace.documents.has(anchor.path) ? null : this.movedPath(anchor.path);
+      const doc = this.workspace.documents.get(anchor.path) || (moved ? this.workspace.documents.get(moved) : null);
       if (doc && this.validDocument(doc)) {
-        this.bindings.set(id, { signature, file: doc.file }); return { status: "located", doc };
+        this.bindings.set(id, { signature, file: doc.file, path: doc.source.path }); return { status: "located", doc };
       }
     }
     return { status: "detached" };
@@ -7518,6 +7676,7 @@ class CommentsService {
   }
   queueHint(topicId, target, delay) {
     clearTimeout(this.hintQueue.get(topicId)?.timer);
+    target = { ...target, queuedAt: Date.now() };
     const wait = Math.max(delay, (this.hintWritten.get(topicId) || 0) + HINT_INTERVAL - Date.now());
     // A queued editor mapping is never replaced by a confirmation.
     if (target.source === "confirmed" && this.hintQueue.get(topicId)?.target.source === "mapped") return;
@@ -7529,6 +7688,7 @@ class CommentsService {
     if (this.disposed || !this.healthy() || !validLogin(actor)) return false;
     const root = this.journal.get("comment", topicId);
     if (!root || conflict(root) || root.values.parentId || root.values.documentId !== topicId || root.values.anchor?.kind !== "range" || root.values.resolved) return false;
+    if (Number(target.queuedAt) <= (this.chosen.get(topicId) || 0)) return false;
     const doc = this.locate(topicId, root.values.anchor).doc;
     if (!doc || !this.validDocument(doc) || doc.source.path !== target.path || !canEdit(doc, actor)) return false;
     const raw = await this.app.vault.read(doc.file);
@@ -7537,7 +7697,11 @@ class CommentsService {
     const current = resolveAnchor(root.values.anchor, raw, this.hintsFor(root, doc));
     // Nothing to record where the stored bases already find this very place on their own.
     if (current.from === target.from && current.to === target.to && this.reproducible(root, doc, current)) return false;
-    const hint = makeHint({ topicId, writer: actor, device: this.deviceId(), source: target.source === "confirmed" ? "confirmed" : "mapped", anchor: root.values.anchor,
+    // A range this device chose by hand stays "selected" while its editor follows it, so the choice keeps retiring the
+    // older hints of other devices (see resolveAnchor).
+    const own = this.hints.get(topicId).find(item => item.writer === actor && item.device === this.deviceId() && item.anchorHash === anchorHash(root.values.anchor));
+    const source = own?.source === "selected" ? "selected" : target.source === "confirmed" ? "confirmed" : "mapped";
+    const hint = makeHint({ topicId, writer: actor, device: this.deviceId(), source, anchor: root.values.anchor,
       path: doc.source.path, documentKey: doc.documentKey || "", raw, from: target.from, to: target.to });
     if (!hint) return false;
     await this.hints.write(hint);
@@ -7574,8 +7738,8 @@ class CommentsService {
     if (kind !== "document") return false;
     const root = this.journal.get("comment", id), anchor = root?.values.anchor;
     if (!anchor?.path || this.locate(id, anchor).status !== "detached") return false;
-    const bound = this.bindings.get(id)?.file;
-    return archivedPath(anchor.path, this.app) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path));
+    const bound = this.bindings.get(id)?.file, moved = this.movedPath(anchor.path);
+    return archivedPath(anchor.path, this.app) || Boolean(moved && archivedPath(moved, this.app)) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path));
   }
   revision(kind, id) {
     const record = kind === "document" ? this.journal.get("comment", id) : this.plugin.api.get(kind, id);
@@ -7758,6 +7922,42 @@ class CommentsService {
     if (!root || root.values.documentId !== id || root.values.parentId) throw new Error("Select a document thread root.");
     return this.mutate(id, { anchor }, options);
   }
+  // The re-select tool (R7): thread `id`'s passage becomes `anchor`, a range captured in the thread's current document
+  // (capture()). The root's owner moves the journal anchor, which every build follows and which retires the old
+  // anchor's position hints; any other member who may edit the document writes a "selected" position hint, which
+  // outranks every older basis on every device and reload (builds before Comments 0.0.3 ignore it). Neither creates an
+  // activity row or notification: Notify announces comment events only for new comments and new mentions.
+  async changeRange(id, anchor, options = {}) {
+    const root = this.journal.get("comment", id), actor = this.plugin.getActor?.();
+    if (!root || root.values.documentId !== id || root.values.parentId) throw new Error("Select a document thread root.");
+    validateAnchor(anchor);
+    if (anchor.kind !== "range") throw new Error("Select the new passage first.");
+    if (root.values.anchor?.kind !== "range") throw new Error("A comment on the whole document has no range to change.");
+    if (conflict(root)) throw new Error("The comment topic is unavailable or conflicted.");
+    const doc = this.locate(id, root.values.anchor).doc;
+    if (!doc || !this.healthy() || !this.validDocument(doc) || doc.source.path !== anchor.path) throw new Error("Select the new passage in the thread's document.");
+    if (!canEdit(doc, actor)) throw new Error("Only members who may edit the document can change a comment's range.");
+    // A queued position hint of the old range must never land after the choice (also one queued while this runs).
+    clearTimeout(this.hintQueue.get(id)?.timer); this.hintQueue.delete(id); this.confirmations.delete(id); this.chosen.set(id, Date.now());
+    if (root.values.owner === actor) {
+      const result = await this.reattach(id, anchor, { expectedSourceHash: anchor.documentHash, expectedHeads: [...root.heads], ...reviewedOptions(options) });
+      this.chosen.set(id, Date.now());
+      return { id, mode: "anchor", record: result };
+    }
+    const raw = await this.app.vault.read(doc.file);
+    if (this.disposed || digest(raw) !== anchor.documentHash || !validLogin(actor)) throw new Error("Source revision changed. Refresh and review before commenting.");
+    const hint = makeHint({ topicId: id, writer: actor, device: this.deviceId(), source: "selected", anchor: root.values.anchor,
+      path: doc.source.path, documentKey: doc.documentKey || "", raw, from: anchor.from, to: anchor.to });
+    if (!hint) throw new Error("This passage is too long to keep as a comment range.");
+    await this.hints.write(hint);
+    this.hintWritten.set(id, Date.now()); this.chosen.set(id, Date.now()); this.schedule();
+    return { id, mode: "hint" };
+  }
+  // Whether the actor may change thread `id`'s range: a range thread on a located note the actor may edit.
+  canChangeRange(id) {
+    const root = this.journal.get("comment", id);
+    return Boolean(root && !conflict(root) && root.values.documentId === id && !root.values.parentId && root.values.anchor?.kind === "range" && this.canHint(id));
+  }
   reactions(id) {
     const { reactionSummary } = __orbitUse("orbit-collab-core/comment-reactions.js");
     return reactionSummary(this.journal.list("reaction"), id, this.plugin.getActor());
@@ -7855,7 +8055,8 @@ function discussionTopics({ tasks = [], decisions = [], comments = [], actor, me
     const record = group.kind === "document" ? comments.find(r => r.id === group.id && !r.values.parentId) : (group.kind === "task" ? tasks : decisions).find(r => r.id === group.id);
     const source = group.kind === "document" ? { ...location(group.id) } : record?.source || { path: record?.values.note || "" };
     const originalPath = group.kind === "document" ? record?.values.anchor?.path || "" : source.path || "";
-    const title = group.kind === "document" ? record?.values.anchor?.quote || originalPath : record?.values.title;
+    // A document thread is titled by its passage as it reads now (it follows edits and re-selections).
+    const title = group.kind === "document" ? (source.status === "attached" && !source.deleted && source.quote) || record?.values.anchor?.quote || originalPath : record?.values.title;
     const participants = group.kind === "decision" ? [...(record?.values.eligible || []), ...(record?.values.editors || [])]
       : record?.assignees || (record?.values.assignee ? [record.values.assignee] : []);
     // Legacy tombstones (`deleted`) are not comments: they add no author, activity or count.
@@ -8109,8 +8310,10 @@ module.exports = { normalize, blocks, widenLines, excerptLines, excerptRange, qu
 // so no two devices ever write the same file and Git never conflicts on it. Old builds ignore this folder. A hint is a
 // resolve basis (comment-anchor.js resolveAnchor), never a journal record, and a bad one only ever costs a fallback.
 //
-// `source` says how the place was learned: "mapped" (an editor followed the member's own typing) outranks "confirmed"
-// (the thread owner's device saw the same content match twice). `anchorHash` binds the hint to one revision of the
+// `source` says how the place was learned: "selected" (a member chose the range by hand with the re-select tool; it
+// retires the anchor and every older hint, see resolveAnchor) outranks "mapped" (an editor followed the member's own
+// typing), which outranks "confirmed" (the thread owner's device saw the same content match twice). Builds before
+// 0.0.3 of Orbit Comments reject "selected" files and simply keep showing the earlier range. `anchorHash` binds the hint to one revision of the
 // thread's anchor, so a reattach retires every older hint whatever the writers' clocks say.
 const { STORE, safePath, digest, assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
 const { normalized, anchorHash } = __orbitUse("orbit-collab-core/comment-anchor.js");
@@ -8121,7 +8324,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/, DEVICE = /^[0-9a-f]{8}$/;
 const FILE = /^([0-9a-f-]{36})--([a-z0-9-]{1,39})--([0-9a-f]{8})\.json$/;
 const KEYS = "anchorHash,at,device,documentHash,documentKey,from,path,prefix,quote,schema,source,suffix,textHash,to,topicId,writer";
-const SOURCES = new Set(["mapped", "confirmed"]);
+const SOURCES = new Set(["selected", "mapped", "confirmed"]);
 const MAX_OFFSET = 1048576, MAX_QUOTE = 4000, CONTEXT = 64, MAX_BYTES = 16384, DAY = 864e5, READ_BATCH = 16;
 
 const hintPath = (topicId, writer, device) => `${HINTS_ROOT}/${topicId}--${writer}--${device}.json`;
@@ -8917,7 +9120,8 @@ const memberList = api => { try { return api?.getMembers?.() || []; } catch { re
 const createdAt = record => String(record?.history?.[0]?.at || "");
 // Aliases are user content: never pass them through t().
 const labelOf = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
-// What a note says about its passage when it is not simply attached; the owner can attach a lost thread again.
+// What a note says about its passage when it is not simply attached; anyone who may edit the note can give a lost
+// thread a new passage (the re-select tool).
 const PASSAGE_STATES = Object.freeze({ deleted: "The commented text was deleted.", ambiguous: "This passage appears more than once in the document.", detached: "The commented text was changed or removed." });
 const passageState = topic => topic.record?.values.anchor?.kind !== "range" ? "" : topic.source?.status === "attached" ? (topic.source.deleted ? "deleted" : "")
   : ["ambiguous", "detached"].includes(topic.source?.status) ? topic.source.status : "";
@@ -8976,15 +9180,20 @@ class NoteCard {
     this.time = node(head, "time", "orbit-comments-note-time");
     this.body = node(el, "div", "orbit-comments-note-body markdown-rendered");
     this.status = node(el, "p", "orbit-comments-note-status");
-    // The passage was deleted, changed beyond recognition or appears twice: one muted line, and Reattach for its owner.
+    // The passage was deleted, changed beyond recognition or appears twice (or the thread waits for its new passage):
+    // one muted line, with Change range (or Cancel) for members who may edit the note.
     this.passage = node(el, "div", "orbit-comments-note-passage"); this.passage.hidden = true;
     this.passageText = node(this.passage, "span", "");
+    const changeRange = event => { event.stopPropagation?.(); void rail.plugin.run(async () => { rail.plugin.startRangeChange(id, rail.path); }); };
     this.reattach = node(this.passage, "button", "orbit-ui-btn mod-small orbit-comments-note-reattach"); this.reattach.type = "button";
-    this.reattach.addEventListener("click", event => { event.stopPropagation?.(); rail.plugin.startReattach(id, rail.path); });
+    this.reattach.addEventListener("click", changeRange);
     this.foot = node(el, "div", "orbit-comments-note-foot");
     // Expanded: a slim bar (scope, collapse) above the whole thread, which shows every author itself.
     const bar = node(el, "div", "orbit-comments-note-bar");
     this.barLabel = node(bar, "span", "orbit-comments-note-bar-label");
+    // The re-select tool on an open thread: the next selection in the note becomes its passage.
+    this.range = node(bar, "button", "orbit-ui-btn mod-quiet mod-small orbit-comments-note-range"); this.range.type = "button"; this.range.hidden = true;
+    this.range.addEventListener("click", changeRange);
     this.fold = iconButton(bar, "chevron-up", "Collapse thread", () => rail.collapse(id, { focus: true }), "orbit-comments-note-fold");
     this.thread = node(el, "div", "orbit-comments-note-thread");
     // A thread the member deleted a moment ago: while collapsed, the note is one line, Deleted · Undo.
@@ -9065,11 +9274,13 @@ class NoteCard {
       this.barLabel.textContent = this.document ? t("Whole document") : t("{count} comments", { count: live.length });
       relabel(this.fold, "Collapse thread");
     }
-    const lost = passageState(topic), rootOwner = topic.record?.values.owner || "", reattaching = this.rail.plugin.reattaching?.id === this.id;
-    const own = Boolean(rootOwner) && rootOwner === api?.getActor?.();
-    this.el.classList.toggle("is-lost", Boolean(lost)); this.passage.hidden = !lost;
-    this.passageText.textContent = reattaching ? t("Select the new passage in the document, then click “Attach the thread here”.") : lost ? t(PASSAGE_STATES[lost]) : "";
-    this.reattach.hidden = !lost || !own; this.reattach.textContent = t(reattaching ? "Cancel" : "Reattach");
+    const lost = passageState(topic), reattaching = this.rail.plugin.reattaching?.id === this.id;
+    let able = false;
+    try { able = !this.document && Boolean(api?.comments?.canChangeRange?.(this.id)); } catch { able = false; }
+    this.el.classList.toggle("is-lost", Boolean(lost)); this.el.classList.toggle("is-reselecting", reattaching); this.passage.hidden = !lost && !reattaching;
+    this.passageText.textContent = reattaching ? t("Select the new passage in the document, then click “Use as the new range”.") : lost ? t(PASSAGE_STATES[lost]) : "";
+    this.reattach.hidden = !able && !reattaching; this.reattach.textContent = t(reattaching ? "Cancel" : "Change range");
+    this.range.hidden = !able || Boolean(lost) || reattaching; this.range.textContent = t("Change range");
     this.time.dateTime = at; this.time.textContent = at ? relativeTime(at) : "";
     this.time.title = at && Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString(language()) : "";
   }
@@ -9480,9 +9691,11 @@ class MarginRail {
   }
   noteFocused(el) { if (this.isFolded && this.shown && el.matches?.(":focus-visible")) this.setOpen(true); }
   // What keeps an open rail from folding: a draft note, an open composer, edit form, menu or delete confirmation, a
-  // pending undo, and (unless the member pressed Escape or ran the command) keyboard focus or the pointer on a note.
+  // pending undo, a thread waiting for its new passage, and (unless the member pressed Escape or ran the command)
+  // keyboard focus or the pointer on a note.
   holds({ keyboard = false } = {}) {
-    if (this.draft || this.thawing) return true;
+    // A thread of this note waiting for its new passage keeps its note (and the hint on it) in view.
+    if (this.draft || this.thawing || (this.plugin.reattaching && this.cards.has(this.plugin.reattaching.id))) return true;
     for (const card of this.cards.values()) if (card.pending || (card.expanded && card.thread.querySelector(IN_USE))) return true;
     if (this.doc.body?.querySelector?.(":scope > .menu")) return true;
     if (keyboard) return false;
@@ -9881,7 +10094,7 @@ function trackReadingSelection(container, plugin, path, info, owner, expectedFil
     const valid = selection.rangeCount === 1 && ctx.mapping && from !== null && to !== null && to > from;
     const anchor = () => alive && container.isConnected ? range.getBoundingClientRect() : null;
     anchor.ownerDocument = doc;
-    toolbar.show({ source, anchor, refused: !valid, activate: () => { void plugin.run(async () => {
+    toolbar.show({ source, path, anchor, refused: !valid, activate: () => { void plugin.run(async () => {
       if (!valid) throw new Error(t("This rendered selection cannot be mapped exactly. Select it in source mode instead."));
       const current = context();
       if (!current || current.snapshot !== ctx.snapshot || !current.mapping) throw new Error(t("Source or identity changed. Capture the passage again."));
@@ -10118,6 +10331,8 @@ function createCommentsExtension(plugin) {
   plugin.refreshCommentEditors = () => { for (const instance of instances) instance.send(refresh.of(null)); };
   // "Show in the document": center the thread's passage and flash it once in every editor that shows it.
   plugin.flashCommentEditors = topicId => { for (const instance of instances) instance.flash(topicId); };
+  // A thread's range was changed by hand: every editor drops the range it followed for it and shows the service's.
+  plugin.forgetCommentRange = topicId => { for (const instance of instances) if (instance.anchors.delete(topicId)) instance.send(refresh.of(null)); };
   return ViewPlugin.fromClass(class {
     constructor(view) {
       this.view = view; this.alive = true; instances.add(this); this.decorations = Decoration.none;
@@ -10294,7 +10509,7 @@ function createCommentsExtension(plugin) {
         if (!this.alive || this.selectionToken !== token) return;
         if (!rect) { toolbar.hide(this); return; }
         measuredRect = rect; publishingMeasure = true;
-        try { toolbar.show({ source: this, anchor, activate: () => { void plugin.run(() => plugin.captureOffsets(context.source, raw, from - shift, to - shift, anchor, { file, path })); } }); }
+        try { toolbar.show({ source: this, path, anchor, activate: () => { void plugin.run(() => plugin.captureOffsets(context.source, raw, from - shift, to - shift, anchor, { file, path })); } }); }
         finally { publishingMeasure = false; }
       } });
     }
@@ -10354,43 +10569,60 @@ const { t } = __orbitUse("orbit-collab-core/i18n.js");
 function icon(el, name) { try { require("obsidian").setIcon?.(el, name); } catch { /* No host icons: the label stays. */ } }
 class SelectionToolbar {
   constructor(doc, owner) {
-    // The owner may name the action differently for a while (Orbit Comments: "Attach the thread here" while reattaching).
+    // The owner may name the action differently for a while (Orbit Comments: "Use as the new range" while a thread waits
+    // for its new passage) and may offer a second action (Orbit Comments: "Change range" while a thread is open).
     this.doc = doc; this.owner = owner; this.control = doc.createElement("button");
     this.control.type = "button"; this.control.className = "orbit-comment-selection"; this.control.hidden = true;
     // A small accent pill beside the selection: icon and a short label; the shortcut is in its tooltip.
     const glyph = doc.createElement("span"); glyph.className = "orbit-comment-selection-icon"; this.control.appendChild(glyph); icon(glyph, "message-square-plus");
     this.label = doc.createElement("span"); this.label.textContent = t("Comment on selection"); this.control.appendChild(this.label);
     this.control.setAttribute("aria-label", t("Comment on selection (Mod+Shift+M)")); doc.body.appendChild(this.control);
+    // The second action: a separate small pill right of the first, hidden unless the owner offers one.
+    this.extra = doc.createElement("button"); this.extra.type = "button"; this.extra.className = "orbit-comment-selection is-extra"; this.extra.hidden = true;
+    const extraGlyph = doc.createElement("span"); extraGlyph.className = "orbit-comment-selection-icon"; this.extra.appendChild(extraGlyph); icon(extraGlyph, "text-cursor-input");
+    this.extraLabel = doc.createElement("span"); this.extra.appendChild(this.extraLabel); doc.body.appendChild(this.extra);
+    for (const type of ["pointerdown", "mousedown"]) this.extra.addEventListener(type, event => event.preventDefault());
+    this.extra.addEventListener("click", () => { const action = this.extraAction; if (!action || !this.snapshot || this.disposed) return; action.activate(); this.activate(); });
     this.control.addEventListener("pointerdown", event => event.preventDefault());
     this.control.addEventListener("mousedown", event => event.preventDefault());
     this.control.addEventListener("click", () => this.activate());
     this.control.addEventListener("keydown", event => { if (event.key === "Escape") { this.hide(); } });
     const reposition = () => this.place();
     // A context menu opened over the selection takes over: the pill steps aside instead of covering the menu's items.
-    const menu = () => { this.snapshot = null; this.control.hidden = true; };
+    const menu = () => { this.snapshot = null; this.control.hidden = true; this.extra.hidden = true; };
     doc.addEventListener?.("scroll", reposition, true); doc.defaultView?.addEventListener("resize", reposition); doc.addEventListener?.("contextmenu", menu, true);
-    owner.register(() => { this.disposed = true; this.control.remove(); doc.removeEventListener?.("scroll", reposition, true); doc.defaultView?.removeEventListener("resize", reposition); doc.removeEventListener?.("contextmenu", menu, true); this.snapshot = null; });
+    owner.register(() => { this.disposed = true; this.control.remove(); this.extra.remove(); doc.removeEventListener?.("scroll", reposition, true); doc.defaultView?.removeEventListener("resize", reposition); doc.removeEventListener?.("contextmenu", menu, true); this.snapshot = null; });
   }
   show(snapshot) {
     if (this.disposed) return;
     this.snapshot = snapshot; this.control.hidden = false;
-    this.label.textContent = t(snapshot.refused ? "Use source mode for exact selection" : this.owner?.selectionLabel?.() || "Comment on selection");
+    this.label.textContent = t(snapshot.refused ? "Use source mode for exact selection" : this.owner?.selectionLabel?.(snapshot) || "Comment on selection");
     this.control.classList.toggle("is-refused", Boolean(snapshot.refused));
+    let extra = null;
+    try { extra = snapshot.refused ? null : this.owner?.selectionExtra?.(snapshot) || null; } catch { extra = null; }
+    this.extraAction = extra; this.extraLabel.textContent = extra ? t(extra.label) : "";
+    if (extra) this.extra.setAttribute("aria-label", t(extra.label));
     this.place();
   }
   place() {
     if (!this.snapshot) return;
     const rect = rectOf(this.snapshot.anchor), win = this.doc.defaultView, vp = win?.visualViewport;
-    if (!rect) { this.control.hidden = true; return; }
+    if (!rect) { this.control.hidden = true; this.extra.hidden = true; return; }
     const left = vp?.offsetLeft || 0, top = vp?.offsetTop || 0, width = vp?.width || win?.innerWidth || 1024, height = vp?.height || win?.innerHeight || 768;
-    if (rect.bottom < top || rect.top > top + height) { this.control.hidden = true; return; }
-    this.control.hidden = false;
+    if (rect.bottom < top || rect.top > top + height) { this.control.hidden = true; this.extra.hidden = true; return; }
+    this.control.hidden = false; this.extra.hidden = !this.extraAction;
     const w = Math.min(this.control.offsetWidth || 240, Math.max(1, width - 16)), h = this.control.offsetHeight || 32;
     // Above the note, below Obsidian's menus, modals and notices (their layers start at --layer-modal).
-    Object.assign(this.control.style, { position: "fixed", zIndex: "var(--layer-popover, 30)", maxWidth: `${width - 16}px`, left: `${Math.max(left + 8, Math.min(rect.right + 6, left + width - w - 8))}px`, top: `${Math.max(top + 8, Math.min(rect.top - h - 6, top + height - h - 8))}px` });
+    const x = Math.max(left + 8, Math.min(rect.right + 6, left + width - w - 8)), y = Math.max(top + 8, Math.min(rect.top - h - 6, top + height - h - 8));
+    Object.assign(this.control.style, { position: "fixed", zIndex: "var(--layer-popover, 30)", maxWidth: `${width - 16}px`, left: `${x}px`, top: `${y}px` });
+    if (this.extraAction) {
+      // Beside the main pill when it fits, else just below it.
+      const extraWidth = this.extra.offsetWidth || 120, fits = x + w + 6 + extraWidth <= left + width - 8;
+      Object.assign(this.extra.style, { position: "fixed", zIndex: "var(--layer-popover, 30)", maxWidth: `${width - 16}px`, left: `${fits ? x + w + 6 : x}px`, top: `${fits ? y : y + h + 4}px` });
+    }
   }
   activate() { if (this.snapshot && !this.disposed) this.snapshot.activate(); }
-  hide(source) { if (source && this.snapshot?.source !== source) return; this.snapshot = null; this.control.hidden = true; }
+  hide(source) { if (source && this.snapshot?.source !== source) return; this.snapshot = null; this.extraAction = null; this.control.hidden = true; this.extra.hidden = true; }
 }
 module.exports = { SelectionToolbar };
 

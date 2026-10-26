@@ -326,9 +326,26 @@ module.exports = class OrbitSyncPlugin extends Plugin {
 
   // ---- Editing sessions (sender) and presence (receiver) ----
 
-  // The heading the cursor is under ("" above the first heading).
-  sectionAt(file, line) {
+  // The heading the cursor is under ("" above the first heading and inside the front matter). With an editor it reads
+  // the editor's own text: the metadata cache lags behind edits that shift lines (a property write such as Identity's
+  // contributor update, or a merge above the cursor), and a stale heading position would end the session.
+  sectionAt(file, line, editor = null) {
     let section = "";
+    if (typeof editor?.getLine === "function" && typeof editor.lineCount === "function") {
+      const last = Math.min(line, editor.lineCount() - 1);
+      let from = 0, fence = "";
+      if (String(editor.getLine(0) ?? "").replace(/^\uFEFF/, "") === "---") {
+        for (let n = 1; n < editor.lineCount(); n++) if (editor.getLine(n) === "---") { from = n + 1; break; }
+        if (!from || last < from) return "";
+      }
+      for (let n = from; n <= last; n++) {
+        const text = editor.getLine(n), marker = /^ {0,3}(`{3,}|~{3,})/.exec(text)?.[1];
+        if (marker) { if (!fence) fence = marker[0]; else if (marker[0] === fence) fence = ""; continue; }
+        const heading = !fence && /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(text);
+        if (heading) section = heading[1].trim();
+      }
+      return section;
+    }
     for (const heading of this.app.metadataCache.getFileCache(file)?.headings || []) { if (heading.position.start.line <= line) section = heading.heading; else break; }
     return section;
   }
@@ -340,12 +357,12 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("editor-change", (editor, info) => {
       const file = info?.file;
       if (!file?.path || typeof editor?.getCursor !== "function" || Date.now() - this.lastTyping > 1500) return;
-      try { this.tracker.edit(file.path, this.sectionAt(file, editor.getCursor().line), Date.now()); } catch { /* Tracking is best effort. */ }
+      try { this.tracker.edit(file.path, this.sectionAt(file, editor.getCursor().line, editor), Date.now()); } catch { /* Tracking is best effort. */ }
     }));
     // Leaving the section, closing the note and pausing end a session; the next edit there starts a new one.
     this.registerInterval(window.setInterval(() => {
       const now = Date.now(), view = this.app.workspace.getActiveViewOfType?.(MarkdownView);
-      try { if (view?.file && view.editor) this.tracker.cursor(view.file.path, this.sectionAt(view.file, view.editor.getCursor().line), now); } catch { /* Next tick. */ }
+      try { if (view?.file && view.editor) this.tracker.cursor(view.file.path, this.sectionAt(view.file, view.editor.getCursor().line, view.editor), now); } catch { /* Next tick. */ }
       this.tracker.expire(now);
     }, 1500));
     this.registerEvent(this.app.workspace.on("layout-change", () => { this.tracker.keepOpen(new Set(this.markdownViews().map(view => view.file.path)), Date.now()); this.renderPresence(); }));
@@ -353,12 +370,14 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("rename", (file, old) => { this.tracker.rename(old, file.path); this.presence.rename(old, file.path); }));
     this.registerInterval(window.setInterval(() => this.renderPresence(), 20000));
   }
+  // A member's alias from Identity's roster (as every other Orbit person chip shows it), else the login.
+  presenceName(login) { return this.identity()?.getMembers?.()?.find?.(member => member.id === login)?.label || login; }
   presenceText(list) {
     if (!list.length) return "";
     if (list.length > 1) return t("{count} people are editing", { count: list.length });
-    const [item] = list;
+    const [item] = list, name = this.presenceName(item.login);
     if (item.self) return item.section ? t("You are editing “{section}” on another device", { section: item.section }) : t("You are editing this note on another device");
-    return item.section ? t("@{login} is editing “{section}”", { login: item.login, section: item.section }) : t("@{login} is editing this note", { login: item.login });
+    return item.section ? t("@{name} is editing “{section}”", { name, section: item.section }) : t("@{name} is editing this note", { name });
   }
   // The status bar names who edits the note in front; every open note that someone edits shows a pill in its header.
   renderPresence() {
@@ -378,8 +397,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       }
       pill.replaceChildren();
       node(pill, "span", undefined, "orbit-sync-presence-dot");
-      node(pill, "span", list.length > 1 ? t("{count} people are editing", { count: list.length }) : list[0].self ? t("Editing on your other device") : t("@{login} is editing", { login: list[0].login }));
-      pill.setAttribute("aria-label", list.map(item => this.presenceText([item])).join("\n"));
+      node(pill, "span", list.length > 1 ? t("{count} people are editing", { count: list.length }) : list[0].self ? t("Editing on your other device") : t("@{name} is editing", { name: this.presenceName(list[0].login) }), "orbit-sync-presence-text");
+      // The tooltip adds the login wherever the alias differs from it.
+      pill.setAttribute("aria-label", list.map(item => { const text = this.presenceText([item]); return !item.self && this.presenceName(item.login) !== item.login ? `${text} (@${item.login})` : text; }).join("\n"));
       pill.setAttribute("data-tooltip-position", "bottom");
     }
   }
@@ -1026,9 +1046,9 @@ module.exports = {
   "Paused until {time}": "暂停到 {time}",
   "Conflicts to resolve": "待处理的冲突",
   "and {count} more": "另有 {count} 项",
-  "@{login} is editing “{section}”": "@{login} 正在编辑「{section}」",
-  "@{login} is editing this note": "@{login} 正在编辑这篇笔记",
-  "@{login} is editing": "@{login} 正在编辑",
+  "@{name} is editing “{section}”": "@{name} 正在编辑「{section}」",
+  "@{name} is editing this note": "@{name} 正在编辑这篇笔记",
+  "@{name} is editing": "@{name} 正在编辑",
   "{count} people are editing": "{count} 人正在编辑",
   // Follow-up: own other device's presence, team layout at startup only.
   "You are editing “{section}” on another device": "你在另一台设备上正在编辑「{section}」",
@@ -1420,7 +1440,9 @@ module.exports = {
   "Reviewed page": "审阅页面",
   "Choose Approve or Request changes; the page's review state and banner update too.": "选择“通过”或“需修改”，页面的审阅状态和横幅会同步更新。",
   "Only the page's reviewers give a verdict here.": "只有页面的审阅人可以在这里给出审阅意见。",
-  "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。"
+  "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。",
+  "Related document “{from}” moved to “{to}”": "关联文档「{from}」已移动到「{to}」",
+  "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」"
 };
 
 },
@@ -1557,6 +1579,7 @@ module.exports = {
   "Change linked decision": "更改关联决策",
   "Change prerequisites": "更改前置任务",
   "Change permissions": "更改编辑权限",
+  "Source note “{from}” moved to “{to}”": "来源文档「{from}」已移动到「{to}」",
 };
 
 },
@@ -2012,7 +2035,6 @@ module.exports = {
   "Show in the document": "在文档中查看",
   "This passage appears more than once in the document.": "这段文字在文档中出现了多次，无法确定是哪一处。",
   "The commented text was changed or removed.": "被评论的原文已被修改或删除。",
-  "Reattach": "重新关联",
   // Margin notes.
   "Collapse thread": "收起讨论",
   "1 reply": "1 条回复",
@@ -2034,13 +2056,20 @@ module.exports = {
   "Show resolved threads": "显示已解决的讨论",
   "Keep resolved threads as notes in the margin. Board's Posts lists them either way.": "在页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
   "Comments settings were not saved.": "评论设置未保存。",
-  // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost, reattaching.
+  // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost.
   "Enable Orbit Comments to open document comments.": "请启用 Orbit Comments 以打开文档评论。",
   "Enable Orbit Board to see all comments.": "请启用 Orbit Board 以查看全部评论。",
   "Show all comments on the Board": "在看板中查看全部评论",
   "The commented text was deleted.": "被评论的文字已删除。",
-  "Attach the thread here": "将讨论关联到这里",
-  "Select the new passage in the document, then click “Attach the thread here”.": "请在文档中选中新的文字，然后点击“将讨论关联到这里”。"
+  // The re-select tool (Bug Fix 3): a thread's passage changed by hand, silently, by anyone who may edit the note.
+  "Change range": "重新选择范围",
+  "Use as the new range": "设为新的范围",
+  "Select the new passage in the document, then click “Use as the new range”.": "请在文档中选中新的文字，然后点击“设为新的范围”。",
+  "Select the new passage first.": "请先选中新的文字。",
+  "A comment on the whole document has no range to change.": "针对整篇文档的评论没有可更改的范围。",
+  "Select the new passage in the thread's document.": "请在这条讨论所在的文档中选择新的文字。",
+  "Only members who may edit the document can change a comment's range.": "只有可以编辑该文档的成员才能更改评论范围。",
+  "This passage is too long to keep as a comment range.": "这段文字太长，无法作为评论范围。"
 };
 
 },
@@ -2476,6 +2505,17 @@ module.exports = {
 module.exports = {
   "Add document author": "添加文档作者",
   "No document authors": "尚无文档作者",
+  "Choose document authors": "选择文档作者",
+  "Remove {name} from the document authors": "从文档作者中移除 {name}",
+  "Contributors must be a list of GitHub logins.": "作者必须是 GitHub 账号列表。",
+  "Normalize document properties": "规范文档属性",
+  "Document properties normalized.": "文档属性已规范。",
+  "Document properties are already in order.": "文档属性已经符合规范。",
+  "Still missing: {keys}": "仍缺少：{keys}",
+  "Drawings keep their own properties; nothing was changed.": "绘图文件保留自己的属性，未做任何修改。",
+  "Split Explorer is still loading. Try again in a moment.": "分区资源管理器仍在加载，请稍后再试。",
+  "Automatically record document authors": "自动记录文档作者",
+  "Notes you create on this device in the Human section record you as author at once. When you edit a note's text in the Human section, you join its authors and its update date becomes today, without interrupting your typing. Notes from Git and imports are never relabeled.": "在本机人类分区新建的笔记会立即记录你为作者。你在人类分区编辑笔记正文时，会自动加入作者并把更新日期设为今天，不会打断输入。从 Git 拉取或导入的笔记不会被改动。",
   "Enable local reminders": "启用本机提醒",
   "Enable the matching collaboration plugin to open this reminder.": "请启用对应的协作插件，再打开这条提醒。",
   "Local reminders are not ready.": "本机提醒尚未就绪。",
@@ -2574,7 +2614,6 @@ module.exports = {
   "Simplified Chinese": "简体中文",
   "English": "English",
   "Attribute new notes from the folder menu": "从文件夹菜单创建带署名的笔记",
-  "Automatically attribute locally created notes": "自动为本机新建的笔记署名",
   "Default new-note folder": "新笔记的默认文件夹",
   "Notes": "笔记",
   "Additional excluded folders": "额外排除的文件夹",
@@ -2737,7 +2776,6 @@ module.exports = {
   "Privacy": "隐私",
   "Read from the GitHub noreply address in this vault's Git user.email. There is no manual login, role or token.": "读取此仓库 Git 配置中 user.email 的 GitHub noreply 地址。不能手动指定用户名，也没有角色或令牌。",
   "The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions.": "队友看到并用来 @ 你的名字。修改别名不会改变 Git 用户名，之前的提及也仍然有效。",
-  "Notes you create on this device record you as author. Notes from Git, imports and existing notes are never relabeled.": "在本机新建的笔记会记录你为作者。从 Git 拉取、导入的笔记和已有笔记不会被改动。",
   "Adds “New attributed Markdown note” to the folder context menu.": "在文件夹右键菜单中加入“新建带署名的 Markdown 笔记”。",
   "Where “Create attributed Markdown note” starts. An existing folder, without a trailing /; empty means the vault root.": "“创建带署名的 Markdown 笔记”默认使用的文件夹。填写已有文件夹，末尾不加 /；留空表示仓库根目录。",
   "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.": "每行一个文件夹（相对于仓库根目录），不区分大小写。Orbit Identity 不会在这些文件夹及其子文件夹中创建笔记或添加署名。Obsidian 的“排除的文件”设置同样生效。",
@@ -4961,8 +4999,13 @@ const CODE = new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx", "css", "scss", "le
   "vue", "svelte", "lock", "gitignore", "gitattributes", "editorconfig", "env"]);
 const JSON_EXT = new Set(["json", "canvas"]);
 const LFS = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/;
-const LIST_KEYS = new Set(["tags", "tag", "aliases", "alias", "cssclasses", "cssclass", "orbit_reviewers", "orbit_assignees"]);
+// Front matter keys merged as sets (contributor lists such as Author, tags) and keys merged to the later date (`updated`):
+// the suite's property model (properties.js SET_KEYS / LATEST_KEYS) plus older spellings. Compared in lowercase.
+const properties = __orbitUse("orbit-collab-core/properties.js");
+const LIST_KEYS = new Set(["tags", "tag", "aliases", "alias", "cssclasses", "cssclass", ...properties.SET_KEYS].map(key => key.toLowerCase()));
 const DATE_KEY = /^(updated|modified|last_?modified|lastmod|date_?modified|date_?updated|updated_?at|modified_?at|mtime)$/i;
+const LATEST = new Set(properties.LATEST_KEYS.map(key => key.toLowerCase()));
+const latestKey = key => DATE_KEY.test(key) || LATEST.has(key.toLowerCase());
 // Tokens for the word-level merge: one token per CJK character, runs of letters and digits, runs of spaces, each newline,
 // and every other character on its own.
 const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uffef";
@@ -5139,6 +5182,8 @@ function later(ours, theirs) {
   if (Number.isFinite(x) && Number.isFinite(y)) return y > x ? theirs : ours;
   return b > a ? theirs : ours;
 }
+// Where a key that leads theirs' front matter goes: after a leading preamble (comments before the first key), if any.
+const firstKey = out => (out[0]?.key === "\u0000preamble" ? 1 : 0);
 function mergeFrontMatter(base, ours, theirs) {
   const map = blocks => new Map(blocks.map(block => [block.key, block.text]));
   const b = map(yamlBlocks(base)), o = yamlBlocks(ours), om = map(o), th = yamlBlocks(theirs), tm = map(th);
@@ -5151,7 +5196,7 @@ function mergeFrontMatter(base, ours, theirs) {
     // Deleted on one side and changed on the other: keep the changed value.
     if (ov === undefined) return tv;
     if (tv === undefined) return ov;
-    if (DATE_KEY.test(key)) return later(ov, tv);
+    if (latestKey(key)) return later(ov, tv);
     if (LIST_KEYS.has(key.toLowerCase())) { const merged = mergeList(key, bv, ov, tv); if (merged !== null) return merged; }
     const trim = text => (text ?? "").replace(/\n$/, "");
     conflicts.push({ key, base: trim(bv), ours: trim(ov), theirs: trim(tv) });
@@ -5159,7 +5204,17 @@ function mergeFrontMatter(base, ours, theirs) {
   };
   const seen = new Set();
   for (const block of o) { if (seen.has(block.key)) continue; seen.add(block.key); const value = pick(block.key); if (value !== undefined) out.push({ key: block.key, text: value }); }
-  for (const block of th) { if (seen.has(block.key)) continue; seen.add(block.key); const value = pick(block.key); if (value !== undefined) out.push({ key: block.key, text: value }); }
+  // A key only theirs has goes after the key it follows on their side (not at the end), so the canonical property order
+  // that both sides write survives the merge.
+  let previous = null;
+  for (const block of th) {
+    if (!seen.has(block.key)) {
+      seen.add(block.key);
+      const value = pick(block.key);
+      if (value !== undefined) { const at = previous === null ? -1 : out.findIndex(entry => entry.key === previous); out.splice(at >= 0 ? at + 1 : firstKey(out), 0, { key: block.key, text: value }); }
+    }
+    if (out.some(entry => entry.key === block.key)) previous = block.key;
+  }
   let yaml = "";
   for (const block of out) {
     if (yaml && !yaml.endsWith("\n")) yaml += "\n";
@@ -5328,6 +5383,130 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
 module.exports = { mergeFile, mergeText, mergeTokens, mergeJson, formatJson, mergeFrontMatter, copyPath, matches, tokens, extension };
 
 },
+"orbit-collab-core/properties.js": (module, exports) => {
+"use strict";
+// Document properties (front matter): one model for the whole suite, the same one that TeamHub's
+// materials/document-metadata.md describes for people and agents. ORDER is the canonical order; keys that it does not
+// list keep their relative order after it. TYPES are the Obsidian property types (`.obsidian/types.json` stores them under
+// lowercase keys). LEGACY_KEYS are keys that older builds and workflows wrote and that the model replaces; migrate()
+// folds them into the canonical keys. Pure functions only: callers decide when to write.
+
+const ORDER = Object.freeze([
+  "added", "updated",
+  "Author", "Agent",
+  "origin", "status",
+  "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
+  "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
+  "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision",
+  "orbit_document_id",
+  "workspace",
+  "aliases", "tags", "cssclasses",
+  "sources",
+]);
+const TYPES = Object.freeze({
+  added: "date", updated: "date", author: "multitext", agent: "multitext", origin: "text", status: "text",
+  orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
+  orbit_kind: "text", orbit_owner: "text", orbit_member: "text", orbit_folder_token: "text",
+  orbit_permission: "text", orbit_editors: "multitext", orbit_assignees: "multitext", orbit_status: "text", orbit_priority: "text",
+  orbit_due: "date", orbit_decision: "text", orbit_document_id: "text", workspace: "text",
+  aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
+});
+// Keys whose lists merge as sets across devices (Orbit Sync's front matter merge): a value one side added stays, a value
+// one side removed goes. `updated` merges to the later date. Every other key merges as a whole value.
+const SET_KEYS = Object.freeze(["Author", "Agent", "orbit_reviewers", "orbit_assignees", "orbit_editors", "aliases", "tags", "cssclasses", "sources"]);
+const LATEST_KEYS = Object.freeze(["updated"]);
+// The fields each kind of document carries. `required` are written when a note of that kind is created or normalized;
+// `optional` may appear. Agent files take only dates (memory facts add `sources`).
+const KINDS = Object.freeze({
+  human: { required: ["added", "updated", "Author"], optional: ["orbit_owner", "Agent", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision", "orbit_document_id", "workspace", "aliases", "tags", "cssclasses", "created"] },
+  "agent-page": { required: ["added", "updated", "Author", "Agent", "origin", "orbit_reviewers"], optional: ["status", "orbit_review", "orbit_review_round", "orbit_review_decision", "orbit_owner", "orbit_document_id", "workspace", "aliases", "tags", "cssclasses", "sources"] },
+  "member-board": { required: ["added", "updated", "Author", "orbit_kind", "orbit_owner", "orbit_member"], optional: ["orbit_folder_token"] },
+  "agent-file": { required: ["added", "updated"], optional: ["sources", "status", "workspace", "name", "description"] },
+});
+// Keys that the model replaces. Attribution variants fold into Author / Agent; the review trail of older agent workflows
+// (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
+// page carries no status (other values, such as review or draft, stay).
+const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
+const listOf = value => Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
+function login(value) {
+  if (typeof value !== "string") return null;
+  const id = value.trim().replace(/^@/, "").toLowerCase();
+  return LOGIN.test(id) ? id : null;
+}
+// The canonical position of a key: its index in ORDER, or after every listed key (stable for unlisted keys).
+const rank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
+// A new object with the same entries in canonical order. Unlisted keys keep their relative order after the listed ones.
+function ordered(frontmatter) {
+  const keys = Object.keys(frontmatter || {});
+  const sorted = keys.map((key, index) => ({ key, index })).sort((a, b) => rank(a.key) - rank(b.key) || a.index - b.index).map(item => item.key);
+  const result = {};
+  for (const key of sorted) result[key] = frontmatter[key];
+  return result;
+}
+// Reorders the object that Obsidian's processFrontMatter passes in place (it serializes in insertion order). Returns true
+// when the order changed.
+function reorder(frontmatter) {
+  if (!frontmatter || typeof frontmatter !== "object") return false;
+  const before = Object.keys(frontmatter), next = ordered(frontmatter), after = Object.keys(next);
+  if (before.every((key, index) => key === after[index])) return false;
+  for (const key of before) delete frontmatter[key];
+  for (const key of after) frontmatter[key] = next[key];
+  return true;
+}
+// The kind of a note from its path and front matter. `section` is Split Explorer's section of the note ("human",
+// "agent" or null when unknown); a note in the Agent section is an agent file unless it is a member board page.
+function kindOf(frontmatter = {}, { section = null } = {}) {
+  if (["personal-tasks", "personal-board"].includes(frontmatter?.orbit_kind)) return "member-board";
+  if (section === "agent") return "agent-file";
+  if (frontmatter?.origin === "agent") return "agent-page";
+  return "human";
+}
+// Folds legacy keys into the model. Returns { frontmatter, changes, kept }: `changes` names each key that was added,
+// changed or removed, `kept` the legacy keys left in place because their values are not valid logins. The input is not
+// modified. Never guesses: valid legacy values join the canonical list (deduplicated, the canonical list's order first),
+// invalid ones keep every legacy key in place. Agent files carry no people: their legacy attribution and empty
+// contributor lists go.
+function migrate(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
+  const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
+  const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
+  const fold = (target, sources, valid) => {
+    const present = sources.filter(key => has(fm, key));
+    if (!present.length) return;
+    const values = present.flatMap(key => listOf(fm[key]));
+    if (values.some(value => !valid(value))) { kept.push(...present); return; }
+    const existing = has(fm, target) ? listOf(fm[target]) : null;
+    const merged = [...new Set([...(existing || []), ...values.map(value => target === "Author" ? login(value) : String(value).trim())])];
+    if (!existing || merged.length !== existing.length) { fm[target] = merged; changes.push(target); }
+    for (const key of present) drop(key);
+  };
+  if (kind === "agent-file") {
+    for (const key of ["orbit_author", "author", "authors"]) drop(key);
+    for (const key of ["Author", "orbit_owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
+  } else {
+    // Legacy scalar ownership survives as orbit_owner when nothing else names an owner.
+    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "orbit_owner") && login(fm.orbit_author)) { fm.orbit_owner = login(fm.orbit_author); changes.push("orbit_owner"); }
+    fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)));
+  }
+  fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()));
+  for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
+  // Member board pages are Orbit-managed Board data: older builds marked some `origin: agent`, which they never carry.
+  if (kind === "member-board") drop("origin");
+  if (has(fm, "status") && fm.status === "approved" && kind !== "agent-file") drop("status");
+  // People tags (`people/<login>`) were written by early builds; Orbit never adds them now.
+  if (has(fm, "tags")) {
+    const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
+    if (rest.length !== tags.length) { if (rest.length) fm.tags = rest; else delete fm.tags; changes.push("tags"); }
+  }
+  return { frontmatter: fm, changes: [...new Set(changes)], kept: [...new Set(kept)] };
+}
+// The required keys a note of `kind` lacks.
+function missing(frontmatter = {}, kind = kindOf(frontmatter)) { return (KINDS[kind]?.required || []).filter(key => !has(frontmatter, key)); }
+
+module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, ordered, reorder, kindOf, migrate, missing, login };
+
+},
 "orbit-collab-core/comment-anchor.js": (module, exports) => {
 "use strict";
 
@@ -5369,8 +5548,11 @@ const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /
 const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 // Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u");
-// Hint sources: an editor that followed the text outranks a passage the owner's device confirmed; both outrank the anchor.
-const RANK = { mapped: 2, confirmed: 1 };
+// Hint sources: a range a member chose by hand ("selected", the re-select tool) outranks an editor that followed the
+// text, which outranks a passage the owner's device confirmed; all outrank the anchor.
+const RANK = { selected: 3, mapped: 2, confirmed: 1 };
+// Edge alignment: quote head/tail lengths tried, and how much of the quote a trimmed span must keep.
+const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
 // One refresh resolves every thread of a note against the same text: keep its normalized form and hash.
 let cache = { raw: null, text: "", hash: "" };
 function textOf(raw) {
@@ -5467,6 +5649,29 @@ function trimmed(text, from, to, quote) {
   if (!/\s$/.test(quote)) while (to > from && /\s/.test(text[to - 1])) to--;
   return [from, to];
 }
+// Text typed right before or after a passage never joins it (R4): a recovered span whose start (end) differs from the
+// quote's is cut to where the quote's head (tail) occurs in it, as long as the rest keeps most of the quote's length.
+// Edits inside the passage stay inside; a head or tail that was itself edited leaves that edge as it is.
+function aligned(text, from, to, quote) {
+  const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP);
+  if (gap === quote || quote.length < ALIGNED) return [from, to];
+  let start = 0, end = gap.length;
+  if (commonPrefix(gap, quote) < ALIGNED) for (const size of EDGE) {
+    if (size > quote.length) continue;
+    const at = gap.indexOf(quote.slice(0, size));
+    if (at === -1) continue;
+    if (at > 0 && gap.length - at >= keep) start = at;
+    break;
+  }
+  if (commonSuffix(gap, quote) < ALIGNED) for (const size of EDGE) {
+    if (size > quote.length) continue;
+    const at = gap.lastIndexOf(quote.slice(-size));
+    if (at === -1) continue;
+    if (at + size < gap.length && at + size - start >= keep) end = at + size;
+    break;
+  }
+  return start === 0 && end === gap.length ? [from, to] : trimmed(text, from + start, from + end, quote);
+}
 // The window beside one surviving context whose tokens best match the old quote (grown one token at a time, so the cost
 // stays linear in the bounded window).
 function approximate(text, basis, quote, edge, forward) {
@@ -5523,6 +5728,7 @@ function locateBasis(text, basis, matterEnd, memo) {
       const start = sorted[i];
       // Contexts that overlap by a few characters met over a deleted passage (a space next to it went too).
       let [from, to] = start.at < end.at ? [start.at, start.at] : trimmed(text, end.at, start.at, basis.quote);
+      if (to > from && basis.quote) [from, to] = aligned(text, from, to, basis.quote);
       if (to > from && !plausibleGap(text, from, to, basis, matterEnd)) continue;
       const before = Math.max(end.size, commonSuffix(basis.prefix, text.slice(Math.max(0, end.at - basis.prefix.length), end.at)));
       const after = Math.max(start.size, commonPrefix(basis.suffix, text.slice(start.at, start.at + basis.suffix.length)));
@@ -5535,13 +5741,13 @@ function locateBasis(text, basis, matterEnd, memo) {
     for (const end of ends.list.slice(0, 20)) {
       const found = approximate(text, basis, quote, end.at, true);
       if (!found) continue;
-      const [from, to] = trimmed(text, found.from, found.to, basis.quote);
+      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
     }
     for (const start of starts.list.slice(0, 20)) {
       const found = approximate(text, basis, quote, start.at, false);
       if (!found) continue;
-      const [from, to] = trimmed(text, found.from, found.to, basis.quote);
+      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
     }
   }
@@ -5572,10 +5778,28 @@ function strictly(text, bases) {
   }
   return { status: ambiguous ? "ambiguous" : "detached" };
 }
+// Where one basis is in the current text: its own offsets when recorded for this text, else its clear best place.
+function placeOf(text, hash, basis) {
+  if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return { from: basis.from, to: basis.to };
+  return locateBasis(text, basis, frontMatterEnd(text), new Map())?.found || null;
+}
+// Ranges overlap, or contain each other; a point (deleted passage) meets a range it touches.
+const meets = (a, b) => a.from === a.to || b.from === b.to ? a.from <= b.to && b.from <= a.to : a.from < b.to && b.from < a.to;
+// After a range chosen by hand, only the newest choice counts, plus later hints that follow that same passage: from the
+// device that chose it (its editor follows the choice), or whose place overlaps the chosen passage in the current text.
+// A later hint of the old passage (a build that ignores "selected" files, or an editor that mapped the old range before
+// the choice arrived) never takes the thread back, whatever its clock says.
+function afterChoice(text, hash, hints, chosen, order) {
+  const pick = hints.filter(hint => hint.source === "selected" && String(hint.at || "") === chosen).sort(order)[0];
+  const span = placeOf(text, hash, pick);
+  return hints.filter(hint => hint === pick || (hint.source !== "selected" && String(hint.at || "") >= chosen
+    && ((hint.writer === pick.writer && hint.device === pick.device) || (span && (place => place && meets(place, span))(placeOf(text, hash, hint))))));
+}
 // Resolves a comment anchor against the current note. Bases are the record anchor plus valid position hints for this
 // anchor revision (anchor-hints.js). A basis recorded for exactly this text attaches at its offsets (`exact`; an
 // editor's hint before a confirmed one before the anchor). Otherwise every basis proposes its best place and the
-// strongest wins (ties: editor hints, then confirmed ones, then the anchor; the clock decides last). Returns
+// strongest wins (ties: chosen ranges, editor hints, confirmed ones, then the anchor; the clock decides last). A
+// "selected" hint (a range a member chose by hand) retires the anchor and every hint written before it. Returns
 // { status: "attached" | "ambiguous" | "detached", from, to, line, exact, quote, strong }, with `deleted` when only the
 // place of a deleted passage is known; `strong` says both contexts or a well-anchored quote agreed. With
 // `{ strict: true }` only exact bases and unique quotes with unchanged context attach. Pure and deterministic.
@@ -5585,7 +5809,12 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
   const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
   const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
-  const bases = [...(Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision)).sort(order), anchor];
+  let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
+  // A range chosen by hand replaces the passage: hints written before the newest choice, and the record anchor, no
+  // longer say where the thread is (a chosen passage that is gone leaves the thread lost, never back on its old text).
+  const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
+  if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
+  const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
   for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
   if (strict) return strictly(text, bases);
   const matterEnd = frontMatterEnd(text), memo = new Map();
@@ -6179,6 +6408,13 @@ function metaLine(data, context = {}) {
   }
   return parts.length ? `${parts.join(" · ")} ${META}` : "";
 }
+// True when a task block's meta line names its parent with another title than `title` (the parent was renamed since).
+function staleParentLabel(text, title) {
+  const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row)), prefix = `${LABEL.parent}：`;
+  if (!line?.startsWith(prefix) || typeof title !== "string" || !title) return false;
+  const shown = line.slice(prefix.length);
+  return !(shown.startsWith(`[${linkLabel(title)}](`) || shown.startsWith(`${linkLabel(title)} · `) || shown.startsWith(`${linkLabel(title)} ${META}`));
+}
 function parentContext(parsed, data, context = {}) {
   if (!data.parentId || context.parent !== undefined) return context;
   const parent = parsed?.tasks.find(task => task.data.id === data.parentId);
@@ -6398,7 +6634,7 @@ function syncComments(raw, id, comments) {
   const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
   return raw.slice(0, start) + next + raw.slice(end);
 }
-module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
+module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
 
 },
 "orbit-collab-core/core.js": (module, exports) => {

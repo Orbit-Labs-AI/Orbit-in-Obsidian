@@ -472,6 +472,30 @@ function provider(app) {
     .every((name) => typeof api[name] === "function") ? api : null;
 }
 
+// Where a page that a decision links lives now: Identity's moves follow renames and moves (Git and this session); the
+// stored path while it exists or when nothing is known.
+function followPage(api, path) {
+  let next = null;
+  try { next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path) : null; } catch { next = null; }
+  return typeof next === "string" && next && safeNotePath(next) ? next : path;
+}
+// The decision's values with its page links at their current paths (duplicates folded).
+function followedLinks(api, values) {
+  if (!Array.isArray(values?.links) || !values.links.some(link => link?.kind === "page")) return values;
+  const seen = new Set(), links = [];
+  for (const link of values.links) {
+    const next = link?.kind === "page" ? { ...link, target: followPage(api, link.target) } : link, key = `${next?.kind}\0${next?.target}`;
+    if (!seen.has(key)) { seen.add(key); links.push(next); }
+  }
+  return { ...values, links };
+}
+// An owner edit also stores the current paths of linked pages that moved (decision format 2, which writes links).
+function withMovedLinks(api, values, patch) {
+  if (patch.links || teamOf(api).decisionFormat < 2) return patch;
+  const followed = followedLinks(api, values);
+  return followed === values || JSON.stringify(followed.links) === JSON.stringify(values.links) ? patch : { ...patch, links: followed.links };
+}
+
 function boardProvider(app) {
   const api = app.plugins?.plugins?.["orbit-board"]?.api;
   return api?.version === 1 && typeof api.openTask === "function" ? api : null;
@@ -1695,7 +1719,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       const decision = api.get("decision", this.id);
       if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
-      const patch = { status: "open", ...(mode === "reopen" && decision.values.outcome ? { outcome: "" } : {}) };
+      const patch = withMovedLinks(api, decision.values, { status: "open", ...(mode === "reopen" && decision.values.outcome ? { outcome: "" } : {}) });
       await queued(this.plugin, () => api.mutate("decision", this.id, patch, { expectedHeads: decision.heads }));
       const past = Boolean(decision.values.closesAt) && Date.parse(decision.values.closesAt) <= Date.now();
       report(this.ownerStatus, t(mode !== "reopen" ? "Voting started." : past ? "Voting reopened, but its deadline has passed: no new ballots can be cast, and the votes decide the result."
@@ -1759,7 +1783,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
       if (teamOf(api).decisionFormat < 2) throw new Error(EDITING_OFF);
-      const patch = { ...(decision.values.status !== "open" ? { status: "open" } : {}), ...(decision.values.outcome ? { outcome: "" } : {}), closesAt };
+      const patch = withMovedLinks(api, decision.values, { ...(decision.values.status !== "open" ? { status: "open" } : {}), ...(decision.values.outcome ? { outcome: "" } : {}), closesAt });
       await queued(this.plugin, () => api.mutate("decision", this.id, patch, { expectedHeads: decision.heads }));
       this.reopening = false;
       report(this.ownerStatus, t("Voting reopened until {date}.", { date: dateLabel(closesAt) }));
@@ -1819,7 +1843,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       const decision = api.get("decision", this.id);
       if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
-      if (text !== (decision.values.rationale || "")) await queued(this.plugin, () => api.mutate("decision", this.id, { rationale: text }, { expectedHeads: decision.heads }));
+      if (text !== (decision.values.rationale || "")) await queued(this.plugin, () => api.mutate("decision", this.id, withMovedLinks(api, decision.values, { rationale: text }), { expectedHeads: decision.heads }));
       this.ownerDraft = null;
       this.editingContext = false;
       this.releaseKeys();
@@ -1845,7 +1869,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
       if (name === "taskId" && value) checkTask(api, value);
       if ((decision.values[name] || { priority: "none", permission: "team" }[name] || "") === value) return;
-      await queued(this.plugin, () => api.mutate("decision", this.id, { [name]: value }, { expectedHeads: decision.heads }));
+      await queued(this.plugin, () => api.mutate("decision", this.id, withMovedLinks(api, decision.values, { [name]: value }), { expectedHeads: decision.heads }));
       report(this.ownerStatus, t("Saved."));
     } finally {
       this.busy = false;
@@ -2105,10 +2129,11 @@ class DecisionRenderChild extends MarkdownRenderChild {
       Object.assign(row, { label: "Task", tone: LINK_TONES.task, title: task ? taskItem(task).title : t("Unavailable task"), missing: !task, status: task ? statusChip(task) : null });
       if (task && board) row.open = () => board.openTask(link.target);
     } else if (link.kind === "page") {
-      const file = app.vault?.getAbstractFileByPath?.(link.target), slash = link.target.lastIndexOf("/");
-      Object.assign(row, { label: "Page", tone: LINK_TONES.page, title: link.target.slice(slash + 1).replace(/\.md$/i, ""), meta: slash > 0 ? link.target.slice(0, slash) : "",
+      // A page that moved since it was linked shows and opens where it lives now; its row removes that link.
+      const target = row.target = followPage(api, link.target), file = app.vault?.getAbstractFileByPath?.(target), slash = target.lastIndexOf("/");
+      Object.assign(row, { label: "Page", tone: LINK_TONES.page, title: target.slice(slash + 1).replace(/\.md$/i, ""), meta: slash > 0 ? target.slice(0, slash) : "",
         missing: !(file instanceof TFile) });
-      if (file instanceof TFile) row.open = async () => { await this.plugin.openPage(link.target); this.closeDialog?.(); };
+      if (file instanceof TFile) row.open = async () => { await this.plugin.openPage(target); this.closeDialog?.(); };
     } else {
       const other = record || api?.get?.("decision", link.target);
       Object.assign(row, { label: incoming ? REVERSE_LABELS[link.relation] || "Related" : LINK_LABELS[link.relation] || "Related", tone: LINK_TONES[link.relation] || "gray",
@@ -2179,7 +2204,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       onApply: ids => this.changeLinks({ add: ids.map(target => ({ kind: "task", target, relation: "link" })) }) });
   }
   pickLinkedPages() {
-    const linked = outgoingLinks(this.lastDecision?.values).filter(link => link.kind === "page").map(link => link.target);
+    const linked = outgoingLinks(followedLinks(provider(this.plugin.app), this.lastDecision?.values)).filter(link => link.kind === "page").map(link => link.target);
     pickNotes(this.plugin.app, { exclude: linked, title: t("Link pages"),
       onApply: paths => this.changeLinks({ add: paths.map(target => ({ kind: "page", target, relation: "link" })) }) });
   }
@@ -2203,7 +2228,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
       if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
       if (teamOf(api).decisionFormat < 2) throw new Error(EDITING_OFF);
-      const next = applyLinkChanges(decision.values, change, { taskExists: id => { const task = api.get("task", id); return Boolean(task) && !hasConflicts(task); } });
+      // Against the pages' current paths, so a moved page's link is removed by its row and stored at its new path.
+      const next = applyLinkChanges(followedLinks(api, decision.values), change, { taskExists: id => { const task = api.get("task", id); return Boolean(task) && !hasConflicts(task); } });
       if (next.links.length > MAX_LINKS) throw new Error("A decision links at most 50 tasks, pages and decisions.");
       const patch = linkPatch(decision.values, next);
       if (patch.taskId) checkTask(api, patch.taskId);
@@ -2488,6 +2514,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       if (teamOf(api).decisionFormat < 2) throw new Error(EDITING_OFF);
       if (!sameHeads(decision.heads, editing.heads)) throw new Error("This vote changed elsewhere since you started editing. Cancel and edit again to keep the newer version.");
       const patch = definitionChanges(decision.values, this.editValues(decision));
+      if (Object.keys(patch).length) Object.assign(patch, withMovedLinks(api, decision.values, patch));
       if (Object.keys(patch).length) await queued(this.plugin, () => api.mutate("decision", this.id, patch, { expectedHeads: decision.heads }));
       saved = patch;
     } finally {
@@ -3963,7 +3990,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
         outcomeLabel: vote.outcome ? label(vote.outcome) : "", decidedBy: vote.decidedBy, waiting: vote.waiting, conflicted: vote.conflicted },
       id: record.id, title: values.title, options: values.options, mode: values.mode, allowOther: values.allowOther, eligible: values.eligible, quorum: values.quorum,
       closesAt: values.closesAt, priority: priorityOf(values), owner: values.owner, status: values.status, context: values.rationale || "",
-      outcome: values.outcome || "", outcomeLabel: values.outcome ? label(values.outcome) : "", taskId: values.taskId || "", links: values.links || [], reference,
+      outcome: values.outcome || "", outcomeLabel: values.outcome ? label(values.outcome) : "", taskId: values.taskId || "", links: followedLinks(api, values).links || [], reference,
       heads: record.heads, archived: Boolean(record.archived), review: reviewsByDecision(this.app).has(record.id) || reviewShape(values),
       tally: tally && { counts: tally.counts, voters: tally.voters, quorumMet: tally.quorumMet, excluded: tally.excluded,
         ballots: tally.ballots.map(ballot => ({ actor: ballot.actor, choices: ballot.choices, otherText: ballot.otherText,
@@ -4003,7 +4030,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     const reference = (await this.locate(id))?.path || "";
     if (!Object.keys(patch).length) return { decision: this.describeDecision(api, decision, { reference }), changed: [], recheck: false, voided: [] };
     const effects = definition.length ? editEffects(decision, api.list("ballot"), patch) : { recheck: false, voided: [] };
-    const record = await this.enqueue(() => api.mutate("decision", id, patch, { expectedHeads: decision.heads }));
+    const record = await this.enqueue(() => api.mutate("decision", id, withMovedLinks(api, decision.values, patch), { expectedHeads: decision.heads }));
     return { decision: this.describeDecision(api, record, { reference }), changed: Object.keys(patch).map(field => field === "rationale" ? "context" : field),
       recheck: effects.recheck, voided: effects.voided.map(({ actor: voter, choices, reason }) => ({ actor: voter, choices, reason })) };
   }
@@ -4033,7 +4060,9 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       const matches = (decision.values.links || []).filter(item => item.kind === "decision" && item.target.startsWith(link.target.toLowerCase()));
       if (matches.length === 1) link.target = matches[0].target;
     }
-    const next = applyLinkChanges(decision.values, { add, remove }, { taskExists: target => { const task = api.get("task", target); return Boolean(task) && !hasConflicts(task); } });
+    // Pages at their current paths: a removal may name the stored or the current path; a moved page's link is stored anew.
+    for (const link of remove) if (link.kind === "page") link.target = followPage(api, link.target);
+    const next = applyLinkChanges(followedLinks(api, decision.values), { add, remove }, { taskExists: target => { const task = api.get("task", target); return Boolean(task) && !hasConflicts(task); } });
     if (next.links.length > MAX_LINKS) throw coded("invalid", "A decision links at most 50 tasks, pages and decisions.");
     const patch = linkPatch(decision.values, next), reference = (await this.locate(id))?.path || "";
     if (!Object.keys(patch).length) return { decision: this.describeDecision(api, decision, { reference }), changed: [] };
@@ -4109,7 +4138,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       if (status && !(phases[status] || []).includes(votes.get(record.id)?.phase)) return false;
       if (owner && values.owner !== who(owner)) return false;
       if (eligible && values.eligible?.length && !values.eligible.includes(who(eligible))) return false;
-      if (linked && values.taskId !== linked && !(values.links || []).some(link => link?.target === linked)) return false;
+      if (linked && values.taskId !== linked && !(values.links || []).some(link => link?.target === linked || (link?.kind === "page" && followPage(api, link.target) === linked))) return false;
       return !needle || [values.title, values.rationale, ...(values.options || []).map(item => item.label)].some(value => String(value || "").toLocaleLowerCase().includes(needle));
     }).sort((a, b) => latestAt(b).localeCompare(latestAt(a)) || a.id.localeCompare(b.id));
     const reviews = reviewsByDecision(this.app);
@@ -4119,7 +4148,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       const summary = { id: record.id, title: values.title, status: values.status, phase: vote?.phase || "", archived: Boolean(record.archived), owner: values.owner, mode: values.mode,
         closesAt: values.closesAt, deadline: vote?.deadline ?? values.closesAt, priority: priorityOf(values), eligible: values.eligible, quorum: values.quorum,
         outcome: vote ? vote.outcome : values.outcome || "", waiting: vote?.waiting || "", taskId: values.taskId || "",
-        links: values.links || [], review: reviews.has(record.id) || reviewShape(values), heads: record.heads, updated: latestAt(record) };
+        links: followedLinks(api, values).links || [], review: reviews.has(record.id) || reviewShape(values), heads: record.heads, updated: latestAt(record) };
       if (results && !hasConflicts(record) && vote?.tally) {
         Object.assign(summary, { tally: { counts: vote.tally.counts, voters: vote.tally.voters, quorumMet: vote.tally.quorumMet }, result: vote.result });
       }
@@ -7006,6 +7035,13 @@ function metaLine(data, context = {}) {
   }
   return parts.length ? `${parts.join(" · ")} ${META}` : "";
 }
+// True when a task block's meta line names its parent with another title than `title` (the parent was renamed since).
+function staleParentLabel(text, title) {
+  const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row)), prefix = `${LABEL.parent}：`;
+  if (!line?.startsWith(prefix) || typeof title !== "string" || !title) return false;
+  const shown = line.slice(prefix.length);
+  return !(shown.startsWith(`[${linkLabel(title)}](`) || shown.startsWith(`${linkLabel(title)} · `) || shown.startsWith(`${linkLabel(title)} ${META}`));
+}
 function parentContext(parsed, data, context = {}) {
   if (!data.parentId || context.parent !== undefined) return context;
   const parent = parsed?.tasks.find(task => task.data.id === data.parentId);
@@ -7225,7 +7261,7 @@ function syncComments(raw, id, comments) {
   const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
   return raw.slice(0, start) + next + raw.slice(end);
 }
-module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
+module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
 
 },
 "orbit-collab-core/i18n.js": (module, exports) => {
@@ -7442,9 +7478,9 @@ module.exports = {
   "Paused until {time}": "暂停到 {time}",
   "Conflicts to resolve": "待处理的冲突",
   "and {count} more": "另有 {count} 项",
-  "@{login} is editing “{section}”": "@{login} 正在编辑「{section}」",
-  "@{login} is editing this note": "@{login} 正在编辑这篇笔记",
-  "@{login} is editing": "@{login} 正在编辑",
+  "@{name} is editing “{section}”": "@{name} 正在编辑「{section}」",
+  "@{name} is editing this note": "@{name} 正在编辑这篇笔记",
+  "@{name} is editing": "@{name} 正在编辑",
   "{count} people are editing": "{count} 人正在编辑",
   // Follow-up: own other device's presence, team layout at startup only.
   "You are editing “{section}” on another device": "你在另一台设备上正在编辑「{section}」",
@@ -7836,7 +7872,9 @@ module.exports = {
   "Reviewed page": "审阅页面",
   "Choose Approve or Request changes; the page's review state and banner update too.": "选择“通过”或“需修改”，页面的审阅状态和横幅会同步更新。",
   "Only the page's reviewers give a verdict here.": "只有页面的审阅人可以在这里给出审阅意见。",
-  "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。"
+  "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。",
+  "Related document “{from}” moved to “{to}”": "关联文档「{from}」已移动到「{to}」",
+  "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」"
 };
 
 },
@@ -7973,6 +8011,7 @@ module.exports = {
   "Change linked decision": "更改关联决策",
   "Change prerequisites": "更改前置任务",
   "Change permissions": "更改编辑权限",
+  "Source note “{from}” moved to “{to}”": "来源文档「{from}」已移动到「{to}」",
 };
 
 },
@@ -8428,7 +8467,6 @@ module.exports = {
   "Show in the document": "在文档中查看",
   "This passage appears more than once in the document.": "这段文字在文档中出现了多次，无法确定是哪一处。",
   "The commented text was changed or removed.": "被评论的原文已被修改或删除。",
-  "Reattach": "重新关联",
   // Margin notes.
   "Collapse thread": "收起讨论",
   "1 reply": "1 条回复",
@@ -8450,13 +8488,20 @@ module.exports = {
   "Show resolved threads": "显示已解决的讨论",
   "Keep resolved threads as notes in the margin. Board's Posts lists them either way.": "在页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
   "Comments settings were not saved.": "评论设置未保存。",
-  // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost, reattaching.
+  // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost.
   "Enable Orbit Comments to open document comments.": "请启用 Orbit Comments 以打开文档评论。",
   "Enable Orbit Board to see all comments.": "请启用 Orbit Board 以查看全部评论。",
   "Show all comments on the Board": "在看板中查看全部评论",
   "The commented text was deleted.": "被评论的文字已删除。",
-  "Attach the thread here": "将讨论关联到这里",
-  "Select the new passage in the document, then click “Attach the thread here”.": "请在文档中选中新的文字，然后点击“将讨论关联到这里”。"
+  // The re-select tool (Bug Fix 3): a thread's passage changed by hand, silently, by anyone who may edit the note.
+  "Change range": "重新选择范围",
+  "Use as the new range": "设为新的范围",
+  "Select the new passage in the document, then click “Use as the new range”.": "请在文档中选中新的文字，然后点击“设为新的范围”。",
+  "Select the new passage first.": "请先选中新的文字。",
+  "A comment on the whole document has no range to change.": "针对整篇文档的评论没有可更改的范围。",
+  "Select the new passage in the thread's document.": "请在这条讨论所在的文档中选择新的文字。",
+  "Only members who may edit the document can change a comment's range.": "只有可以编辑该文档的成员才能更改评论范围。",
+  "This passage is too long to keep as a comment range.": "这段文字太长，无法作为评论范围。"
 };
 
 },
@@ -8892,6 +8937,17 @@ module.exports = {
 module.exports = {
   "Add document author": "添加文档作者",
   "No document authors": "尚无文档作者",
+  "Choose document authors": "选择文档作者",
+  "Remove {name} from the document authors": "从文档作者中移除 {name}",
+  "Contributors must be a list of GitHub logins.": "作者必须是 GitHub 账号列表。",
+  "Normalize document properties": "规范文档属性",
+  "Document properties normalized.": "文档属性已规范。",
+  "Document properties are already in order.": "文档属性已经符合规范。",
+  "Still missing: {keys}": "仍缺少：{keys}",
+  "Drawings keep their own properties; nothing was changed.": "绘图文件保留自己的属性，未做任何修改。",
+  "Split Explorer is still loading. Try again in a moment.": "分区资源管理器仍在加载，请稍后再试。",
+  "Automatically record document authors": "自动记录文档作者",
+  "Notes you create on this device in the Human section record you as author at once. When you edit a note's text in the Human section, you join its authors and its update date becomes today, without interrupting your typing. Notes from Git and imports are never relabeled.": "在本机人类分区新建的笔记会立即记录你为作者。你在人类分区编辑笔记正文时，会自动加入作者并把更新日期设为今天，不会打断输入。从 Git 拉取或导入的笔记不会被改动。",
   "Enable local reminders": "启用本机提醒",
   "Enable the matching collaboration plugin to open this reminder.": "请启用对应的协作插件，再打开这条提醒。",
   "Local reminders are not ready.": "本机提醒尚未就绪。",
@@ -8990,7 +9046,6 @@ module.exports = {
   "Simplified Chinese": "简体中文",
   "English": "English",
   "Attribute new notes from the folder menu": "从文件夹菜单创建带署名的笔记",
-  "Automatically attribute locally created notes": "自动为本机新建的笔记署名",
   "Default new-note folder": "新笔记的默认文件夹",
   "Notes": "笔记",
   "Additional excluded folders": "额外排除的文件夹",
@@ -9153,7 +9208,6 @@ module.exports = {
   "Privacy": "隐私",
   "Read from the GitHub noreply address in this vault's Git user.email. There is no manual login, role or token.": "读取此仓库 Git 配置中 user.email 的 GitHub noreply 地址。不能手动指定用户名，也没有角色或令牌。",
   "The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions.": "队友看到并用来 @ 你的名字。修改别名不会改变 Git 用户名，之前的提及也仍然有效。",
-  "Notes you create on this device record you as author. Notes from Git, imports and existing notes are never relabeled.": "在本机新建的笔记会记录你为作者。从 Git 拉取、导入的笔记和已有笔记不会被改动。",
   "Adds “New attributed Markdown note” to the folder context menu.": "在文件夹右键菜单中加入“新建带署名的 Markdown 笔记”。",
   "Where “Create attributed Markdown note” starts. An existing folder, without a trailing /; empty means the vault root.": "“创建带署名的 Markdown 笔记”默认使用的文件夹。填写已有文件夹，末尾不加 /；留空表示仓库根目录。",
   "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.": "每行一个文件夹（相对于仓库根目录），不区分大小写。Orbit Identity 不会在这些文件夹及其子文件夹中创建笔记或添加署名。Obsidian 的“排除的文件”设置同样生效。",
@@ -9686,8 +9740,11 @@ const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /
 const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 // Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u");
-// Hint sources: an editor that followed the text outranks a passage the owner's device confirmed; both outrank the anchor.
-const RANK = { mapped: 2, confirmed: 1 };
+// Hint sources: a range a member chose by hand ("selected", the re-select tool) outranks an editor that followed the
+// text, which outranks a passage the owner's device confirmed; all outrank the anchor.
+const RANK = { selected: 3, mapped: 2, confirmed: 1 };
+// Edge alignment: quote head/tail lengths tried, and how much of the quote a trimmed span must keep.
+const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
 // One refresh resolves every thread of a note against the same text: keep its normalized form and hash.
 let cache = { raw: null, text: "", hash: "" };
 function textOf(raw) {
@@ -9784,6 +9841,29 @@ function trimmed(text, from, to, quote) {
   if (!/\s$/.test(quote)) while (to > from && /\s/.test(text[to - 1])) to--;
   return [from, to];
 }
+// Text typed right before or after a passage never joins it (R4): a recovered span whose start (end) differs from the
+// quote's is cut to where the quote's head (tail) occurs in it, as long as the rest keeps most of the quote's length.
+// Edits inside the passage stay inside; a head or tail that was itself edited leaves that edge as it is.
+function aligned(text, from, to, quote) {
+  const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP);
+  if (gap === quote || quote.length < ALIGNED) return [from, to];
+  let start = 0, end = gap.length;
+  if (commonPrefix(gap, quote) < ALIGNED) for (const size of EDGE) {
+    if (size > quote.length) continue;
+    const at = gap.indexOf(quote.slice(0, size));
+    if (at === -1) continue;
+    if (at > 0 && gap.length - at >= keep) start = at;
+    break;
+  }
+  if (commonSuffix(gap, quote) < ALIGNED) for (const size of EDGE) {
+    if (size > quote.length) continue;
+    const at = gap.lastIndexOf(quote.slice(-size));
+    if (at === -1) continue;
+    if (at + size < gap.length && at + size - start >= keep) end = at + size;
+    break;
+  }
+  return start === 0 && end === gap.length ? [from, to] : trimmed(text, from + start, from + end, quote);
+}
 // The window beside one surviving context whose tokens best match the old quote (grown one token at a time, so the cost
 // stays linear in the bounded window).
 function approximate(text, basis, quote, edge, forward) {
@@ -9840,6 +9920,7 @@ function locateBasis(text, basis, matterEnd, memo) {
       const start = sorted[i];
       // Contexts that overlap by a few characters met over a deleted passage (a space next to it went too).
       let [from, to] = start.at < end.at ? [start.at, start.at] : trimmed(text, end.at, start.at, basis.quote);
+      if (to > from && basis.quote) [from, to] = aligned(text, from, to, basis.quote);
       if (to > from && !plausibleGap(text, from, to, basis, matterEnd)) continue;
       const before = Math.max(end.size, commonSuffix(basis.prefix, text.slice(Math.max(0, end.at - basis.prefix.length), end.at)));
       const after = Math.max(start.size, commonPrefix(basis.suffix, text.slice(start.at, start.at + basis.suffix.length)));
@@ -9852,13 +9933,13 @@ function locateBasis(text, basis, matterEnd, memo) {
     for (const end of ends.list.slice(0, 20)) {
       const found = approximate(text, basis, quote, end.at, true);
       if (!found) continue;
-      const [from, to] = trimmed(text, found.from, found.to, basis.quote);
+      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
     }
     for (const start of starts.list.slice(0, 20)) {
       const found = approximate(text, basis, quote, start.at, false);
       if (!found) continue;
-      const [from, to] = trimmed(text, found.from, found.to, basis.quote);
+      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
     }
   }
@@ -9889,10 +9970,28 @@ function strictly(text, bases) {
   }
   return { status: ambiguous ? "ambiguous" : "detached" };
 }
+// Where one basis is in the current text: its own offsets when recorded for this text, else its clear best place.
+function placeOf(text, hash, basis) {
+  if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return { from: basis.from, to: basis.to };
+  return locateBasis(text, basis, frontMatterEnd(text), new Map())?.found || null;
+}
+// Ranges overlap, or contain each other; a point (deleted passage) meets a range it touches.
+const meets = (a, b) => a.from === a.to || b.from === b.to ? a.from <= b.to && b.from <= a.to : a.from < b.to && b.from < a.to;
+// After a range chosen by hand, only the newest choice counts, plus later hints that follow that same passage: from the
+// device that chose it (its editor follows the choice), or whose place overlaps the chosen passage in the current text.
+// A later hint of the old passage (a build that ignores "selected" files, or an editor that mapped the old range before
+// the choice arrived) never takes the thread back, whatever its clock says.
+function afterChoice(text, hash, hints, chosen, order) {
+  const pick = hints.filter(hint => hint.source === "selected" && String(hint.at || "") === chosen).sort(order)[0];
+  const span = placeOf(text, hash, pick);
+  return hints.filter(hint => hint === pick || (hint.source !== "selected" && String(hint.at || "") >= chosen
+    && ((hint.writer === pick.writer && hint.device === pick.device) || (span && (place => place && meets(place, span))(placeOf(text, hash, hint))))));
+}
 // Resolves a comment anchor against the current note. Bases are the record anchor plus valid position hints for this
 // anchor revision (anchor-hints.js). A basis recorded for exactly this text attaches at its offsets (`exact`; an
 // editor's hint before a confirmed one before the anchor). Otherwise every basis proposes its best place and the
-// strongest wins (ties: editor hints, then confirmed ones, then the anchor; the clock decides last). Returns
+// strongest wins (ties: chosen ranges, editor hints, confirmed ones, then the anchor; the clock decides last). A
+// "selected" hint (a range a member chose by hand) retires the anchor and every hint written before it. Returns
 // { status: "attached" | "ambiguous" | "detached", from, to, line, exact, quote, strong }, with `deleted` when only the
 // place of a deleted passage is known; `strong` says both contexts or a well-anchored quote agreed. With
 // `{ strict: true }` only exact bases and unique quotes with unchanged context attach. Pure and deterministic.
@@ -9902,7 +10001,12 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
   const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
   const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
-  const bases = [...(Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision)).sort(order), anchor];
+  let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
+  // A range chosen by hand replaces the passage: hints written before the newest choice, and the record anchor, no
+  // longer say where the thread is (a chosen passage that is gone leaves the thread lost, never back on its old text).
+  const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
+  if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
+  const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
   for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
   if (strict) return strictly(text, bases);
   const matterEnd = frontMatterEnd(text), memo = new Map();
@@ -12398,6 +12502,35 @@ function plain(text, limit = 140) {
     .replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
 }
 function titleOf(path) { return String(path || "").split("/").at(-1).replace(/\.md$/i, ""); }
+// Moves from Identity's moves (Git renames and this session's): a document this history belongs to, or one it links,
+// moved. Each is a "moved" event {at (ms), actor, from, to, linked} in the lane of who moved it; nothing notifies.
+function moveEvents(api, paths, { since = 0, linked = false } = {}) {
+  const moves = api?.moves, events = [], seen = new Set();
+  if (typeof moves?.history !== "function") return events;
+  for (const path of paths) {
+    if (typeof path !== "string" || !path || seen.has(path)) continue;
+    seen.add(path);
+    let chain = [];
+    try { chain = moves.history(path) || []; } catch { chain = []; }
+    for (const move of chain) if (Number(move.at) >= since) events.push({ type: "moved", at: Number(move.at), actor: move.login || "", from: move.from, to: move.to, linked });
+  }
+  return events;
+}
+// Where a stored path lives now (the path itself while it exists or when nothing is known).
+function followPath(api, path) {
+  let next = null;
+  try { next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path) : null; } catch { next = null; }
+  return typeof next === "string" && next ? next : path;
+}
+// Inserts events into a timeline that is already in order, each after the events of its time or earlier.
+function insertEvents(events, extra) {
+  const result = [...events];
+  for (const event of [...extra].sort((a, b) => a.at - b.at)) {
+    const index = result.findIndex(item => Number(item.at) > event.at);
+    result.splice(index < 0 ? result.length : index, 0, event);
+  }
+  return result;
+}
 
 // Highlighter chips: the review state and, from the second round on, the round.
 function stateChip(parent, state, className = "") {
@@ -12513,7 +12646,7 @@ function edgePath(x1, y1, x2, y2) {
 // commits), ballots as diamonds (like verdicts) and computed steps (`computed`, written by nobody) as clocks.
 const DECISION_STEPS = Object.freeze({ created: "created", started: "opened", ended: "closed", outcome: "closed", reopened: "reopened", archived: "archived",
   tiebreak: "tiebreak" });
-const DECISION_EDITS = new Set(["context", "definition", "settings", "links"]);
+const DECISION_EDITS = new Set(["context", "definition", "settings", "links", "moved"]);
 
 // Node shapes around (0, 0): commit dot, Agent ring with a spark, state target, verdict diamond, comment bubble with a
 // speech glyph, computed clock and decision square.
@@ -12672,6 +12805,12 @@ function describe(row, event, context) {
     if (event.label) toneChip(what, t("Outcome: {label}", { label: shortText(event.label, 30) }), "green");
     else if (event.counts?.length) el(what, "span", "orbit-trajectory-subject", event.counts.map(item => `${shortText(item.label, 18)} ${item.count}`).join(" · "));
     if (event.text) el(what, "span", "orbit-trajectory-subject", event.text);
+    return {};
+  }
+  if (event.type === "moved") {
+    // Names, or the folders when only the folder changed.
+    const name = (path, other) => titleOf(path) !== titleOf(other) ? titleOf(path) : String(path || "").replace(/\.md$/i, "");
+    verb(t(event.linked ? "Related document “{from}” moved to “{to}”" : "Document “{from}” moved to “{to}”", { from: name(event.from, event.to), to: name(event.to, event.from) }));
     return {};
   }
   if (DECISION_EDITS.has(event.type)) {
@@ -12862,6 +13001,7 @@ class TrajectoryModal extends Modal {
     this.refs = [
       [workspace, workspace?.on?.("orbit-reviews:changed", path => { if (!path || path === this.path) schedule(); })],
       [workspace, workspace?.on?.("orbit-collab:changed", schedule)],
+      [workspace, workspace?.on?.("orbit-moves:changed", schedule)],
       [cache, cache?.on?.("changed", file => { if (file?.path === this.path) schedule(); })],
     ].filter(([, ref]) => ref);
     void this.load();
@@ -12892,6 +13032,9 @@ class TrajectoryModal extends Modal {
     try { row = reviews.get(this.path); timeline = await reviews.timeline(this.path); }
     catch (error) { if (!this.closed && serial === this.serial) this.report(message(error), "error"); return; }
     if (this.closed || serial !== this.serial) return;
+    // The page's own moves join its history.
+    const moved = moveEvents(identity(this.app), [this.path]);
+    if (moved.length && Array.isArray(timeline?.events)) timeline = { ...timeline, events: insertEvents(timeline.events, moved) };
     const key = JSON.stringify([row, timeline, language()]);
     if (key === this.key) return;
     this.key = key; this.row = row;
@@ -12936,7 +13079,7 @@ class TrajectoryModal extends Modal {
 
 async function openTrajectory(app, path) {
   if (typeof path !== "string" || !path) throw new Error("This page is not available for review.");
-  const modal = new TrajectoryModal(app, path);
+  const modal = new TrajectoryModal(app, followPath(identity(app), path)); // A stored path of a page that moved since.
   modal.open();
   return modal;
 }
@@ -13055,6 +13198,9 @@ async function decisionTimeline(api, id) {
       text: String(record.values.text || "").replace(/\s+/g, " ").trim().slice(0, 160), resolved: Boolean(root.values.resolved) });
   }
   if (decision.archived) events.push({ type: "archived", at: atOf(decision.archived.at), actor: decision.archived.actor || "" });
+  // Linked pages that moved after the decision was created (decision format 2 links).
+  const pages = (Array.isArray(decision.values?.links) ? decision.values.links : []).filter(link => link?.kind === "page").map(link => followPath(api, link.target));
+  events.push(...moveEvents(api, pages, { since: atOf(inOrder(decision.history)[0]?.at), linked: true }));
   // The tie-breaker's record that counts for this round (decision format 2), in the tie-breaker's lane.
   const tiebreak = decision.tiebreak;
   if (tiebreak?.choice) events.push({ type: "tiebreak", at: atOf(tiebreak.at), actor: tiebreak.actor || "", choice: tiebreak.choice, label: optionLabel(definitionAt(atOf(tiebreak.at)), tiebreak.choice) });
@@ -13137,7 +13283,7 @@ class DecisionHistoryModal extends Modal {
     // Live: new ballots, comments and steps refresh it in place.
     const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load(); }, 350); };
     const workspace = this.app.workspace;
-    this.refs = ["orbit-collab:changed", "orbit-language:changed"].map(name => [workspace, workspace?.on?.(name, schedule)]).filter(([, ref]) => ref);
+    this.refs = ["orbit-collab:changed", "orbit-language:changed", "orbit-moves:changed"].map(name => [workspace, workspace?.on?.(name, schedule)]).filter(([, ref]) => ref);
     void this.findSource();
     void this.load();
   }
@@ -14317,6 +14463,8 @@ class CommentsService {
     // and the last line where each thread was attached (a detached thread opens there).
     this.hints = new AnchorHints(this.app, { onChange: () => this.schedule() });
     this.hintQueue = new Map(); this.hintWritten = new Map(); this.confirmations = new Map(); this.lastLines = new Map();
+    // When this device last changed each thread's range by hand: hints queued before it are of the old passage.
+    this.chosen = new Map();
   }
   get workspace() { return this.plugin.workspaceService; }
   get journal() { return this.plugin.journal; }
@@ -14325,7 +14473,8 @@ class CommentsService {
   start() {
     if (this.started || this.disposed) return;
     this.started = true;
-    this.refs = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed"].map(event => this.app.workspace.on(event, () => this.schedule()));
+    // Moves (Identity's PathMoves) let threads of a renamed or moved note find it again, also after a reload.
+    this.refs = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-moves:changed"].map(event => this.app.workspace.on(event, () => this.schedule()));
     // Hints arrive from other members through Git as file changes in their own folder.
     const vault = this.app.vault;
     if (typeof vault?.on === "function") {
@@ -14344,6 +14493,11 @@ class CommentsService {
     if (this.disposed) return;
     clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(() => {}); }, 150);
   }
+  // Identity's document moves (path-moves.js): where the note a thread was captured in lives now, or null.
+  movedPath(path) {
+    try { const moves = this.plugin.moves || this.plugin.api?.moves; const found = typeof moves?.resolve === "function" ? moves.resolve(path) : null; return typeof found === "string" && found ? found : null; }
+    catch { return null; }
+  }
   healthy() { return !this.disposed && !this.plugin.disposed && !this.workspace.scopeError && !this.workspace.diagnostics.length && !this.journal.errors().length && this.plugin.settingsTrusted !== false; }
   locate(id, anchor) {
     if (!this.healthy() || !anchor) return { status: "detached" };
@@ -14354,20 +14508,24 @@ class CommentsService {
       if (matches.length > 1) return { status: "ambiguous" };
       if (matches.length === 1 && (!binding || binding.signature !== signature || binding.file === matches[0].file)) {
         const doc = matches[0];
-        if (this.validDocument(doc)) { this.bindings.set(id, { signature, file: doc.file }); return { status: "located", doc }; }
+        if (this.validDocument(doc)) { this.bindings.set(id, { signature, file: doc.file, path: doc.source.path }); return { status: "located", doc }; }
       }
     } else if (binding?.signature === signature) {
       const doc = docs.find(doc => doc.file === binding.file);
       if (doc && this.validDocument(doc)) return { status: "located", doc };
-      // Do not transfer identity to a replacement, even when the path is reused.
+      // A rename that Obsidian saw as a new file (a Git pull) is followed only along a proven move away from the bound
+      // path; identity never transfers to a replacement, even when the path is reused.
+      const moved = binding.path ? this.movedPath(binding.path) : null, next = moved && moved !== binding.path ? this.workspace.documents.get(moved) : null;
+      if (next && this.validDocument(next)) { this.bindings.set(id, { signature, file: next.file, path: next.source.path }); return { status: "located", doc: next }; }
       return { status: "detached" };
     } else {
-      // After a reload or on another device, the page at the captured path keeps its threads through later edits. This
-      // binds the page only: a range still attaches solely to its exact unique quotation with exact context
-      // (resolveAnchor), so text that changed shows a detached range, never a guessed one.
-      const doc = this.workspace.documents.get(anchor.path);
+      // After a reload or on another device, the page at the captured path keeps its threads through later edits; a page
+      // that was renamed or moved since (Git rename detection or this session's renames, folders included) is followed
+      // to where it lives now. This binds the page only: the passage is then found by resolveAnchor.
+      const moved = this.workspace.documents.has(anchor.path) ? null : this.movedPath(anchor.path);
+      const doc = this.workspace.documents.get(anchor.path) || (moved ? this.workspace.documents.get(moved) : null);
       if (doc && this.validDocument(doc)) {
-        this.bindings.set(id, { signature, file: doc.file }); return { status: "located", doc };
+        this.bindings.set(id, { signature, file: doc.file, path: doc.source.path }); return { status: "located", doc };
       }
     }
     return { status: "detached" };
@@ -14490,6 +14648,7 @@ class CommentsService {
   }
   queueHint(topicId, target, delay) {
     clearTimeout(this.hintQueue.get(topicId)?.timer);
+    target = { ...target, queuedAt: Date.now() };
     const wait = Math.max(delay, (this.hintWritten.get(topicId) || 0) + HINT_INTERVAL - Date.now());
     // A queued editor mapping is never replaced by a confirmation.
     if (target.source === "confirmed" && this.hintQueue.get(topicId)?.target.source === "mapped") return;
@@ -14501,6 +14660,7 @@ class CommentsService {
     if (this.disposed || !this.healthy() || !validLogin(actor)) return false;
     const root = this.journal.get("comment", topicId);
     if (!root || conflict(root) || root.values.parentId || root.values.documentId !== topicId || root.values.anchor?.kind !== "range" || root.values.resolved) return false;
+    if (Number(target.queuedAt) <= (this.chosen.get(topicId) || 0)) return false;
     const doc = this.locate(topicId, root.values.anchor).doc;
     if (!doc || !this.validDocument(doc) || doc.source.path !== target.path || !canEdit(doc, actor)) return false;
     const raw = await this.app.vault.read(doc.file);
@@ -14509,7 +14669,11 @@ class CommentsService {
     const current = resolveAnchor(root.values.anchor, raw, this.hintsFor(root, doc));
     // Nothing to record where the stored bases already find this very place on their own.
     if (current.from === target.from && current.to === target.to && this.reproducible(root, doc, current)) return false;
-    const hint = makeHint({ topicId, writer: actor, device: this.deviceId(), source: target.source === "confirmed" ? "confirmed" : "mapped", anchor: root.values.anchor,
+    // A range this device chose by hand stays "selected" while its editor follows it, so the choice keeps retiring the
+    // older hints of other devices (see resolveAnchor).
+    const own = this.hints.get(topicId).find(item => item.writer === actor && item.device === this.deviceId() && item.anchorHash === anchorHash(root.values.anchor));
+    const source = own?.source === "selected" ? "selected" : target.source === "confirmed" ? "confirmed" : "mapped";
+    const hint = makeHint({ topicId, writer: actor, device: this.deviceId(), source, anchor: root.values.anchor,
       path: doc.source.path, documentKey: doc.documentKey || "", raw, from: target.from, to: target.to });
     if (!hint) return false;
     await this.hints.write(hint);
@@ -14546,8 +14710,8 @@ class CommentsService {
     if (kind !== "document") return false;
     const root = this.journal.get("comment", id), anchor = root?.values.anchor;
     if (!anchor?.path || this.locate(id, anchor).status !== "detached") return false;
-    const bound = this.bindings.get(id)?.file;
-    return archivedPath(anchor.path, this.app) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path));
+    const bound = this.bindings.get(id)?.file, moved = this.movedPath(anchor.path);
+    return archivedPath(anchor.path, this.app) || Boolean(moved && archivedPath(moved, this.app)) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path));
   }
   revision(kind, id) {
     const record = kind === "document" ? this.journal.get("comment", id) : this.plugin.api.get(kind, id);
@@ -14730,6 +14894,42 @@ class CommentsService {
     if (!root || root.values.documentId !== id || root.values.parentId) throw new Error("Select a document thread root.");
     return this.mutate(id, { anchor }, options);
   }
+  // The re-select tool (R7): thread `id`'s passage becomes `anchor`, a range captured in the thread's current document
+  // (capture()). The root's owner moves the journal anchor, which every build follows and which retires the old
+  // anchor's position hints; any other member who may edit the document writes a "selected" position hint, which
+  // outranks every older basis on every device and reload (builds before Comments 0.0.3 ignore it). Neither creates an
+  // activity row or notification: Notify announces comment events only for new comments and new mentions.
+  async changeRange(id, anchor, options = {}) {
+    const root = this.journal.get("comment", id), actor = this.plugin.getActor?.();
+    if (!root || root.values.documentId !== id || root.values.parentId) throw new Error("Select a document thread root.");
+    validateAnchor(anchor);
+    if (anchor.kind !== "range") throw new Error("Select the new passage first.");
+    if (root.values.anchor?.kind !== "range") throw new Error("A comment on the whole document has no range to change.");
+    if (conflict(root)) throw new Error("The comment topic is unavailable or conflicted.");
+    const doc = this.locate(id, root.values.anchor).doc;
+    if (!doc || !this.healthy() || !this.validDocument(doc) || doc.source.path !== anchor.path) throw new Error("Select the new passage in the thread's document.");
+    if (!canEdit(doc, actor)) throw new Error("Only members who may edit the document can change a comment's range.");
+    // A queued position hint of the old range must never land after the choice (also one queued while this runs).
+    clearTimeout(this.hintQueue.get(id)?.timer); this.hintQueue.delete(id); this.confirmations.delete(id); this.chosen.set(id, Date.now());
+    if (root.values.owner === actor) {
+      const result = await this.reattach(id, anchor, { expectedSourceHash: anchor.documentHash, expectedHeads: [...root.heads], ...reviewedOptions(options) });
+      this.chosen.set(id, Date.now());
+      return { id, mode: "anchor", record: result };
+    }
+    const raw = await this.app.vault.read(doc.file);
+    if (this.disposed || digest(raw) !== anchor.documentHash || !validLogin(actor)) throw new Error("Source revision changed. Refresh and review before commenting.");
+    const hint = makeHint({ topicId: id, writer: actor, device: this.deviceId(), source: "selected", anchor: root.values.anchor,
+      path: doc.source.path, documentKey: doc.documentKey || "", raw, from: anchor.from, to: anchor.to });
+    if (!hint) throw new Error("This passage is too long to keep as a comment range.");
+    await this.hints.write(hint);
+    this.hintWritten.set(id, Date.now()); this.chosen.set(id, Date.now()); this.schedule();
+    return { id, mode: "hint" };
+  }
+  // Whether the actor may change thread `id`'s range: a range thread on a located note the actor may edit.
+  canChangeRange(id) {
+    const root = this.journal.get("comment", id);
+    return Boolean(root && !conflict(root) && root.values.documentId === id && !root.values.parentId && root.values.anchor?.kind === "range" && this.canHint(id));
+  }
   reactions(id) {
     const { reactionSummary } = __orbitUse("orbit-collab-core/comment-reactions.js");
     return reactionSummary(this.journal.list("reaction"), id, this.plugin.getActor());
@@ -14827,7 +15027,8 @@ function discussionTopics({ tasks = [], decisions = [], comments = [], actor, me
     const record = group.kind === "document" ? comments.find(r => r.id === group.id && !r.values.parentId) : (group.kind === "task" ? tasks : decisions).find(r => r.id === group.id);
     const source = group.kind === "document" ? { ...location(group.id) } : record?.source || { path: record?.values.note || "" };
     const originalPath = group.kind === "document" ? record?.values.anchor?.path || "" : source.path || "";
-    const title = group.kind === "document" ? record?.values.anchor?.quote || originalPath : record?.values.title;
+    // A document thread is titled by its passage as it reads now (it follows edits and re-selections).
+    const title = group.kind === "document" ? (source.status === "attached" && !source.deleted && source.quote) || record?.values.anchor?.quote || originalPath : record?.values.title;
     const participants = group.kind === "decision" ? [...(record?.values.eligible || []), ...(record?.values.editors || [])]
       : record?.assignees || (record?.values.assignee ? [record.values.assignee] : []);
     // Legacy tombstones (`deleted`) are not comments: they add no author, activity or count.
@@ -14889,8 +15090,10 @@ module.exports = { reactionSummary };
 // so no two devices ever write the same file and Git never conflicts on it. Old builds ignore this folder. A hint is a
 // resolve basis (comment-anchor.js resolveAnchor), never a journal record, and a bad one only ever costs a fallback.
 //
-// `source` says how the place was learned: "mapped" (an editor followed the member's own typing) outranks "confirmed"
-// (the thread owner's device saw the same content match twice). `anchorHash` binds the hint to one revision of the
+// `source` says how the place was learned: "selected" (a member chose the range by hand with the re-select tool; it
+// retires the anchor and every older hint, see resolveAnchor) outranks "mapped" (an editor followed the member's own
+// typing), which outranks "confirmed" (the thread owner's device saw the same content match twice). Builds before
+// 0.0.3 of Orbit Comments reject "selected" files and simply keep showing the earlier range. `anchorHash` binds the hint to one revision of the
 // thread's anchor, so a reattach retires every older hint whatever the writers' clocks say.
 const { STORE, safePath, digest, assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
 const { normalized, anchorHash } = __orbitUse("orbit-collab-core/comment-anchor.js");
@@ -14901,7 +15104,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/, DEVICE = /^[0-9a-f]{8}$/;
 const FILE = /^([0-9a-f-]{36})--([a-z0-9-]{1,39})--([0-9a-f]{8})\.json$/;
 const KEYS = "anchorHash,at,device,documentHash,documentKey,from,path,prefix,quote,schema,source,suffix,textHash,to,topicId,writer";
-const SOURCES = new Set(["mapped", "confirmed"]);
+const SOURCES = new Set(["selected", "mapped", "confirmed"]);
 const MAX_OFFSET = 1048576, MAX_QUOTE = 4000, CONTEXT = 64, MAX_BYTES = 16384, DAY = 864e5, READ_BATCH = 16;
 
 const hintPath = (topicId, writer, device) => `${HINTS_ROOT}/${topicId}--${writer}--${device}.json`;
