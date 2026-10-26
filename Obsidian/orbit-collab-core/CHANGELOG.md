@@ -5,6 +5,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 ## Unreleased
 
 - **Suite version (new `suite.json`).** Orbit Collab has its own version: `suite.json` names each suite release with its version, its date and the version of each plugin in it, and this package carries the same version. A plugin raises its version only when the files it ships change; Identity carries the suite version, so device records name the suite build. The release policy checks all of it ([Orbit Collab versions](../../docs/releases.md#orbit-collab-versions)).
+- **The agent bridge keeps large text intact.** `agent.mjs` no longer sends the request through Obsidian's CLI. Obsidian's CLI server decodes a long argument piece by piece (8 KiB at a time on macOS), so a character split between two pieces became U+FFFD while the request still reported success: on 2026-10-27 a 42 KB `document.create` wrote `操` and three U+FFFD characters for `操作`. The bridge now reads the request as strict UTF-8 (invalid bytes are refused), hands Obsidian a private temporary copy and sends only ASCII code, which checks the copy's SHA-256 before the plugin sees the request; a mismatch fails with code `damaged` and writes nothing. It works with the installed plugin builds: update the Orbit Tools checkout; no plugin needs an update ([transport](CONTRACT.md#agent-querywrite-interface)).
 
 ## 0.0.4 — 2026-10-26
 Round 6 ("Bug Fix 3"): authors follow edits, document properties follow one standard model, links follow renamed notes, comments keep exactly their passage, and repeated notifications fold into one.
