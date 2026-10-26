@@ -67,7 +67,7 @@ cd Pi/rich-markdown
 
 ### 手动安装与开发
 
-在 Orbit-Tools 仓库中进行单次试用，确保没有同时加载另一份 Rich Markdown：
+在 Orbit Tools 仓库中进行单次试用，确保没有同时加载另一份 Rich Markdown：
 
 ```sh
 npm --prefix Pi/rich-markdown ci --ignore-scripts --legacy-peer-deps

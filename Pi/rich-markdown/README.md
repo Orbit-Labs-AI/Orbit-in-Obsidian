@@ -67,7 +67,7 @@ Missing `input` and `assist` preferences now select rich input and typing assist
 
 ### Manual installation and development
 
-Try one invocation from an Orbit-Tools checkout, without another Rich Markdown copy loaded:
+Try one invocation from an Orbit Tools checkout, without another Rich Markdown copy loaded:
 
 ```sh
 npm --prefix Pi/rich-markdown ci --ignore-scripts --legacy-peer-deps
