@@ -210,19 +210,25 @@ function inboxRow(input, now) {
 // person and page until the reader reads it; a read row starts a new entry). Each entry leads with its newest row and
 // carries `rows` (all of them, newest first), `count`, `senders`, the summed `added` and `removed`, and the most specific
 // reason among them as `reason` (with that row's headline fields). Notices and release rows never fold; agent rows fold
-// per group (one page's repeated review requests).
+// per group (one page's repeated review requests). Mention, request and assignment rows (SEPARATE) take no part in the unread
+// fold: they fold only within the window.
 const UNREAD_FOLD = DAY;
+// Mentions, requests and assignments always stay their own entry with their own banner: they fold only within the normal window.
+const SEPARATE = new Set(["mention", "mention-all", "decision-request", "comment-mention", "comment-mention-all", "assigned-page", "assigned-task"]);
+const lasting = row => !SEPARATE.has(row.reason) && !["notice", "release"].includes(row.kind);
 function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
-  const sorted = [...rows].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id))), open = new Map(), out = [];
+  // last: the group's most recent entry (the window fold); open: its most recent entry that can still take unread rows,
+  // which a separate mention entry in between does not end.
+  const sorted = [...rows].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id))), last = new Map(), open = new Map(), out = [];
+  const join = (entry, row) => { entry.rows.push(row); entry.oldest = row.at; entry.unread &&= row.read !== true && lasting(row); };
   for (const row of sorted) {
     const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release"].includes(row.kind);
-    const entry = solo ? null : open.get(row.group);
-    if (entry && (entry.oldest - row.at < window || (row.read !== true && entry.unread && entry.newest - row.at < UNREAD_FOLD))) {
-      entry.rows.push(row); entry.oldest = row.at; entry.unread &&= row.read !== true;
-      continue;
-    }
-    const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true };
-    out.push(next); if (!solo) open.set(row.group, next);
+    const near = solo ? null : last.get(row.group), entry = solo ? null : open.get(row.group);
+    if (near && near.oldest - row.at < window) { join(near, row); continue; }
+    if (entry && row.read !== true && lasting(row) && entry.unread && entry.newest - row.at < UNREAD_FOLD) { join(entry, row); continue; }
+    const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true && lasting(row) };
+    out.push(next);
+    if (!solo) { last.set(row.group, next); if (lasting(row)) open.set(row.group, next); }
   }
   return out.map(({ rows: members }) => {
     const lead = members[0], best = members.reduce((top, row) => (rank(row.reason) > rank(top.reason) ? row : top), lead);
@@ -344,7 +350,8 @@ class NotificationDelivery {
   }
   // An unread inbox row of the same group, at most UNREAD_FOLD apart, that already had its banner (or was folded under one).
   unreadEntry(bucket, row) {
-    return bucket.inbox.some(item => item.group === row.group && item.id !== row.id && Math.abs(item.at - row.at) < UNREAD_FOLD && !["notice", "release"].includes(item.kind)
+    if (!lasting(row)) return false;
+    return bucket.inbox.some(item => item.group === row.group && item.id !== row.id && Math.abs(item.at - row.at) < UNREAD_FOLD && lasting(item)
       && ["submitted", "folded"].includes(bucket.receipts[item.id]?.status) && !this.shared.read(item));
   }
   async settings(patch) {
