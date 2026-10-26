@@ -28,8 +28,10 @@ export const MAINTAINER = 'maint';
 // to `maint`. The identity exists only in this temporary repository.
 export const BOOTSTRAP = createRequire(import.meta.url)('../../orbit-sync/src/config-policy.js').DEFAULT_MAINTAINERS[0];
 export const PREFIX = 'orbit-e2e-';
-// Ports 9350–9359 belong to this harness; device i gets 9350 + i.
-export const PORT_BASE = 9350, PORT_MAX = 9359;
+// Ports 9350–9359 belong to this harness; device i gets 9350 + i. ORBIT_E2E_PORT_BASE moves the block of ten ports, so
+// parallel runs in separate environments never share a debug port.
+const PORT_ENV = Number(process.env.ORBIT_E2E_PORT_BASE);
+export const PORT_BASE = Number.isInteger(PORT_ENV) && PORT_ENV >= 1024 && PORT_ENV <= 65520 ? PORT_ENV : 9350, PORT_MAX = PORT_BASE + 9;
 // The default devices: the maintainer, and one member with two devices (same GitHub account).
 export const DEFAULT_DEVICES = [{ name: 'maint', login: MAINTAINER }, { name: 'bob1', login: 'bob' }, { name: 'bob2', login: 'bob' }];
 

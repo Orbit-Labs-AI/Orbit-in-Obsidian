@@ -12,6 +12,8 @@ const { assertPhysicalPath, splitFrontmatter, digest } = require("../../orbit-co
 const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
 const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy } = require("../../orbit-collab-core/permissions");
 const { folderPaths } = require("../../orbit-collab-core/member-folders");
+const { PathMoves } = require("../../orbit-collab-core/path-moves");
+const properties = require("../../orbit-collab-core/properties");
 const PRIORITY_LABELS = Object.freeze({ none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" });
 const PERMISSION_LABELS = Object.freeze({ team: "Team can edit", participants: "Participants only", owner: "Only the owner" });
 
@@ -225,6 +227,8 @@ class OrbitIdentityPlugin extends Plugin {
     });
     this.reminderService = new ReminderService(this);
     this.reviewService = new ReviewService(this);
+    // Where renamed documents went (Git renames and this session's renames): relations resolve old paths through it.
+    this.moves = new PathMoves({ app: this.app, actor: () => this.getActor(), onChange: () => { if (!this.disposed) this.app.workspace.trigger("orbit-moves:changed"); } });
     const api = {
       version: 1,
       getActor: () => this.getActor(),
@@ -275,6 +279,12 @@ class OrbitIdentityPlugin extends Plugin {
       // The suite's preferences that other plugins follow ({language}); "orbit-identity:preferences" fires when they change.
       preferences: () => this.preferences(),
       tiebreak: (id, choice) => this.tiebreak(id, choice),
+      // Renamed documents: resolve(path, {since}) is where the document that was at `path` lives now (itself while it
+      // exists, null when gone), history(path) the moves that led to `path`, oldest first; "orbit-moves:changed" fires
+      // when moves arrive. Derived from Git and this session; read-only.
+      moves: Object.freeze({ version: 1, resolve: (path, options) => this.moves.resolve(path, options), history: path => this.moves.history(path), list: () => this.moves.list() }),
+      // The document property model (order, types, kinds, legacy keys): see orbit-collab-core/properties.js.
+      properties,
     };
     // The current CommentsService that Orbit Comments registered, or null while that plugin is absent.
     Object.defineProperty(api, "comments", { enumerable: true, get: () => this.disposed ? null : liveComments(this) });
@@ -328,6 +338,7 @@ class OrbitIdentityPlugin extends Plugin {
       this.watchTeamFiles();
       void this.bootstrapSync();
       void this.announceDevice();
+      void this.moves.start().catch(() => { /* Relations keep their recorded paths until Git can be read. */ });
       // Startup failures stay in the status bar and overview; background work never pops up.
       void this.extension.start().then(async () => {
         if (this.disposed) return;
@@ -1266,6 +1277,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.commentsService?.dispose();
     this.commentsService = null; this.commentsRegistration = null;
     this.extension?.dispose();
+    this.moves?.dispose();
     this.actor = null;
     this.api = undefined;
     this.identityRequested = false;
