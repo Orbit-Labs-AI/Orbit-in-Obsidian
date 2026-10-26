@@ -38,6 +38,10 @@ const range = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_, i
 const fatal = error => ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"].includes(error?.code);
 const lineKey = line => line.replace(MARKERS, " ").replace(/\s+/g, " ").trim();
 const squash = keys => keys.join("").replace(/\s+/g, "");
+// Link destinations: what Obsidian rewrites in other notes (and in a moved note) when a page moves or is renamed. A wikilink
+// keeps only its alias, a Markdown link its text and title, so a changed target, relative depth or %20 encoding is no edit.
+const LINKS = /(!?\[\[)[^\]|\n]*(\|[^\]\n]*)?\]\]|\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(\s+"[^"\n]*")?\)/g;
+const linkless = key => key.replace(LINKS, (match, open, alias, title) => (open ? `${open}${alias || ""}]]` : `](${title || ""})`));
 const stripCode = line => line.replace(/(`+)[\s\S]*?\1/g, " ");
 const lineStarts = text => { const starts = [0]; for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; };
 function lineAt(starts, offset) {
@@ -362,7 +366,9 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     if (!topic.id || (topic.kind === "decision" && hiddenOf("decision", topic.id)) || (topic.kind === "document" && hiddenOf("comment", topic.id))) return;
     const context = await topicContext(topic, values, id);
     if (!context) return;
-    const row = (key, reason, line = 0) => add({ id: key, group: `thread:${topic.kind}:${topic.id}:${event.actor}`, kind: "comment", reason, sender: event.actor, senders: [event.actor],
+    // One sender's comments on one document fold together whatever thread they are in; task and decision topics fold per topic.
+    const group = topic.kind === "document" ? `thread:document:${context.path}:${event.actor}` : `thread:${topic.kind}:${topic.id}:${event.actor}`;
+    const row = (key, reason, line = 0) => add({ id: key, group, kind: "comment", reason, sender: event.actor, senders: [event.actor],
       path: context.path, line, eventId: event.id, commentId: id, topicKind: topic.kind, topicId: topic.id, decisionId: topic.kind === "decision" ? topic.id : "",
       agent: false, request: false, at: Date.parse(event.at), count: 1, head });
     const mention = hit(event.patch.text);
@@ -456,6 +462,8 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   };
   // Member task documents, analyzed together once every page is read (a task can move between member files).
   const taskTexts = [];
+  // Pages with a real body change in this batch (not a pure move, a link rewrite or a front matter change): bulk summaries count only these.
+  const changedPages = new Set();
   const page = async ({ change, who }, blobs) => {
     const path = change.path, texts = versions(change, blobs);
     if (!texts) return;
@@ -469,8 +477,12 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const sole = authors.size === 1 && !readerTouched ? { login: who[0].login, email: who[0].email } : null;
     const agent = (after || before).properties.origin === "agent", fileLine = (item, index) => item.offset + index + 1;
     const all = before && after ? diffKeys(before.keys, after.keys) : [{ a0: 0, a1: before ? before.lines.length : 0, b0: 0, b1: after ? after.lines.length : 0 }];
-    // Whitespace-only and marker-only hunks (markers are already out of the keys) are not edits.
-    const significant = all.filter(h => squash((before?.keys || []).slice(h.a0, h.a1)) !== squash((after?.keys || []).slice(h.b0, h.b1)));
+    // Whitespace-only and marker-only hunks (markers are already out of the keys) are not edits, nor are hunks that only
+    // change link destinations (a move or rename elsewhere, or of this page, rewrote them).
+    const plainKeys = item => (item?.keys || []).map(linkless);
+    const oldPlain = plainKeys(before), newPlain = plainKeys(after);
+    const significant = all.filter(h => squash(oldPlain.slice(h.a0, h.a1)) !== squash(newPlain.slice(h.b0, h.b1)));
+    if (significant.length) changedPages.add(path);
     // Rows that point into the page at head also carry the content keys of their lines (R7), and an edit row its
     // base commit, so the inbox can show what changed even after later commits.
     const keysAt = (line, endLine = line) => { try { return texts.next !== null && line > 0 ? contentKeys(texts.next, line - 1, Math.max(line, endLine) - 1) : {}; } catch { return {}; } };
@@ -530,14 +542,24 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     // the count without a row, so an old mention that someone else retyped never stands in for the reader's new one.
     const picks = candidates.map(item => ({ ...item, line: fileLine(after, item.j), author: authorAt(fileLine(after, item.j)) }))
       .sort((p, q) => Number(p.similar) - Number(q.similar) || Number(p.author.login === actor) - Number(q.author.login === actor) || p.j - q.j);
+    // One mention row per sender and page per change, however many new occurrences (several on one line, or on several
+    // lines): it keeps the ID of its first line's first new occurrence, and names a decision request or a direct mention
+    // when any occurrence is one.
     let remaining = wanted;
+    const mentioned = new Map();
     for (const item of picks) {
       if (remaining <= 0) break;
       const request = DECISION_TAG.test(stripCode(after.lines[item.j]));
       for (let k = 0; k < item.entry.count && remaining > 0; k++, remaining--) {
         const occurrence = counted.get(item.key) || 0; counted.set(item.key, occurrence + 1);
-        if (item.author.login !== actor) docRow("mention", request ? "decision-request" : item.entry.direct ? "mention" : "mention-all", item.author, { id: rowId(actor, "mention", path, item.key, occurrence), line: item.line, request, keys: keysAt(item.line) });
+        if (item.author.login === actor) continue;
+        const sender = item.author.login || "", found = mentioned.get(sender);
+        if (!found || item.j < found.item.j) mentioned.set(sender, { item, occurrence, request: request || Boolean(found?.request), direct: item.entry.direct > 0 || Boolean(found?.direct) });
+        else { found.request ||= request; found.direct ||= item.entry.direct > 0; }
       }
+    }
+    for (const { item, occurrence, request, direct } of mentioned.values()) {
+      docRow("mention", request ? "decision-request" : direct ? "mention" : "mention-all", item.author, { id: rowId(actor, "mention", path, item.key, occurrence), line: item.line, request, keys: keysAt(item.line) });
     }
     if (edits.length) {
       const marks = new Map(), sizes = new Map();
@@ -630,7 +652,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   // Mentions and assignments stay separate rows: a bulk change never hides them.
   const changedBy = new Map();
   for (const { change, who } of pages) for (const entry of who) {
-    if (entry.login === actor) continue;
+    if (entry.login === actor || !changedPages.has(change.path)) continue;
     const key = entry.login || "";
     if (!changedBy.has(key)) changedBy.set(key, new Set());
     changedBy.get(key).add(change.path);
