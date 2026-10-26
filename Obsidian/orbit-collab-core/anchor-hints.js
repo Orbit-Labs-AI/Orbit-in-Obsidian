@@ -6,8 +6,10 @@
 // so no two devices ever write the same file and Git never conflicts on it. Old builds ignore this folder. A hint is a
 // resolve basis (comment-anchor.js resolveAnchor), never a journal record, and a bad one only ever costs a fallback.
 //
-// `source` says how the place was learned: "mapped" (an editor followed the member's own typing) outranks "confirmed"
-// (the thread owner's device saw the same content match twice). `anchorHash` binds the hint to one revision of the
+// `source` says how the place was learned: "selected" (a member chose the range by hand with the re-select tool; it
+// retires the anchor and every older hint, see resolveAnchor) outranks "mapped" (an editor followed the member's own
+// typing), which outranks "confirmed" (the thread owner's device saw the same content match twice). Builds before
+// 0.0.3 of Orbit Comments reject "selected" files and simply keep showing the earlier range. `anchorHash` binds the hint to one revision of the
 // thread's anchor, so a reattach retires every older hint whatever the writers' clocks say.
 const { STORE, safePath, digest, assertPhysicalPath } = require("./markdown");
 const { normalized, anchorHash } = require("./comment-anchor");
@@ -18,7 +20,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/, DEVICE = /^[0-9a-f]{8}$/;
 const FILE = /^([0-9a-f-]{36})--([a-z0-9-]{1,39})--([0-9a-f]{8})\.json$/;
 const KEYS = "anchorHash,at,device,documentHash,documentKey,from,path,prefix,quote,schema,source,suffix,textHash,to,topicId,writer";
-const SOURCES = new Set(["mapped", "confirmed"]);
+const SOURCES = new Set(["selected", "mapped", "confirmed"]);
 const MAX_OFFSET = 1048576, MAX_QUOTE = 4000, CONTEXT = 64, MAX_BYTES = 16384, DAY = 864e5, READ_BATCH = 16;
 
 const hintPath = (topicId, writer, device) => `${HINTS_ROOT}/${topicId}--${writer}--${device}.json`;

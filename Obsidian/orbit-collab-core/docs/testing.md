@@ -12,6 +12,7 @@ Obsidian. Every run builds its own environment in the system temp folder and rem
   platforms need `ORBIT_E2E_OBSIDIAN_BIN` and are untested.
 - Node 22.19 or newer (global `WebSocket` and `fetch`), and Git 2.38 or newer on `PATH`, which Orbit Sync needs.
 - Debug ports 9350–9359 must be free. Device *i* uses port 9350 + *i*, and the harness refuses to start on a busy port.
+  `ORBIT_E2E_PORT_BASE=<port>` moves the block of ten ports, so two runs in separate environments can work at the same time.
 
 ## Running
 

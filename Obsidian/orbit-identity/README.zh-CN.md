@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-为桌面版 Obsidian 中的 Orbit 协作提供本地 GitHub 署名、共享成员名册，以及协作日志／Markdown 服务。**0.0.3，随 Orbit 协作套件 0.0.3 发布。请同时更新 Orbit Identity、Orbit Board、Orbit Decisions、Orbit Comments 和 Orbit Notify。** 这是署名约定，不是身份认证或角色系统。
+为桌面版 Obsidian 中的 Orbit 协作提供本地 GitHub 署名、共享成员名册，以及协作日志／Markdown 服务。**0.0.4，随 Orbit 协作套件 0.0.4 发布。请同时更新 Orbit Identity、Orbit Board、Orbit Decisions、Orbit Comments 和 Orbit Notify。** 这是署名约定，不是身份认证或角色系统。
 
 ## 功能
 
@@ -11,7 +11,7 @@
 - 可选读取共享名册来源，但不分配角色，也不把其他人登记成已自行加入。
 - 每位成员显示为本地生成的圆形标识，内容为别名的第一个汉字、前两个单词的首字母，或单个单词别名的前两个字母（FHGS → FH），并使用稳定的成员颜色；所有 Orbit 插件中的头像、提及标签和评论下划线共用该颜色。在实时预览、源码模式和阅读视图中高亮成员 @ 提及；实时预览显示别名，点击提及可打开该成员的看板。`@all`、`@所有人` 和 `@everyone` 提及所有成员，显示为一个强调色的 `@所有人`／`@All` 标签。成员选择器和 `@` 补全匹配别名、登录名及旧别名。无歧义成员别名解析为稳定登录名；重名／歧义别名不会选中人员。不获取远程头像。
 - 套件界面（包括错误信息）默认简体中文，可在本机的**语言**（Language）设置中改为英文。受保护地创建名为 `<alias> (@<login>)` 的成员／周报文件夹，内含个人看板和任务文档。保存新别名后自动重命名本人的受管理文件夹并更新链接；需要等待时，状态栏显示文件夹待重命名，Orbit 会自动重试。
-- 依据捕获的 `Vault.create` 创建意图，为符合条件的新人工笔记添加日期、规范的 `Author` 贡献者及独立的 `orbit_owner`，不添加人员标签。**新建带署名的笔记**（New attributed note）对话框（标题、文件夹和作者）使用相同规则，并随后添加你选择的共同作者；Agent `document.create` 默认使用 `Author: []`。不从外部文件系统导入、Git 检出或已有文档推断作者。
+- 依据捕获的 `Vault.create` 创建意图，为符合条件的新人工笔记添加日期、规范的 `Author` 贡献者及独立的 `orbit_owner`，按统一的属性顺序排列，笔记一出现就能看到，不添加人员标签；在智能体分区新建的笔记只带日期。编辑人类分区笔记的正文时，会静默地把你加入作者，并把更新日期设为今天。凡是可以编辑笔记的人，都能在属性栏添加和移除作者；**规范文档属性**（Normalize document properties）用于清理遗留字段。**新建带署名的笔记**（New attributed note）对话框（标题、文件夹和作者）使用相同规则，并随后添加你选择的共同作者；Agent `document.create` 默认使用 `Author: []`。不从外部文件系统导入、Git 检出或已有文档推断作者。
 - 在**文档优先级与权限**（Document priority and permission）对话框中为允许访问的笔记设置优先级和编辑权限（命令**设置文档优先级与权限**，文件菜单和编辑器菜单中的**设置优先级与权限**）。当前笔记设有优先级或受限权限时，状态栏标记显示彩色圆点和优先级，受限权限另显示锁形图标；其提示为“优先级：… · 编辑权限：…”，点击即打开该对话框。
 - 为当前操作者提供本机的提醒收件箱、常驻状态计数及新条目状态提示，不自动弹出提醒 Notice；启用 Orbit Notify 后，收件箱在 Notify 中打开。共享数据须通过外部同步到达本机；提醒不是远程投递。
 - 提供由 [Orbit Comments](../orbit-comments/README.zh-CN.md) 填充的评论服务槽位。Identity 本身不包含评论服务或评论界面。
@@ -68,10 +68,11 @@ bash install.sh /absolute/path/to/test-vault .custom-obsidian
 | **创建带署名的 Markdown 笔记**（`Create attributed Markdown note`） | 打开**新建带署名的笔记**：**标题**、**文件夹**（允许的现有文件夹，带建议；留空表示仓库根目录）和**作者**（你本人，以及用**添加**加入的人）。只有文件夹存在且其中没有同名笔记时，才创建 `<folder>/<title>.md`，写入创建者的 `Author` 和 `orbit_owner`，然后添加所选的共同作者。 |
 | **查看我的提醒**（`Show my reminders`） | 打开当前操作者的本地收件箱；打开相关项或在本机确认提醒。启用 Orbit Notify 后改为打开 Notify 的收件箱。 |
 | **设置文档优先级与权限**（`Set document priority and permission`） | 针对当前笔记打开**文档优先级与权限**：有编辑权限的人可设置优先级，只有所有者可设置权限和编辑者。文件菜单和编辑器菜单中的**设置优先级与权限**以及状态栏标记也能打开它。 |
+| **规范文档属性**（`Normalize document properties`） | 针对当前笔记：把遗留字段并入标准字段（`orbit_author`、`author`、`authors` 中的有效登录名并入 `Author`；移除 `reviewed_by`、`reviewed_at`、`review_basis`、`status: approved` 和 `people/<login>` 标签），用 `added` 补上 `updated`（Agent 页面另补 `Author: []`），并按统一顺序排列属性。通知会说明是否有改动，并列出仍缺少的必需属性；绝不猜测日期或人员。Excalidraw 绘图保持不变；Split Explorer 仍在加载时会提示稍后再试。 |
 
 ## 人员与笔记署名
 
-本地操作者始终来自 Git，而不是选中的成员或名册条目。**`Author` 是规范的 GitHub 贡献者列表**，例如 `Author: [alice, bob]`。**添加文档作者**（Add document author）和 Agent `document.author` 追加选中的已登记成员，不替换已有贡献者；重复添加同一贡献者不会产生重复项。这是明确、记入历史的编辑，不是切换操作者。**添加文档作者**是 `Author` 属性行（或笔记标题栏）中的“+”圆形按钮，只有你可以编辑贡献者时才显示：没有 `orbit_permission` 时，只有笔记所有者可以添加作者。它打开**选择成员**（Choose member）选择器；保存期间选择器保持打开，被拒绝时直接在其中显示原因。
+本地操作者始终来自 Git，而不是选中的成员或名册条目。**`Author` 是规范的 GitHub 贡献者列表**，例如 `Author: [alice, bob]`。凡是笔记的文档策略允许编辑的人（没有 `orbit_permission` 时即整个团队），都可以在 `Author` 属性行（或笔记标题栏）添加和移除贡献者：每位贡献者是一个带小 × 的头像（**从文档作者中移除 {name}**；悬停或获得焦点时显示，触屏设备上始终显示），“+”圆形按钮打开多选的**选择文档作者**（Choose document authors）选择器，点击**应用**即设定列表。新加入的贡献者必须是已登记成员；已有的贡献者可以保留。保存期间选择器保持打开，被拒绝时直接在其中显示原因。这些都是明确、记入历史的编辑，不是切换操作者；所有权、权限和编辑者仍只由所有者修改。Obsidian 自带的 `Author` 列表编辑器保持隐藏；在源码模式中仍可直接编辑 YAML。Agent `document.author` 追加一位成员且不产生重复项，`document.authors` 可以添加、移除或设定整个列表。
 
 **`orbit_owner` 表示独立、明确的所有权**，界面称为“所有者”。列入 `Author` 绝不授予所有权或修改权限策略的资格。旧标量 `orbit_author` 仅在 `Author` 缺失时作为读取兼容回退；还须缺少 `orbit_owner` 才提供旧所有权。显式 **`Author: []`** 表示没有署名贡献者，阻止自动用操作者署名，也不会回退到 `orbit_author`。已有的小写 `author`／`authors` 同样阻止自动署名，但不是规范贡献者字段。不进行批量作者迁移。
 
@@ -87,7 +88,7 @@ bash install.sh /absolute/path/to/test-vault .custom-obsidian
 
 创建意图绑定**实际创建的 `TFile` 和创建时捕获的操作者**，而不只是路径。只有同一文件对象重命名到允许路径时才转移意图，删除或替换文件时清除。署名前操作者仍须匹配。外部导入复用路径时，不能继承旧文件的创建意图或署名。
 
-符合条件的新人工笔记会获得 `Author: [<actor>]`、缺失的明确 `orbit_owner`，以及缺失的本地日历 `added`／`updated` 日期。**不添加 `people/<login>` 标签。** 已有标签和元数据不能作为推断所有权的依据。**不会普遍监听外部创建来署名，也不会在启动时补填。** Git 检出、外部导入、离线创建及已有文档不会被重新署名为当前观察者。使用 `Vault.create` 的本地插件／导入器会被视为本地创建者，应保留原件及原作者。捕获 API 调用表示本地创建意图，不是人工创作的证明；Agent 应使用 **`document.create`** 作为可靠、明确的创建入口，而不是在外部写文件后期待补填署名。该 API 默认使用 **`Author: []`**，而不是操作者登录名：操作者只是审计 actor，不是推断出的贡献者或所有者。作者未知就保持未知。
+人类分区中符合条件的新笔记会获得 `added`、`updated`、`Author: [<actor>]` 和 `orbit_owner`（只补缺失的项；日期取本地日历），按这个顺序排列。新笔记的文本没有 front matter、且创建时没有 Templater 模板填充它时，这些属性直接写进创建的文本，笔记一出现就能看到；否则在 1.5 秒后补上（Split Explorer 仍在加载时也是如此）。模板插件在创建后立即替换新笔记的文本、丢掉这些属性时（Templater 的“从模板新建笔记”），Identity 会补回一次。在智能体分区（Split Explorer 的分区）新建的笔记只获得 `added` 和 `updated`，绝不写入 `Author` 或 `orbit_owner`。**不添加 `people/<login>` 标签。** 已有标签和元数据不能作为推断所有权的依据。**不会普遍监听外部创建来署名，也不会在启动时补填。** Git 检出、外部导入、离线创建及已有文档不会被重新署名为当前观察者。使用 `Vault.create` 的本地插件／导入器会被视为本地创建者，应保留原件及原作者。捕获 API 调用表示本地创建意图，不是人工创作的证明；Agent 应使用 **`document.create`** 作为可靠、明确的创建入口，而不是在外部写文件后期待补填署名。该 API 默认使用 **`Author: []`**，而不是操作者登录名：操作者只是审计 actor，不是推断出的贡献者或所有者。作者未知就保持未知。
 
 显式创建命令在创建时即包含署名，例如：
 
@@ -102,7 +103,9 @@ orbit_owner: "your-login"
 
 日期取本地创建日，不使用示例中的固定日期。对话框在输入时检查目标位置：已有同名笔记（“该文件夹中已有同名笔记。”）或文件夹不存在（“文件夹“{folder}”不存在。”）时，**创建**不可用；它绝不覆盖笔记，也不创建文件夹。在**作者**中选择的共同作者在创建后逐一以 `document.author` 写入；某一位添加失败时，通知会指出该成员，其余共同作者不再添加。如果创建后打开失败，通知会说明笔记已创建但无法打开。
 
-Agent `document.create` 接受 `content` 中的 frontmatter，保留明确的规范贡献者（包括 `[]`）及所有权，添加缺失日期，并将缺省 `origin` 设为 `agent`。不会把操作者设为作者或所有者。传入的旧 `orbit_author` 只有在规范字段缺失、允许兼容回退时才规范化为相应字段。`document.author` **只追加，绝不替换**；引入 `Author` 时保留有依据的旧所有者。工作流 `document.update` 保留 `Author`（包括 `[]`）；操作者只作审计记录，不追加为贡献者。显式追加贡献者使用 `document.author`。Agent 请求字段及受保护的 `document.update` 行为见 [CONTRACT.md（英文）](../orbit-collab-core/CONTRACT.md)。
+**贡献者随编辑更新。** 你在人类分区编辑笔记正文时（在编辑器中 front matter 以下输入、删除、撤销、重做或移动文字），Identity 会在你最后一次编辑 3 秒后，把你加入 `Author`（如果还不在其中）并把 `updated` 设为今天，一次写入，按统一的属性顺序排列。写入不打断输入：光标保持不变，不滚动，不进入撤销历史，输入法正在组字、光标位于 front matter 中或你正在编辑笔记属性时会等待，也不产生历史记录或通知。同步带来的修改、其他插件的修改以及只改属性的修改都不算。它跳过 Orbit 管理的成员文件、协作存储、隐藏／私有／归档／排除的路径、智能体分区的文件、Excalidraw 绘图、你无权编辑的笔记，以及 `Author` 格式错误或只有旧式 `author`／`authors` 的笔记（请先运行**规范文档属性**）；Split Explorer 已启用但仍在加载时，编辑不会加入任何人。两位成员同时加入作者时，Orbit Sync 会合并而不产生冲突。
+
+Agent `document.create` 接受 `content` 中的 frontmatter，保留明确的规范贡献者（包括 `[]`）及所有权，添加缺失日期，并将缺省 `origin` 设为 `agent`。不会把操作者设为作者或所有者。传入的旧 `orbit_author` 只有在规范字段缺失、允许兼容回退时才规范化为相应字段。`document.author` **追加一位贡献者**，`document.authors` 接受 `add`／`remove` 列表或 `set`，两者都遵循笔记的文档策略；引入 `Author` 时保留有依据的旧所有者。`document.normalize` 执行与**规范文档属性**相同的操作，返回 `{path,kind,changed,changes,kept,missing}`。工作流 `document.update` 保留 `Author`（包括 `[]`）；操作者只作审计记录，不追加为贡献者。显式追加贡献者使用 `document.author`。Agent 请求字段及受保护的 `document.update` 行为见 [CONTRACT.md（英文）](../orbit-collab-core/CONTRACT.md)。
 
 整篇笔记作为执行任务须显式设置 **`orbit_kind: document-task`**。负责人、执行状态、截止日期和决策链接分别存于 `orbit_assignees`、`orbit_status`、`orbit_due`、`orbit_decision`，与贡献者及所有权分开。更新保留正文和编辑审阅标记 `status: review`；审阅标记或决策链接均不会推断完成状态或结论。参阅 [Board 文档任务](../orbit-board/README.zh-CN.md#文档任务)。
 
@@ -125,7 +128,7 @@ Agent `document.create` 接受 `content` 中的 frontmatter，保留明确的规
 | `data.json` 字段 | 默认值 | 含义 |
 | --- | --- | --- |
 | `language` | `"zh-CN"` | **语言**：套件的界面语言（Split Explorer 通过 `api.preferences()` 跟随）；`"en"` 表示英文。 |
-| `autoAttributeNewNotes` | `true` | **自动为本机新建的笔记署名**：上述受来源条件限制的新笔记署名。 |
+| `autoAttributeNewNotes` | `true` | **自动记录文档作者**：上述受来源条件限制的新笔记署名，以及你编辑人类分区笔记正文时把你加入 `Author`（并把 `updated` 设为今天）。 |
 | `remindersEnabled` | `true` | **启用本机提醒**：新条目状态提示及其 `shown` 回执记录，不是自动弹窗。关闭后收件箱及待处理计数仍可用，不禁用确认操作，也不改变共享状态。 |
 | `enableFolderAttribution` | `false` | **从文件夹菜单创建带署名的笔记**：在允许的文件夹菜单中添加**新建带署名的 Markdown 笔记**，它会为该文件夹打开**新建带署名的笔记**。 |
 | `defaultFolder` | `""` | **新笔记的默认文件夹**：**创建带署名的 Markdown 笔记**起始所用的现有文件夹；空值表示仓库根目录。 |

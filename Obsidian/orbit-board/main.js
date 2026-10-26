@@ -37,7 +37,7 @@ const { STATUSES, PRIORITIES, safeNotePath, validLogin } = __orbitUse("orbit-col
 const {
   VIEW_TYPE, PERMISSION_LABELS, FILTER_FIELDS, element, button, asyncButton, iconButton, input, options, select, property, titleCase,
   conflicted, same, copy, display, taskTitle, friendly, fieldLabel, fieldValue, recordEntries, hierarchy, emptyFilters, memberEntries, assigneesOf,
-  hasOnlyUnregisteredAssignees, matches, compareTasks, between, COMMENTS_MISSING, commentsApi, retireComments, openMenu,
+  hasOnlyUnregisteredAssignees, matches, compareTasks, between, COMMENTS_MISSING, commentsApi, retireComments, openMenu, followPath, followTasks,
 } = __orbitUse("orbit-board/src/ui.js");
 const { SaveViewModal, ScopeModal } = __orbitUse("orbit-board/src/modals.js");
 const { TaskEditorModal, TaskDetailModal, openConvertTask } = __orbitUse("orbit-board/src/task-modals.js");
@@ -759,6 +759,8 @@ class OrbitBoardPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("orbit-identity:changed", () => this.notify()));
     this.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.notify()));
     this.registerEvent(this.app.workspace.on("orbit-comments:changed", () => this.notify()));
+    // Renamed or moved documents: related documents and source notes show and open at their current paths.
+    this.registerEvent(this.app.workspace.on("orbit-moves:changed", () => this.notify()));
     // Reviews: steps taken here, and front matter edits of review pages by agents or other devices.
     this.registerEvent(this.app.workspace.on("orbit-reviews:changed", () => this.notify()));
     this.reviewSignatures = new Map();
@@ -857,7 +859,7 @@ class OrbitBoardPlugin extends Plugin {
       const errors = [...api.errors(), ...(api.workspace?.diagnostics || [])];
       return {
         available: true, actor, canWrite: Boolean(actor) && errors.length === 0,
-        tasks: api.list("task"), members: api.getMembers ? api.getMembers().map(member => ({ id: member.id, values: { label: member.label, aliases: member.aliases || [] }, conflicts: {} })) : api.list("member"), views: api.list("view"), decisions: api.list("decision"), comments: api.list("comment"), errors,
+        tasks: followTasks(api, api.list("task")), members: api.getMembers ? api.getMembers().map(member => ({ id: member.id, values: { label: member.label, aliases: member.aliases || [] }, conflicts: {} })) : api.list("member"), views: api.list("view"), decisions: api.list("decision"), comments: api.list("comment"), errors,
         reason: errors.length ? "Journal diagnostics block all writes. Fix the original sync/corruption issue without deleting history, then Refresh. See diagnostics below."
           : !actor ? "Read-only: configure a GitHub noreply Git identity for this vault, refresh it in Orbit Identity, then Refresh this board." : "",
       };
@@ -1081,7 +1083,8 @@ class OrbitBoardPlugin extends Plugin {
 
   async openNote(path) {
     if (typeof path !== "string" || !safeNotePath(path)) throw new Error("Unsafe note path. Use an existing vault-relative Markdown path.");
-    const file = this.app.vault.getAbstractFileByPath(path);
+    // A stored path of a document that moved since opens the document where it lives now.
+    const file = this.app.vault.getAbstractFileByPath(followPath(this.provider(), path));
     if (!(file instanceof TFile) || file.extension.toLowerCase() !== "md") throw new Error("The linked Markdown note does not exist. No file was created.");
     await this.app.workspace.getLeaf(false).openFile(file);
   }
@@ -4367,6 +4370,13 @@ function metaLine(data, context = {}) {
   }
   return parts.length ? `${parts.join(" · ")} ${META}` : "";
 }
+// True when a task block's meta line names its parent with another title than `title` (the parent was renamed since).
+function staleParentLabel(text, title) {
+  const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row)), prefix = `${LABEL.parent}：`;
+  if (!line?.startsWith(prefix) || typeof title !== "string" || !title) return false;
+  const shown = line.slice(prefix.length);
+  return !(shown.startsWith(`[${linkLabel(title)}](`) || shown.startsWith(`${linkLabel(title)} · `) || shown.startsWith(`${linkLabel(title)} ${META}`));
+}
 function parentContext(parsed, data, context = {}) {
   if (!data.parentId || context.parent !== undefined) return context;
   const parent = parsed?.tasks.find(task => task.data.id === data.parentId);
@@ -4586,7 +4596,7 @@ function syncComments(raw, id, comments) {
   const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
   return raw.slice(0, start) + next + raw.slice(end);
 }
-module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
+module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
 
 },
 "orbit-collab-core/i18n.js": (module, exports) => {
@@ -4803,9 +4813,9 @@ module.exports = {
   "Paused until {time}": "暂停到 {time}",
   "Conflicts to resolve": "待处理的冲突",
   "and {count} more": "另有 {count} 项",
-  "@{login} is editing “{section}”": "@{login} 正在编辑「{section}」",
-  "@{login} is editing this note": "@{login} 正在编辑这篇笔记",
-  "@{login} is editing": "@{login} 正在编辑",
+  "@{name} is editing “{section}”": "@{name} 正在编辑「{section}」",
+  "@{name} is editing this note": "@{name} 正在编辑这篇笔记",
+  "@{name} is editing": "@{name} 正在编辑",
   "{count} people are editing": "{count} 人正在编辑",
   // Follow-up: own other device's presence, team layout at startup only.
   "You are editing “{section}” on another device": "你在另一台设备上正在编辑「{section}」",
@@ -5197,7 +5207,9 @@ module.exports = {
   "Reviewed page": "审阅页面",
   "Choose Approve or Request changes; the page's review state and banner update too.": "选择“通过”或“需修改”，页面的审阅状态和横幅会同步更新。",
   "Only the page's reviewers give a verdict here.": "只有页面的审阅人可以在这里给出审阅意见。",
-  "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。"
+  "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。",
+  "Related document “{from}” moved to “{to}”": "关联文档「{from}」已移动到「{to}」",
+  "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」"
 };
 
 },
@@ -5334,6 +5346,7 @@ module.exports = {
   "Change linked decision": "更改关联决策",
   "Change prerequisites": "更改前置任务",
   "Change permissions": "更改编辑权限",
+  "Source note “{from}” moved to “{to}”": "来源文档「{from}」已移动到「{to}」",
 };
 
 },
@@ -5789,7 +5802,6 @@ module.exports = {
   "Show in the document": "在文档中查看",
   "This passage appears more than once in the document.": "这段文字在文档中出现了多次，无法确定是哪一处。",
   "The commented text was changed or removed.": "被评论的原文已被修改或删除。",
-  "Reattach": "重新关联",
   // Margin notes.
   "Collapse thread": "收起讨论",
   "1 reply": "1 条回复",
@@ -5811,13 +5823,20 @@ module.exports = {
   "Show resolved threads": "显示已解决的讨论",
   "Keep resolved threads as notes in the margin. Board's Posts lists them either way.": "在页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
   "Comments settings were not saved.": "评论设置未保存。",
-  // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost, reattaching.
+  // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost.
   "Enable Orbit Comments to open document comments.": "请启用 Orbit Comments 以打开文档评论。",
   "Enable Orbit Board to see all comments.": "请启用 Orbit Board 以查看全部评论。",
   "Show all comments on the Board": "在看板中查看全部评论",
   "The commented text was deleted.": "被评论的文字已删除。",
-  "Attach the thread here": "将讨论关联到这里",
-  "Select the new passage in the document, then click “Attach the thread here”.": "请在文档中选中新的文字，然后点击“将讨论关联到这里”。"
+  // The re-select tool (Bug Fix 3): a thread's passage changed by hand, silently, by anyone who may edit the note.
+  "Change range": "重新选择范围",
+  "Use as the new range": "设为新的范围",
+  "Select the new passage in the document, then click “Use as the new range”.": "请在文档中选中新的文字，然后点击“设为新的范围”。",
+  "Select the new passage first.": "请先选中新的文字。",
+  "A comment on the whole document has no range to change.": "针对整篇文档的评论没有可更改的范围。",
+  "Select the new passage in the thread's document.": "请在这条讨论所在的文档中选择新的文字。",
+  "Only members who may edit the document can change a comment's range.": "只有可以编辑该文档的成员才能更改评论范围。",
+  "This passage is too long to keep as a comment range.": "这段文字太长，无法作为评论范围。"
 };
 
 },
@@ -6253,6 +6272,17 @@ module.exports = {
 module.exports = {
   "Add document author": "添加文档作者",
   "No document authors": "尚无文档作者",
+  "Choose document authors": "选择文档作者",
+  "Remove {name} from the document authors": "从文档作者中移除 {name}",
+  "Contributors must be a list of GitHub logins.": "作者必须是 GitHub 账号列表。",
+  "Normalize document properties": "规范文档属性",
+  "Document properties normalized.": "文档属性已规范。",
+  "Document properties are already in order.": "文档属性已经符合规范。",
+  "Still missing: {keys}": "仍缺少：{keys}",
+  "Drawings keep their own properties; nothing was changed.": "绘图文件保留自己的属性，未做任何修改。",
+  "Split Explorer is still loading. Try again in a moment.": "分区资源管理器仍在加载，请稍后再试。",
+  "Automatically record document authors": "自动记录文档作者",
+  "Notes you create on this device in the Human section record you as author at once. When you edit a note's text in the Human section, you join its authors and its update date becomes today, without interrupting your typing. Notes from Git and imports are never relabeled.": "在本机人类分区新建的笔记会立即记录你为作者。你在人类分区编辑笔记正文时，会自动加入作者并把更新日期设为今天，不会打断输入。从 Git 拉取或导入的笔记不会被改动。",
   "Enable local reminders": "启用本机提醒",
   "Enable the matching collaboration plugin to open this reminder.": "请启用对应的协作插件，再打开这条提醒。",
   "Local reminders are not ready.": "本机提醒尚未就绪。",
@@ -6351,7 +6381,6 @@ module.exports = {
   "Simplified Chinese": "简体中文",
   "English": "English",
   "Attribute new notes from the folder menu": "从文件夹菜单创建带署名的笔记",
-  "Automatically attribute locally created notes": "自动为本机新建的笔记署名",
   "Default new-note folder": "新笔记的默认文件夹",
   "Notes": "笔记",
   "Additional excluded folders": "额外排除的文件夹",
@@ -6514,7 +6543,6 @@ module.exports = {
   "Privacy": "隐私",
   "Read from the GitHub noreply address in this vault's Git user.email. There is no manual login, role or token.": "读取此仓库 Git 配置中 user.email 的 GitHub noreply 地址。不能手动指定用户名，也没有角色或令牌。",
   "The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions.": "队友看到并用来 @ 你的名字。修改别名不会改变 Git 用户名，之前的提及也仍然有效。",
-  "Notes you create on this device record you as author. Notes from Git, imports and existing notes are never relabeled.": "在本机新建的笔记会记录你为作者。从 Git 拉取、导入的笔记和已有笔记不会被改动。",
   "Adds “New attributed Markdown note” to the folder context menu.": "在文件夹右键菜单中加入“新建带署名的 Markdown 笔记”。",
   "Where “Create attributed Markdown note” starts. An existing folder, without a trailing /; empty means the vault root.": "“创建带署名的 Markdown 笔记”默认使用的文件夹。填写已有文件夹，末尾不加 /；留空表示仓库根目录。",
   "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.": "每行一个文件夹（相对于仓库根目录），不区分大小写。Orbit Identity 不会在这些文件夹及其子文件夹中创建笔记或添加署名。Obsidian 的“排除的文件”设置同样生效。",
@@ -7047,8 +7075,11 @@ const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /
 const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 // Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u");
-// Hint sources: an editor that followed the text outranks a passage the owner's device confirmed; both outrank the anchor.
-const RANK = { mapped: 2, confirmed: 1 };
+// Hint sources: a range a member chose by hand ("selected", the re-select tool) outranks an editor that followed the
+// text, which outranks a passage the owner's device confirmed; all outrank the anchor.
+const RANK = { selected: 3, mapped: 2, confirmed: 1 };
+// Edge alignment: quote head/tail lengths tried, and how much of the quote a trimmed span must keep.
+const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
 // One refresh resolves every thread of a note against the same text: keep its normalized form and hash.
 let cache = { raw: null, text: "", hash: "" };
 function textOf(raw) {
@@ -7145,6 +7176,29 @@ function trimmed(text, from, to, quote) {
   if (!/\s$/.test(quote)) while (to > from && /\s/.test(text[to - 1])) to--;
   return [from, to];
 }
+// Text typed right before or after a passage never joins it (R4): a recovered span whose start (end) differs from the
+// quote's is cut to where the quote's head (tail) occurs in it, as long as the rest keeps most of the quote's length.
+// Edits inside the passage stay inside; a head or tail that was itself edited leaves that edge as it is.
+function aligned(text, from, to, quote) {
+  const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP);
+  if (gap === quote || quote.length < ALIGNED) return [from, to];
+  let start = 0, end = gap.length;
+  if (commonPrefix(gap, quote) < ALIGNED) for (const size of EDGE) {
+    if (size > quote.length) continue;
+    const at = gap.indexOf(quote.slice(0, size));
+    if (at === -1) continue;
+    if (at > 0 && gap.length - at >= keep) start = at;
+    break;
+  }
+  if (commonSuffix(gap, quote) < ALIGNED) for (const size of EDGE) {
+    if (size > quote.length) continue;
+    const at = gap.lastIndexOf(quote.slice(-size));
+    if (at === -1) continue;
+    if (at + size < gap.length && at + size - start >= keep) end = at + size;
+    break;
+  }
+  return start === 0 && end === gap.length ? [from, to] : trimmed(text, from + start, from + end, quote);
+}
 // The window beside one surviving context whose tokens best match the old quote (grown one token at a time, so the cost
 // stays linear in the bounded window).
 function approximate(text, basis, quote, edge, forward) {
@@ -7201,6 +7255,7 @@ function locateBasis(text, basis, matterEnd, memo) {
       const start = sorted[i];
       // Contexts that overlap by a few characters met over a deleted passage (a space next to it went too).
       let [from, to] = start.at < end.at ? [start.at, start.at] : trimmed(text, end.at, start.at, basis.quote);
+      if (to > from && basis.quote) [from, to] = aligned(text, from, to, basis.quote);
       if (to > from && !plausibleGap(text, from, to, basis, matterEnd)) continue;
       const before = Math.max(end.size, commonSuffix(basis.prefix, text.slice(Math.max(0, end.at - basis.prefix.length), end.at)));
       const after = Math.max(start.size, commonPrefix(basis.suffix, text.slice(start.at, start.at + basis.suffix.length)));
@@ -7213,13 +7268,13 @@ function locateBasis(text, basis, matterEnd, memo) {
     for (const end of ends.list.slice(0, 20)) {
       const found = approximate(text, basis, quote, end.at, true);
       if (!found) continue;
-      const [from, to] = trimmed(text, found.from, found.to, basis.quote);
+      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
     }
     for (const start of starts.list.slice(0, 20)) {
       const found = approximate(text, basis, quote, start.at, false);
       if (!found) continue;
-      const [from, to] = trimmed(text, found.from, found.to, basis.quote);
+      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
     }
   }
@@ -7250,10 +7305,28 @@ function strictly(text, bases) {
   }
   return { status: ambiguous ? "ambiguous" : "detached" };
 }
+// Where one basis is in the current text: its own offsets when recorded for this text, else its clear best place.
+function placeOf(text, hash, basis) {
+  if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return { from: basis.from, to: basis.to };
+  return locateBasis(text, basis, frontMatterEnd(text), new Map())?.found || null;
+}
+// Ranges overlap, or contain each other; a point (deleted passage) meets a range it touches.
+const meets = (a, b) => a.from === a.to || b.from === b.to ? a.from <= b.to && b.from <= a.to : a.from < b.to && b.from < a.to;
+// After a range chosen by hand, only the newest choice counts, plus later hints that follow that same passage: from the
+// device that chose it (its editor follows the choice), or whose place overlaps the chosen passage in the current text.
+// A later hint of the old passage (a build that ignores "selected" files, or an editor that mapped the old range before
+// the choice arrived) never takes the thread back, whatever its clock says.
+function afterChoice(text, hash, hints, chosen, order) {
+  const pick = hints.filter(hint => hint.source === "selected" && String(hint.at || "") === chosen).sort(order)[0];
+  const span = placeOf(text, hash, pick);
+  return hints.filter(hint => hint === pick || (hint.source !== "selected" && String(hint.at || "") >= chosen
+    && ((hint.writer === pick.writer && hint.device === pick.device) || (span && (place => place && meets(place, span))(placeOf(text, hash, hint))))));
+}
 // Resolves a comment anchor against the current note. Bases are the record anchor plus valid position hints for this
 // anchor revision (anchor-hints.js). A basis recorded for exactly this text attaches at its offsets (`exact`; an
 // editor's hint before a confirmed one before the anchor). Otherwise every basis proposes its best place and the
-// strongest wins (ties: editor hints, then confirmed ones, then the anchor; the clock decides last). Returns
+// strongest wins (ties: chosen ranges, editor hints, confirmed ones, then the anchor; the clock decides last). A
+// "selected" hint (a range a member chose by hand) retires the anchor and every hint written before it. Returns
 // { status: "attached" | "ambiguous" | "detached", from, to, line, exact, quote, strong }, with `deleted` when only the
 // place of a deleted passage is known; `strong` says both contexts or a well-anchored quote agreed. With
 // `{ strict: true }` only exact bases and unique quotes with unchanged context attach. Pure and deterministic.
@@ -7263,7 +7336,12 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
   const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
   const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
-  const bases = [...(Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision)).sort(order), anchor];
+  let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
+  // A range chosen by hand replaces the passage: hints written before the newest choice, and the record anchor, no
+  // longer say where the thread is (a chosen passage that is gone leaves the thread lost, never back on its old text).
+  const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
+  if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
+  const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
   for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
   if (strict) return strictly(text, bases);
   const matterEnd = frontMatterEnd(text), memo = new Map();
@@ -8036,7 +8114,7 @@ const { MarkdownRenderer, Menu, setIcon } = require("obsidian");
 const { normalize, blocks, displayLines } = __orbitUse("orbit-collab-core/excerpt.js");
 const { canEdit } = __orbitUse("orbit-collab-core/permissions.js");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
-const { PRIORITIES } = __orbitUse("orbit-collab-core/core.js");
+const { PRIORITIES, safeNotePath } = __orbitUse("orbit-collab-core/core.js");
 
 const VIEW_TYPE = "orbit-board";
 const DRAG_TYPE = "application/x-orbit-board-task";
@@ -8498,6 +8576,24 @@ function selectionWithin(node) {
 }
 Object.assign(module.exports, { chip, openMenu, selectionWithin, tidyMentions, collator });
 
+// Where a stored document path lives now (Identity's moves; the path itself while it exists or when nothing is known).
+function followPath(api, path) {
+  let next = null;
+  try { next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path) : null; } catch { next = null; }
+  return next && safeNotePath(next) ? next : path;
+}
+// Journal tasks (older builds) keep their related note in the journal; the Board shows it at its current path. Indexed
+// tasks already come followed from the workspace.
+function followTasks(api, tasks) {
+  return tasks.map(task => {
+    const note = task?.values?.note;
+    if (task?.source || typeof note !== "string" || !note) return task;
+    const next = followPath(api, note);
+    return next === note ? task : { ...task, values: { ...task.values, note: next } };
+  });
+}
+Object.assign(module.exports, { followPath, followTasks });
+
 },
 "orbit-collab-core/excerpt.js": (module, exports) => {
 "use strict";
@@ -8776,6 +8872,35 @@ function plain(text, limit = 140) {
     .replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
 }
 function titleOf(path) { return String(path || "").split("/").at(-1).replace(/\.md$/i, ""); }
+// Moves from Identity's moves (Git renames and this session's): a document this history belongs to, or one it links,
+// moved. Each is a "moved" event {at (ms), actor, from, to, linked} in the lane of who moved it; nothing notifies.
+function moveEvents(api, paths, { since = 0, linked = false } = {}) {
+  const moves = api?.moves, events = [], seen = new Set();
+  if (typeof moves?.history !== "function") return events;
+  for (const path of paths) {
+    if (typeof path !== "string" || !path || seen.has(path)) continue;
+    seen.add(path);
+    let chain = [];
+    try { chain = moves.history(path) || []; } catch { chain = []; }
+    for (const move of chain) if (Number(move.at) >= since) events.push({ type: "moved", at: Number(move.at), actor: move.login || "", from: move.from, to: move.to, linked });
+  }
+  return events;
+}
+// Where a stored path lives now (the path itself while it exists or when nothing is known).
+function followPath(api, path) {
+  let next = null;
+  try { next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path) : null; } catch { next = null; }
+  return typeof next === "string" && next ? next : path;
+}
+// Inserts events into a timeline that is already in order, each after the events of its time or earlier.
+function insertEvents(events, extra) {
+  const result = [...events];
+  for (const event of [...extra].sort((a, b) => a.at - b.at)) {
+    const index = result.findIndex(item => Number(item.at) > event.at);
+    result.splice(index < 0 ? result.length : index, 0, event);
+  }
+  return result;
+}
 
 // Highlighter chips: the review state and, from the second round on, the round.
 function stateChip(parent, state, className = "") {
@@ -8891,7 +9016,7 @@ function edgePath(x1, y1, x2, y2) {
 // commits), ballots as diamonds (like verdicts) and computed steps (`computed`, written by nobody) as clocks.
 const DECISION_STEPS = Object.freeze({ created: "created", started: "opened", ended: "closed", outcome: "closed", reopened: "reopened", archived: "archived",
   tiebreak: "tiebreak" });
-const DECISION_EDITS = new Set(["context", "definition", "settings", "links"]);
+const DECISION_EDITS = new Set(["context", "definition", "settings", "links", "moved"]);
 
 // Node shapes around (0, 0): commit dot, Agent ring with a spark, state target, verdict diamond, comment bubble with a
 // speech glyph, computed clock and decision square.
@@ -9050,6 +9175,12 @@ function describe(row, event, context) {
     if (event.label) toneChip(what, t("Outcome: {label}", { label: shortText(event.label, 30) }), "green");
     else if (event.counts?.length) el(what, "span", "orbit-trajectory-subject", event.counts.map(item => `${shortText(item.label, 18)} ${item.count}`).join(" · "));
     if (event.text) el(what, "span", "orbit-trajectory-subject", event.text);
+    return {};
+  }
+  if (event.type === "moved") {
+    // Names, or the folders when only the folder changed.
+    const name = (path, other) => titleOf(path) !== titleOf(other) ? titleOf(path) : String(path || "").replace(/\.md$/i, "");
+    verb(t(event.linked ? "Related document “{from}” moved to “{to}”" : "Document “{from}” moved to “{to}”", { from: name(event.from, event.to), to: name(event.to, event.from) }));
     return {};
   }
   if (DECISION_EDITS.has(event.type)) {
@@ -9240,6 +9371,7 @@ class TrajectoryModal extends Modal {
     this.refs = [
       [workspace, workspace?.on?.("orbit-reviews:changed", path => { if (!path || path === this.path) schedule(); })],
       [workspace, workspace?.on?.("orbit-collab:changed", schedule)],
+      [workspace, workspace?.on?.("orbit-moves:changed", schedule)],
       [cache, cache?.on?.("changed", file => { if (file?.path === this.path) schedule(); })],
     ].filter(([, ref]) => ref);
     void this.load();
@@ -9270,6 +9402,9 @@ class TrajectoryModal extends Modal {
     try { row = reviews.get(this.path); timeline = await reviews.timeline(this.path); }
     catch (error) { if (!this.closed && serial === this.serial) this.report(message(error), "error"); return; }
     if (this.closed || serial !== this.serial) return;
+    // The page's own moves join its history.
+    const moved = moveEvents(identity(this.app), [this.path]);
+    if (moved.length && Array.isArray(timeline?.events)) timeline = { ...timeline, events: insertEvents(timeline.events, moved) };
     const key = JSON.stringify([row, timeline, language()]);
     if (key === this.key) return;
     this.key = key; this.row = row;
@@ -9314,7 +9449,7 @@ class TrajectoryModal extends Modal {
 
 async function openTrajectory(app, path) {
   if (typeof path !== "string" || !path) throw new Error("This page is not available for review.");
-  const modal = new TrajectoryModal(app, path);
+  const modal = new TrajectoryModal(app, followPath(identity(app), path)); // A stored path of a page that moved since.
   modal.open();
   return modal;
 }
@@ -9433,6 +9568,9 @@ async function decisionTimeline(api, id) {
       text: String(record.values.text || "").replace(/\s+/g, " ").trim().slice(0, 160), resolved: Boolean(root.values.resolved) });
   }
   if (decision.archived) events.push({ type: "archived", at: atOf(decision.archived.at), actor: decision.archived.actor || "" });
+  // Linked pages that moved after the decision was created (decision format 2 links).
+  const pages = (Array.isArray(decision.values?.links) ? decision.values.links : []).filter(link => link?.kind === "page").map(link => followPath(api, link.target));
+  events.push(...moveEvents(api, pages, { since: atOf(inOrder(decision.history)[0]?.at), linked: true }));
   // The tie-breaker's record that counts for this round (decision format 2), in the tie-breaker's lane.
   const tiebreak = decision.tiebreak;
   if (tiebreak?.choice) events.push({ type: "tiebreak", at: atOf(tiebreak.at), actor: tiebreak.actor || "", choice: tiebreak.choice, label: optionLabel(definitionAt(atOf(tiebreak.at)), tiebreak.choice) });
@@ -9515,7 +9653,7 @@ class DecisionHistoryModal extends Modal {
     // Live: new ballots, comments and steps refresh it in place.
     const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load(); }, 350); };
     const workspace = this.app.workspace;
-    this.refs = ["orbit-collab:changed", "orbit-language:changed"].map(name => [workspace, workspace?.on?.(name, schedule)]).filter(([, ref]) => ref);
+    this.refs = ["orbit-collab:changed", "orbit-language:changed", "orbit-moves:changed"].map(name => [workspace, workspace?.on?.(name, schedule)]).filter(([, ref]) => ref);
     void this.findSource();
     void this.load();
   }
@@ -11718,7 +11856,7 @@ const {
   VIEW_TYPE, TASK_FIELDS, PERMISSION_LABELS, DEFAULT_TASK, element, button, input, select, titleCase, conflicted, same, copy,
   short, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, nextRank,
   changedFields, assertUnchanged, renderConflicts, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
-  pickAssignees, commentsApi, commentsPlaceholder, relativeTime, dateTime, localDay, options, collator,
+  pickAssignees, commentsApi, commentsPlaceholder, relativeTime, dateTime, localDay, options, collator, followTasks,
 } = __orbitUse("orbit-board/src/ui.js");
 const { BoardModal, kitButton, kitField, chip } = __orbitUse("orbit-board/src/modals.js");
 const { breadcrumb, fileName } = __orbitUse("orbit-board/src/mentions-panel.js");
@@ -11772,6 +11910,30 @@ function observerMark(row, login, api) {
   const mark = element(row, "span", "orbit-board-activity-icon"), label = api?.getMembers?.().find(member => member.id === login)?.label;
   setIcon(mark, "eye"); mark.setAttribute("role", "img");
   mark.setAttribute("aria-label", t("Recorded by {name}'s device; who made the change is unknown", { name: label && label !== login ? `${label} (@${login})` : `@${login}` }));
+}
+// Moves of the task's related documents and of its source note (another note than the task's own), from Identity's
+// moves (Git renames and this session's): the unified log shows them like changes, with who moved it and when. Only
+// moves after `since` (the task's first record) belong to it. Rows carry no notification; they are read here.
+function movedRows(api, record, since = "") {
+  const moves = api?.moves, rows = [], seen = new Set();
+  if (typeof moves?.history !== "function" || !record) return rows;
+  const name = (path, other) => noteName(path) !== noteName(other) ? noteName(path) : String(path).replace(/\.md$/i, "");
+  const add = (path, text) => {
+    if (typeof path !== "string" || !path || seen.has(path)) return;
+    seen.add(path);
+    let chain = [];
+    try { chain = moves.history(path) || []; } catch { chain = []; }
+    for (const move of chain) {
+      const at = new Date(move.at).toISOString();
+      if (since && at < since) continue;
+      rows.push({ at, actor: move.login || "", text, from: name(move.from, move.to), to: name(move.to, move.from), moved: true });
+    }
+  };
+  const links = documentLinks(record);
+  for (const path of links) add(path, "Related document “{from}” moved to “{to}”");
+  const note = record.values?.note;
+  if (note && note !== record.source?.path && !links.includes(note)) add(note, "Source note “{from}” moved to “{to}”");
+  return rows;
 }
 // Observation rows, newest first. One change seen by several members (equal projections, one after the other) shows
 // once, at the earliest time, with that observer; a member's first index only when nothing earlier is known.
@@ -12416,7 +12578,7 @@ class TaskEditorModal extends BoardModal {
       let patch = draft;
       let resolve = false;
       if (this.record) {
-        const current = api.get("task", this.id);
+        const current = followTasks(api, [api.get("task", this.id)].filter(Boolean))[0]; // As the dialog showed it.
         if (!current) throw new Error("Task unavailable. Your inputs are kept.");
         if (!canWriteTask(current, api.getActor(), true)) throw new Error("You do not have permission to edit this item.");
         if (!same(this.conflictBase, current.conflicts || {})) throw new Error("The conflict state changed. Review and explicitly reload the latest task; your inputs are kept.");
@@ -12900,6 +13062,8 @@ class TaskDetailModal extends BoardModal {
         fields: Object.keys(intents.get(entry.intent)?.patch || {}) })), ...observedRows(audit, this.id)].sort((a, b) => b.at.localeCompare(a.at));
       if (!entries.length) entries = (record?.history || []).map((event, index) => ({ at: event.at, actor: event.actor, text: index ? "Updated the task" : "Created the task",
         fields: index ? Object.keys(event.patch || {}) : [] })).reverse();
+      const shown = followTasks(api, [record].filter(Boolean))[0], times = [...audit.map(entry => entry.at), ...(record?.history || []).map(event => event.at)].filter(at => typeof at === "string").sort();
+      entries = [...entries, ...movedRows(api, shown, times[0] || "")].sort((a, b) => b.at.localeCompare(a.at));
     } catch (error) {
       element(list, "p", "orbit-ui-field-help").textContent = errorText(error);
       return;
@@ -12912,7 +13076,7 @@ class TaskDetailModal extends BoardModal {
       else if (entry.actor) api?.renderPerson?.(row, entry.actor);
       const text = element(row, "span", "orbit-board-activity-text");
       const known = [...new Set((entry.fields || []).filter(field => TASK_FIELDS.includes(field) || field === "assignees").map(field => field === "assignees" ? "assignee" : field))];
-      text.textContent = known.length ? t(entry.observed ? "{fields} changed" : "Changed {fields}", { fields: known.map(fieldLabel).join(t(", ")) }) : t(entry.text, { name: entry.name });
+      text.textContent = known.length ? t(entry.observed ? "{fields} changed" : "Changed {fields}", { fields: known.map(fieldLabel).join(t(", ")) }) : t(entry.text, { name: entry.name, from: entry.from, to: entry.to });
       const time = element(row, "time", "orbit-board-activity-time");
       time.textContent = relativeTime(entry.at); time.title = dateTime(entry.at);
     }
@@ -12967,9 +13131,10 @@ const PACK_INDEX = /^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const ITEM_FIELDS = ["id", "kind", "nativeKind", "assignees", "parentId"];
 const VALUE_FIELDS = ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "archived", "owner", "permission", "editors"];
 const SOURCE_FIELDS = ["path", "text", "checkbox", "checkStatus", "blockId", "managed", "documentTask", "structure"];
-// A member task block also holds derived text: its metadata line (fields, rank, links) and the projected comments,
-// which change with every reorder or comment. The recorded text leaves both out.
-const MEMBER_METADATA = /^<!-- orbit-task:\{[^\r\n]*\} -->(?:\r?\n)?/gm;
+// A member task block also holds derived text: its metadata line (fields, rank, links), the readable meta line generated
+// from it (parent, people, dates, document links: Obsidian rewrites its links when a document moves) and the projected
+// comments, which change with every reorder or comment. The recorded text leaves them out.
+const MEMBER_METADATA = /^<!-- orbit-task:\{[^\r\n]*\} -->(?:\r?\n)?/gm, MEMBER_META_LINE = /^[^\r\n]*<!-- orbit-meta -->\r?(?:\n|$)/gm;
 const MEMBER_COMMENTS = /^<!-- orbit-comments:begin [0-9a-f-]{36} [0-9a-f]{64} -->\r?\n[\s\S]*?^<!-- orbit-comments:end [0-9a-f-]{36} -->(?:\r?\n)?/gm;
 
 const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -12992,7 +13157,7 @@ function observedItem(item) {
   const result = pick(item, ITEM_FIELDS);
   if (plain(item.values)) result.values = pick(item.values, VALUE_FIELDS);
   if (plain(item.source)) result.source = pick(item.source, SOURCE_FIELDS);
-  if (item.source?.personal === true && typeof result.source.text === "string") result.source.text = result.source.text.replace(MEMBER_METADATA, "").replace(MEMBER_COMMENTS, "");
+  if (item.source?.personal === true && typeof result.source.text === "string") result.source.text = result.source.text.replace(MEMBER_METADATA, "").replace(MEMBER_META_LINE, "").replace(MEMBER_COMMENTS, "");
   return result;
 }
 // Whether the observer's device records a change of this item (full index items; either may be missing): assignees

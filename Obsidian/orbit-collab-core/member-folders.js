@@ -21,8 +21,9 @@ const BOARD_NAME = "个人看板.md";
 const keyOf = value => value.normalize("NFKC").toLowerCase();
 const under = (path, folder) => keyOf(path) === keyOf(folder) || keyOf(path).startsWith(`${keyOf(folder)}/`);
 const normalizeText = text => text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
-// Contributor (Author) edits keep the stricter owner-only default; other document writes use documentPolicy(fm).
-function documentPermission(fm) { return documentPolicy(fm, "owner"); }
+// Contributor (Author) edits follow the document policy like other edits: anyone who may edit the note (team by default)
+// may add and remove contributors. Ownership and permission stay owner-only (DocumentPolicyModal).
+function documentPermission(fm) { return documentPolicy(fm); }
 function folderPaths(login, label) {
   const name = `${label} (@${login})`;
   const memberFolder = `${ROOTS.member}/${name}`, weeklyFolder = `${ROOTS.weekly}/${name}`;

@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-为**独立的 Obsidian 桌面插件**提供共享协议、Markdown 工作区服务、可重复构建、本地 Agent CLI 与离线检查。本目录不能作为插件安装。**作为 Orbit 协作套件 0.0.3 一起发布（Identity、Board、Decisions 0.0.3；Comments、Notify、Sync 0.0.2；Split Explorer 0.0.5，套件的第七个插件）。请将所有已安装的 Orbit 插件与当前 Identity 构建同时更新。** 协议 API 版本 1 与插件版本不同。
+为**独立的 Obsidian 桌面插件**提供共享协议、Markdown 工作区服务、可重复构建、本地 Agent CLI 与离线检查。本目录不能作为插件安装。**作为 Orbit 协作套件 0.0.4 一起发布（Identity、Board、Decisions 0.0.4；Comments、Notify、Sync 0.0.3；Split Explorer 0.0.6，套件的第七个插件）。请将所有已安装的 Orbit 插件与当前 Identity 构建同时更新。** 协议 API 版本 1 与插件版本不同。
 
 | 插件 | 职责 |
 | --- | --- |
@@ -65,13 +65,17 @@ Identity 实例化运行中的协作日志、工作区服务和本地 **Reminder
 
 成员标签作为别名，只在无歧义时解析；`@login`、唯一 `@alias` 及 `@{alias with spaces}` 保持稳定登录名署名。`@all`、`@所有人` 和 `@everyone`（也包括 `@{all}`）提及名册中的所有成员，绝不视为登录名或别名；这些词作为别名被保留。可选的共享 `rosterSource` **只读取 Markdown 表格第一列中反引号括起的有效登录名**。不读取角色，也不创建其他人的自行加入事件。仅来自名册的建议与真实自行登记的卡片仍可区分。成员选择器修改选中的作者／负责人／参与者，不改变本地操作者。自我登记不是任命、权限列表或认证。
 
-**`Author` 是规范的 GitHub 贡献者列表**，支持多个登录名。显式 **`Author: []`** 表示没有署名贡献者，阻止自动用操作者署名或旧字段回退。**`orbit_owner` 表示独立、明确的所有权**，贡献者不会因列入列表而获得所有者权限。旧标量 `orbit_author` 仅在 `Author` 缺失时作为兼容读取回退；还须缺少 `orbit_owner` 才提供旧所有权。`document.author` **追加**选中的已登记成员并去重，**绝不替换**已有贡献者或转移所有权。显式规范化编辑保留有依据的旧所有权；扫描不批量迁移作者。
+**`Author` 是规范的 GitHub 贡献者列表**，支持多个登录名。显式 **`Author: []`** 表示没有署名贡献者，阻止自动用操作者署名或旧字段回退。**`orbit_owner` 表示独立、明确的所有权**，贡献者不会因列入列表而获得所有者权限。旧标量 `orbit_author` 仅在 `Author` 缺失时作为兼容读取回退；还须缺少 `orbit_owner` 才提供旧所有权。笔记的文档策略允许编辑的人（默认整个团队）都可以添加和移除贡献者（`document.author` 追加一位已登记成员，`document.authors` 添加、移除或设定整个列表）；这些操作都不转移所有权。编辑人类分区笔记的正文时，编辑者会被加入 `Author`，`updated` 设为今天，静默进行，不进入撤销历史。显式规范化编辑保留有依据的旧所有权；扫描不批量迁移作者。
 
-原生新笔记署名默认开启，但要求**捕获的 `Vault.create` 意图**、允许且未被 Git 跟踪的路径、有效操作者，以及没有已有的 `Author`、`author`、`orbit_author`、`authors` 属性（包括空值）。符合条件的新人工笔记及显式人工创建命令使用 `Author: [<actor>]`、明确的 `orbit_owner` 和缺失的本地日历 `added`／`updated` 日期，**不添加人员标签**。不会普遍依据文件系统创建事件署名，也不在启动时补填。Git／导入／已有／离线文档不会被重新署名为观察者。使用 `Vault.create` 的本地插件／导入器会被视作本地创建者，应保留原件及原作者；本地创建意图不是人工创作证明。
+原生新笔记署名默认开启，但要求**捕获的 `Vault.create` 意图**、允许且未被 Git 跟踪的路径、有效操作者，以及没有已有的 `Author`、`author`、`orbit_author`、`authors` 属性（包括空值）。人类分区中符合条件的新笔记及显式人工创建命令使用 `added`、`updated`、`Author: [<actor>]` 和明确的 `orbit_owner`，按统一顺序排列，并尽可能直接写进创建的文本，**不添加人员标签**；在智能体分区新建的笔记只带日期。不会普遍依据文件系统创建事件署名，也不在启动时补填。Git／导入／已有／离线文档不会被重新署名为观察者。使用 `Vault.create` 的本地插件／导入器会被视作本地创建者，应保留原件及原作者；本地创建意图不是人工创作证明。
 
 **Agent `document.create` 是可靠的显式创建入口，但默认使用 `Author: []`。** 操作者只是审计 actor，不是推断出的贡献者或所有者。适用时在 `content` frontmatter 中提供有依据的贡献者及所有权。明确的规范值（包括空贡献者列表）优先；仅在允许回退时规范化旧输入。添加缺失日期，缺省 `origin` 为 `agent`，不生成人员标签。未知历史作者保持未知。
 
 捕获的创建意图绑定**实际创建的 `TFile` 和创建时的操作者**。只有同一文件重命名到允许路径时才转移意图，删除／替换时清除。署名会重新检查文件和捕获的操作者；外部导入不能只因复用路径而继承意图。公开的 `api.refresh({ identity: true })` 会转发选项，调用方可要求在刷新协作日志之外重新读取 Git 身份。
+
+**文档属性**（`properties.js`，由 Identity 以 `api.properties` 提供）是整个套件统一的模型：标准顺序（`added`、`updated`、`Author`、`Agent`、`origin`、`status`、审阅相关字段、`orbit_*` 字段、`workspace`、`aliases`、`tags`、`cssclasses`、`sources`）、Obsidian 属性类型、每类笔记（人工笔记、Agent 页面、成员看板页面、智能体文件）的必需和可选字段，以及它会并入标准字段的遗留字段（`orbit_author`、`author`、`authors`、`agent`、`agents`、`reviewed_by`、`reviewed_at`、`review_basis`）。Orbit 写入 front matter 时始终保持标准顺序；**规范文档属性**（`document.normalize`）一次整理一篇笔记，绝不猜测日期或人员。
+
+**改名的文档**（`path-moves.js`，由 Identity 以 `api.moves` 提供）由 Git 的改名检测加上本次会话中的改名（包括文件夹）推导得出：`resolve(path)` 给出原先位于 `path` 的文档的当前路径，`history(path)` 给出把它带到这里的移动，有新的移动时触发 `orbit-moves:changed`。看板任务的关联、决策的关联页面、评论讨论和通知都借助它跟随改名，不新增记录，移动也不发通知。见 [CONTRACT.md（英文）](CONTRACT.md#document-properties)。
 
 Identity 自动管理 `团队/成员与分工/<alias> (@<login>)/` 及 `团队/进展汇报/周报/<alias> (@<login>)/` 成员／周报文件夹，并无需用户操作地创建两个受管理成员文件：`个人看板.md` 链接页和不含任务的 `任务与待办.md`。它们是 Orbit 管理的看板数据（`orbit_kind: personal-board`／`personal-tasks`、`Author: []`、一行中性的“由 Orbit 自动维护”提示），不是 Agent 撰写的正文：不带 `origin: agent` 或 Agent 横幅，新笔记署名也不会改动它们。如果扫描范围、Identity 本地排除或 Obsidian 的“已排除的文件”覆盖了它们，状态栏会说明原因，而不是静默失败。新任务使用成员专用的 `任务与待办.md`。别名变化只通过 **`app.fileManager.renameFile`** 重命名能证明受管理所有权的文件夹；要求启用内部链接更新，并检查同名冲突／所有权／路径／操作者，保护受影响的已打开或未保存笔记。不接管或覆盖已有手写文件夹、受保护路径或符号链接。中断后保留文件夹标记及 `Agent/collaboration/member-folders/` 映射，不保证多文件夹事务。详见 [Identity 保护规则](../orbit-identity/README.zh-CN.md#受管理成员文件夹)。
 

@@ -9,8 +9,13 @@ const CODE = new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx", "css", "scss", "le
   "vue", "svelte", "lock", "gitignore", "gitattributes", "editorconfig", "env"]);
 const JSON_EXT = new Set(["json", "canvas"]);
 const LFS = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/;
-const LIST_KEYS = new Set(["tags", "tag", "aliases", "alias", "cssclasses", "cssclass", "orbit_reviewers", "orbit_assignees"]);
+// Front matter keys merged as sets (contributor lists such as Author, tags) and keys merged to the later date (`updated`):
+// the suite's property model (properties.js SET_KEYS / LATEST_KEYS) plus older spellings. Compared in lowercase.
+const properties = require("../../orbit-collab-core/properties");
+const LIST_KEYS = new Set(["tags", "tag", "aliases", "alias", "cssclasses", "cssclass", ...properties.SET_KEYS].map(key => key.toLowerCase()));
 const DATE_KEY = /^(updated|modified|last_?modified|lastmod|date_?modified|date_?updated|updated_?at|modified_?at|mtime)$/i;
+const LATEST = new Set(properties.LATEST_KEYS.map(key => key.toLowerCase()));
+const latestKey = key => DATE_KEY.test(key) || LATEST.has(key.toLowerCase());
 // Tokens for the word-level merge: one token per CJK character, runs of letters and digits, runs of spaces, each newline,
 // and every other character on its own.
 const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uffef";
@@ -187,6 +192,8 @@ function later(ours, theirs) {
   if (Number.isFinite(x) && Number.isFinite(y)) return y > x ? theirs : ours;
   return b > a ? theirs : ours;
 }
+// Where a key that leads theirs' front matter goes: after a leading preamble (comments before the first key), if any.
+const firstKey = out => (out[0]?.key === "\u0000preamble" ? 1 : 0);
 function mergeFrontMatter(base, ours, theirs) {
   const map = blocks => new Map(blocks.map(block => [block.key, block.text]));
   const b = map(yamlBlocks(base)), o = yamlBlocks(ours), om = map(o), th = yamlBlocks(theirs), tm = map(th);
@@ -199,7 +206,7 @@ function mergeFrontMatter(base, ours, theirs) {
     // Deleted on one side and changed on the other: keep the changed value.
     if (ov === undefined) return tv;
     if (tv === undefined) return ov;
-    if (DATE_KEY.test(key)) return later(ov, tv);
+    if (latestKey(key)) return later(ov, tv);
     if (LIST_KEYS.has(key.toLowerCase())) { const merged = mergeList(key, bv, ov, tv); if (merged !== null) return merged; }
     const trim = text => (text ?? "").replace(/\n$/, "");
     conflicts.push({ key, base: trim(bv), ours: trim(ov), theirs: trim(tv) });
@@ -207,7 +214,17 @@ function mergeFrontMatter(base, ours, theirs) {
   };
   const seen = new Set();
   for (const block of o) { if (seen.has(block.key)) continue; seen.add(block.key); const value = pick(block.key); if (value !== undefined) out.push({ key: block.key, text: value }); }
-  for (const block of th) { if (seen.has(block.key)) continue; seen.add(block.key); const value = pick(block.key); if (value !== undefined) out.push({ key: block.key, text: value }); }
+  // A key only theirs has goes after the key it follows on their side (not at the end), so the canonical property order
+  // that both sides write survives the merge.
+  let previous = null;
+  for (const block of th) {
+    if (!seen.has(block.key)) {
+      seen.add(block.key);
+      const value = pick(block.key);
+      if (value !== undefined) { const at = previous === null ? -1 : out.findIndex(entry => entry.key === previous); out.splice(at >= 0 ? at + 1 : firstKey(out), 0, { key: block.key, text: value }); }
+    }
+    if (out.some(entry => entry.key === block.key)) previous = block.key;
+  }
   let yaml = "";
   for (const block of out) {
     if (yaml && !yaml.endsWith("\n")) yaml += "\n";

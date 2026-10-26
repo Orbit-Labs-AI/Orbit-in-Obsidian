@@ -2,6 +2,14 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.3 — 2026-10-26
+Round 6 ("Bug Fix 3"): no more duplicate notifications and activity rows.
+
+- **Moves are silent.** Moving or renaming notes no longer notifies anyone: page moves and the link updates Obsidian makes in other notes are not edits. Changes to properties only (such as the automatic author and update-date entries) and comments following their text stay silent as before. A move of many notes no longer turns a real edit in the same commit into a "changed N pages" summary.
+- **One entry per person and page.** A person's later changes to the same page join the unread entry (for up to a day, with one banner) instead of adding new entries; once you read it, the next change starts a new one. Comments by one person on one document fold the same way. Mentions, decision requests, comment mentions and assignments never join such an entry: they keep their own entry and banner.
+- **One entry per change.** Several mentions of you in one change are one entry, and repeated agent review notices for a page fold into one.
+- **Moved pages open at their new place.** A notification about a page that moved opens it at its new place instead of saying it is no longer available.
+
 ## 0.0.2 — 2026-10-23
 - **The same Notify on every device of your account.** Read marks, archived to-dos, snoozes, delivered banners and the inbox's tab and groups follow your GitHub account through account state (`Agent/collaboration/accounts/<login>/notify--<device>.json`); this device's earlier marks move there once. Archived to-dos no longer come back: archive marks never expire while the to-do is listed, and task and decision to-dos stay archived when their reminder renews (a deadline turning overdue).
 - **Identical activity history.** Rows are derived from the commits (one row per finished editing change, IDs and times from the commits), so every device shows the same history. A new device loads the last 30 days quietly; the first run of this version rebuilds the history once and counts everything before the upgrade as read.

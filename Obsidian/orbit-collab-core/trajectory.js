@@ -82,6 +82,35 @@ function plain(text, limit = 140) {
     .replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
 }
 function titleOf(path) { return String(path || "").split("/").at(-1).replace(/\.md$/i, ""); }
+// Moves from Identity's moves (Git renames and this session's): a document this history belongs to, or one it links,
+// moved. Each is a "moved" event {at (ms), actor, from, to, linked} in the lane of who moved it; nothing notifies.
+function moveEvents(api, paths, { since = 0, linked = false } = {}) {
+  const moves = api?.moves, events = [], seen = new Set();
+  if (typeof moves?.history !== "function") return events;
+  for (const path of paths) {
+    if (typeof path !== "string" || !path || seen.has(path)) continue;
+    seen.add(path);
+    let chain = [];
+    try { chain = moves.history(path) || []; } catch { chain = []; }
+    for (const move of chain) if (Number(move.at) >= since) events.push({ type: "moved", at: Number(move.at), actor: move.login || "", from: move.from, to: move.to, linked });
+  }
+  return events;
+}
+// Where a stored path lives now (the path itself while it exists or when nothing is known).
+function followPath(api, path) {
+  let next = null;
+  try { next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path) : null; } catch { next = null; }
+  return typeof next === "string" && next ? next : path;
+}
+// Inserts events into a timeline that is already in order, each after the events of its time or earlier.
+function insertEvents(events, extra) {
+  const result = [...events];
+  for (const event of [...extra].sort((a, b) => a.at - b.at)) {
+    const index = result.findIndex(item => Number(item.at) > event.at);
+    result.splice(index < 0 ? result.length : index, 0, event);
+  }
+  return result;
+}
 
 // Highlighter chips: the review state and, from the second round on, the round.
 function stateChip(parent, state, className = "") {
@@ -197,7 +226,7 @@ function edgePath(x1, y1, x2, y2) {
 // commits), ballots as diamonds (like verdicts) and computed steps (`computed`, written by nobody) as clocks.
 const DECISION_STEPS = Object.freeze({ created: "created", started: "opened", ended: "closed", outcome: "closed", reopened: "reopened", archived: "archived",
   tiebreak: "tiebreak" });
-const DECISION_EDITS = new Set(["context", "definition", "settings", "links"]);
+const DECISION_EDITS = new Set(["context", "definition", "settings", "links", "moved"]);
 
 // Node shapes around (0, 0): commit dot, Agent ring with a spark, state target, verdict diamond, comment bubble with a
 // speech glyph, computed clock and decision square.
@@ -356,6 +385,12 @@ function describe(row, event, context) {
     if (event.label) toneChip(what, t("Outcome: {label}", { label: shortText(event.label, 30) }), "green");
     else if (event.counts?.length) el(what, "span", "orbit-trajectory-subject", event.counts.map(item => `${shortText(item.label, 18)} ${item.count}`).join(" · "));
     if (event.text) el(what, "span", "orbit-trajectory-subject", event.text);
+    return {};
+  }
+  if (event.type === "moved") {
+    // Names, or the folders when only the folder changed.
+    const name = (path, other) => titleOf(path) !== titleOf(other) ? titleOf(path) : String(path || "").replace(/\.md$/i, "");
+    verb(t(event.linked ? "Related document “{from}” moved to “{to}”" : "Document “{from}” moved to “{to}”", { from: name(event.from, event.to), to: name(event.to, event.from) }));
     return {};
   }
   if (DECISION_EDITS.has(event.type)) {
@@ -546,6 +581,7 @@ class TrajectoryModal extends Modal {
     this.refs = [
       [workspace, workspace?.on?.("orbit-reviews:changed", path => { if (!path || path === this.path) schedule(); })],
       [workspace, workspace?.on?.("orbit-collab:changed", schedule)],
+      [workspace, workspace?.on?.("orbit-moves:changed", schedule)],
       [cache, cache?.on?.("changed", file => { if (file?.path === this.path) schedule(); })],
     ].filter(([, ref]) => ref);
     void this.load();
@@ -576,6 +612,9 @@ class TrajectoryModal extends Modal {
     try { row = reviews.get(this.path); timeline = await reviews.timeline(this.path); }
     catch (error) { if (!this.closed && serial === this.serial) this.report(message(error), "error"); return; }
     if (this.closed || serial !== this.serial) return;
+    // The page's own moves join its history.
+    const moved = moveEvents(identity(this.app), [this.path]);
+    if (moved.length && Array.isArray(timeline?.events)) timeline = { ...timeline, events: insertEvents(timeline.events, moved) };
     const key = JSON.stringify([row, timeline, language()]);
     if (key === this.key) return;
     this.key = key; this.row = row;
@@ -620,7 +659,7 @@ class TrajectoryModal extends Modal {
 
 async function openTrajectory(app, path) {
   if (typeof path !== "string" || !path) throw new Error("This page is not available for review.");
-  const modal = new TrajectoryModal(app, path);
+  const modal = new TrajectoryModal(app, followPath(identity(app), path)); // A stored path of a page that moved since.
   modal.open();
   return modal;
 }
@@ -739,6 +778,9 @@ async function decisionTimeline(api, id) {
       text: String(record.values.text || "").replace(/\s+/g, " ").trim().slice(0, 160), resolved: Boolean(root.values.resolved) });
   }
   if (decision.archived) events.push({ type: "archived", at: atOf(decision.archived.at), actor: decision.archived.actor || "" });
+  // Linked pages that moved after the decision was created (decision format 2 links).
+  const pages = (Array.isArray(decision.values?.links) ? decision.values.links : []).filter(link => link?.kind === "page").map(link => followPath(api, link.target));
+  events.push(...moveEvents(api, pages, { since: atOf(inOrder(decision.history)[0]?.at), linked: true }));
   // The tie-breaker's record that counts for this round (decision format 2), in the tie-breaker's lane.
   const tiebreak = decision.tiebreak;
   if (tiebreak?.choice) events.push({ type: "tiebreak", at: atOf(tiebreak.at), actor: tiebreak.actor || "", choice: tiebreak.choice, label: optionLabel(definitionAt(atOf(tiebreak.at)), tiebreak.choice) });
@@ -821,7 +863,7 @@ class DecisionHistoryModal extends Modal {
     // Live: new ballots, comments and steps refresh it in place.
     const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load(); }, 350); };
     const workspace = this.app.workspace;
-    this.refs = ["orbit-collab:changed", "orbit-language:changed"].map(name => [workspace, workspace?.on?.(name, schedule)]).filter(([, ref]) => ref);
+    this.refs = ["orbit-collab:changed", "orbit-language:changed", "orbit-moves:changed"].map(name => [workspace, workspace?.on?.(name, schedule)]).filter(([, ref]) => ref);
     void this.findSource();
     void this.load();
   }

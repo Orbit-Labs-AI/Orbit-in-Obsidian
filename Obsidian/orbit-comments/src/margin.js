@@ -30,7 +30,8 @@ const memberList = api => { try { return api?.getMembers?.() || []; } catch { re
 const createdAt = record => String(record?.history?.[0]?.at || "");
 // Aliases are user content: never pass them through t().
 const labelOf = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
-// What a note says about its passage when it is not simply attached; the owner can attach a lost thread again.
+// What a note says about its passage when it is not simply attached; anyone who may edit the note can give a lost
+// thread a new passage (the re-select tool).
 const PASSAGE_STATES = Object.freeze({ deleted: "The commented text was deleted.", ambiguous: "This passage appears more than once in the document.", detached: "The commented text was changed or removed." });
 const passageState = topic => topic.record?.values.anchor?.kind !== "range" ? "" : topic.source?.status === "attached" ? (topic.source.deleted ? "deleted" : "")
   : ["ambiguous", "detached"].includes(topic.source?.status) ? topic.source.status : "";
@@ -89,15 +90,20 @@ class NoteCard {
     this.time = node(head, "time", "orbit-comments-note-time");
     this.body = node(el, "div", "orbit-comments-note-body markdown-rendered");
     this.status = node(el, "p", "orbit-comments-note-status");
-    // The passage was deleted, changed beyond recognition or appears twice: one muted line, and Reattach for its owner.
+    // The passage was deleted, changed beyond recognition or appears twice (or the thread waits for its new passage):
+    // one muted line, with Change range (or Cancel) for members who may edit the note.
     this.passage = node(el, "div", "orbit-comments-note-passage"); this.passage.hidden = true;
     this.passageText = node(this.passage, "span", "");
+    const changeRange = event => { event.stopPropagation?.(); void rail.plugin.run(async () => { rail.plugin.startRangeChange(id, rail.path); }); };
     this.reattach = node(this.passage, "button", "orbit-ui-btn mod-small orbit-comments-note-reattach"); this.reattach.type = "button";
-    this.reattach.addEventListener("click", event => { event.stopPropagation?.(); rail.plugin.startReattach(id, rail.path); });
+    this.reattach.addEventListener("click", changeRange);
     this.foot = node(el, "div", "orbit-comments-note-foot");
     // Expanded: a slim bar (scope, collapse) above the whole thread, which shows every author itself.
     const bar = node(el, "div", "orbit-comments-note-bar");
     this.barLabel = node(bar, "span", "orbit-comments-note-bar-label");
+    // The re-select tool on an open thread: the next selection in the note becomes its passage.
+    this.range = node(bar, "button", "orbit-ui-btn mod-quiet mod-small orbit-comments-note-range"); this.range.type = "button"; this.range.hidden = true;
+    this.range.addEventListener("click", changeRange);
     this.fold = iconButton(bar, "chevron-up", "Collapse thread", () => rail.collapse(id, { focus: true }), "orbit-comments-note-fold");
     this.thread = node(el, "div", "orbit-comments-note-thread");
     // A thread the member deleted a moment ago: while collapsed, the note is one line, Deleted · Undo.
@@ -178,11 +184,13 @@ class NoteCard {
       this.barLabel.textContent = this.document ? t("Whole document") : t("{count} comments", { count: live.length });
       relabel(this.fold, "Collapse thread");
     }
-    const lost = passageState(topic), rootOwner = topic.record?.values.owner || "", reattaching = this.rail.plugin.reattaching?.id === this.id;
-    const own = Boolean(rootOwner) && rootOwner === api?.getActor?.();
-    this.el.classList.toggle("is-lost", Boolean(lost)); this.passage.hidden = !lost;
-    this.passageText.textContent = reattaching ? t("Select the new passage in the document, then click “Attach the thread here”.") : lost ? t(PASSAGE_STATES[lost]) : "";
-    this.reattach.hidden = !lost || !own; this.reattach.textContent = t(reattaching ? "Cancel" : "Reattach");
+    const lost = passageState(topic), reattaching = this.rail.plugin.reattaching?.id === this.id;
+    let able = false;
+    try { able = !this.document && Boolean(api?.comments?.canChangeRange?.(this.id)); } catch { able = false; }
+    this.el.classList.toggle("is-lost", Boolean(lost)); this.el.classList.toggle("is-reselecting", reattaching); this.passage.hidden = !lost && !reattaching;
+    this.passageText.textContent = reattaching ? t("Select the new passage in the document, then click “Use as the new range”.") : lost ? t(PASSAGE_STATES[lost]) : "";
+    this.reattach.hidden = !able && !reattaching; this.reattach.textContent = t(reattaching ? "Cancel" : "Change range");
+    this.range.hidden = !able || Boolean(lost) || reattaching; this.range.textContent = t("Change range");
     this.time.dateTime = at; this.time.textContent = at ? relativeTime(at) : "";
     this.time.title = at && Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString(language()) : "";
   }
@@ -593,9 +601,11 @@ class MarginRail {
   }
   noteFocused(el) { if (this.isFolded && this.shown && el.matches?.(":focus-visible")) this.setOpen(true); }
   // What keeps an open rail from folding: a draft note, an open composer, edit form, menu or delete confirmation, a
-  // pending undo, and (unless the member pressed Escape or ran the command) keyboard focus or the pointer on a note.
+  // pending undo, a thread waiting for its new passage, and (unless the member pressed Escape or ran the command)
+  // keyboard focus or the pointer on a note.
   holds({ keyboard = false } = {}) {
-    if (this.draft || this.thawing) return true;
+    // A thread of this note waiting for its new passage keeps its note (and the hint on it) in view.
+    if (this.draft || this.thawing || (this.plugin.reattaching && this.cards.has(this.plugin.reattaching.id))) return true;
     for (const card of this.cards.values()) if (card.pending || (card.expanded && card.thread.querySelector(IN_USE))) return true;
     if (this.doc.body?.querySelector?.(":scope > .menu")) return true;
     if (keyboard) return false;

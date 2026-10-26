@@ -16,9 +16,11 @@ team vault is a write to everyone's vault.
 
 Each request from `yhyfhgs` is one round: **Bug Fix N** for fixes, **Feature N** for new functions.
 
-1. **Intake.** The team writes feedback in TeamHub `项目/Orbit-Tools/Orbit-Collab/Orbit Collab 使用反馈.md`. When asked,
-   the round's items go below its 已经解决 heading in the requester's own words, and a task **Bug Fix N** (or Feature N)
-   is created with Board's `task.create` as a subtask of the task "Obsidian协作框架", linked to the feedback page.
+1. **Intake.** The team writes feedback in TeamHub `项目/Orbit-Tools/Orbit-Collab/Orbit Collab 使用反馈.md`. A task
+   **Bug Fix N** (or Feature N) is created with Board's `task.create` as a subtask of the task "Obsidian协作框架", with the
+   round's items in the requester's own words, linked to the feedback page. The maintainer's agent keeps the page's
+   已经解决 section: one sub-heading per round, its items sorted into 重大更新 (major update: a new plugin, subsystem or data
+   model), 新功能 (feature) and 问题修复 (bug fix), and links to the round's iteration record, task and decisions.
 2. **Evidence.** Investigate production problems read-only: `git log` and diffs of TeamHub, conflict records in
    `Agent/collaboration/conflicts/` (also deleted ones in history), device records in `Agent/collaboration/devices/`, the
    shared settings in `tools/obsidian/`. Never write to TeamHub to reproduce a problem; reproduce it in the e2e
@@ -36,10 +38,12 @@ Each request from `yhyfhgs` is one round: **Bug Fix N** for fixes, **Feature N**
    [Installing into TeamHub](#installing-into-teamhub).
 7. **Distribution notice.** Tell every member that an update arrived and how to take it safely
    ([below](#distribution-notice)).
-8. **Records.** Write the round's bilingual fix record in TeamHub (`项目/Orbit-Tools/Orbit-Collab/YYYY-MM-DD-Bug Fix N.md`,
-   Chinese first, then English, in the shape of release notes: summary, versions, task and feedback links, what changed
-   by theme, verification, known limits), link it from the round's task and request its review. Update the changelogs and
-   TeamHub's `memory/projects/orbit-tools.md`.
+8. **Records.** Write the round's bilingual iteration record in TeamHub
+   (`项目/Orbit-Tools/Orbit-Collab/迭代记录/YYYY-MM-DD-Bug Fix N.md`, Chinese first, then English, in the shape of release
+   notes: summary, versions, task and feedback links, the changes under 重大更新, 新功能 and 问题修复, verification, known
+   limits), link it from the round's task and request its review (this creates the round's review decision). Create the
+   release decision for the maintainer, update the feedback page's 已经解决, the changelogs and TeamHub's
+   `memory/projects/orbit-tools.md`.
 9. **Release.** Open a version-release pull request from `orbit-collab` to `main` with the release checks. Merge, tag and
    publish only with the maintainer's approval for that release ([release workflow](../../../docs/releases.md)).
 

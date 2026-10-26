@@ -4,6 +4,21 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Split Explorer, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## 0.0.6 — 2026-10-26
+Round 6 ("Bug Fix 3"): drags between the Human and Agent sections keep links working, never land at the vault root by accident and never leave redundant properties behind.
+
+### Fixed
+
+- **Moved notes keep their own links.** After a drop, undo or restore, a moved note's relative Markdown links and embeds that no longer resolve from its new folder point at their targets again, also inside moved folders and for targets moved in the same drop. Only links that worked before the move and fail after it change, in their own `<…>` or `%20` style; the repair is not a history entry. It changes prose only: front matter, code (fenced, indented, inline), `$$` math and HTML comments stay as written, and Orbit-managed member task and board notes are left to Board.
+- **Drops on the other list's empty area only change the section** (as on its label) instead of moving the items to the vault root; a notice offers Undo, and a notice says so when it fails. The empty area of the item's own list still means the vault root, as in Obsidian.
+- **No redundant `workspace` properties.** A moved note, also one inside a moved folder, loses a `workspace` property that only repeats what its new place gives, in the same history entry, so Undo restores it. A needed `workspace` property is written at its place in the suite's property order instead of at the end.
+- **New folder and New note create where you are.** In a section they create in the folder you last clicked there within the last five minutes (never inside the archive folder; New folder also falls back to the open file's folder), not at the vault root, and the Agent section no longer writes a root rule line for a new folder.
+- **Quick drops wait instead of failing.** A drop, undo or restore made while the previous one is still moving waits for it; each drop stays one undoable entry.
+
+### Added
+
+- `api.sectionOf(path)` (`plugin.api`, version 1): `"human"`, `"agent"` or `null`, so other suite plugins (Identity's contributors) follow the sections.
+
 ## 0.0.5 — 2026-10-23
 Split Explorer joins the Orbit collaboration suite: dragging works like normal dragging, archiving keeps folder paths and every drop can be undone.
 

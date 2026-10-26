@@ -299,9 +299,26 @@ module.exports = class OrbitSyncPlugin extends Plugin {
 
   // ---- Editing sessions (sender) and presence (receiver) ----
 
-  // The heading the cursor is under ("" above the first heading).
-  sectionAt(file, line) {
+  // The heading the cursor is under ("" above the first heading and inside the front matter). With an editor it reads
+  // the editor's own text: the metadata cache lags behind edits that shift lines (a property write such as Identity's
+  // contributor update, or a merge above the cursor), and a stale heading position would end the session.
+  sectionAt(file, line, editor = null) {
     let section = "";
+    if (typeof editor?.getLine === "function" && typeof editor.lineCount === "function") {
+      const last = Math.min(line, editor.lineCount() - 1);
+      let from = 0, fence = "";
+      if (String(editor.getLine(0) ?? "").replace(/^\uFEFF/, "") === "---") {
+        for (let n = 1; n < editor.lineCount(); n++) if (editor.getLine(n) === "---") { from = n + 1; break; }
+        if (!from || last < from) return "";
+      }
+      for (let n = from; n <= last; n++) {
+        const text = editor.getLine(n), marker = /^ {0,3}(`{3,}|~{3,})/.exec(text)?.[1];
+        if (marker) { if (!fence) fence = marker[0]; else if (marker[0] === fence) fence = ""; continue; }
+        const heading = !fence && /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(text);
+        if (heading) section = heading[1].trim();
+      }
+      return section;
+    }
     for (const heading of this.app.metadataCache.getFileCache(file)?.headings || []) { if (heading.position.start.line <= line) section = heading.heading; else break; }
     return section;
   }
@@ -313,12 +330,12 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("editor-change", (editor, info) => {
       const file = info?.file;
       if (!file?.path || typeof editor?.getCursor !== "function" || Date.now() - this.lastTyping > 1500) return;
-      try { this.tracker.edit(file.path, this.sectionAt(file, editor.getCursor().line), Date.now()); } catch { /* Tracking is best effort. */ }
+      try { this.tracker.edit(file.path, this.sectionAt(file, editor.getCursor().line, editor), Date.now()); } catch { /* Tracking is best effort. */ }
     }));
     // Leaving the section, closing the note and pausing end a session; the next edit there starts a new one.
     this.registerInterval(window.setInterval(() => {
       const now = Date.now(), view = this.app.workspace.getActiveViewOfType?.(MarkdownView);
-      try { if (view?.file && view.editor) this.tracker.cursor(view.file.path, this.sectionAt(view.file, view.editor.getCursor().line), now); } catch { /* Next tick. */ }
+      try { if (view?.file && view.editor) this.tracker.cursor(view.file.path, this.sectionAt(view.file, view.editor.getCursor().line, view.editor), now); } catch { /* Next tick. */ }
       this.tracker.expire(now);
     }, 1500));
     this.registerEvent(this.app.workspace.on("layout-change", () => { this.tracker.keepOpen(new Set(this.markdownViews().map(view => view.file.path)), Date.now()); this.renderPresence(); }));
@@ -326,12 +343,14 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("rename", (file, old) => { this.tracker.rename(old, file.path); this.presence.rename(old, file.path); }));
     this.registerInterval(window.setInterval(() => this.renderPresence(), 20000));
   }
+  // A member's alias from Identity's roster (as every other Orbit person chip shows it), else the login.
+  presenceName(login) { return this.identity()?.getMembers?.()?.find?.(member => member.id === login)?.label || login; }
   presenceText(list) {
     if (!list.length) return "";
     if (list.length > 1) return t("{count} people are editing", { count: list.length });
-    const [item] = list;
+    const [item] = list, name = this.presenceName(item.login);
     if (item.self) return item.section ? t("You are editing “{section}” on another device", { section: item.section }) : t("You are editing this note on another device");
-    return item.section ? t("@{login} is editing “{section}”", { login: item.login, section: item.section }) : t("@{login} is editing this note", { login: item.login });
+    return item.section ? t("@{name} is editing “{section}”", { name, section: item.section }) : t("@{name} is editing this note", { name });
   }
   // The status bar names who edits the note in front; every open note that someone edits shows a pill in its header.
   renderPresence() {
@@ -351,8 +370,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       }
       pill.replaceChildren();
       node(pill, "span", undefined, "orbit-sync-presence-dot");
-      node(pill, "span", list.length > 1 ? t("{count} people are editing", { count: list.length }) : list[0].self ? t("Editing on your other device") : t("@{login} is editing", { login: list[0].login }));
-      pill.setAttribute("aria-label", list.map(item => this.presenceText([item])).join("\n"));
+      node(pill, "span", list.length > 1 ? t("{count} people are editing", { count: list.length }) : list[0].self ? t("Editing on your other device") : t("@{name} is editing", { name: this.presenceName(list[0].login) }), "orbit-sync-presence-text");
+      // The tooltip adds the login wherever the alias differs from it.
+      pill.setAttribute("aria-label", list.map(item => { const text = this.presenceText([item]); return !item.self && this.presenceName(item.login) !== item.login ? `${text} (@${item.login})` : text; }).join("\n"));
       pill.setAttribute("data-tooltip-position", "bottom");
     }
   }

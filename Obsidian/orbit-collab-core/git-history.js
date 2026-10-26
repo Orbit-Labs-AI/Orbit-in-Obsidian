@@ -197,6 +197,18 @@ class GitHistory {
     }
     return list.sort((a, b) => a.at - b.at);
   }
+  // Renames recorded by Git (non-merge commits, rename detection), oldest first: [{ sha, login, email, at, from, to }].
+  // base may be null for the whole history reachable from head.
+  async renames(base, head) {
+    const range = base ? `${revision(base)}..${revision(head)}` : revision(head);
+    const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--diff-filter=R", "-M", "--name-status", "-z", "--no-color", "--no-show-signature",
+      `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, range, "--"], { maxBuffer: LARGE });
+    const moves = [];
+    for (const commit of parseLog(stdout.toString("utf8"))) for (const entry of commit.paths) {
+      if (entry.status === "R" && entry.oldPath && entry.path && entry.oldPath !== entry.path) moves.push({ sha: commit.sha, login: commit.login, email: commit.email, at: commit.at, from: entry.oldPath, to: entry.path });
+    }
+    return moves;
+  }
   // The newest first-parent ancestor of head committed at or before atMs (author time), or null: where a new device's
   // 30-day activity backfill starts.
   async commitBefore(head, atMs) {

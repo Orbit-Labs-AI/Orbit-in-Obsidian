@@ -12,6 +12,8 @@ const { assertPhysicalPath, splitFrontmatter, digest } = require("../../orbit-co
 const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
 const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy } = require("../../orbit-collab-core/permissions");
 const { folderPaths } = require("../../orbit-collab-core/member-folders");
+const { PathMoves } = require("../../orbit-collab-core/path-moves");
+const properties = require("../../orbit-collab-core/properties");
 const PRIORITY_LABELS = Object.freeze({ none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" });
 const PERMISSION_LABELS = Object.freeze({ team: "Team can edit", participants: "Participants only", owner: "Only the owner" });
 
@@ -26,7 +28,7 @@ const CAPACITY_WARNINGS = Object.freeze({
 });
 // This device's readiness record names its build: the manifest version plus this constant. Bump it with every release,
 // so each device announces a new build once.
-const BUILD = "2026.10.23";
+const BUILD = "2026.10.26";
 // The random ID of this device, per vault, in Obsidian's local storage: never in data.json (written only by Save in the
 // settings), Git or sync, so two devices never share it.
 const DEVICE_KEY = "orbit-identity-device";
@@ -225,6 +227,8 @@ class OrbitIdentityPlugin extends Plugin {
     });
     this.reminderService = new ReminderService(this);
     this.reviewService = new ReviewService(this);
+    // Where renamed documents went (Git renames and this session's renames): relations resolve old paths through it.
+    this.moves = new PathMoves({ app: this.app, actor: () => this.getActor(), onChange: () => { if (!this.disposed) this.app.workspace.trigger("orbit-moves:changed"); } });
     const api = {
       version: 1,
       getActor: () => this.getActor(),
@@ -275,6 +279,12 @@ class OrbitIdentityPlugin extends Plugin {
       // The suite's preferences that other plugins follow ({language}); "orbit-identity:preferences" fires when they change.
       preferences: () => this.preferences(),
       tiebreak: (id, choice) => this.tiebreak(id, choice),
+      // Renamed documents: resolve(path, {since}) is where the document that was at `path` lives now (itself while it
+      // exists, null when gone), history(path) the moves that led to `path`, oldest first; "orbit-moves:changed" fires
+      // when moves arrive. Derived from Git and this session; read-only.
+      moves: Object.freeze({ version: 1, resolve: (path, options) => this.moves.resolve(path, options), history: path => this.moves.history(path), list: () => this.moves.list() }),
+      // The document property model (order, types, kinds, legacy keys): see orbit-collab-core/properties.js.
+      properties,
     };
     // The current CommentsService that Orbit Comments registered, or null while that plugin is absent.
     Object.defineProperty(api, "comments", { enumerable: true, get: () => this.disposed ? null : liveComments(this) });
@@ -328,6 +338,7 @@ class OrbitIdentityPlugin extends Plugin {
       this.watchTeamFiles();
       void this.bootstrapSync();
       void this.announceDevice();
+      void this.moves.start().catch(() => { /* Relations keep their recorded paths until Git can be read. */ });
       // Startup failures stay in the status bar and overview; background work never pops up.
       void this.extension.start().then(async () => {
         if (this.disposed) return;
@@ -352,6 +363,12 @@ class OrbitIdentityPlugin extends Plugin {
       const file = this.activeMarkdownFile();
       if (!this.policyTarget(file)) return false;
       if (!checking) this.openDocumentPolicy(file);
+      return true;
+    } });
+    this.addCommand({ id: "normalize-document-properties", name: t("Normalize document properties"), checkCallback: (checking) => {
+      const file = this.activeMarkdownFile();
+      if (!this.policyTarget(file) || !this.extension) return false;
+      if (!checking) void this.normalizeFromCommand(file);
       return true;
     } });
     this.commandsRegistered = true;
@@ -1070,6 +1087,10 @@ class OrbitIdentityPlugin extends Plugin {
       case "workspace.canvas": return this.workspaceService.exportCanvas(args.ids, { title: args.title });
       case "document.create": return this.workspaceService.createDocument(args.path, args.content || "");
       case "document.author": return this.extension.setAuthor(args.path, args.member);
+      // Contributors: add/remove lists, or set: the whole list. Anyone who may edit the note; returns {path,authors}.
+      case "document.authors": return this.extension.setAuthors(args.path, { add: args.add, remove: args.remove, set: args.set });
+      // Legacy keys folded, known required keys filled, canonical order; returns {path,kind,changed,changes,kept,missing}.
+      case "document.normalize": return this.extension.normalizeDocument(args.path);
       case "document.update":
         if (typeof this.workspaceService.updateDocument !== "function") throw new Error(t("Document updates are unavailable. Update the collaboration plugins together."));
         return this.workspaceService.updateDocument(args.path, args.patch, args.expectedHash);
@@ -1132,6 +1153,16 @@ class OrbitIdentityPlugin extends Plugin {
     if (this.disposed) return;
     if (this.backgroundDepth > 0) { this.backgroundError = messageOf(error); this.changed(); return; }
     new Notice(t("Orbit Identity: {error}", { error: messageOf(error) }), 9000);
+  }
+
+  async normalizeFromCommand(file) {
+    try {
+      this.assertActive();
+      const result = await this.extension.normalizeDocument(file.path);
+      const missing = result.missing.length ? ` ${t("Still missing: {keys}", { keys: result.missing.join(", ") })}` : "";
+      if (result.skipped === "drawing") { new Notice(t("Drawings keep their own properties; nothing was changed."), 6000); return; }
+      new Notice(`${result.changed ? t("Document properties normalized.") : t("Document properties are already in order.")}${missing}`, 6000);
+    } catch (error) { this.notifyError(error); }
   }
 
   openOverview() { if (!this.disposed) new IdentityOverviewModal(this).open(); }
@@ -1266,6 +1297,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.commentsService?.dispose();
     this.commentsService = null; this.commentsRegistration = null;
     this.extension?.dispose();
+    this.moves?.dispose();
     this.actor = null;
     this.api = undefined;
     this.identityRequested = false;
@@ -1984,8 +2016,8 @@ class IdentitySettingsTab extends PluginSettingTab {
       .addDropdown(control => lock("language", control.addOption("zh-CN", t("Simplified Chinese")).addOption("en", t("English")).setValue(draft.language).onChange(value => { draft.language = value; edited(); })));
 
     heading(t("New notes"));
-    new Setting(container).setName(t("Automatically attribute locally created notes"))
-      .setDesc(t("Notes you create on this device record you as author. Notes from Git, imports and existing notes are never relabeled."))
+    new Setting(container).setName(t("Automatically record document authors"))
+      .setDesc(t("Notes you create on this device in the Human section record you as author at once. When you edit a note's text in the Human section, you join its authors and its update date becomes today, without interrupting your typing. Notes from Git and imports are never relabeled."))
       .addToggle(toggle => lock("autoAttributeNewNotes", toggle.setValue(draft.autoAttributeNewNotes).onChange(value => { draft.autoAttributeNewNotes = value; edited(); })));
     new Setting(container).setName(t("Attribute new notes from the folder menu"))
       .setDesc(t("Adds “New attributed Markdown note” to the folder context menu."))

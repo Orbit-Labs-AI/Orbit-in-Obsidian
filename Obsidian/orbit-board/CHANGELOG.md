@@ -2,6 +2,16 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.4 — 2026-10-26
+Round 6 ("Bug Fix 3"): task relations no longer break when a document or task is renamed.
+
+### Fixed
+
+- Related documents and source notes of tasks follow renames and moves, of files and of whole folders, on every device: the Board shows and opens them at their new place, each member's device updates the stored links in that member's own task note (right after a move, when new moves arrive and at startup), and any later edit of a task stores them too. Moves are ordered by Git history, so members' clocks being minutes apart no longer breaks a chain of moves, and a deleted note is never relinked to another note that merely has the same name.
+- A subtask's parent line follows the parent's new title.
+- A task's history lists moves of its related documents and its source note ("Related document “A” moved to “B”", with who and when), without notifications; moves are no longer recorded as changes of the task's source.
+- Properties that Board writes (member task notes, new documents) follow the standard order.
+
 ## 0.0.3 — 2026-10-23
 ### Changed
 

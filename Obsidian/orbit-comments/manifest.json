@@ -1,7 +1,7 @@
 {
   "id": "orbit-comments",
   "name": "Orbit Comments",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "minAppVersion": "1.5.0",
   "description": "Attributed Markdown document and range discussions as margin notes beside the text, with anchors that follow every edit and shared Board Posts.",
   "author": "Orbit Labs contributors",

@@ -445,6 +445,30 @@ function provider(app) {
     .every((name) => typeof api[name] === "function") ? api : null;
 }
 
+// Where a page that a decision links lives now: Identity's moves follow renames and moves (Git and this session); the
+// stored path while it exists or when nothing is known.
+function followPage(api, path) {
+  let next = null;
+  try { next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path) : null; } catch { next = null; }
+  return typeof next === "string" && next && safeNotePath(next) ? next : path;
+}
+// The decision's values with its page links at their current paths (duplicates folded).
+function followedLinks(api, values) {
+  if (!Array.isArray(values?.links) || !values.links.some(link => link?.kind === "page")) return values;
+  const seen = new Set(), links = [];
+  for (const link of values.links) {
+    const next = link?.kind === "page" ? { ...link, target: followPage(api, link.target) } : link, key = `${next?.kind}\0${next?.target}`;
+    if (!seen.has(key)) { seen.add(key); links.push(next); }
+  }
+  return { ...values, links };
+}
+// An owner edit also stores the current paths of linked pages that moved (decision format 2, which writes links).
+function withMovedLinks(api, values, patch) {
+  if (patch.links || teamOf(api).decisionFormat < 2) return patch;
+  const followed = followedLinks(api, values);
+  return followed === values || JSON.stringify(followed.links) === JSON.stringify(values.links) ? patch : { ...patch, links: followed.links };
+}
+
 function boardProvider(app) {
   const api = app.plugins?.plugins?.["orbit-board"]?.api;
   return api?.version === 1 && typeof api.openTask === "function" ? api : null;
@@ -1668,7 +1692,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       const decision = api.get("decision", this.id);
       if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
-      const patch = { status: "open", ...(mode === "reopen" && decision.values.outcome ? { outcome: "" } : {}) };
+      const patch = withMovedLinks(api, decision.values, { status: "open", ...(mode === "reopen" && decision.values.outcome ? { outcome: "" } : {}) });
       await queued(this.plugin, () => api.mutate("decision", this.id, patch, { expectedHeads: decision.heads }));
       const past = Boolean(decision.values.closesAt) && Date.parse(decision.values.closesAt) <= Date.now();
       report(this.ownerStatus, t(mode !== "reopen" ? "Voting started." : past ? "Voting reopened, but its deadline has passed: no new ballots can be cast, and the votes decide the result."
@@ -1732,7 +1756,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
       if (teamOf(api).decisionFormat < 2) throw new Error(EDITING_OFF);
-      const patch = { ...(decision.values.status !== "open" ? { status: "open" } : {}), ...(decision.values.outcome ? { outcome: "" } : {}), closesAt };
+      const patch = withMovedLinks(api, decision.values, { ...(decision.values.status !== "open" ? { status: "open" } : {}), ...(decision.values.outcome ? { outcome: "" } : {}), closesAt });
       await queued(this.plugin, () => api.mutate("decision", this.id, patch, { expectedHeads: decision.heads }));
       this.reopening = false;
       report(this.ownerStatus, t("Voting reopened until {date}.", { date: dateLabel(closesAt) }));
@@ -1792,7 +1816,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       const decision = api.get("decision", this.id);
       if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
-      if (text !== (decision.values.rationale || "")) await queued(this.plugin, () => api.mutate("decision", this.id, { rationale: text }, { expectedHeads: decision.heads }));
+      if (text !== (decision.values.rationale || "")) await queued(this.plugin, () => api.mutate("decision", this.id, withMovedLinks(api, decision.values, { rationale: text }), { expectedHeads: decision.heads }));
       this.ownerDraft = null;
       this.editingContext = false;
       this.releaseKeys();
@@ -1818,7 +1842,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
       if (name === "taskId" && value) checkTask(api, value);
       if ((decision.values[name] || { priority: "none", permission: "team" }[name] || "") === value) return;
-      await queued(this.plugin, () => api.mutate("decision", this.id, { [name]: value }, { expectedHeads: decision.heads }));
+      await queued(this.plugin, () => api.mutate("decision", this.id, withMovedLinks(api, decision.values, { [name]: value }), { expectedHeads: decision.heads }));
       report(this.ownerStatus, t("Saved."));
     } finally {
       this.busy = false;
@@ -2078,10 +2102,11 @@ class DecisionRenderChild extends MarkdownRenderChild {
       Object.assign(row, { label: "Task", tone: LINK_TONES.task, title: task ? taskItem(task).title : t("Unavailable task"), missing: !task, status: task ? statusChip(task) : null });
       if (task && board) row.open = () => board.openTask(link.target);
     } else if (link.kind === "page") {
-      const file = app.vault?.getAbstractFileByPath?.(link.target), slash = link.target.lastIndexOf("/");
-      Object.assign(row, { label: "Page", tone: LINK_TONES.page, title: link.target.slice(slash + 1).replace(/\.md$/i, ""), meta: slash > 0 ? link.target.slice(0, slash) : "",
+      // A page that moved since it was linked shows and opens where it lives now; its row removes that link.
+      const target = row.target = followPage(api, link.target), file = app.vault?.getAbstractFileByPath?.(target), slash = target.lastIndexOf("/");
+      Object.assign(row, { label: "Page", tone: LINK_TONES.page, title: target.slice(slash + 1).replace(/\.md$/i, ""), meta: slash > 0 ? target.slice(0, slash) : "",
         missing: !(file instanceof TFile) });
-      if (file instanceof TFile) row.open = async () => { await this.plugin.openPage(link.target); this.closeDialog?.(); };
+      if (file instanceof TFile) row.open = async () => { await this.plugin.openPage(target); this.closeDialog?.(); };
     } else {
       const other = record || api?.get?.("decision", link.target);
       Object.assign(row, { label: incoming ? REVERSE_LABELS[link.relation] || "Related" : LINK_LABELS[link.relation] || "Related", tone: LINK_TONES[link.relation] || "gray",
@@ -2152,7 +2177,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       onApply: ids => this.changeLinks({ add: ids.map(target => ({ kind: "task", target, relation: "link" })) }) });
   }
   pickLinkedPages() {
-    const linked = outgoingLinks(this.lastDecision?.values).filter(link => link.kind === "page").map(link => link.target);
+    const linked = outgoingLinks(followedLinks(provider(this.plugin.app), this.lastDecision?.values)).filter(link => link.kind === "page").map(link => link.target);
     pickNotes(this.plugin.app, { exclude: linked, title: t("Link pages"),
       onApply: paths => this.changeLinks({ add: paths.map(target => ({ kind: "page", target, relation: "link" })) }) });
   }
@@ -2176,7 +2201,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
       if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
       if (teamOf(api).decisionFormat < 2) throw new Error(EDITING_OFF);
-      const next = applyLinkChanges(decision.values, change, { taskExists: id => { const task = api.get("task", id); return Boolean(task) && !hasConflicts(task); } });
+      // Against the pages' current paths, so a moved page's link is removed by its row and stored at its new path.
+      const next = applyLinkChanges(followedLinks(api, decision.values), change, { taskExists: id => { const task = api.get("task", id); return Boolean(task) && !hasConflicts(task); } });
       if (next.links.length > MAX_LINKS) throw new Error("A decision links at most 50 tasks, pages and decisions.");
       const patch = linkPatch(decision.values, next);
       if (patch.taskId) checkTask(api, patch.taskId);
@@ -2461,6 +2487,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       if (teamOf(api).decisionFormat < 2) throw new Error(EDITING_OFF);
       if (!sameHeads(decision.heads, editing.heads)) throw new Error("This vote changed elsewhere since you started editing. Cancel and edit again to keep the newer version.");
       const patch = definitionChanges(decision.values, this.editValues(decision));
+      if (Object.keys(patch).length) Object.assign(patch, withMovedLinks(api, decision.values, patch));
       if (Object.keys(patch).length) await queued(this.plugin, () => api.mutate("decision", this.id, patch, { expectedHeads: decision.heads }));
       saved = patch;
     } finally {
@@ -3936,7 +3963,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
         outcomeLabel: vote.outcome ? label(vote.outcome) : "", decidedBy: vote.decidedBy, waiting: vote.waiting, conflicted: vote.conflicted },
       id: record.id, title: values.title, options: values.options, mode: values.mode, allowOther: values.allowOther, eligible: values.eligible, quorum: values.quorum,
       closesAt: values.closesAt, priority: priorityOf(values), owner: values.owner, status: values.status, context: values.rationale || "",
-      outcome: values.outcome || "", outcomeLabel: values.outcome ? label(values.outcome) : "", taskId: values.taskId || "", links: values.links || [], reference,
+      outcome: values.outcome || "", outcomeLabel: values.outcome ? label(values.outcome) : "", taskId: values.taskId || "", links: followedLinks(api, values).links || [], reference,
       heads: record.heads, archived: Boolean(record.archived), review: reviewsByDecision(this.app).has(record.id) || reviewShape(values),
       tally: tally && { counts: tally.counts, voters: tally.voters, quorumMet: tally.quorumMet, excluded: tally.excluded,
         ballots: tally.ballots.map(ballot => ({ actor: ballot.actor, choices: ballot.choices, otherText: ballot.otherText,
@@ -3976,7 +4003,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     const reference = (await this.locate(id))?.path || "";
     if (!Object.keys(patch).length) return { decision: this.describeDecision(api, decision, { reference }), changed: [], recheck: false, voided: [] };
     const effects = definition.length ? editEffects(decision, api.list("ballot"), patch) : { recheck: false, voided: [] };
-    const record = await this.enqueue(() => api.mutate("decision", id, patch, { expectedHeads: decision.heads }));
+    const record = await this.enqueue(() => api.mutate("decision", id, withMovedLinks(api, decision.values, patch), { expectedHeads: decision.heads }));
     return { decision: this.describeDecision(api, record, { reference }), changed: Object.keys(patch).map(field => field === "rationale" ? "context" : field),
       recheck: effects.recheck, voided: effects.voided.map(({ actor: voter, choices, reason }) => ({ actor: voter, choices, reason })) };
   }
@@ -4006,7 +4033,9 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       const matches = (decision.values.links || []).filter(item => item.kind === "decision" && item.target.startsWith(link.target.toLowerCase()));
       if (matches.length === 1) link.target = matches[0].target;
     }
-    const next = applyLinkChanges(decision.values, { add, remove }, { taskExists: target => { const task = api.get("task", target); return Boolean(task) && !hasConflicts(task); } });
+    // Pages at their current paths: a removal may name the stored or the current path; a moved page's link is stored anew.
+    for (const link of remove) if (link.kind === "page") link.target = followPage(api, link.target);
+    const next = applyLinkChanges(followedLinks(api, decision.values), { add, remove }, { taskExists: target => { const task = api.get("task", target); return Boolean(task) && !hasConflicts(task); } });
     if (next.links.length > MAX_LINKS) throw coded("invalid", "A decision links at most 50 tasks, pages and decisions.");
     const patch = linkPatch(decision.values, next), reference = (await this.locate(id))?.path || "";
     if (!Object.keys(patch).length) return { decision: this.describeDecision(api, decision, { reference }), changed: [] };
@@ -4082,7 +4111,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       if (status && !(phases[status] || []).includes(votes.get(record.id)?.phase)) return false;
       if (owner && values.owner !== who(owner)) return false;
       if (eligible && values.eligible?.length && !values.eligible.includes(who(eligible))) return false;
-      if (linked && values.taskId !== linked && !(values.links || []).some(link => link?.target === linked)) return false;
+      if (linked && values.taskId !== linked && !(values.links || []).some(link => link?.target === linked || (link?.kind === "page" && followPage(api, link.target) === linked))) return false;
       return !needle || [values.title, values.rationale, ...(values.options || []).map(item => item.label)].some(value => String(value || "").toLocaleLowerCase().includes(needle));
     }).sort((a, b) => latestAt(b).localeCompare(latestAt(a)) || a.id.localeCompare(b.id));
     const reviews = reviewsByDecision(this.app);
@@ -4092,7 +4121,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       const summary = { id: record.id, title: values.title, status: values.status, phase: vote?.phase || "", archived: Boolean(record.archived), owner: values.owner, mode: values.mode,
         closesAt: values.closesAt, deadline: vote?.deadline ?? values.closesAt, priority: priorityOf(values), eligible: values.eligible, quorum: values.quorum,
         outcome: vote ? vote.outcome : values.outcome || "", waiting: vote?.waiting || "", taskId: values.taskId || "",
-        links: values.links || [], review: reviews.has(record.id) || reviewShape(values), heads: record.heads, updated: latestAt(record) };
+        links: followedLinks(api, values).links || [], review: reviews.has(record.id) || reviewShape(values), heads: record.heads, updated: latestAt(record) };
       if (results && !hasConflicts(record) && vote?.tally) {
         Object.assign(summary, { tally: { counts: vote.tally.counts, voters: vote.tally.voters, quorumMet: vote.tally.quorumMet }, result: vote.result });
       }

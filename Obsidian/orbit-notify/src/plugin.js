@@ -211,7 +211,7 @@ class ReminderView extends ItemView {
     this.alive = true; this.contentEl.classList.add("orbit-notify-inbox");
     // Clamps are measured from the rendered height, again whenever wrapping or math changes it.
     if (typeof ResizeObserver === "function") this.observer = new ResizeObserver(entries => { for (const entry of entries) this.measure(this.bodies.get(entry.target)); });
-    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-reviews:changed", "orbit-notify:changed", "orbit-sync:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queue()));
+    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-reviews:changed", "orbit-notify:changed", "orbit-sync:changed", "orbit-moves:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queue()));
     await this.render();
   }
   queue() { if (!this.alive) return; clearTimeout(this.timer); this.timer = setTimeout(() => { void this.render(); }, 60); }
@@ -867,8 +867,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     try {
       const saved = await this.loadData();
       this.delivery = new NotificationDelivery({ state: saved ?? initialState(), save: state => this.saveData(state),
-        notify: input => this.notifier.notify(input), current: (actor, api) => this.current(actor, api), facts: (row, activity, api) => this.bannerFacts(row, activity, api),
-        preview: (row, activity, api) => this.previewText(row, activity, api),
+        notify: input => this.notifier.notify(input), current: (actor, api) => this.current(actor, api), facts: (row, activity, api) => this.bannerFacts(activity ? this.liveRow(row, api) : row, activity, api),
+        preview: (row, activity, api) => this.previewText(activity ? this.liveRow(row, api) : row, activity, api),
         open: (actor, id, api) => this.run(() => this.openTarget(actor, id, api)), report: text => { this.lastError = text; this.changed(); },
         // The account decides what another device already told the member (banners skip it) and shares snoozes.
         shared: {
@@ -876,6 +876,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
           snooze: id => { const store = this.store(), until = store.get(`z:${id}`); return Number.isSafeInteger(until) ? { until, at: store.stamp(`z:${id}`) } : null; },
           deliveredAt: id => (this.store().get(`b:${id}`) === 1 ? this.store().stamp(`b:${id}`) : 0),
           delivered: ids => { const values = {}; for (const id of ids) values[`b:${id}`] = 1; try { this.store().setMany(values); } catch { /* Banners still went out. */ } },
+          // A row the member read on any device closes its entry: the next row of that group starts a new one with a banner.
+          read: row => this.activityRead(row),
         } });
       // A feed that starts from scratch on a new device or after the upgrade: everything before the account's first such
       // start counts as read, so the rebuilt history arrives without a flood of unread rows.
@@ -1187,7 +1189,27 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const before = store.get("feed:readBefore");
     return (Number.isSafeInteger(before) && row.at <= before) || row.read === true;
   }
-  activity(actor) { const store = this.store(actor); return (this.delivery?.inbox(actor) || []).map(row => ({ ...row, read: this.activityRead(row, store) })); }
+  activity(actor) { const store = this.store(actor), api = this.provider(); return (this.delivery?.inbox(actor) || []).map(row => ({ ...this.liveRow(row, api), read: this.activityRead(row, store) })); }
+  // Where a page that a row names lives now: the path itself while it exists, else where Identity's moves say the document
+  // went (renames and folder moves, from Git and this session), else the stored path ("no longer available").
+  livePath(path, api) {
+    if (typeof path !== "string" || !path || this.app.vault.getAbstractFileByPath(path)) return path;
+    try {
+      const moves = api?.moves, found = moves?.version === 1 && typeof moves.resolve === "function" ? moves.resolve(path) : null;
+      return typeof found === "string" && found && this.app.vault.getAbstractFileByPath(found) ? found : path;
+    } catch { return path; }
+  }
+  // A row as it reads now: a moved page's row shows, opens and folds under the page's current path. The stored path stays
+  // in `origin` (never saved), because Git reads (an edit's base text) and mention IDs use the path the row was made for.
+  liveRow(row, api) {
+    if (!row || ["notice", "release"].includes(row.kind)) return row;
+    const path = this.livePath(row.path, api), paths = Array.isArray(row.paths) ? row.paths.map(item => this.livePath(item, api)) : row.paths;
+    if (path === row.path && (!Array.isArray(paths) || paths.every((item, index) => item === row.paths[index]))) return row;
+    const next = { ...row, origin: row.origin || row.path, path, ...(Array.isArray(paths) ? { paths } : {}) };
+    for (const prefix of ["doc:", "thread:document:"]) if (path !== row.path && String(row.group).startsWith(`${prefix}${row.path}:`)) next.group = `${prefix}${path}${row.group.slice(prefix.length + row.path.length)}`;
+    if (row.kind === "agent" && Array.isArray(paths) && row.group === `agent:page:${row.paths[0]}`) next.group = `agent:page:${paths[0]}`;
+    return next;
+  }
   markActivity(ids, read) {
     const store = this.store(), values = {};
     for (const id of ids) if (HASH.test(id)) values[`r:${id}`] = read ? 1 : 0;
@@ -1627,15 +1649,23 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   // The page at an edit row's base commit, read from Git once per row (Git is only read). Null without Git or a base.
   baseText(row) {
-    if (!row.base || !row.path) return Promise.resolve(null);
-    const spec = `${row.base}:${row.path}`, bases = (this.bases ||= new Map());
+    const origin = row.origin || row.path;
+    if (!row.base || !origin) return Promise.resolve(null);
+    const spec = `${row.base}:${origin}`, bases = (this.bases ||= new Map());
     if (!bases.has(spec)) {
       bases.set(spec, (async () => {
         const root = this.app.vault.adapter?.getBasePath?.();
         if (!root) return null;
         const { GitHistory, gitBinary } = require("../../orbit-collab-core/git-history");
         const git = new GitHistory({ root, gitPath: await gitBinary(this.app) });
-        try { const blob = (await git.blobs([spec])).get(spec); return typeof blob?.text === "string" ? blob.text : null; }
+        // A page renamed in the same change was at an earlier name at base: the names it had before (Identity's moves) are tried next.
+        let names = [origin];
+        try { const history = this.provider()?.moves?.history?.(origin); if (Array.isArray(history)) names = [...new Set([origin, ...history.map(move => move.from).reverse()])].slice(0, 8); } catch { /* The stored name only. */ }
+        try {
+          const specs = names.map(name => `${row.base}:${name}`), blobs = await git.blobs(specs);
+          for (const item of specs) { const blob = blobs.get(item); if (typeof blob?.text === "string") return blob.text; }
+          return null;
+        }
         finally { try { git.dispose(); } catch { /* Already closed. */ } }
       })().catch(() => null));
       // A bounded cache: the oldest entry leaves first.
@@ -1668,7 +1698,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (typeof lineKey === "function") for (let index = 0; index < lines.length; index++) {
       if (!lines[index].includes("@")) continue;
       const key = lineKey(lines[index]);
-      for (let occurrence = 0; occurrence < 5; occurrence++) if (rowId(actor, "mention", row.path, key, occurrence) === row.id) return index;
+      for (let occurrence = 0; occurrence < 5; occurrence++) if (rowId(actor, "mention", row.origin || row.path, key, occurrence) === row.id) return index;
     }
     const index = row.line - 1;
     return lines[index] && mentionSpans(lines[index], memberList(api)).some(span => span.all || span.login === actor) ? index : -1;
@@ -1688,7 +1718,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // A failure leaves it unread and throws a short message for the row; a place found only nearby resolves with a note.
   async openActivity(actor, id, api) {
     if (!this.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
-    const row = this.delivery?.inbox(actor).find(item => item.id === id);
+    const row = this.liveRow(this.delivery?.inbox(actor).find(item => item.id === id), api);
     if (!row) throw new Error("This notification is no longer in the inbox.");
     if (row.kind === "release") { const result = await this.openRelease(row.path, "notes"); this.markActivity([id], true); return result; }
     const result = row.kind === "notice" ? null : await this.goActivity(row, api);
@@ -1882,7 +1912,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       catch { /* The notice still goes out. */ }
     }
     const id = rowId(actor, "agent", input.key || JSON.stringify([paths, decisions, tasks, summary]));
-    const row = { id, group: `agent:${id}`, kind: "agent", reason: "agent-finished", sender: actor, senders: [actor], path: paths[0] || "", paths, decisions, tasks, summary, agent: true, request: true, at: Date.now(), count: 1 };
+    // Repeated requests about the same page fold into one inbox entry with one banner (the group names the first page).
+    const row = { id, group: paths.length ? `agent:page:${paths[0]}` : `agent:${id}`, kind: "agent", reason: "agent-finished", sender: actor, senders: [actor], path: paths[0] || "", paths, decisions, tasks, summary, agent: true, request: true, at: Date.now(), count: 1 };
     const ingested = await this.delivery.ingest(actor, { rows: [row] }, api);
     if (ingested.status === "unavailable") throw new Error("Identity changed while recording the review request.");
     if (ingested.duplicates) return { id, status: "duplicate" };

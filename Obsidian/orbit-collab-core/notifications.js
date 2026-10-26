@@ -205,21 +205,30 @@ function inboxRow(input, now) {
   return row;
 }
 // The inbox's folding, computed when it shows rows (never stored, so every device folds the same rows alike): rows of
-// one group less than the group's fold window apart (thread groups use threadMinutes) form one entry, newest first. Each
-// entry leads with its newest row and carries `rows` (all of them, newest first), `count`, `senders`, the summed `added`
-// and `removed`, and the most specific reason among them as `reason` (with that row's headline fields). Notices and
-// agent and release rows never fold.
+// one group less than the group's fold window apart (thread groups use threadMinutes) form one entry, newest first. While
+// an entry is unread, older unread rows of its group up to UNREAD_FOLD before its newest row fold into it (one entry per
+// person and page until the reader reads it; a read row starts a new entry). Each entry leads with its newest row and
+// carries `rows` (all of them, newest first), `count`, `senders`, the summed `added` and `removed`, and the most specific
+// reason among them as `reason` (with that row's headline fields). Notices and release rows never fold; agent rows fold
+// per group (one page's repeated review requests). Mention, request and assignment rows (SEPARATE) take no part in the unread
+// fold: they fold only within the window.
+const UNREAD_FOLD = DAY;
+// Mentions, requests and assignments always stay their own entry with their own banner: they fold only within the normal window.
+const SEPARATE = new Set(["mention", "mention-all", "decision-request", "comment-mention", "comment-mention-all", "assigned-page", "assigned-task"]);
+const lasting = row => !SEPARATE.has(row.reason) && !["notice", "release"].includes(row.kind);
 function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
-  const sorted = [...rows].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id))), open = new Map(), out = [];
+  // last: the group's most recent entry (the window fold); open: its most recent entry that can still take unread rows,
+  // which a separate mention entry in between does not end.
+  const sorted = [...rows].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id))), last = new Map(), open = new Map(), out = [];
+  const join = (entry, row) => { entry.rows.push(row); entry.oldest = row.at; entry.unread &&= row.read !== true && lasting(row); };
   for (const row of sorted) {
-    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "agent", "release"].includes(row.kind);
-    const entry = solo ? null : open.get(row.group);
-    if (entry && entry.oldest - row.at < window) {
-      entry.rows.push(row); entry.oldest = row.at;
-      continue;
-    }
-    const next = { rows: [row], oldest: row.at };
-    out.push(next); if (!solo) open.set(row.group, next);
+    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release"].includes(row.kind);
+    const near = solo ? null : last.get(row.group), entry = solo ? null : open.get(row.group);
+    if (near && near.oldest - row.at < window) { join(near, row); continue; }
+    if (entry && row.read !== true && lasting(row) && entry.unread && entry.newest - row.at < UNREAD_FOLD) { join(entry, row); continue; }
+    const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true && lasting(row) };
+    out.push(next);
+    if (!solo) { last.set(row.group, next); if (lasting(row)) open.set(row.group, next); }
   }
   return out.map(({ rows: members }) => {
     const lead = members[0], best = members.reduce((top, row) => (rank(row.reason) > rank(top.reason) ? row : top), lead);
@@ -318,13 +327,16 @@ class NotificationDelivery {
   // facts(row, activity, context) reads what a banner names, live: { item, sender, outcome, context: [parts] }.
   // shared: the member's account state, as hooks. seen(id, activity) is true when another device of the account delivered
   // or read the row; snooze(id) is { until, at } when a device of the account snoozed the reminder (at: when);
-  // deliveredAt(id) is when a device of the account last delivered it; delivered(ids) records a banner.
+  // deliveredAt(id) is when a device of the account last delivered it; delivered(ids) records a banner; read(row) is true
+  // when the member read that activity row.
   constructor({ state = initialState(), save, notify, current = () => true, open = async () => {}, report = () => {}, title = row => (typeof row.title === "string" ? row.title : ""),
     facts = async () => ({}), preview = async () => "", clock = Date.now, shared = {} }) {
     this.state = migrateState(state); this.save = save; this.notify = notify; this.current = current; this.open = open; this.report = report; this.title = title; this.facts = facts;
     this.preview = preview; this.clock = clock;
     const call = (name, fallback) => (...args) => { try { return typeof shared[name] === "function" ? shared[name](...args) : fallback; } catch { return fallback; } };
-    this.shared = { seen: call("seen", false), snooze: call("snooze", null), deliveredAt: call("deliveredAt", 0), delivered: call("delivered", undefined) };
+    // read(row): whether the member read that activity row on any device (the account's read marks); the row's own flag otherwise.
+    const read = typeof shared.read === "function" ? call("read", false) : row => row?.read === true;
+    this.shared = { seen: call("seen", false), snooze: call("snooze", null), deliveredAt: call("deliveredAt", 0), delivered: call("delivered", undefined), read };
     this.queue = Promise.resolve(); this.disposed = false;
   }
   serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
@@ -335,6 +347,12 @@ class NotificationDelivery {
   recent(state, bucket, group, now) {
     const time = bucket.folds[group];
     return time !== undefined && now - time < (group.startsWith("thread:") ? state.threadFoldMinutes : state.foldMinutes) * MINUTE;
+  }
+  // An unread inbox row of the same group, at most UNREAD_FOLD apart, that already had its banner (or was folded under one).
+  unreadEntry(bucket, row) {
+    if (!lasting(row)) return false;
+    return bucket.inbox.some(item => item.group === row.group && item.id !== row.id && Math.abs(item.at - row.at) < UNREAD_FOLD && lasting(item)
+      && ["submitted", "folded"].includes(bucket.receipts[item.id]?.status) && !this.shared.read(item));
   }
   async settings(patch) {
     return this.serial(async () => {
@@ -375,8 +393,9 @@ class NotificationDelivery {
         }
         if (notice) { bucket.inbox.push(row); bucket.receipts[row.id] = receipt("baseline", now); added++; continue; }
         if (batch.quiet === true) { bucket.inbox.push(row); bucket.receipts[row.id] = receipt("baseline", now); added++; continue; }
-        // A group that had a banner within its fold window (or earlier in this batch) adds its row without a banner.
-        const recent = this.recent(next, bucket, row.group, now) || created.has(row.group);
+        // A group that had a banner within its fold window (or earlier in this batch), or whose unread entry already had its
+        // banner (the inbox folds the row into it), adds its row without a banner.
+        const recent = this.recent(next, bucket, row.group, now) || created.has(row.group) || this.unreadEntry(bucket, row);
         bucket.inbox.push(row); created.set(row.group, row); bucket.receipts[row.id] = receipt(recent ? "folded" : "pending", now);
         if (recent) folded++; else added++;
       }

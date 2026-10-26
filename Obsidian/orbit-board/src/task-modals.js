@@ -17,7 +17,7 @@ const {
   VIEW_TYPE, TASK_FIELDS, PERMISSION_LABELS, DEFAULT_TASK, element, button, input, select, titleCase, conflicted, same, copy,
   short, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, nextRank,
   changedFields, assertUnchanged, renderConflicts, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
-  pickAssignees, commentsApi, commentsPlaceholder, relativeTime, dateTime, localDay, options, collator,
+  pickAssignees, commentsApi, commentsPlaceholder, relativeTime, dateTime, localDay, options, collator, followTasks,
 } = require("./ui");
 const { BoardModal, kitButton, kitField, chip } = require("./modals");
 const { breadcrumb, fileName } = require("./mentions-panel");
@@ -71,6 +71,30 @@ function observerMark(row, login, api) {
   const mark = element(row, "span", "orbit-board-activity-icon"), label = api?.getMembers?.().find(member => member.id === login)?.label;
   setIcon(mark, "eye"); mark.setAttribute("role", "img");
   mark.setAttribute("aria-label", t("Recorded by {name}'s device; who made the change is unknown", { name: label && label !== login ? `${label} (@${login})` : `@${login}` }));
+}
+// Moves of the task's related documents and of its source note (another note than the task's own), from Identity's
+// moves (Git renames and this session's): the unified log shows them like changes, with who moved it and when. Only
+// moves after `since` (the task's first record) belong to it. Rows carry no notification; they are read here.
+function movedRows(api, record, since = "") {
+  const moves = api?.moves, rows = [], seen = new Set();
+  if (typeof moves?.history !== "function" || !record) return rows;
+  const name = (path, other) => noteName(path) !== noteName(other) ? noteName(path) : String(path).replace(/\.md$/i, "");
+  const add = (path, text) => {
+    if (typeof path !== "string" || !path || seen.has(path)) return;
+    seen.add(path);
+    let chain = [];
+    try { chain = moves.history(path) || []; } catch { chain = []; }
+    for (const move of chain) {
+      const at = new Date(move.at).toISOString();
+      if (since && at < since) continue;
+      rows.push({ at, actor: move.login || "", text, from: name(move.from, move.to), to: name(move.to, move.from), moved: true });
+    }
+  };
+  const links = documentLinks(record);
+  for (const path of links) add(path, "Related document “{from}” moved to “{to}”");
+  const note = record.values?.note;
+  if (note && note !== record.source?.path && !links.includes(note)) add(note, "Source note “{from}” moved to “{to}”");
+  return rows;
 }
 // Observation rows, newest first. One change seen by several members (equal projections, one after the other) shows
 // once, at the earliest time, with that observer; a member's first index only when nothing earlier is known.
@@ -715,7 +739,7 @@ class TaskEditorModal extends BoardModal {
       let patch = draft;
       let resolve = false;
       if (this.record) {
-        const current = api.get("task", this.id);
+        const current = followTasks(api, [api.get("task", this.id)].filter(Boolean))[0]; // As the dialog showed it.
         if (!current) throw new Error("Task unavailable. Your inputs are kept.");
         if (!canWriteTask(current, api.getActor(), true)) throw new Error("You do not have permission to edit this item.");
         if (!same(this.conflictBase, current.conflicts || {})) throw new Error("The conflict state changed. Review and explicitly reload the latest task; your inputs are kept.");
@@ -1199,6 +1223,8 @@ class TaskDetailModal extends BoardModal {
         fields: Object.keys(intents.get(entry.intent)?.patch || {}) })), ...observedRows(audit, this.id)].sort((a, b) => b.at.localeCompare(a.at));
       if (!entries.length) entries = (record?.history || []).map((event, index) => ({ at: event.at, actor: event.actor, text: index ? "Updated the task" : "Created the task",
         fields: index ? Object.keys(event.patch || {}) : [] })).reverse();
+      const shown = followTasks(api, [record].filter(Boolean))[0], times = [...audit.map(entry => entry.at), ...(record?.history || []).map(event => event.at)].filter(at => typeof at === "string").sort();
+      entries = [...entries, ...movedRows(api, shown, times[0] || "")].sort((a, b) => b.at.localeCompare(a.at));
     } catch (error) {
       element(list, "p", "orbit-ui-field-help").textContent = errorText(error);
       return;
@@ -1211,7 +1237,7 @@ class TaskDetailModal extends BoardModal {
       else if (entry.actor) api?.renderPerson?.(row, entry.actor);
       const text = element(row, "span", "orbit-board-activity-text");
       const known = [...new Set((entry.fields || []).filter(field => TASK_FIELDS.includes(field) || field === "assignees").map(field => field === "assignees" ? "assignee" : field))];
-      text.textContent = known.length ? t(entry.observed ? "{fields} changed" : "Changed {fields}", { fields: known.map(fieldLabel).join(t(", ")) }) : t(entry.text, { name: entry.name });
+      text.textContent = known.length ? t(entry.observed ? "{fields} changed" : "Changed {fields}", { fields: known.map(fieldLabel).join(t(", ")) }) : t(entry.text, { name: entry.name, from: entry.from, to: entry.to });
       const time = element(row, "time", "orbit-board-activity-time");
       time.textContent = relativeTime(entry.at); time.title = dateTime(entry.at);
     }
