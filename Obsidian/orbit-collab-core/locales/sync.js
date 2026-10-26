@@ -144,9 +144,9 @@ module.exports = {
   "Paused until {time}": "暂停到 {time}",
   "Conflicts to resolve": "待处理的冲突",
   "and {count} more": "另有 {count} 项",
-  "@{login} is editing “{section}”": "@{login} 正在编辑「{section}」",
-  "@{login} is editing this note": "@{login} 正在编辑这篇笔记",
-  "@{login} is editing": "@{login} 正在编辑",
+  "@{name} is editing “{section}”": "@{name} 正在编辑「{section}」",
+  "@{name} is editing this note": "@{name} 正在编辑这篇笔记",
+  "@{name} is editing": "@{name} 正在编辑",
   "{count} people are editing": "{count} 人正在编辑",
   // Follow-up: own other device's presence, team layout at startup only.
   "You are editing “{section}” on another device": "你在另一台设备上正在编辑「{section}」",

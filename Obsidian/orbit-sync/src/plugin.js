@@ -326,12 +326,14 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("rename", (file, old) => { this.tracker.rename(old, file.path); this.presence.rename(old, file.path); }));
     this.registerInterval(window.setInterval(() => this.renderPresence(), 20000));
   }
+  // A member's alias from Identity's roster (as every other Orbit person chip shows it), else the login.
+  presenceName(login) { return this.identity()?.getMembers?.()?.find?.(member => member.id === login)?.label || login; }
   presenceText(list) {
     if (!list.length) return "";
     if (list.length > 1) return t("{count} people are editing", { count: list.length });
-    const [item] = list;
+    const [item] = list, name = this.presenceName(item.login);
     if (item.self) return item.section ? t("You are editing “{section}” on another device", { section: item.section }) : t("You are editing this note on another device");
-    return item.section ? t("@{login} is editing “{section}”", { login: item.login, section: item.section }) : t("@{login} is editing this note", { login: item.login });
+    return item.section ? t("@{name} is editing “{section}”", { name, section: item.section }) : t("@{name} is editing this note", { name });
   }
   // The status bar names who edits the note in front; every open note that someone edits shows a pill in its header.
   renderPresence() {
@@ -351,8 +353,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       }
       pill.replaceChildren();
       node(pill, "span", undefined, "orbit-sync-presence-dot");
-      node(pill, "span", list.length > 1 ? t("{count} people are editing", { count: list.length }) : list[0].self ? t("Editing on your other device") : t("@{login} is editing", { login: list[0].login }));
-      pill.setAttribute("aria-label", list.map(item => this.presenceText([item])).join("\n"));
+      node(pill, "span", list.length > 1 ? t("{count} people are editing", { count: list.length }) : list[0].self ? t("Editing on your other device") : t("@{name} is editing", { name: this.presenceName(list[0].login) }), "orbit-sync-presence-text");
+      // The tooltip adds the login wherever the alias differs from it.
+      pill.setAttribute("aria-label", list.map(item => { const text = this.presenceText([item]); return !item.self && this.presenceName(item.login) !== item.login ? `${text} (@${item.login})` : text; }).join("\n"));
       pill.setAttribute("data-tooltip-position", "bottom");
     }
   }
