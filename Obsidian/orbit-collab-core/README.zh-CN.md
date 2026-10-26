@@ -227,7 +227,7 @@ Agent 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一收件箱�
 node agent.mjs --vault "Example Vault" --path "/absolute/path/to/vault" --input ./request.json
 ```
 
-三个参数都必填。桥接程序先向 Obsidian 查询所选仓库的路径，比较解析后的根目录，再发送请求，仅有注册名称不足够。它输出 JSON 结果或错误；宿主没有返回结果时，重试写入前先检查 Obsidian，因为操作可能已成功。请求／结果文件包含笔记文字时应保持私有。
+三个参数都必填。桥接程序先向 Obsidian 查询所选仓库的路径，比较解析后的根目录，再发送请求，仅有注册名称不足够。它输出 JSON 结果或错误；宿主没有返回结果时，重试写入前先检查 Obsidian，因为操作可能已成功。请求和结果经过一个私有临时文件夹传递，桥接程序用完即删：CLI 的 `eval` 参数只带两者的路径（base64 编码），因为 CLI 会丢弃过长的参数、把 `\n` 和 `\t` 变成真实字符，还可能在慢请求结束前就返回。因此 1 MiB 以内的请求，无论含换行、制表符还是任何 Unicode 文字，都能完整到达；桥接程序最多等两分钟读取结果文件。请求／结果文件包含笔记文字时应保持私有。
 
 显式创建使用 `document.create`（默认 `Author: []`，操作者仅作审计记录），追加贡献者使用 `document.author`，受保护的 frontmatter 编辑使用 `document.update`；确定性索引使用 `workspace.query`／`workspace.scan`，[白板快照](#白板快照)使用 `workspace.canvas`，受保护编辑／接受使用任务操作，提案及主动所有者操作使用决策操作。`reminders.list`／`reminders.ack` 查询或确认当前操作者的[本地提醒](#本地提醒)，绝不代表共享完成状态或远程回执。`notify.review` 请操作者审阅已完成的工作（一个横幅和一条“动态”），`notify.list` 读取通知收件箱；供审阅的 Agent 页面应带 `origin: agent`、`status: review` 和 `orbit_reviewers`。`review.list` 和 `review.timeline` 读取审阅，`review.request` 为页面创建审阅决策，`review.revised` 报告修改已完成；Agent 从不通过审阅或要求修改。[CONTRACT.md（英文）](CONTRACT.md) 定义所有请求字段、所需当前 `expectedHeads`／任务版本、默认值和失败语义。不要把编辑派生 JSON 索引当作另一套 API，也不要让扫描器推断作者／决策。没有任何请求可以删除内容：删除评论或决策只能在界面中进行，或通过 Identity 的 `api.purge`。`journal.receipts` 列出删除记录，`journal.restore` 撤销操作者本人的删除，只能应用户要求使用。
 
