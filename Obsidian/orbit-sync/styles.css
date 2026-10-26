@@ -11,9 +11,9 @@
 /* Presence: who else is editing the note in front (status bar) and each open note's header (pill). */
 .orbit-sync-status-presence { margin-inline-start: 6px; color: var(--text-accent); }
 .orbit-sync-status-presence[hidden] { display: none; }
-/* The header stretches its children (no align-items), so the pill centers itself next to the action icons; it may shrink
-   and ellipsize in narrow panes but never grows into the title. */
-.orbit-sync-presence { display: inline-flex; align-items: center; align-self: center; gap: 5px; flex: 0 1 auto; min-width: 0; max-width: 45%; box-sizing: border-box;
+/* The header stretches its children (no align-items), so the pill centers itself next to the action icons. In a narrow
+   pane the note title wins: the pill shrinks first, down to its dot, and the tooltip keeps the names. */
+.orbit-sync-presence { display: inline-flex; align-items: center; align-self: center; gap: 5px; flex: 0 1000 auto; min-width: 0; max-width: 45%; box-sizing: border-box;
   height: 20px; margin-block: 0; margin-inline-end: 6px; padding: 0 8px; border-radius: 999px; background: hsla(var(--interactive-accent-hsl), .12);
   color: var(--text-accent); font-size: var(--font-ui-smaller); line-height: 20px; white-space: nowrap; }
 .orbit-sync-presence-dot { flex: 0 0 auto; }
