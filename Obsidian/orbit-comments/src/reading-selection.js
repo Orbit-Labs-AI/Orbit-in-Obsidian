@@ -46,7 +46,7 @@ function trackReadingSelection(container, plugin, path, info, owner, expectedFil
     const valid = selection.rangeCount === 1 && ctx.mapping && from !== null && to !== null && to > from;
     const anchor = () => alive && container.isConnected ? range.getBoundingClientRect() : null;
     anchor.ownerDocument = doc;
-    toolbar.show({ source, anchor, refused: !valid, activate: () => { void plugin.run(async () => {
+    toolbar.show({ source, path, anchor, refused: !valid, activate: () => { void plugin.run(async () => {
       if (!valid) throw new Error(t("This rendered selection cannot be mapped exactly. Select it in source mode instead."));
       const current = context();
       if (!current || current.snapshot !== ctx.snapshot || !current.mapping) throw new Error(t("Source or identity changed. Capture the passage again."));

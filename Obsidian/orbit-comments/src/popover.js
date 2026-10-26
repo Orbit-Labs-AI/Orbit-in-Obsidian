@@ -89,6 +89,14 @@ class CommentPopover {
       if (location.status === "attached" && location.deleted) quote.textContent = t("The commented text was deleted.");
       else void api.comments.displayQuote?.(topicId).then(markdown => { if (this.current === current && markdown) { quote.replaceChildren(); void liveMarkdown(plugin.app, owner, quote, path).update(markdown); } });
     }
+    // The re-select tool for members who may edit the note; while the thread waits for its new passage, a hint and Cancel.
+    if (!whole) {
+      const row = current.rangeRow = node(content, "div", "orbit-comments-popover-range");
+      current.rangeText = node(row, "span", "");
+      current.rangeButton = node(row, "button", "orbit-ui-btn mod-quiet mod-small"); current.rangeButton.type = "button";
+      current.rangeButton.addEventListener("click", () => { void plugin.run(async () => { plugin.startRangeChange(topicId, path); }); });
+      this.refreshRange();
+    }
     const slot = node(content, "div", "orbit-comments-popover-thread");
     current.discussion = plugin.track(renderDiscussion(slot, { app: plugin.app, owner, topicKind: "document", topicId, sourcePath: path, drafts: plugin.drafts,
       initiallyOpen: true, collapsed: false, foldStyle: "none" }));
@@ -96,6 +104,17 @@ class CommentPopover {
     current.panel.show(true);
     if (commentId) plugin.flashComment(slot, commentId, current.discussion);
     return current;
+  }
+  // The thread's Change range row follows the plugin's re-select state and the member's rights.
+  refreshRange() {
+    const current = this.current; if (!current?.rangeRow) return;
+    const waiting = this.plugin.reattaching?.id === current.topicId;
+    let able = false;
+    try { able = Boolean(this.plugin.provider()?.comments?.canChangeRange?.(current.topicId)); } catch { able = false; }
+    current.rangeRow.hidden = !able && !waiting;
+    current.rangeText.textContent = waiting ? t("Select the new passage in the document, then click “Use as the new range”.") : "";
+    current.rangeText.hidden = !waiting;
+    current.rangeButton.textContent = t(waiting ? "Cancel" : "Change range");
   }
   close() {
     const current = this.current; if (!current) return;

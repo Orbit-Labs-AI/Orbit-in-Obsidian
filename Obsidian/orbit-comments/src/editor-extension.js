@@ -82,6 +82,8 @@ function createCommentsExtension(plugin) {
   plugin.refreshCommentEditors = () => { for (const instance of instances) instance.send(refresh.of(null)); };
   // "Show in the document": center the thread's passage and flash it once in every editor that shows it.
   plugin.flashCommentEditors = topicId => { for (const instance of instances) instance.flash(topicId); };
+  // A thread's range was changed by hand: every editor drops the range it followed for it and shows the service's.
+  plugin.forgetCommentRange = topicId => { for (const instance of instances) if (instance.anchors.delete(topicId)) instance.send(refresh.of(null)); };
   return ViewPlugin.fromClass(class {
     constructor(view) {
       this.view = view; this.alive = true; instances.add(this); this.decorations = Decoration.none;
@@ -258,7 +260,7 @@ function createCommentsExtension(plugin) {
         if (!this.alive || this.selectionToken !== token) return;
         if (!rect) { toolbar.hide(this); return; }
         measuredRect = rect; publishingMeasure = true;
-        try { toolbar.show({ source: this, anchor, activate: () => { void plugin.run(() => plugin.captureOffsets(context.source, raw, from - shift, to - shift, anchor, { file, path })); } }); }
+        try { toolbar.show({ source: this, path, anchor, activate: () => { void plugin.run(() => plugin.captureOffsets(context.source, raw, from - shift, to - shift, anchor, { file, path })); } }); }
         finally { publishingMeasure = false; }
       } });
     }

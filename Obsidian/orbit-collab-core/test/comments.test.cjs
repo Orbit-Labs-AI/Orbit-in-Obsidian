@@ -58,6 +58,11 @@ test("drift follows the passage through edits around and inside it, is ambiguous
   assert.equal(quoted(raw.replace("target", "gone")), "gone");
   assert.equal(quoted(raw.replace("atarget", "xtarget")), "target");
   assert.equal(quoted(`${raw}\ntarget`), "target");
+  // Text typed at an edge never joins the passage, also when the passage was edited inside (Bug Fix 3).
+  const prose = `Intro line.\n\nIt says the quick brown fox jumps over the lazy dog and more.\n`, at = prose.indexOf("the quick");
+  const passage = captureAnchor("Notes/p.md", prose, { from: at, to: at + 43 }), found = text => { const r = resolveAnchor(passage, text); return r.status === "attached" ? text.slice(r.from, r.to) : r.status; };
+  assert.equal(found(prose.replace("the quick", "NEW the quick").replace("brown", "brwn")), "the quick brwn fox jumps over the lazy dog");
+  assert.equal(found(prose.replace("lazy dog", "sleepy dog EXTRA")), "the quick brown fox jumps over the sleepy dog");
   assert.equal(quoted(`${raw}\n${raw}`), "ambiguous");
   assert.equal(quoted("Something else entirely."), "detached");
 });

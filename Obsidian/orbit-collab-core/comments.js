@@ -43,6 +43,8 @@ class CommentsService {
     // and the last line where each thread was attached (a detached thread opens there).
     this.hints = new AnchorHints(this.app, { onChange: () => this.schedule() });
     this.hintQueue = new Map(); this.hintWritten = new Map(); this.confirmations = new Map(); this.lastLines = new Map();
+    // When this device last changed each thread's range by hand: hints queued before it are of the old passage.
+    this.chosen = new Map();
   }
   get workspace() { return this.plugin.workspaceService; }
   get journal() { return this.plugin.journal; }
@@ -51,7 +53,8 @@ class CommentsService {
   start() {
     if (this.started || this.disposed) return;
     this.started = true;
-    this.refs = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed"].map(event => this.app.workspace.on(event, () => this.schedule()));
+    // Moves (Identity's PathMoves) let threads of a renamed or moved note find it again, also after a reload.
+    this.refs = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-moves:changed"].map(event => this.app.workspace.on(event, () => this.schedule()));
     // Hints arrive from other members through Git as file changes in their own folder.
     const vault = this.app.vault;
     if (typeof vault?.on === "function") {
@@ -70,6 +73,11 @@ class CommentsService {
     if (this.disposed) return;
     clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(() => {}); }, 150);
   }
+  // Identity's document moves (path-moves.js): where the note a thread was captured in lives now, or null.
+  movedPath(path) {
+    try { const moves = this.plugin.moves || this.plugin.api?.moves; const found = typeof moves?.resolve === "function" ? moves.resolve(path) : null; return typeof found === "string" && found ? found : null; }
+    catch { return null; }
+  }
   healthy() { return !this.disposed && !this.plugin.disposed && !this.workspace.scopeError && !this.workspace.diagnostics.length && !this.journal.errors().length && this.plugin.settingsTrusted !== false; }
   locate(id, anchor) {
     if (!this.healthy() || !anchor) return { status: "detached" };
@@ -80,20 +88,24 @@ class CommentsService {
       if (matches.length > 1) return { status: "ambiguous" };
       if (matches.length === 1 && (!binding || binding.signature !== signature || binding.file === matches[0].file)) {
         const doc = matches[0];
-        if (this.validDocument(doc)) { this.bindings.set(id, { signature, file: doc.file }); return { status: "located", doc }; }
+        if (this.validDocument(doc)) { this.bindings.set(id, { signature, file: doc.file, path: doc.source.path }); return { status: "located", doc }; }
       }
     } else if (binding?.signature === signature) {
       const doc = docs.find(doc => doc.file === binding.file);
       if (doc && this.validDocument(doc)) return { status: "located", doc };
-      // Do not transfer identity to a replacement, even when the path is reused.
+      // A rename that Obsidian saw as a new file (a Git pull) is followed only along a proven move away from the bound
+      // path; identity never transfers to a replacement, even when the path is reused.
+      const moved = binding.path ? this.movedPath(binding.path) : null, next = moved && moved !== binding.path ? this.workspace.documents.get(moved) : null;
+      if (next && this.validDocument(next)) { this.bindings.set(id, { signature, file: next.file, path: next.source.path }); return { status: "located", doc: next }; }
       return { status: "detached" };
     } else {
-      // After a reload or on another device, the page at the captured path keeps its threads through later edits. This
-      // binds the page only: a range still attaches solely to its exact unique quotation with exact context
-      // (resolveAnchor), so text that changed shows a detached range, never a guessed one.
-      const doc = this.workspace.documents.get(anchor.path);
+      // After a reload or on another device, the page at the captured path keeps its threads through later edits; a page
+      // that was renamed or moved since (Git rename detection or this session's renames, folders included) is followed
+      // to where it lives now. This binds the page only: the passage is then found by resolveAnchor.
+      const moved = this.workspace.documents.has(anchor.path) ? null : this.movedPath(anchor.path);
+      const doc = this.workspace.documents.get(anchor.path) || (moved ? this.workspace.documents.get(moved) : null);
       if (doc && this.validDocument(doc)) {
-        this.bindings.set(id, { signature, file: doc.file }); return { status: "located", doc };
+        this.bindings.set(id, { signature, file: doc.file, path: doc.source.path }); return { status: "located", doc };
       }
     }
     return { status: "detached" };
@@ -216,6 +228,7 @@ class CommentsService {
   }
   queueHint(topicId, target, delay) {
     clearTimeout(this.hintQueue.get(topicId)?.timer);
+    target = { ...target, queuedAt: Date.now() };
     const wait = Math.max(delay, (this.hintWritten.get(topicId) || 0) + HINT_INTERVAL - Date.now());
     // A queued editor mapping is never replaced by a confirmation.
     if (target.source === "confirmed" && this.hintQueue.get(topicId)?.target.source === "mapped") return;
@@ -227,6 +240,7 @@ class CommentsService {
     if (this.disposed || !this.healthy() || !validLogin(actor)) return false;
     const root = this.journal.get("comment", topicId);
     if (!root || conflict(root) || root.values.parentId || root.values.documentId !== topicId || root.values.anchor?.kind !== "range" || root.values.resolved) return false;
+    if (Number(target.queuedAt) <= (this.chosen.get(topicId) || 0)) return false;
     const doc = this.locate(topicId, root.values.anchor).doc;
     if (!doc || !this.validDocument(doc) || doc.source.path !== target.path || !canEdit(doc, actor)) return false;
     const raw = await this.app.vault.read(doc.file);
@@ -235,7 +249,11 @@ class CommentsService {
     const current = resolveAnchor(root.values.anchor, raw, this.hintsFor(root, doc));
     // Nothing to record where the stored bases already find this very place on their own.
     if (current.from === target.from && current.to === target.to && this.reproducible(root, doc, current)) return false;
-    const hint = makeHint({ topicId, writer: actor, device: this.deviceId(), source: target.source === "confirmed" ? "confirmed" : "mapped", anchor: root.values.anchor,
+    // A range this device chose by hand stays "selected" while its editor follows it, so the choice keeps retiring the
+    // older hints of other devices (see resolveAnchor).
+    const own = this.hints.get(topicId).find(item => item.writer === actor && item.device === this.deviceId() && item.anchorHash === anchorHash(root.values.anchor));
+    const source = own?.source === "selected" ? "selected" : target.source === "confirmed" ? "confirmed" : "mapped";
+    const hint = makeHint({ topicId, writer: actor, device: this.deviceId(), source, anchor: root.values.anchor,
       path: doc.source.path, documentKey: doc.documentKey || "", raw, from: target.from, to: target.to });
     if (!hint) return false;
     await this.hints.write(hint);
@@ -272,8 +290,8 @@ class CommentsService {
     if (kind !== "document") return false;
     const root = this.journal.get("comment", id), anchor = root?.values.anchor;
     if (!anchor?.path || this.locate(id, anchor).status !== "detached") return false;
-    const bound = this.bindings.get(id)?.file;
-    return archivedPath(anchor.path, this.app) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path));
+    const bound = this.bindings.get(id)?.file, moved = this.movedPath(anchor.path);
+    return archivedPath(anchor.path, this.app) || Boolean(moved && archivedPath(moved, this.app)) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path));
   }
   revision(kind, id) {
     const record = kind === "document" ? this.journal.get("comment", id) : this.plugin.api.get(kind, id);
@@ -456,6 +474,42 @@ class CommentsService {
     if (!root || root.values.documentId !== id || root.values.parentId) throw new Error("Select a document thread root.");
     return this.mutate(id, { anchor }, options);
   }
+  // The re-select tool (R7): thread `id`'s passage becomes `anchor`, a range captured in the thread's current document
+  // (capture()). The root's owner moves the journal anchor, which every build follows and which retires the old
+  // anchor's position hints; any other member who may edit the document writes a "selected" position hint, which
+  // outranks every older basis on every device and reload (builds before Comments 0.0.3 ignore it). Neither creates an
+  // activity row or notification: Notify announces comment events only for new comments and new mentions.
+  async changeRange(id, anchor, options = {}) {
+    const root = this.journal.get("comment", id), actor = this.plugin.getActor?.();
+    if (!root || root.values.documentId !== id || root.values.parentId) throw new Error("Select a document thread root.");
+    validateAnchor(anchor);
+    if (anchor.kind !== "range") throw new Error("Select the new passage first.");
+    if (root.values.anchor?.kind !== "range") throw new Error("A comment on the whole document has no range to change.");
+    if (conflict(root)) throw new Error("The comment topic is unavailable or conflicted.");
+    const doc = this.locate(id, root.values.anchor).doc;
+    if (!doc || !this.healthy() || !this.validDocument(doc) || doc.source.path !== anchor.path) throw new Error("Select the new passage in the thread's document.");
+    if (!canEdit(doc, actor)) throw new Error("Only members who may edit the document can change a comment's range.");
+    // A queued position hint of the old range must never land after the choice (also one queued while this runs).
+    clearTimeout(this.hintQueue.get(id)?.timer); this.hintQueue.delete(id); this.confirmations.delete(id); this.chosen.set(id, Date.now());
+    if (root.values.owner === actor) {
+      const result = await this.reattach(id, anchor, { expectedSourceHash: anchor.documentHash, expectedHeads: [...root.heads], ...reviewedOptions(options) });
+      this.chosen.set(id, Date.now());
+      return { id, mode: "anchor", record: result };
+    }
+    const raw = await this.app.vault.read(doc.file);
+    if (this.disposed || digest(raw) !== anchor.documentHash || !validLogin(actor)) throw new Error("Source revision changed. Refresh and review before commenting.");
+    const hint = makeHint({ topicId: id, writer: actor, device: this.deviceId(), source: "selected", anchor: root.values.anchor,
+      path: doc.source.path, documentKey: doc.documentKey || "", raw, from: anchor.from, to: anchor.to });
+    if (!hint) throw new Error("This passage is too long to keep as a comment range.");
+    await this.hints.write(hint);
+    this.hintWritten.set(id, Date.now()); this.chosen.set(id, Date.now()); this.schedule();
+    return { id, mode: "hint" };
+  }
+  // Whether the actor may change thread `id`'s range: a range thread on a located note the actor may edit.
+  canChangeRange(id) {
+    const root = this.journal.get("comment", id);
+    return Boolean(root && !conflict(root) && root.values.documentId === id && !root.values.parentId && root.values.anchor?.kind === "range" && this.canHint(id));
+  }
   reactions(id) {
     const { reactionSummary } = require("./comment-reactions");
     return reactionSummary(this.journal.list("reaction"), id, this.plugin.getActor());
@@ -553,7 +607,8 @@ function discussionTopics({ tasks = [], decisions = [], comments = [], actor, me
     const record = group.kind === "document" ? comments.find(r => r.id === group.id && !r.values.parentId) : (group.kind === "task" ? tasks : decisions).find(r => r.id === group.id);
     const source = group.kind === "document" ? { ...location(group.id) } : record?.source || { path: record?.values.note || "" };
     const originalPath = group.kind === "document" ? record?.values.anchor?.path || "" : source.path || "";
-    const title = group.kind === "document" ? record?.values.anchor?.quote || originalPath : record?.values.title;
+    // A document thread is titled by its passage as it reads now (it follows edits and re-selections).
+    const title = group.kind === "document" ? (source.status === "attached" && !source.deleted && source.quote) || record?.values.anchor?.quote || originalPath : record?.values.title;
     const participants = group.kind === "decision" ? [...(record?.values.eligible || []), ...(record?.values.editors || [])]
       : record?.assignees || (record?.values.assignee ? [record.values.assignee] : []);
     // Legacy tombstones (`deleted`) are not comments: they add no author, activity or count.

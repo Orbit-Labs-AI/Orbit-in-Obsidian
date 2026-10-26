@@ -44,7 +44,8 @@ class OrbitCommentsPlugin extends Plugin {
   async onload() {
     this.active = true; this.bubbles = new Map(); this.sourceSnapshots = new Map(); this.toolbars = new Map(); this.drafts = new Map(); this.composeDrafts = new Map();
     this.discussions = new Set(); this.rails = new Set(); this.readingRails = new Map(); this.readingSections = new Map(); this.sectionMemo = new WeakMap();
-    // The floating composer or thread when the margin cannot show one; a detached thread waiting for a new passage.
+    // The floating composer or thread when the margin cannot show one; a thread waiting for its new passage (the
+    // re-select tool, also used to attach a lost thread again).
     this.popover = new CommentPopover(this); this.reattaching = null;
     this.settings = settingsFrom(null);
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
@@ -97,6 +98,12 @@ class OrbitCommentsPlugin extends Plugin {
       displayQuote: topicId => comments().displayQuote(topicId),
       resolve: (id, resolved, options) => comments().resolve(id, resolved, options),
       reattach: (id, anchor, options) => comments().reattach(id, anchor, options),
+      // The re-select tool: changeRange(topicId, capturedAnchor) moves a thread to a new passage (owner: journal anchor;
+      // anyone else who may edit the note: a "selected" position hint). Silent. startRangeChange(topicId) starts it in
+      // the open note: the next selection's toolbar action becomes "Use as the new range".
+      changeRange: async (id, anchor, options) => { const result = await comments().changeRange(id, anchor, options); this.forgetCommentRange?.(id); return result; },
+      canChangeRange: id => { try { return Boolean(this.provider()?.comments?.canChangeRange?.(id)); } catch { return false; } },
+      startRangeChange: id => this.startRangeChange(id),
       react: (id, value, options) => comments().react(id, value, options),
       reactions: id => comments().reactions(id) });
     this.ensureProvider();
@@ -266,28 +273,61 @@ class OrbitCommentsPlugin extends Plugin {
     if (board?.version !== 1 || typeof board.openPosts !== "function") throw new Error("Enable Orbit Board to see all comments.");
     return board.openPosts({ text: path || "", path: path || "" });
   }
-  // Reattaching a thread whose passage is gone: the next passage captured in that note becomes its anchor.
-  startReattach(id, path) {
-    this.reattaching = this.reattaching?.id === id ? null : { id, path };
-    for (const rail of this.rails) rail.requestSync();
+  // The re-select tool (R7): the next passage selected in the thread's note becomes its range. Calling it again for the
+  // same thread cancels. Offered on the thread's note in the margin, its popover and, while a thread is active, the
+  // selection toolbar; a lost thread offers it to attach its passage again.
+  startRangeChange(id, path = "") {
+    if (this.reattaching?.id === id) { this.cancelRangeChange(); return false; }
+    const api = this.provider(), location = api?.comments.location(id), root = api?.get("comment", id);
+    path ||= location?.path || root?.values.anchor?.path || "";
+    if (!api?.comments.canChangeRange?.(id) || !path) throw new Error("Only members who may edit the document can change a comment's range.");
+    this.reattaching = { id, path };
+    this.rangeChanged();
+    new Notice(t("Select the new passage in the document, then click “Use as the new range”."));
+    return true;
   }
-  selectionLabel() { return this.reattaching ? "Attach the thread here" : ""; }
+  startReattach(id, path) { return this.startRangeChange(id, path); }
+  cancelRangeChange() { if (!this.reattaching) return; this.reattaching = null; this.rangeChanged(); }
+  rangeChanged() {
+    for (const rail of this.rails) rail.requestSync();
+    this.popover?.refreshRange?.();
+    for (const toolbar of this.toolbars.values()) if (toolbar.snapshot) toolbar.show(toolbar.snapshot);
+  }
+  // The toolbar's main action while a thread waits for its new passage (only on that thread's note).
+  selectionLabel(snapshot = null) { return this.reattaching && (!snapshot?.path || snapshot.path === this.reattaching.path) ? "Use as the new range" : ""; }
+  // A second toolbar action while a thread of the selection's note is open (its margin note, its popover, or the
+  // underline under the cursor): move that thread to the selection.
+  selectionExtra(snapshot = null) {
+    if (this.reattaching || !snapshot?.path || snapshot.refused) return null;
+    const id = this.activeThread(snapshot.path);
+    return id ? { label: "Change range", activate: () => { this.reattaching = { id, path: snapshot.path }; } } : null;
+  }
+  activeThread(path) {
+    const api = this.provider(), able = id => Boolean(id) && Boolean(api?.comments.canChangeRange?.(id)) && api.comments.location(id)?.path === path;
+    if (able(this.popover?.topicId)) return this.popover.topicId;
+    for (const rail of this.rails || []) if (rail.alive && rail.path === path) for (const id of [rail.activeId, rail.cursorTopic]) if (able(id)) return id;
+    return "";
+  }
   // The one guarded append for a captured anchor, shared by margin draft notes and the popover composer.
   async postCapture(capture, text, reattachId = "") {
     const api = this.provider();
     if (!this.active || !capture || api !== capture.api || api?.getActor() !== capture.actor) throw new Error("Identity or view changed. Recapture the passage; your text is kept.");
     if (!reattachId && !String(text || "").trim()) throw new Error("Enter a comment first.");
-    if (reattachId) return api.comments.reattach(reattachId, capture.anchor, { expectedSourceHash: capture.anchor.documentHash, expectedHeads: api.get("comment", reattachId)?.heads });
+    if (reattachId) return api.comments.changeRange(reattachId, capture.anchor);
     return api.comments.add({ topicKind: "document", anchor: capture.anchor, text, expectedSourceHash: capture.anchor.documentHash, expectedTopicHeads: [] });
   }
   // A visible margin takes the new comment as a draft note; otherwise a popover beside the selection does. A pending
   // reattach takes the passage directly (the selection and its click are the confirmation).
   async stageCapture(anchor, api, actor, { view = null, kind = "editor", element = null, ref = null, geometry = null } = {}) {
     const reattach = this.reattaching;
-    if (reattach && reattach.path === anchor.path && anchor.kind === "range") {
+    if (reattach && reattach.path === anchor.path) {
+      if (anchor.kind !== "range") throw new Error("Select the new passage first.");
       this.reattaching = null;
-      await this.postCapture({ anchor, api, actor }, "", reattach.id);
-      for (const rail of this.rails) rail.requestSync();
+      try { await this.postCapture({ anchor, api, actor }, "", reattach.id); }
+      finally { this.rangeChanged(); }
+      // Editors drop the range they followed for this thread, so no hint of the old passage is written after the choice.
+      this.forgetCommentRange?.(reattach.id);
+      await api.comments.refresh();
       return this.reveal({ topicId: reattach.id });
     }
     for (const rail of this.rails || []) {
@@ -406,16 +446,28 @@ class OrbitCommentsPlugin extends Plugin {
     }
     for (const [view, rail] of this.readingRails) if (!wanted.has(view)) { rail.destroy(); this.readingRails.delete(view); }
   }
-  // Packed (settled) resolved threads whose root is anchored at `path`, from Identity's storage tiers (index facts
-  // only, nothing loaded): 0 without them. A renamed note's older threads keep their old path and are not counted.
+  // The paths a note had (its own first): packed threads keep the path they were captured at, so a renamed or moved
+  // note also counts and loads those of its earlier paths (Identity's moves).
+  pathsOf(path) {
+    let earlier = [];
+    try { earlier = this.provider()?.moves?.history?.(path) || []; } catch { earlier = []; }
+    return [...new Set([path, ...earlier.map(move => move?.from).filter(item => typeof item === "string" && item)])];
+  }
+  // Packed (settled) resolved threads whose root is anchored at `path` or one of its earlier paths, from Identity's
+  // storage tiers (index facts only, nothing loaded): 0 without them.
   coldThreads(path) {
-    try { const api = this.provider(); return path && typeof api?.coldTopics === "function" ? Number(api.coldTopics({ kind: "thread", path })?.count) || 0 : 0; }
-    catch { return 0; }
+    try {
+      const api = this.provider();
+      return path && typeof api?.coldTopics === "function" ? this.pathsOf(path).reduce((sum, item) => sum + (Number(api.coldTopics({ kind: "thread", path: item })?.count) || 0), 0) : 0;
+    } catch { return 0; }
   }
   // Loads them for this session (until restart); resolves with how many loaded, and rejects with the pack problem.
   async thawThreads(path) {
     const api = this.requireProvider();
-    return path && typeof api.thaw === "function" ? api.thaw({ kind: "thread", path }) : 0;
+    if (!path || typeof api.thaw !== "function") return 0;
+    let loaded = 0;
+    for (const item of this.pathsOf(path)) loaded += Number(await api.thaw({ kind: "thread", path: item })) || 0;
+    return loaded;
   }
   // The margin of a Markdown view in its current mode, if it has one.
   railOf(view) {
