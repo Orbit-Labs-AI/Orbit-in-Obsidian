@@ -299,9 +299,26 @@ module.exports = class OrbitSyncPlugin extends Plugin {
 
   // ---- Editing sessions (sender) and presence (receiver) ----
 
-  // The heading the cursor is under ("" above the first heading).
-  sectionAt(file, line) {
+  // The heading the cursor is under ("" above the first heading and inside the front matter). With an editor it reads
+  // the editor's own text: the metadata cache lags behind edits that shift lines (a property write such as Identity's
+  // contributor update, or a merge above the cursor), and a stale heading position would end the session.
+  sectionAt(file, line, editor = null) {
     let section = "";
+    if (typeof editor?.getLine === "function" && typeof editor.lineCount === "function") {
+      const last = Math.min(line, editor.lineCount() - 1);
+      let from = 0, fence = "";
+      if (String(editor.getLine(0) ?? "").replace(/^\uFEFF/, "") === "---") {
+        for (let n = 1; n < editor.lineCount(); n++) if (editor.getLine(n) === "---") { from = n + 1; break; }
+        if (!from || last < from) return "";
+      }
+      for (let n = from; n <= last; n++) {
+        const text = editor.getLine(n), marker = /^ {0,3}(`{3,}|~{3,})/.exec(text)?.[1];
+        if (marker) { if (!fence) fence = marker[0]; else if (marker[0] === fence) fence = ""; continue; }
+        const heading = !fence && /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(text);
+        if (heading) section = heading[1].trim();
+      }
+      return section;
+    }
     for (const heading of this.app.metadataCache.getFileCache(file)?.headings || []) { if (heading.position.start.line <= line) section = heading.heading; else break; }
     return section;
   }
@@ -313,12 +330,12 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("editor-change", (editor, info) => {
       const file = info?.file;
       if (!file?.path || typeof editor?.getCursor !== "function" || Date.now() - this.lastTyping > 1500) return;
-      try { this.tracker.edit(file.path, this.sectionAt(file, editor.getCursor().line), Date.now()); } catch { /* Tracking is best effort. */ }
+      try { this.tracker.edit(file.path, this.sectionAt(file, editor.getCursor().line, editor), Date.now()); } catch { /* Tracking is best effort. */ }
     }));
     // Leaving the section, closing the note and pausing end a session; the next edit there starts a new one.
     this.registerInterval(window.setInterval(() => {
       const now = Date.now(), view = this.app.workspace.getActiveViewOfType?.(MarkdownView);
-      try { if (view?.file && view.editor) this.tracker.cursor(view.file.path, this.sectionAt(view.file, view.editor.getCursor().line), now); } catch { /* Next tick. */ }
+      try { if (view?.file && view.editor) this.tracker.cursor(view.file.path, this.sectionAt(view.file, view.editor.getCursor().line, view.editor), now); } catch { /* Next tick. */ }
       this.tracker.expire(now);
     }, 1500));
     this.registerEvent(this.app.workspace.on("layout-change", () => { this.tracker.keepOpen(new Set(this.markdownViews().map(view => view.file.path)), Date.now()); this.renderPresence(); }));
