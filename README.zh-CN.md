@@ -47,8 +47,8 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 快速开始：
 
 ```sh
-git clone https://github.com/Orbit-Labs-AI/Orbit-Tools.git
-cd Orbit-Tools/Hooks/translator
+git clone https://github.com/Orbit-Labs-AI/Orbit-Tools.git "Orbit Tools"
+cd "Orbit Tools/Hooks/translator"
 ./install.sh
 ```
 
@@ -68,7 +68,7 @@ cd Orbit-Tools/Hooks/translator
 快速开始：
 
 ```sh
-cd Orbit-Tools/Obsidian/tweet-card
+cd "Orbit Tools/Obsidian/tweet-card"
 ./install.sh /path/to/vault
 ```
 
@@ -90,7 +90,7 @@ cd Orbit-Tools/Obsidian/tweet-card
 快速开始：
 
 ```sh
-cd Orbit-Tools/Obsidian/split-explorer
+cd "Orbit Tools/Obsidian/split-explorer"
 ./install.sh /path/to/vault
 ```
 
@@ -104,7 +104,7 @@ Comments 以正文旁页边的便签显示讨论，无需右键即可显示选�
 
 七个插件都默认使用简体中文，可在 Identity 中选择 English。新的正式任务保留原文，存储在个人 Markdown 文档中；权限属于本地协作保护，不是仓库访问控制。
 
-这些插件作为 [**Orbit 协作套件 0.0.3**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.3) 一起发布：Identity、Board、Decisions 为 0.0.3；Comments、Notify、Sync 为 0.0.2；Split Explorer 为 0.0.5，是套件的第七个插件。本实现借鉴 Linear／Notion 的交互方式，不是完整功能替代。Git 身份不是认证，同步不是实时的，结论须由所有者明确记录。[共享设计、参考、构建、检查和信任边界](Obsidian/orbit-collab-core/README.zh-CN.md)说明了具体限制。无需下载依赖即可构建并检查：
+这些插件作为套件 **Orbit Collab** 一起发布，当前为 [**0.0.4**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.4)：Identity、Board、Decisions 为 0.0.4；Comments、Notify、Sync 为 0.0.3；Split Explorer 为 0.0.6，是套件的第七个插件。每次发布的套件版本和各插件版本记录在 [`suite.json`](Obsidian/orbit-collab-core/suite.json)；插件只在发布的文件有变化时升版本（[版本规则（英文）](docs/releases.md#orbit-collab-versions)）。本实现借鉴 Linear／Notion 的交互方式，不是完整功能替代。Git 身份不是认证，同步不是实时的，结论须由所有者明确记录。[共享设计、参考、构建、检查和信任边界](Obsidian/orbit-collab-core/README.zh-CN.md)说明了具体限制。无需下载依赖即可构建并检查：
 
 ```sh
 pnpm --dir Obsidian/orbit-collab-core run build
@@ -148,10 +148,10 @@ pi -e ./Pi/rich-markdown/index.ts
 
 ## 仓库结构
 
-规范的 GitHub 仓库名和检出目录名分别为 `Orbit-Labs-AI/Orbit-Tools` 和 `Orbit-Tools`。旧的小写 GitHub 链接仍可解析；不要仅为更改拼写而创建第二份检出目录。
+规范的 GitHub 仓库名和检出目录名分别为 `Orbit-Labs-AI/Orbit-Tools` 和 `Orbit Tools`：Orbit Labs 的本地文件夹用空格分词，GitHub 名称保留连字符。旧的小写 GitHub 链接仍可解析；已有的 `Orbit-Tools` 检出目录直接改名，不要再建第二份。
 
 ```text
-Orbit-Tools/
+Orbit Tools/
 ├── README.md、README.zh-CN.md   # 本概览的英文与简体中文版本
 ├── CONTRIBUTING.md              # 贡献方式与文档规范
 ├── AGENTS.md                    # 给在本仓库工作的 AI coding agent 的说明

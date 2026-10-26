@@ -271,7 +271,7 @@ node --test scripts/release-policy.test.mjs
 
 2026-10-20 在隔离的 Obsidian 1.14.4 中检查了评论服务移交、页边便签、全员提及、基于合成仓库的 Git 动态以及 Notify 收件箱；2026-10-21 的隔离检查覆盖了改版，随后又覆盖了“审阅”页、审阅轨迹、可撤销的删除、归档、日期选择器、“转为任务”对话框及 Notify 的待办。见[验收记录（英文）](../../docs/orbit-upgrade-verification.md)；删除回执、归档标记和审阅状态在多设备间的表现仍未验证。**其他宿主 UI 交互、其他主题下的原生渲染、白板／Tasks／Bases 交互、Identity 提醒收件箱／状态计数／提示行为、系统横幅的实际显示及跨设备同步／投递仍未经验证。** 真实 Properties／提及／斜杠界面、嵌入式实时预览输入框及中文输入法输入、按宽度切换的看板布局、拖放、键盘／主题、白板原文卡片／锚点渲染与编辑、Tasks 重复规则、Bases 属性协调、实时预览生命周期、CLI 执行、崩溃及多设备冲突都需要隔离宿主验收。不要仅为验证使用私有／共享仓库或付费模型调用。已安装文件、本地构建或手动同步都不是验收证据。
 
-七个插件（Split Explorer 从套件 0.0.3 起加入，基线为 0.0.4）和本核心作为同一个工具 `orbit-collab`（分支 `orbit-collab`，标签 `orbit-collab-v<版本>`）按[发布流程（英文）](../../docs/releases.md)一起发布。套件版本即本包的版本；每个插件保留自己的版本，每次套件发布最多只升一个补丁号。用以下命令验证候选版本：
+七个插件（Split Explorer 从套件 0.0.3 起加入，基线为 0.0.4）和本核心作为同一个工具 `orbit-collab`（分支 `orbit-collab`，标签 `orbit-collab-v<套件版本>`）按[发布流程（英文）](../../docs/releases.md)一起发布，套件名为 **Orbit Collab**。套件有自己的版本，写在 [`suite.json`](suite.json)，同时列出每个插件在这次发布中的版本；本包的版本与套件版本相同。每个插件保留自己的版本：发布的文件（`main.js`、`styles.css`、除版本号外的 `manifest.json`）有变化时升一个补丁号，没有变化时保持不变。Identity 携带套件版本，设备记录因此写出套件构建号 `<套件版本>+<YYYY.MM.DD>`。规则见[Orbit Collab 的版本（英文）](../../docs/releases.md#orbit-collab-versions)。用以下命令验证候选版本：
 
 ```sh
 node scripts/release-policy.mjs --base origin/main --head HEAD --branch orbit-collab

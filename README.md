@@ -47,8 +47,8 @@ You type in Chinese; your agent's model receives clear English. Answers stay in 
 Quick start:
 
 ```sh
-git clone https://github.com/Orbit-Labs-AI/Orbit-Tools.git
-cd Orbit-Tools/Hooks/translator
+git clone https://github.com/Orbit-Labs-AI/Orbit-Tools.git "Orbit Tools"
+cd "Orbit Tools/Hooks/translator"
 ./install.sh
 ```
 
@@ -68,7 +68,7 @@ An Obsidian plugin for notes that cite posts on X. Paste a post link on its own 
 Quick start:
 
 ```sh
-cd Orbit-Tools/Obsidian/tweet-card
+cd "Orbit Tools/Obsidian/tweet-card"
 ./install.sh /path/to/vault
 ```
 
@@ -90,7 +90,7 @@ An Obsidian plugin for vaults shared with AI agents. The file explorer becomes t
 Quick start:
 
 ```sh
-cd Orbit-Tools/Obsidian/split-explorer
+cd "Orbit Tools/Obsidian/split-explorer"
 ./install.sh /path/to/vault
 ```
 
@@ -104,7 +104,7 @@ Comments shows threads as sticky notes in a margin beside the text, with selecti
 
 All seven plugins default to Simplified Chinese, with English selectable in Identity. New formal tasks preserve their source content and live in personal Markdown documents; permissions are local collaboration guards, not repository ACLs.
 
-The plugins are released together as the [**Orbit collaboration suite 0.0.3**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.3): Identity, Board and Decisions 0.0.3; Comments, Notify and Sync 0.0.2; Split Explorer 0.0.5, its seventh plugin. This implementation adapts Linear/Notion patterns, not their complete feature sets. Git identity is not authentication, sync is not real-time, and outcomes are explicit owner decisions. See the [shared design, references, build, checks and trust limits](Obsidian/orbit-collab-core/README.md). Build and check without dependency downloads:
+The plugins are released together as the suite **Orbit Collab**, currently [**0.0.4**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.4): Identity, Board and Decisions 0.0.4; Comments, Notify and Sync 0.0.3; Split Explorer 0.0.6, its seventh plugin. The suite version and the plugin versions of each release are in [`suite.json`](Obsidian/orbit-collab-core/suite.json); a plugin's version rises only when its shipped files change ([version rules](docs/releases.md#orbit-collab-versions)). This implementation adapts Linear/Notion patterns, not their complete feature sets. Git identity is not authentication, sync is not real-time, and outcomes are explicit owner decisions. See the [shared design, references, build, checks and trust limits](Obsidian/orbit-collab-core/README.md). Build and check without dependency downloads:
 
 ```sh
 pnpm --dir Obsidian/orbit-collab-core run build
@@ -148,10 +148,10 @@ See the [Rich Markdown guide](Pi/rich-markdown/README.md) for stable installatio
 
 ## Repository layout
 
-The canonical GitHub repository and checkout directory are `Orbit-Labs-AI/Orbit-Tools` and `Orbit-Tools`. Older lowercase GitHub links still resolve; do not create a second checkout just to change the spelling.
+The canonical GitHub repository and checkout directory are `Orbit-Labs-AI/Orbit-Tools` and `Orbit Tools`: Orbit Labs names local folders with spaces, while GitHub names keep their hyphens. Older lowercase GitHub links still resolve; rename an existing `Orbit-Tools` checkout instead of creating a second one.
 
 ```text
-Orbit-Tools/
+Orbit Tools/
 ├── README.md, README.zh-CN.md   # This overview, in English and Simplified Chinese
 ├── CONTRIBUTING.md              # How to contribute; documentation policy
 ├── AGENTS.md                    # Instructions for AI coding agents working in this repository

@@ -16,11 +16,12 @@ team vault is a write to everyone's vault.
 
 Each request from `yhyfhgs` is one round: **Bug Fix N** for fixes, **Feature N** for new functions.
 
-1. **Intake.** The team writes feedback in TeamHub `项目/Orbit-Tools/Orbit-Collab/Orbit Collab 使用反馈.md`. A task
+1. **Intake.** The team writes feedback in TeamHub `项目/Orbit Tools/Orbit Collab/Orbit Collab 使用反馈.md`. A task
    **Bug Fix N** (or Feature N) is created with Board's `task.create` as a subtask of the task "Obsidian协作框架", with the
    round's items in the requester's own words, linked to the feedback page. The maintainer's agent keeps the page's
    已经解决 section: one sub-heading per round, its items sorted into 重大更新 (major update: a new plugin, subsystem or data
-   model), 新功能 (feature) and 问题修复 (bug fix), and links to the round's iteration record, task and decisions.
+   model), 新功能 (feature), 问题修复 (bug fix) and 流程与规范 (process), and links to the round's iteration record, task
+   and decisions.
 2. **Evidence.** Investigate production problems read-only: `git log` and diffs of TeamHub, conflict records in
    `Agent/collaboration/conflicts/` (also deleted ones in history), device records in `Agent/collaboration/devices/`, the
    shared settings in `tools/obsidian/`. Never write to TeamHub to reproduce a problem; reproduce it in the e2e
@@ -39,13 +40,18 @@ Each request from `yhyfhgs` is one round: **Bug Fix N** for fixes, **Feature N**
 7. **Distribution notice.** Tell every member that an update arrived and how to take it safely
    ([below](#distribution-notice)).
 8. **Records.** Write the round's bilingual iteration record in TeamHub
-   (`项目/Orbit-Tools/Orbit-Collab/迭代记录/YYYY-MM-DD-Bug Fix N.md`, Chinese first, then English, in the shape of release
-   notes: summary, versions, task and feedback links, the changes under 重大更新, 新功能 and 问题修复, verification, known
-   limits), link it from the round's task and request its review (this creates the round's review decision). Create the
-   release decision for the maintainer, update the feedback page's 已经解决, the changelogs and TeamHub's
-   `memory/projects/orbit-tools.md`.
-9. **Release.** Open a version-release pull request from `orbit-collab` to `main` with the release checks. Merge, tag and
-   publish only with the maintainer's approval for that release ([release workflow](../../../docs/releases.md)).
+   (`项目/Orbit Tools/Orbit Collab/迭代记录/YYYY-MM-DD Bug Fix N.md`, Chinese first, then English) in the shape of
+   release notes: the suite and plugin versions, the changes in layers (category, then topic with its plugins, then
+   details), the resolved feedback items, the round's Board tasks, the decision timeline with a live card of the release
+   decision, verification and known limits. TeamHub's guide `guides/orbit-suite-changes.md` gives the template. Link the
+   record from the round's task and request its review (this creates the round's review decision). Create the release
+   decision for the maintainer, update the feedback page's 已经解决, the changelogs and TeamHub's
+   `memory/projects/orbit-tools.md`. Keep the record current: when a task changes status, a decision ends, the release
+   merges or a later round finds a regression, update the record without being asked.
+9. **Release.** Set the versions by [the suite's version rules](../../../docs/releases.md#orbit-collab-versions): one
+   suite version in `suite.json`, a patch for each plugin whose shipped files changed. Open a version-release pull request
+   from `orbit-collab` to `main` with the release checks. Merge, tag and publish only with the maintainer's approval for
+   that release ([release workflow](../../../docs/releases.md)).
 
 ## Compatibility: members update at different times
 
@@ -95,19 +101,21 @@ On the maintainer's device, with the TeamHub rules (`guides/git-sync.md`, the `o
 1. Build from a committed state of `orbit-collab`, run the checks and record the commit.
 2. Pause Orbit Sync (`sync.pause`), wait until it reports `paused`, and check that no `.git/index.lock` exists.
 3. Copy each plugin's `main.js`, `manifest.json` and `styles.css` into `.obsidian/plugins/<id>/`; update
-   `tools/obsidian/collaboration-plugins.json` (source commit and hashes) and shared settings in `tools/obsidian/`.
-4. Commit once with a maintainer as author (`feat(obsidian): install Orbit collaboration suite <version>`), resume the
-   sync and let it push.
-5. Reload the plugins on this device, then read back: plugin versions, the device record, Identity's journal
-   diagnostics, `sync.status`.
+   `tools/obsidian/collaboration-plugins.json` (its `suite` entry from the release policy's `suite` object, the source
+   commit and the hashes) and shared settings in `tools/obsidian/`.
+4. Commit once with a maintainer as author (`feat(obsidian): install Orbit Collab <suite version>`), resume the sync
+   and let it push.
+5. Reload the plugins on this device, then read back: plugin versions, the device record (it must name the suite build
+   `<suite version>+<YYYY.MM.DD>`), Identity's journal diagnostics, `sync.status`.
 
 ## Distribution notice
 
 After the install is read back:
 
-1. Write the release record `Agent/collaboration/releases/orbit-collab-v<version>.json` (fields in
-   [CONTRACT.md](../CONTRACT.md)). Orbit Notify shows every member a release row, a banner and an update to-do with
-   **复制更新提示词**, which completes when that device runs the record's plugin versions.
-2. Update the TeamHub guide page `项目/Orbit-Tools/Orbit-Collab/Orbit 协作套件更新指南.md`: what changed, how to update
+1. Write the release record `Agent/collaboration/releases/orbit-collab-v<suite version>.json` (fields in
+   [CONTRACT.md](../CONTRACT.md)): `version`, `build` and `plugins` from `suite.json`, title `Orbit Collab <suite version>`.
+   Orbit Notify shows every member a release row, a banner and an update to-do with **复制更新提示词**, which completes
+   when that device runs the record's plugin versions.
+2. Update the TeamHub guide page `项目/Orbit Tools/Orbit Collab/Orbit 协作套件更新指南.md`: what changed, how to update
    safely, and one ```text block with the agent prompt; it mentions `@all`, so devices on older builds get a mention.
-3. Read the device records the next day and follow up with members whose devices still run an older build.
+3. Read the device records the next day and follow up with members whose devices still run an older suite build.

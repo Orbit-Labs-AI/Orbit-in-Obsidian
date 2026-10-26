@@ -50,6 +50,11 @@ working-tree changes.
   the middle or first number (`0.7.0`, `1.0.0`) without the user's explicit
   approval for the exact tool/version: those are periodic milestone releases,
   not the default for feature work. Do not manufacture approval comments.
+- The Orbit collaboration suite, Orbit Collab, has a suite version in
+  `Obsidian/orbit-collab-core/suite.json` and a version per plugin. Every suite
+  release raises the suite version by one patch; a plugin rises only when the
+  files it ships change. Identity carries the suite version. Follow
+  [Orbit Collab versions](docs/releases.md#orbit-collab-versions).
 - Run `node --test scripts/release-policy.test.mjs` and validate the release
   against `origin/main` with `scripts/release-policy.mjs`. There is no CI
   (GitHub Actions is disabled), so record these results in the release PR.
@@ -93,5 +98,6 @@ working-tree changes.
   installer against a user's configuration unless the task calls for it.
 - Retain the MIT license and notices. Keep package license/repository metadata
   and README badges accurate; do not invent build, release, or coverage claims.
-- GitHub repository: `Orbit-Labs-AI/Orbit-Tools`; canonical checkout name: `Orbit-Tools`. Do not change its visibility
+- GitHub repository: `Orbit-Labs-AI/Orbit-Tools`; canonical checkout name: `Orbit Tools` (Orbit Labs names
+  local folders with spaces, never hyphens; GitHub names keep theirs). Do not change its visibility
   unless explicitly requested.
