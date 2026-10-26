@@ -365,6 +365,12 @@ class OrbitIdentityPlugin extends Plugin {
       if (!checking) this.openDocumentPolicy(file);
       return true;
     } });
+    this.addCommand({ id: "normalize-document-properties", name: t("Normalize document properties"), checkCallback: (checking) => {
+      const file = this.activeMarkdownFile();
+      if (!this.policyTarget(file) || !this.extension) return false;
+      if (!checking) void this.normalizeFromCommand(file);
+      return true;
+    } });
     this.commandsRegistered = true;
   }
 
@@ -1081,6 +1087,10 @@ class OrbitIdentityPlugin extends Plugin {
       case "workspace.canvas": return this.workspaceService.exportCanvas(args.ids, { title: args.title });
       case "document.create": return this.workspaceService.createDocument(args.path, args.content || "");
       case "document.author": return this.extension.setAuthor(args.path, args.member);
+      // Contributors: add/remove lists, or set: the whole list. Anyone who may edit the note; returns {path,authors}.
+      case "document.authors": return this.extension.setAuthors(args.path, { add: args.add, remove: args.remove, set: args.set });
+      // Legacy keys folded, known required keys filled, canonical order; returns {path,kind,changed,changes,kept,missing}.
+      case "document.normalize": return this.extension.normalizeDocument(args.path);
       case "document.update":
         if (typeof this.workspaceService.updateDocument !== "function") throw new Error(t("Document updates are unavailable. Update the collaboration plugins together."));
         return this.workspaceService.updateDocument(args.path, args.patch, args.expectedHash);
@@ -1143,6 +1153,15 @@ class OrbitIdentityPlugin extends Plugin {
     if (this.disposed) return;
     if (this.backgroundDepth > 0) { this.backgroundError = messageOf(error); this.changed(); return; }
     new Notice(t("Orbit Identity: {error}", { error: messageOf(error) }), 9000);
+  }
+
+  async normalizeFromCommand(file) {
+    try {
+      this.assertActive();
+      const result = await this.extension.normalizeDocument(file.path);
+      const missing = result.missing.length ? ` ${t("Still missing: {keys}", { keys: result.missing.join(", ") })}` : "";
+      new Notice(`${result.changed ? t("Document properties normalized.") : t("Document properties are already in order.")}${missing}`, 6000);
+    } catch (error) { this.notifyError(error); }
   }
 
   openOverview() { if (!this.disposed) new IdentityOverviewModal(this).open(); }
@@ -1996,8 +2015,8 @@ class IdentitySettingsTab extends PluginSettingTab {
       .addDropdown(control => lock("language", control.addOption("zh-CN", t("Simplified Chinese")).addOption("en", t("English")).setValue(draft.language).onChange(value => { draft.language = value; edited(); })));
 
     heading(t("New notes"));
-    new Setting(container).setName(t("Automatically attribute locally created notes"))
-      .setDesc(t("Notes you create on this device record you as author. Notes from Git, imports and existing notes are never relabeled."))
+    new Setting(container).setName(t("Automatically record document authors"))
+      .setDesc(t("Notes you create on this device record you as author at once. When you edit a note's text in the Human section, you join its authors and its update date becomes today, without interrupting your typing. Notes from Git and imports are never relabeled."))
       .addToggle(toggle => lock("autoAttributeNewNotes", toggle.setValue(draft.autoAttributeNewNotes).onChange(value => { draft.autoAttributeNewNotes = value; edited(); })));
     new Setting(container).setName(t("Attribute new notes from the folder menu"))
       .setDesc(t("Adds “New attributed Markdown note” to the folder context menu."))

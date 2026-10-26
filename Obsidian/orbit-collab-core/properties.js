@@ -104,6 +104,8 @@ function migrate(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
   }
   fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()));
   for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
+  // Member board pages are Orbit-managed Board data: older builds marked some `origin: agent`, which they never carry.
+  if (kind === "member-board") drop("origin");
   if (has(fm, "status") && fm.status !== "review" && kind !== "agent-file") drop("status");
   // People tags (`people/<login>`) were written by early builds; Orbit never adds them now.
   if (has(fm, "tags")) {

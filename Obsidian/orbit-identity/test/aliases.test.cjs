@@ -315,8 +315,8 @@ test("folder helper refuses symlinked roots, unavailable identity and shared sco
   g.state.actor = "alice"; g.state.scopeError = true; await assert.rejects(g.helper.ensure("alice"), /scope/); assert.equal(g.writes.length, 0);
 });
 
-test("author edits require owner or explicit document permission and recheck permission at write", async () => {
-  const f = fixture(); await addFolder(f, "Notes"); const file = await f.app.vault.create("Notes/Author.md", "---\norbit_author: bob\n---\n");
+test("author edits follow the document policy (team by default) and recheck permission at write", async () => {
+  const f = fixture(); await addFolder(f, "Notes"); const file = await f.app.vault.create("Notes/Author.md", "---\norbit_author: bob\norbit_permission: owner\n---\n");
   const extension = new IdentityExtension(f.plugin); extension.queueDecorate = () => {};
   await assert.rejects(extension.setAuthor(file.path, "alice"), /permission/); assert.match(file.raw, /bob/);
   file.raw = "---\norbit_author: bob\norbit_permission: team\n---\n";

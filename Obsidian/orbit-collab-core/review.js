@@ -7,6 +7,7 @@ const { archivedPath, splitFrontmatter } = require("./markdown");
 const { newId } = require("./core");
 const { canEdit } = require("./permissions");
 const { documentPolicy } = require("./document-metadata");
+const { reorder } = require("./properties");
 const { GitHistory, gitBinary } = require("./git-history");
 const { t } = require("./i18n");
 const { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS, OPTIONS, MARKER } = require("./review-state");
@@ -70,6 +71,7 @@ class ReviewService {
       if (to === "revised" || to === "pending") frontmatter.orbit_review_round = info.round + 1;
       if (decisionId) frontmatter.orbit_review_decision = decisionId;
       if (to === "approved") delete frontmatter.status; else frontmatter.status = "review";
+      reorder(frontmatter);
     });
     await this.app.vault.process(file, raw => withBanner(raw, bannerLine(to, info.reviewers, actor)));
     this.app.workspace.trigger("orbit-reviews:changed", file.path);
@@ -84,7 +86,7 @@ class ReviewService {
       const file = this.file(path), info = this.describe(file);
       if (!info) throw new Error(t("This page is not under review."));
       const decision = await this.decisionFor(info);
-      if (decision.id !== info.decisionId) await this.app.fileManager.processFrontMatter(file, frontmatter => { frontmatter.orbit_review_decision = decision.id; });
+      if (decision.id !== info.decisionId) await this.app.fileManager.processFrontMatter(file, frontmatter => { frontmatter.orbit_review_decision = decision.id; reorder(frontmatter); });
       this.app.workspace.trigger("orbit-reviews:changed", file.path);
       return { ...info, decisionId: decision.id };
     });
