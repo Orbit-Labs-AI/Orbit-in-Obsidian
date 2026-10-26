@@ -121,24 +121,48 @@ class WorkspaceService {
   get(id) { const record = this.records.get(id); return record ? this.followed(clone(record)) : null; }
   list() { return [...this.records.values()].map(record => this.followed(clone(record))); }
   // Where the document stored as `path` lives now: the moved path when it is a safe, unarchived note, else `path`.
-  follow(path) {
+  // `hint` is where the task's readable meta line points for it, used only when no recorded move explains a path that
+  // is gone (Obsidian rewrote that link on the renaming device; Git may not have named the move).
+  follow(path, hint = "") {
     if (typeof path !== "string" || !path) return path;
     let next = null;
     try { next = this.plugin.moves?.resolve?.(path) ?? null; } catch { next = null; }
-    return next && next !== path && safeNotePath(next) && !archivedPath(next, this.app) ? next : path;
+    if (next && next !== path && safeNotePath(next) && !archivedPath(next, this.app)) return next;
+    const vault = this.app.vault;
+    return hint && hint !== path && !next && !vault.getAbstractFileByPath(path) && safeNotePath(hint) && !archivedPath(hint, this.app) && vault.getAbstractFileByPath(hint) ? hint : path;
+  }
+  // The documents that a member task's meta line links ("文档：[name](target) · …"), in order, as Obsidian resolves them
+  // from the task note now ("" for one it cannot resolve). The line lists the task's `links` in their stored order.
+  metaHints(text, sourcePath) {
+    const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row)), start = line ? line.indexOf("文档：") : -1;
+    if (start < 0 || typeof this.app.metadataCache?.getFirstLinkpathDest !== "function") return [];
+    const paths = [], pattern = /\s*(?:·\s*)?\[(?:\\.|[^\]\\])*\]\((<[^>\r\n]*>|[^)\s]*)\)/y;
+    pattern.lastIndex = start + "文档：".length;
+    for (let match; (match = pattern.exec(line));) {
+      let target = (match[1].startsWith("<") ? match[1].slice(1, -1) : match[1]).split("#")[0];
+      try { target = decodeURIComponent(target); } catch { /* Keep the raw target. */ }
+      let file = null;
+      try { file = target ? this.app.metadataCache.getFirstLinkpathDest(target, sourcePath) : null; } catch { file = null; }
+      paths.push(typeof file?.path === "string" ? file.path : "");
+    }
+    return paths;
+  }
+  followLinks(links, hints = []) {
+    return [...new Set(links.map((path, index) => this.follow(path, hints.length === links.length ? hints[index] : "")))];
   }
   // Follows a record's (a copy's) linked documents and its related note in place; an inline task's note is its source.
   followed(record) {
     const values = record?.values;
     if (!values) return record;
-    if (Array.isArray(values.links) && values.links.length) values.links = [...new Set(values.links.map(path => this.follow(path)))];
+    if (Array.isArray(values.links) && values.links.length) values.links = this.followLinks(values.links, record.source?.personal ? this.metaHints(record.source.text, record.source.path) : []);
     if (typeof values.note === "string" && values.note && values.note !== record.source?.path) values.note = this.follow(values.note);
     return record;
   }
   // The stored paths of one task's data (member task JSON or index values) that moved: { links?, note? }, or null.
-  staleRelations(data) {
+  // `hints` are the meta line's documents (metaHints).
+  staleRelations(data, hints = []) {
     const patch = {};
-    if (Array.isArray(data?.links) && data.links.length) { const links = [...new Set(data.links.map(path => this.follow(path)))]; if (stable(links) !== stable(data.links)) patch.links = links; }
+    if (Array.isArray(data?.links) && data.links.length) { const links = this.followLinks(data.links, hints); if (stable(links) !== stable(data.links)) patch.links = links; }
     if (typeof data?.note === "string" && data.note) { const note = this.follow(data.note); if (note !== data.note && safePath(note)) patch.note = note; }
     return Object.keys(patch).length ? patch : null;
   }
@@ -710,7 +734,7 @@ class WorkspaceService {
       if (live.source.personal) {
         assertCanEdit(this.documentSnapshot(file.path, raw), writer);
         // Any write of the task also stores the current paths of documents that moved since (the patch's own win).
-        const write = { ...(this.staleRelations(live.values) || {}), ...patch };
+        const write = { ...(this.staleRelations(live.values, this.metaHints(live.source.text, file.path)) || {}), ...patch };
         const next = updatePersonalTask(raw, record.id, write, this.taskContext(file.path, { ...live.values, ...write }));
         if (Buffer.byteLength(next, "utf8") > this.scope.maxFileBytes) throw new Error("Member task note exceeds 1 MiB.");
         scanMarkdown(file.path, next, parseYaml, this.members()); return next;
@@ -932,7 +956,7 @@ class WorkspaceService {
       if (this.diagnostics.length) return;
       const files = new Map();
       for (const record of this.records.values()) {
-        if (!record.source?.personal || (!this.staleRelations(record.values) && !retitled.has(record.values.parentId || ""))) continue;
+        if (!record.source?.personal || (!this.staleRelations(record.values, this.metaHints(record.source.text, record.source.path)) && !retitled.has(record.values.parentId || ""))) continue;
         if (!canEdit(record, actor)) continue;
         if (!files.has(record.source.path)) files.set(record.source.path, []);
         files.get(record.source.path).push(record);
@@ -950,7 +974,7 @@ class WorkspaceService {
             for (const record of records) {
               const task = parsePersonalTasks(next)?.tasks.find(item => item.data.id === record.id);
               if (!task) continue;
-              const patch = this.staleRelations(task.data) || {};
+              const patch = this.staleRelations(task.data, this.metaHints(task.text, path)) || {};
               next = updatePersonalTask(next, record.id, patch, this.taskContext(path, { ...task.data, ...patch }));
             }
             if (Buffer.byteLength(next, "utf8") > this.scope.maxFileBytes) throw new Error("Member task note exceeds 1 MiB.");
