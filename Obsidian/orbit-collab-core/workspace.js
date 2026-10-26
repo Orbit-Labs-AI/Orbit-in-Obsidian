@@ -8,7 +8,9 @@ const { appendTask, updatePersonalTask, parsePersonalTasks, syncComments, emptyR
 const { t } = require("./i18n");
 const { canonicalAuthors, documentAuthors, documentOwner } = require("./document-metadata");
 const { HistoryStore, observedItem, involved, stable, HISTORY_ROOT, PACK_ROOT } = require("./history-store");
-const { ordered } = require("./properties");
+const { ordered, ORDER } = require("./properties");
+// A key's place in the canonical property order (properties.js); keys it does not list come after the listed ones.
+const propertyRank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
 const clone = value => JSON.parse(JSON.stringify(value));
 // History flushes run 60 s after the latest scan that changed what is pending, at most 10 minutes after the first such
 // scan; packing runs once per session, a few minutes after start.
@@ -81,7 +83,11 @@ function patchProperties(raw, changes) {
       const lines = yaml.split(/\r?\n/), hits = lines.map((line, index) => line.startsWith(`${key}:`) ? index : -1).filter(index => index >= 0);
       if (hits.length > 1) throw new Error("Duplicate frontmatter key; preserve it for review.");
       const replacement = stringifyYaml({ [key]: value }).trimEnd().split(/\r?\n/);
-      if (!hits.length) lines.push(...replacement);
+      // A new key goes before the first top-level key that the canonical order puts after it (else at the end).
+      if (!hits.length) {
+        const after = lines.findIndex(line => { const name = /^([^\s#-][^:]*):/.exec(line)?.[1]?.trim(); return name !== undefined && propertyRank(name) > propertyRank(key); });
+        lines.splice(after === -1 ? lines.length : after, 0, ...replacement);
+      }
       else {
         const start = hits[0]; let end = start + 1;
         while (end < lines.length && (/^\s+\S/.test(lines[end]) || /^-\s/.test(lines[end]))) end++;
