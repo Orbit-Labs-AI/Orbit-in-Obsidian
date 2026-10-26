@@ -12,14 +12,22 @@ export const TOOLS = {
   'rich-markdown': { directory: 'Pi/rich-markdown', branch: 'rich-markdown', baseline: '0.0.3', manifests: ['package.json', 'package-lock.json'] },
   'pi-notify': { directory: 'Pi/pi-notify', branch: 'pi-notify', baseline: '0.0.0', manifests: ['package.json'] },
   'wechat-gateway': { directory: 'Gateways/wechat-gateway', branch: 'wechat-gateway', baseline: '0.2.0', manifests: ['package.json', 'package-lock.json'] },
-  // One suite: seven Obsidian plugins released together under the core's version (six built
-  // from the shared core, plus Split Explorer, whose main.js is its source). Each plugin keeps
-  // its own version (baseline per plugin). Core, Identity, Board and Decisions were in use as
-  // 0.0.2 before their first release. Split Explorer was its own tool until split-explorer-v0.0.4;
-  // from suite 0.0.3 on it is released only through orbit-collab (the split-explorer branch takes
-  // no new work), so its baseline is that last separate release.
+  // One suite, Orbit Collab: seven Obsidian plugins released together (six built from the shared
+  // core, plus Split Explorer, whose main.js is its source). The suite version lives in suite.json,
+  // which also lists the version of each plugin in the release; the core package carries the same
+  // version. Each plugin keeps its own version (baseline per plugin) and raises it only when its
+  // shipped files change. Identity carries the suite version, and its BUILD constant is the suite's
+  // release date, so device records name the suite build. Core, Identity, Board and Decisions were in
+  // use as 0.0.2 before their first release. Split Explorer was its own tool until
+  // split-explorer-v0.0.4; from suite 0.0.3 on it is released only through orbit-collab (the
+  // split-explorer branch takes no new work), so its baseline is that last separate release.
   'orbit-collab': {
-    directory: 'Obsidian/orbit-collab-core', branch: 'orbit-collab', baseline: '0.0.1', manifests: ['package.json'],
+    directory: 'Obsidian/orbit-collab-core', branch: 'orbit-collab', baseline: '0.0.1', manifests: ['package.json', 'suite.json'],
+    suite: {
+      name: 'Orbit Collab', manifest: 'suite.json', host: 'Obsidian/orbit-identity',
+      build: { file: 'Obsidian/orbit-identity/src/plugin.js', pattern: /^const BUILD = "(\d{4}\.\d{2}\.\d{2})";$/m },
+    },
+    shipped: ['main.js', 'manifest.json', 'styles.css'],
     plugins: {
       'Obsidian/orbit-identity': '0.0.1', 'Obsidian/orbit-board': '0.0.1', 'Obsidian/orbit-decisions': '0.0.1',
       'Obsidian/orbit-comments': '0.0.0', 'Obsidian/orbit-notify': '0.0.0', 'Obsidian/orbit-sync': '0.0.0',
@@ -98,23 +106,53 @@ export function validateRelease({ base, head = 'HEAD', branch, approvals = [], t
     }
   };
   requireNotes(tool.directory, version);
-  // A suite plugin keeps its version or raises it by one patch, with its own dated notes.
+  // A suite plugin raises its version by one patch, with its own dated notes, exactly when the files
+  // it ships change against main; a plugin that ships the same files keeps its version.
+  const withoutVersion = text => { const { version: _, ...rest } = JSON.parse(text); return JSON.stringify(rest); };
+  const shippedChanged = directory => (tool.shipped ?? []).some(file => {
+    const before = read(baseSha, `${directory}/${file}`, true), after = read(headSha, `${directory}/${file}`, true);
+    if (file === 'manifest.json' && before !== null && after !== null) return withoutVersion(before) !== withoutVersion(after);
+    return before !== after;
+  });
   const plugins = Object.entries(tool.plugins ?? {}).map(([directory, baseline]) => {
     const oldPlugin = read(baseSha, `${directory}/package.json`, true);
     const previous = oldPlugin ? JSON.parse(oldPlugin).version : baseline;
     const current = JSON.parse(read(headSha, `${directory}/package.json`)).version;
+    const changed = shippedChanged(directory);
+    if (changed && current === previous) throw new Error(`${directory} ships changed files: raise its version to the next patch`);
+    if (!changed && current !== previous) throw new Error(`${directory} ships the same files: keep its version ${previous}`);
     if (current !== previous) {
       checkVersion(path.basename(directory), previous, current, approvals);
       requireNotes(directory, current);
     }
-    if (JSON.parse(read(headSha, `${directory}/manifest.json`)).version !== current) {
+    const manifest = JSON.parse(read(headSha, `${directory}/manifest.json`));
+    if (manifest.version !== current) {
       throw new Error(`${directory}/manifest.json must match ${current}`);
     }
-    return { directory, before: previous, version: current };
+    return { directory, id: manifest.id, before: previous, version: current };
   });
+  // The suite manifest names the release: its version, its date (the dated changelog heading) and the
+  // version of every plugin in it. The host plugin carries the suite version and build date.
+  let suite;
+  if (tool.suite) {
+    const data = JSON.parse(read(headSha, `${tool.directory}/${tool.suite.manifest}`));
+    if (data.name !== tool.suite.name) throw new Error(`${tool.suite.manifest} must name the suite ${tool.suite.name}`);
+    const heading = read(headSha, `${tool.directory}/CHANGELOG.md`).match(new RegExp(`^## ${version.replaceAll('.', '\\.')} (?:—|-) (\\d{4}-\\d{2}-\\d{2})$`, 'm'));
+    if (!heading || data.date !== heading[1]) throw new Error(`${tool.suite.manifest} date must be the release date of ${version} in CHANGELOG.md`);
+    const expected = Object.fromEntries(plugins.map(plugin => [plugin.id, plugin.version]));
+    const listed = data.plugins && typeof data.plugins === 'object' && !Array.isArray(data.plugins) ? data.plugins : {};
+    if (JSON.stringify(Object.keys(listed).sort()) !== JSON.stringify(Object.keys(expected).sort()) || Object.entries(expected).some(([id, value]) => listed[id] !== value)) {
+      throw new Error(`${tool.suite.manifest} plugins must list ${Object.entries(expected).map(([id, value]) => `${id} ${value}`).join(', ')}`);
+    }
+    const host = plugins.find(plugin => plugin.directory === tool.suite.host);
+    if (!host || host.version !== version) throw new Error(`${tool.suite.host} carries the suite version: it must be ${version}`);
+    const build = read(headSha, tool.suite.build.file).match(tool.suite.build.pattern);
+    if (!build || build[1] !== data.date.replaceAll('-', '.')) throw new Error(`${tool.suite.build.file} BUILD must be "${data.date.replaceAll('-', '.')}"`);
+    suite = { name: data.name, version, date: data.date, build: `${version}+${build[1]}`, plugins: expected };
+  }
   const expectedTag = `${name}-v${version}`;
   if (tag && tag !== expectedTag) throw new Error(`Expected tag ${expectedTag}, not ${tag}`);
-  return { tool: name, directory: tool.directory, before, version, level, tag: expectedTag, base: baseSha, head: headSha, ...(tool.plugins ? { plugins } : {}) };
+  return { tool: name, directory: tool.directory, before, version, level, tag: expectedTag, base: baseSha, head: headSha, ...(tool.plugins ? { plugins } : {}), ...(suite ? { suite } : {}) };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
