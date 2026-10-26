@@ -108,11 +108,15 @@ export function validateRelease({ base, head = 'HEAD', branch, approvals = [], t
   requireNotes(tool.directory, version);
   // A suite plugin raises its version by one patch, with its own dated notes, exactly when the files
   // it ships change against main; a plugin that ships the same files keeps its version.
+  // Bundles exceed the output buffer of `git show`, so files are compared by blob ID; a manifest is
+  // compared without its version field.
+  const blob = (ref, file) => { try { return git('rev-parse', '--verify', '--quiet', `${ref}:${file}`); } catch { return null; } };
   const withoutVersion = text => { const { version: _, ...rest } = JSON.parse(text); return JSON.stringify(rest); };
   const shippedChanged = directory => (tool.shipped ?? []).some(file => {
-    const before = read(baseSha, `${directory}/${file}`, true), after = read(headSha, `${directory}/${file}`, true);
-    if (file === 'manifest.json' && before !== null && after !== null) return withoutVersion(before) !== withoutVersion(after);
-    return before !== after;
+    const before = blob(baseSha, `${directory}/${file}`), after = blob(headSha, `${directory}/${file}`);
+    if (before === after) return false;
+    if (file === 'manifest.json' && before && after) return withoutVersion(read(baseSha, `${directory}/${file}`)) !== withoutVersion(read(headSha, `${directory}/${file}`));
+    return true;
   });
   const plugins = Object.entries(tool.plugins ?? {}).map(([directory, baseline]) => {
     const oldPlugin = read(baseSha, `${directory}/package.json`, true);
