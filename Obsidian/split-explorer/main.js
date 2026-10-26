@@ -67,7 +67,8 @@ const PENDING_TIMEOUT = 10e3;                // how long a note's new section wa
 const MENU_SOURCES = new Set(['file-explorer-context-menu', 'more-options', 'tab-header']);
 const UNDOABLE = new Set(['move', 'create', 'rules', 'share', 'resolve', 'restore', 'drop']);
 const FS_KINDS = new Set(['path', 'mkdir', 'rmdir']);  // history changes that move items or add and remove folders
-const PATH_TIMEOUT = 10e3;                   // how long a move waits for the vault to report the new path
+const PATH_TIMEOUT = 10e3;
+const PICK_TIMEOUT = 5 * 60e3;               // how long a row clicked in a section stays the place for new items                   // how long a move waits for the vault to report the new path
 const PLUGIN_ID = 'orbit-split-explorer';
 const IDENTITY_PLUGIN = 'orbit-identity';    // Orbit Identity: the suite's language and the member's GitHub login
 const SYNC_PLUGIN = 'orbit-sync';            // Orbit Sync: applies the team's plugin settings on every device
@@ -153,6 +154,7 @@ const STRINGS = {
     notMoved: (list) => `Not moved, because an item with that name is already there or the target is inside it: ${list}`,
     keptFolders: (list) => `These folders stay, because they still hold files that Obsidian does not list: ${list}`,
     moveFailed: (path) => `Split Explorer couldn't move ${path}. The moves before it are in the history and can be undone.`,
+    sectionFailed: "Split Explorer couldn't change the section of the dropped items. Nothing was moved on disk.",
     sectionOnly: (n, section) => `Moved ${n} ${n === 1 ? 'item' : 'items'} to the ${section} section; ${n === 1 ? 'it stays' : 'they stay'} where ${n === 1 ? 'it is' : 'they are'} on disk.`,
     undoRefused: (list) => `Nothing was undone: ${list} changed since (moved, renamed, deleted or replaced), so moving the items back could overwrite or lose something.`,
     writeFailed: (path) => `Split Explorer couldn't update the properties of ${path}. Check that its front matter is valid YAML.`,
@@ -374,6 +376,7 @@ const STRINGS = {
     notMoved: (list) => `以下项目没有移动，因为目标位置已有同名项目，或目标位于它的内部：${list}`,
     keptFolders: (list) => `以下文件夹保留，因为其中还有 Obsidian 不显示的文件：${list}`,
     moveFailed: (path) => `Split Explorer 无法移动 ${path}。在它之前完成的移动已记入历史，可以撤销。`,
+    sectionFailed: 'Split Explorer 无法改变拖入项目所在的区，磁盘上没有移动任何内容。',
     sectionOnly: (n, section) => `已把 ${n} 项移到${section}区，磁盘上的位置不变。`,
     undoRefused: (list) => `未撤销任何内容：${list} 此后被移动、重命名、删除或替换过，把项目移回原处可能覆盖或丢失内容。`,
     writeFailed: (path) => `Split Explorer 无法更新 ${path} 的属性，请检查它的文档属性是否为有效的 YAML。`,
@@ -1101,15 +1104,43 @@ function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
     return /[()<>\s]/.test(encoded) ? `<${link}${subpath}>` : `${encoded}${subpath}`;
   };
   const lines = text.split('\n');
-  let fence = null, front = lines[0] === '---';
+  // Orbit's member task and board files are generated; Board repairs their links itself.
+  if (lines[0] === '---') {
+    const end = lines.findIndex((line, index) => index > 0 && /^(---|\.\.\.)\s*$/.test(line));
+    if (end > 0 && lines.slice(1, end).some((line) => /^orbit_kind:\s*["']?personal-(tasks|board)["']?\s*$/.test(line))) return text;
+  }
+  const links = (part) => part.replace(/(`+)[^`]*?\1|(!?\[[^\]\n]*\]\()(<[^>\n]+>|[^)\s]+)/g,
+    (match, code, head, raw) => (code ? match : `${head}${fix(raw)}`));
+  // Only prose is rewritten: never front matter, fenced or indented code, $$ math or HTML comments (which hold
+  // Orbit's hashed comment regions and task JSON).
+  let fence = null, front = lines[0] === '---', math = false, comment = false, indented = false, blank = true;
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
     if (front) { if (index > 0 && /^(---|\.\.\.)\s*$/.test(line)) front = false; continue; }
-    const marker = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
-    if (fence) { if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = null; continue; }
-    if (marker) { fence = marker; continue; }
-    lines[index] = line.replace(/(`+)[^`]*?\1|(!?\[[^\]\n]*\]\()(<[^>\n]+>|[^)\s]+)/g,
-      (match, code, head, raw) => (code ? match : `${head}${fix(raw)}`));
+    const wasBlank = blank;
+    blank = !line.trim();
+    if (!comment) {
+      const marker = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
+      if (fence) { if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = null; continue; }
+      if (marker) { fence = marker; continue; }
+      if (math) { if (line.includes('$$')) math = false; continue; }
+      if (/^\s*\$\$/.test(line)) { if ((line.match(/\$\$/g) ?? []).length % 2 === 1) math = true; continue; }
+      indented = /^( {4}|\t)/.test(line) && (indented || wasBlank) ? true : blank ? indented : false;
+      if (indented && !blank) continue;
+    }
+    let out = '', rest = line;
+    while (rest) {
+      if (comment) {
+        const close = rest.indexOf('-->');
+        if (close < 0) { out += rest; rest = ''; break; }
+        out += rest.slice(0, close + 3); rest = rest.slice(close + 3); comment = false;
+      } else {
+        const open = rest.indexOf('<!--');
+        if (open < 0) { out += links(rest); rest = ''; break; }
+        out += links(rest.slice(0, open)) + '<!--'; rest = rest.slice(open + 4); comment = true;
+      }
+    }
+    lines[index] = out;
   }
   return lines.join('\n');
 }
@@ -1522,6 +1553,25 @@ function propertyEntry(frontmatter, key) {
   const wanted = key.toLowerCase();
   const actual = Object.keys(frontmatter).find((name) => name.toLowerCase() === wanted);
   return actual === undefined ? null : { key: actual, value: frontmatter[actual] };
+}
+
+// The keys that come before the section property in the suite's canonical property order (orbit-collab-core's
+// properties.js ORDER, which puts `workspace` after the orbit_* keys and before aliases, tags, cssclasses and sources).
+const KEYS_BEFORE_SECTION = new Set(['added', 'updated', 'author', 'agent', 'origin', 'status', 'orbit_reviewers',
+  'orbit_review', 'orbit_review_round', 'orbit_review_decision', 'orbit_kind', 'orbit_owner', 'orbit_member',
+  'orbit_folder_token', 'orbit_permission', 'orbit_editors', 'orbit_assignees', 'orbit_status', 'orbit_priority',
+  'orbit_due', 'orbit_decision', 'orbit_document_id']);
+
+// Sets the section property in front matter: in place when the key is there, else right after the last key that
+// comes before it in the canonical order (first when there is none). Other keys keep their order.
+function placeProperty(frontmatter, key, value) {
+  if (Object.hasOwn(frontmatter, key)) { frontmatter[key] = value; return; }
+  const entries = Object.entries(frontmatter);
+  let at = 0;
+  entries.forEach(([name], index) => { if (KEYS_BEFORE_SECTION.has(name.toLowerCase())) at = index + 1; });
+  entries.splice(at, 0, [key, value]);
+  for (const [name] of entries) delete frontmatter[name];
+  for (const [name, item] of entries) frontmatter[name] = item;
 }
 
 function toSection(value) {
@@ -1965,6 +2015,10 @@ class SplitExplorerPlugin extends Plugin {
     }));
     this.registerEvent(this.app.viewRegistry.on('extensions-updated', () => this.refresh()));
     this.registerEvent(workspace.on('layout-change', () => this.updateSplit()));
+    // A row picked in a section stops being the place for new items once another pane takes the focus.
+    this.registerEvent(workspace.on('active-leaf-change', (leaf) => {
+      for (const view of this.explorerViews()) if (leaf?.view !== view) this.picked?.delete(view);
+    }));
     this.registerEvent(workspace.on('window-close', () => this.settleGit()));
     // A view that loaded before the patch still calls the original onFileOpen; calling it
     // again through the patch drops its hold on the other section's files.
@@ -2237,6 +2291,9 @@ class SplitExplorerPlugin extends Plugin {
       if (cross && !target) {
         this.moveItems(items, section).then((entry) => {
           if (entry) this.noticeUndo(T.sectionOnly(items.length, T.section[section]), entry);
+        }).catch((error) => {
+          console.error('Split Explorer: could not change the section', error);
+          new Notice(T.sectionFailed);
         });
         return;
       }
@@ -2343,24 +2400,28 @@ class SplitExplorerPlugin extends Plugin {
   }
 
   // The folder that "New folder" or "New note" in a section creates in: the folder of the row clicked last in that
-  // section, unless a file opened since is the active one; for a folder, else the active file's folder when that
+  // section (in the last 5 minutes, while that section kept the focus, never inside the archive), unless a file opened since is the active one; for a folder, else the active file's folder when that
   // file is listed in the section. Null leaves the choice to Obsidian (its default location for new notes).
   newItemParent(view, kind) {
     const section = this.splitActive ? this.viewSection(view) : null;
     if (!section) return null;
+    const archive = this.archivePath();
+    const usable = (folder) => folder && (isRoot(folder) || (this.classifier.shows(folder, section) && !(archive && inside(folder.path, archive))));
     const folderOf = (path) => {
       const item = path === undefined ? null : this.vaultItem(path);
       const folder = item instanceof TFolder ? item : item?.parent;
-      return folder && (isRoot(folder) || this.classifier.shows(folder, section)) ? folder : null;
+      return usable(folder) ? folder : null;
     };
-    const picked = this.picked?.get(view), opened = this.opened;
+    let picked = this.picked?.get(view);
+    if (picked && Date.now() - picked.at > PICK_TIMEOUT) picked = null;
+    const opened = this.opened;
     const active = this.app.workspace.getActiveFile();
     const listed = active && this.classifier.sectionOf(active) === section ? active : null;
     if (picked && !(opened && listed && opened.at > picked.at && opened.path === listed.path)) {
       const folder = folderOf(picked.path);
       if (folder) return folder;
     }
-    return kind === 'folder' && listed ? listed.parent ?? null : null;
+    return kind === 'folder' && listed && usable(listed.parent) ? listed.parent : null;
   }
 
   // "Reveal file in navigation", breadcrumbs and bookmarks go through the core plugin,
@@ -2672,8 +2733,8 @@ class SplitExplorerPlugin extends Plugin {
         before = propertyEntry(frontmatter, property);
         if (expected !== undefined && !sameValue(before, expected)) throw new Error('The section property changed after the preview.');
         if (value && !compatibleProperty({ before: null, after: value }, property)) throw new Error('The section property name differs.');
-        if (before) delete frontmatter[before.key];
-        if (value) frontmatter[value.key] = value.value;
+        if (before && (!value || before.key !== value.key)) delete frontmatter[before.key];
+        if (value) placeProperty(frontmatter, value.key, value.value);
       }))
       .then(() => {
         if (!sameValue(before, value)) change?.properties.push({ kind: 'property', path: file.path, before, after: value });
