@@ -61,31 +61,34 @@ class PathMoves {
     return this.running;
   }
   exists(path) { return Boolean(this.app?.vault?.getAbstractFileByPath?.(path)); }
-  // The move that took the document at `path` away: the first one after `since` (ms) when given, else the latest. A folder
-  // move carries every path below it.
-  next(path, since = null) {
-    const candidates = this.moves.filter(move => move.from === path || (move.folder && within(path, move.from)))
-      .filter(move => since === null || move.at >= since).sort((a, b) => a.at - b.at);
-    const move = since === null ? candidates.at(-1) : candidates[0];
-    if (!move) return null;
-    return { ...move, target: move.from === path ? move.to : `${move.to}${path.slice(move.from.length)}` };
+  // The moves that took the document at `path` away, each with the path it went to: after `since` (ms) when given, the
+  // earliest first (a reference written then follows the next move), else the latest first (the path's most recent
+  // document). A folder move carries every path below it.
+  departures(path, since = null) {
+    return this.moves.filter(move => move.from === path || (move.folder && within(path, move.from)))
+      .filter(move => since === null || move.at >= since).sort((a, b) => since === null ? b.at - a.at : a.at - b.at)
+      .map(move => ({ ...move, target: move.from === path ? move.to : `${move.to}${path.slice(move.from.length)}` }));
   }
   // Where the document that was at `path` lives now: `path` itself while it exists, else the end of its chain of moves
   // that exists, else null. options: { since } (ms) skips moves before that time, for references written later.
+  // Every departure is tried: a file renamed and then moved with its folder leaves two moves out of its first path (the
+  // folder's names a path where it never was), and only one chain reaches it.
   resolve(path, { since = null } = {}) {
     if (typeof path !== "string" || !path) return null;
     if (this.exists(path)) return path;
-    let current = path, after = since;
     const seen = new Set([path]);
-    for (let step = 0; step < MAX_STEPS; step++) {
-      const move = this.next(current, after);
-      if (!move) return null;
-      current = move.target; after = move.at;
-      if (this.exists(current)) return current;
-      if (seen.has(current)) return null;
-      seen.add(current);
-    }
-    return null;
+    const follow = (current, after, depth) => {
+      if (depth >= MAX_STEPS) return null;
+      for (const move of this.departures(current, after)) {
+        if (seen.has(move.target)) continue;
+        if (this.exists(move.target)) return move.target;
+        seen.add(move.target);
+        const found = follow(move.target, move.at, depth + 1);
+        if (found) return found;
+      }
+      return null;
+    };
+    return follow(path, since, 0);
   }
   // The moves that brought a document to `path`, oldest first: [{ from, to, at, login, sha }] (sha null for this session).
   history(path) {
