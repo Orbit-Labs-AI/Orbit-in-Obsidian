@@ -2,7 +2,7 @@
 // Isolated end-to-end environment for the Orbit collaboration suite. Everything lives in one fresh folder under
 // os.tmpdir() (or $ORBIT_E2E_TMP): a bare Git remote, one clone per device on branch `collab` tracking `origin/collab`,
 // each with its own Git identity, HOME and Obsidian profile, and a synthetic fixture vault with the plugins built from
-// this checkout (build.mjs --out) plus Split Explorer's source. It never reads or writes a real vault, never uses the
+// this checkout (build.mjs --out) plus Split Explorer's and Diagrams' sources. It never reads or writes a real vault, never uses the
 // user's Git configuration (HOME and GIT_CONFIG_GLOBAL point into the environment) and refuses a root inside a Git
 // repository.
 //
@@ -21,7 +21,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const CORE = path.resolve(here, '..');
 export const OBSIDIAN_SRC = path.resolve(CORE, '..');
 export const BUNDLED = ['orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync'];
-export const PLUGINS = [...BUNDLED, 'orbit-split-explorer'];
+// Split Explorer and Diagrams ship their source main.js; build.mjs does not bundle them.
+export const SOURCE_PLUGINS = { 'orbit-split-explorer': 'split-explorer', 'orbit-diagrams': 'diagrams' };
+export const PLUGINS = [...BUNDLED, ...Object.keys(SOURCE_PLUGINS)];
 export const MAINTAINER = 'maint';
 // Orbit Sync trusts a first tools/obsidian/sync.json only from its built-in default maintainers (TeamHub's was written
 // by one of them), so the fixture's bootstrap commit adds sync.json as that login, and sync.json hands the team settings
@@ -108,6 +110,7 @@ export function defaultSyncJson() {
       'orbit-comments': { policy: 'shared' },
       'orbit-notify': { policy: 'shared', local: ['schema', 'actors'] },
       'orbit-split-explorer': { policy: 'shared', local: ['author', 'history'] },
+      'orbit-diagrams': { policy: 'shared' },
       'orbit-sync': { policy: 'local' },
     },
     startup: [{ view: 'orbit-notify-inbox', place: 'right' }],
@@ -122,13 +125,15 @@ async function writeTree(base, files) {
   }
 }
 
-// Builds the six bundled plugins with build.mjs --out and copies Split Explorer's source build files.
+// Builds the six bundled plugins with build.mjs --out and copies the source build files of Split Explorer and Diagrams.
 export async function buildPlugins(out) {
   await mkdir(out, { recursive: true });
   await run(process.execPath, [path.join(CORE, 'build.mjs'), '--out', out], { cwd: CORE, maxBuffer: 16 * 1024 * 1024 });
-  const split = path.join(OBSIDIAN_SRC, 'split-explorer'), target = path.join(out, 'orbit-split-explorer');
-  await mkdir(target, { recursive: true });
-  for (const name of ['main.js', 'manifest.json', 'styles.css']) await cp(path.join(split, name), path.join(target, name));
+  for (const [id, directory] of Object.entries(SOURCE_PLUGINS)) {
+    const target = path.join(out, id);
+    await mkdir(target, { recursive: true });
+    for (const name of ['main.js', 'manifest.json', 'styles.css']) await cp(path.join(OBSIDIAN_SRC, directory, name), path.join(target, name));
+  }
   const versions = {};
   for (const id of PLUGINS) versions[id] = JSON.parse(await readFile(path.join(out, id, 'manifest.json'), 'utf8')).version;
   return versions;

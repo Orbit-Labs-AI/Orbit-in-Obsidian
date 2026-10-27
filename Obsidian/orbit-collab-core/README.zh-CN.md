@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-为**独立的 Obsidian 桌面插件**提供共享协议、Markdown 工作区服务、可重复构建、本地 Agent CLI 与离线检查。本目录不能作为插件安装。**作为 Orbit 协作套件 0.0.4 一起发布（Identity、Board、Decisions 0.0.4；Comments、Notify、Sync 0.0.3；Split Explorer 0.0.6，套件的第七个插件）。请将所有已安装的 Orbit 插件与当前 Identity 构建同时更新。** 协议 API 版本 1 与插件版本不同。
+为**独立的 Obsidian 桌面插件**提供共享协议、Markdown 工作区服务、可重复构建、本地 Agent CLI 与离线检查。本目录不能作为插件安装。**作为 Orbit 协作套件 0.0.5 一起发布（Identity、Board、Decisions 0.0.5；Comments、Notify、Sync 0.0.4；Split Explorer 0.0.6 和 Diagrams 0.0.2，套件的第七和第八个插件）。请将所有已安装的 Orbit 插件与当前 Identity 构建同时更新。** 协议 API 版本 1 与插件版本不同。
 
 | 插件 | 职责 |
 | --- | --- |
@@ -13,6 +13,7 @@
 | [Orbit Notify](../orbit-notify/README.zh-CN.md) | 只读的 Git 动态（包括分配给你的新任务）、带横幅测试的 pi-notify macOS／Windows 原生横幅适配器、分“动态”和“待办”两个标签页的通知收件箱（点击条目先跳到确切位置再标为已读，待办可归档，渲染内容摘录，待办上有完成它的操作）、Agent 审阅请求、合并与延后；已读、归档和稍后提醒在同一账号的每台设备上一致，每台设备的动态历史相同，别人仍在编辑的修改在完成后只通知一次，发布记录会变成附带可复制 Agent 提示词的更新待办。 |
 | [Orbit Sync](../orbit-sync/README.zh-CN.md) | 桌面端 Git 同步：在一个提交、获取、合并、推送的周期内完成，并接管 Obsidian Git 的自动同步；合并不留冲突标记（段落内逐词合并），冲突记录以统一的冲突卡片显示，编辑会话写入提交尾注并显示在线状态（“@x 正在编辑”），正在使用的笔记会更快拉取，可为 Agent 暂停，并同步团队的插件设置、维护者的侧栏布局、主题、代码片段和插件构建，同时保留每个账号自己打开的标签页，并维护 `.gitignore` 中的受管理区块。 |
 | [Split Explorer](../split-explorer/README.zh-CN.md) | 把文件列表分为“人工”和“智能体”两个分区，显示同样的文件夹：拖放会把条目移入指针下的文件夹，归档保留原目录结构，每次拖放都可撤销；在套件中跟随 Identity 的语言和登录名以及 Orbit Sync 的团队设置。它的 `main.js` 就是源码，核心构建器不打包它。 |
+| [Diagrams](../diagrams/README.zh-CN.md) | 用当前主题的颜色绘制 Mermaid 图表并适应所在空间，附全尺寸查看、热力图类型和报告渲染错误的 `api.check`；在套件中跟随 Identity 的语言和 Orbit Sync 的团队设置。它的 `main.js` 就是源码，核心构建器不打包它。 |
 
 ## 设计与参考
 
@@ -145,7 +146,7 @@ Decisions 提供 `/decision`、`/vote` 建议，也接受 `/决策`、`/投票`�
 
 可选的 [Orbit Notify 适配器](../orbit-notify/README.zh-CN.md) 读取同一收件箱，提供带本机横幅测试的 macOS／Windows 原生横幅、分**动态**和**待办**两个标签页的右侧栏收件箱（已读动态收进**已读**组；待办保持原位，由你手动归档；渲染内容摘录）、延后（**稍后提醒**），并在每条待办上提供完成它的操作（审阅意见、**完成**、**设置截止日期**、**转为任务**、投票或回复）。它还以只读命令读取仓库的 Git 历史（`git-history.js`、`activity.js`）：其他成员的提交到达后，连同发送者通知每位成员与其有关的事，例如提及（包括 `@all`）、分配给其的任务、对其文字或页面的评论、回复、对其文字的编辑以及决策结果。Agent 会话可以用 `notify.review` 请操作者审阅已完成的工作。连续的更新在每次刷新中合并为一条收件箱条目和一个横幅。同一账号的每台设备显示相同的历史：提交按 Orbit Sync 的会话尾注（没有尾注时按作者和时间）分组为编辑改动，仍在编辑中的改动暂缓到完成后再通知，新设备会安静地载入最近 30 天的动态。已读、待办归档、稍后提醒和已送达的横幅属于[账号状态（英文）](CONTRACT.md#account-state)；让重放保持安静的投递回执仍保存在本设备的 `data.json` 中。维护者提交的[发布记录（英文）](CONTRACT.md#release-records)会变成一条动态和一条带**复制更新提示词**的更新待办，直到本设备运行该版本。不增加居中弹窗回退、Git 写入、Git 传输或后台推送服务器，实际可见性由系统权限与专注设置控制。其构建生成的原生模块来自 `Pi/pi-notify/shared/notification.js`，不维护第二份实现。Identity 的 `remindersEnabled` 控制状态提示；Notify 另有自己的横幅开关。参见[通知协议（英文）](CONTRACT.md#notifications-and-git-activity)和[设计说明（英文）](../../docs/orbit-notifications-design.md)。
 
-Identity 管理 **ReminderService**：应用内收件箱、常驻 **Orbit 提醒：…**（Orbit reminders: …）状态计数及新条目状态提示，**不自动弹出提醒 Notice**。使用 **Orbit Identity: 查看我的提醒**（Show my reminders）打开；启用 Orbit Notify 后，该命令和状态计数会打开 Notify 的收件箱。在 Identity 自己的收件箱中，**打开条目**（Open item）将 `task` 提醒交给 Board、`decision` 交给 Decisions、`document` 交给 Comments 插件打开，`page` 提醒直接打开其页面。**标为已读**（Acknowledge）会在该账号的每台设备上消除该版本提醒。Identity 的 **`remindersEnabled` 默认为 `true`**（Orbit Sync 共享时是团队设置），控制新条目状态提示及其 `shown` 回执；关闭后收件箱及待处理计数仍可用，不改变共享状态。明确操作的错误／验证 Notice 属于独立反馈，仍保留。
+Identity 管理 **ReminderService**：应用内收件箱、**提醒：…**（Reminders: …）状态计数及新条目状态提示，**不自动弹出提醒 Notice**。这个计数是没有 Orbit Notify 时的备用显示：Notify 运行时它隐藏，由 Notify 的 **待办 …**（To-do …）计数（其待办标签页中未完成的待办数）代替。使用 **Orbit Identity: 查看我的提醒**（Show my reminders）打开收件箱；启用 Orbit Notify 后，该命令会打开 Notify 的收件箱。在 Identity 自己的收件箱中，**打开条目**（Open item）将 `task` 提醒交给 Board、`decision` 交给 Decisions、`document` 交给 Comments 插件打开，`page` 提醒直接打开其页面。**标为已读**（Acknowledge）会在该账号的每台设备上消除该版本提醒。Identity 的 **`remindersEnabled` 默认为 `true`**（Orbit Sync 共享时是团队设置），控制新条目状态提示及其 `shown` 回执；关闭后收件箱及待处理计数仍可用，不改变共享状态。明确操作的错误／验证 Notice 属于独立反馈，仍保留。
 
 服务在协作变化、带 `orbit_reviewers` 的页面 front matter 变化及每分钟定时器触发时，检查**当前 Git 操作者**本地可用的索引／协作日志记录：
 
@@ -196,6 +197,7 @@ Agent 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一收件箱�
 | `<config>/plugins/orbit-sync/device.json`、`config-state.json` | Orbit Sync 的本机设置、保存的 Obsidian Git 原值，以及设置同步的状态（包括受信任的维护者）；从不纳入 Git。 |
 | `tools/obsidian/sync.json`、`tools/obsidian/plugins/`、`tools/obsidian/layout.json` | Orbit Sync 的[团队设置（英文）](CONTRACT.md#team-settings)：同步策略、共享的插件设置值和维护者的侧栏布局（见[团队布局（英文）](CONTRACT.md#team-layout-and-account-tabs)）；只有维护者可以修改。 |
 | `<config>/plugins/orbit-split-explorer/data.json` | Split Explorer 的设置：Orbit Sync 共享时是团队设置，设备专属的 `author` 和 `history` 除外。 |
+| `<config>/plugins/orbit-diagrams/data.json` | Diagrams 的设置：Orbit Sync 共享时全部是团队设置。 |
 | Obsidian 本地存储 `orbit-identity-device` | 本设备的随机 ID，用作 `Agent/collaboration/devices/` 中就绪记录及本设备账号状态文件的名称；不是文件。 |
 | Obsidian 本地存储 `orbit-identity-team` | 本设备上一次从 `team.json` 读到的有效拍板成员，在该文件缺失或无效期间使用；不是文件。 |
 
@@ -227,7 +229,9 @@ Agent 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一收件箱�
 node agent.mjs --vault "Example Vault" --path "/absolute/path/to/vault" --input ./request.json
 ```
 
-三个参数都必填。桥接程序先向 Obsidian 查询所选仓库的路径，比较解析后的根目录，再发送请求，仅有注册名称不足够。它输出 JSON 结果或错误；宿主没有返回结果时，重试写入前先检查 Obsidian，因为操作可能已成功。请求／结果文件包含笔记文字时应保持私有。
+三个参数都必填。桥接程序先向 Obsidian 查询所选仓库的路径，比较解析后的根目录，再发送请求，仅有注册名称不足够。它输出 JSON 结果或错误；宿主没有返回结果时，重试写入前先检查 Obsidian，因为操作可能已成功。结果以文件形式写在请求副本旁边，最后、原子地写出；CLI 可能在慢请求结束前就返回，桥接程序因此最多等两分钟读取结果文件。请求／结果文件包含笔记文字时应保持私有。
+
+请求文件须为 UTF-8 编码的 JSON，最大 1 MiB。请求文字从不经过 `obsidian` CLI，因为 CLI 可能把长参数中的非 ASCII 文字变成 U+FFFD：Obsidian 读取一份私有临时副本（用后删除），先校验其 SHA-256，插件才收到请求。因此内容逐字节送达，否则请求以 `[damaged]` 失败，不写入任何内容；见[传输规则（英文）](CONTRACT.md#agent-querywrite-interface)。自己调用 `obsidian` CLI 时，也不要把长文字或非 ASCII 文字放进参数。
 
 显式创建使用 `document.create`（默认 `Author: []`，操作者仅作审计记录），追加贡献者使用 `document.author`，受保护的 frontmatter 编辑使用 `document.update`；确定性索引使用 `workspace.query`／`workspace.scan`，[白板快照](#白板快照)使用 `workspace.canvas`，受保护编辑／接受使用任务操作，提案及主动所有者操作使用决策操作。`reminders.list`／`reminders.ack` 查询或确认当前操作者的[本地提醒](#本地提醒)，绝不代表共享完成状态或远程回执。`notify.review` 请操作者审阅已完成的工作（一个横幅和一条“动态”），`notify.list` 读取通知收件箱；供审阅的 Agent 页面应带 `origin: agent`、`status: review` 和 `orbit_reviewers`。`review.list` 和 `review.timeline` 读取审阅，`review.request` 为页面创建审阅决策，`review.revised` 报告修改已完成；Agent 从不通过审阅或要求修改。[CONTRACT.md（英文）](CONTRACT.md) 定义所有请求字段、所需当前 `expectedHeads`／任务版本、默认值和失败语义。不要把编辑派生 JSON 索引当作另一套 API，也不要让扫描器推断作者／决策。没有任何请求可以删除内容：删除评论或决策只能在界面中进行，或通过 Identity 的 `api.purge`。`journal.receipts` 列出删除记录，`journal.restore` 撤销操作者本人的删除，只能应用户要求使用。
 
@@ -241,7 +245,7 @@ node agent.mjs --vault "Example Vault" --path "/absolute/path/to/vault" --input 
 node Obsidian/orbit-collab-core/build.mjs
 ```
 
-套件的开发、调试、修复和升级遵循其[开发规范（英文）](docs/development.md)：每一轮先收集证据，并行工作前先定好协议，在隔离环境中做端到端测试，然后安装、发送分发通知并写双语修复记录。Split Explorer 不需要构建步骤。
+套件的开发、调试、修复和升级遵循其[开发规范（英文）](docs/development.md)：每一轮先收集证据，并行工作前先定好协议，在隔离环境中做端到端测试，然后安装、发送分发通知并写双语修复记录。Split Explorer 和 Diagrams 不需要构建步骤。
 
 按各插件文档使用安装器，或将其 **`main.js`、`manifest.json`、`styles.css`** 复制到 `<vault>/<config>/plugins/<id>/`。替换前禁用插件，将已安装的使用方与 Identity 同时更新，然后先启用 Identity，再启用使用方。不要把本核心目录或源码适配器当插件安装。安装器不会启用插件或修改 Git／同步设置。使用稳定副本，保留本地安装链接／配置。
 
@@ -262,6 +266,7 @@ node Obsidian/orbit-collab-core/build.mjs --check
 node --test Obsidian/orbit-collab-core/test/*.test.cjs Obsidian/orbit-identity/test/*.test.cjs
 node --test Obsidian/orbit-notify/test/*.test.cjs
 (cd Obsidian/split-explorer && npm test)
+(cd Obsidian/diagrams && npm test)
 node --test scripts/release-policy.test.mjs
 ```
 
@@ -269,7 +274,7 @@ node --test scripts/release-policy.test.mjs
 
 2026-10-20 在隔离的 Obsidian 1.14.4 中检查了评论服务移交、页边便签、全员提及、基于合成仓库的 Git 动态以及 Notify 收件箱；2026-10-21 的隔离检查覆盖了改版，随后又覆盖了“审阅”页、审阅轨迹、可撤销的删除、归档、日期选择器、“转为任务”对话框及 Notify 的待办。见[验收记录（英文）](../../docs/orbit-upgrade-verification.md)；删除回执、归档标记和审阅状态在多设备间的表现仍未验证。**其他宿主 UI 交互、其他主题下的原生渲染、白板／Tasks／Bases 交互、Identity 提醒收件箱／状态计数／提示行为、系统横幅的实际显示及跨设备同步／投递仍未经验证。** 真实 Properties／提及／斜杠界面、嵌入式实时预览输入框及中文输入法输入、按宽度切换的看板布局、拖放、键盘／主题、白板原文卡片／锚点渲染与编辑、Tasks 重复规则、Bases 属性协调、实时预览生命周期、CLI 执行、崩溃及多设备冲突都需要隔离宿主验收。不要仅为验证使用私有／共享仓库或付费模型调用。已安装文件、本地构建或手动同步都不是验收证据。
 
-七个插件（Split Explorer 从套件 0.0.3 起加入，基线为 0.0.4）和本核心作为同一个工具 `orbit-collab`（分支 `orbit-collab`，标签 `orbit-collab-v<版本>`）按[发布流程（英文）](../../docs/releases.md)一起发布。套件版本即本包的版本；每个插件保留自己的版本，每次套件发布最多只升一个补丁号。用以下命令验证候选版本：
+八个插件（Split Explorer 从套件 0.0.3 起加入，基线为 0.0.4；Diagrams 从套件 0.0.5 起加入，基线为 0.0.1）和本核心作为同一个工具 `orbit-collab`（分支 `orbit-collab`，标签 `orbit-collab-v<套件版本>`）按[发布流程（英文）](../../docs/releases.md)一起发布，套件名为 **Orbit Collab**。套件有自己的版本，写在 [`suite.json`](suite.json)，同时列出每个插件在这次发布中的版本；本包的版本与套件版本相同。每个插件保留自己的版本：发布的文件（`main.js`、`styles.css`、除版本号外的 `manifest.json`）有变化时升一个补丁号，没有变化时保持不变。Identity 携带套件版本，设备记录因此写出套件构建号 `<套件版本>+<YYYY.MM.DD>`。规则见[Orbit Collab 的版本（英文）](../../docs/releases.md#orbit-collab-versions)。用以下命令验证候选版本：
 
 ```sh
 node scripts/release-policy.mjs --base origin/main --head HEAD --branch orbit-collab

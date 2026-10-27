@@ -18,6 +18,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 |---|---|---|---|
 | [Translator](Hooks/translator/) | Write prompts in Chinese and send English to the model; optionally read each answer in Chinese. Original prompts and display translations stay out of model context | Pi, Claude Code | [English](Hooks/translator/README.md) · [简体中文](Hooks/translator/README.zh-CN.md) |
 | [Tweet Card](Obsidian/tweet-card/) | Paste an X post link on its own line and see the post as a card with its text, uncropped media, quoted post, link preview, poll, article or Community Note | Obsidian | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
+| [Diagrams](Obsidian/diagrams/) | Mermaid diagrams in calm colours read from the current theme, natively in light and dark mode, sized to their space, with a full-size view with zoom and pan and a heatmap diagram type. Part of the Orbit collaboration suite from 0.0.5 on | Obsidian 1.14+ | [English](Obsidian/diagrams/README.md) · [简体中文](Obsidian/diagrams/README.zh-CN.md) |
 | [Split Explorer](Obsidian/split-explorer/) | Show the file explorer as a Human section above an Agent section, with the same folders and no new ones; notes are sorted by a property, other files and folders by rules; drops move items into the folder under the pointer, archiving keeps the folder path, hidden items such as `.claude` are shown in the Agent section by default, and Git-syncable history undoes every drop and keeps saved restore points. Part of the Orbit collaboration suite from 0.0.3 on | Obsidian (desktop) | [English](Obsidian/split-explorer/README.md) · [简体中文](Obsidian/split-explorer/README.zh-CN.md) |
 | [Orbit Identity](Obsidian/orbit-identity/) | Git identity, aliases and colored mentions, managed member folders, guarded attribution and structural Markdown indexes | Obsidian (desktop) | [English](Obsidian/orbit-identity/README.md) · [简体中文](Obsidian/orbit-identity/README.zh-CN.md) |
 | [Orbit Board](Obsidian/orbit-board/) | Status-based personal tasks and subtasks, rich mention rows, grouped decisions and inline threaded discussions | Obsidian + Orbit Identity | [English](Obsidian/orbit-board/README.md) · [简体中文](Obsidian/orbit-board/README.zh-CN.md) |
@@ -47,8 +48,8 @@ You type in Chinese; your agent's model receives clear English. Answers stay in 
 Quick start:
 
 ```sh
-git clone https://github.com/Orbit-Labs-AI/Orbit-Tools.git
-cd Orbit-Tools/Hooks/translator
+git clone https://github.com/Orbit-Labs-AI/Orbit-Tools.git "Orbit Tools"
+cd "Orbit Tools/Hooks/translator"
 ./install.sh
 ```
 
@@ -68,7 +69,7 @@ An Obsidian plugin for notes that cite posts on X. Paste a post link on its own 
 Quick start:
 
 ```sh
-cd Orbit-Tools/Obsidian/tweet-card
+cd "Orbit Tools/Obsidian/tweet-card"
 ./install.sh /path/to/vault
 ```
 
@@ -90,7 +91,7 @@ An Obsidian plugin for vaults shared with AI agents. The file explorer becomes t
 Quick start:
 
 ```sh
-cd Orbit-Tools/Obsidian/split-explorer
+cd "Orbit Tools/Obsidian/split-explorer"
 ./install.sh /path/to/vault
 ```
 
@@ -98,13 +99,13 @@ Then turn on **Split Explorer** in **Settings → Community plugins**. The [Spli
 
 ### Orbit collaboration plugins
 
-Seven separate plugins work together, six of them on one versioned identity/journal protocol. Identity supplies attribution and reminders, Board supplies coordination, Decisions supplies voting, Comments supplies the comment service and every discussion thread, Notify turns Git activity and the existing inbox into native system banners, Sync commits, merges and pushes the vault through Git and shares the team's configuration, and Split Explorer splits the file explorer into Human and Agent sections. Git distributes immutable event files and the three built files per plugin. Identity, device bindings and delivery receipts stay on each device; what one GitHub account must see the same everywhere (read marks, archived to-dos, reminder receipts, open tabs) follows the account to each of its devices as account state.
+Eight separate plugins work together, six of them on one versioned identity/journal protocol. Identity supplies attribution and reminders, Board supplies coordination, Decisions supplies voting, Comments supplies the comment service and every discussion thread, Notify turns Git activity and the existing inbox into native system banners, Sync commits, merges and pushes the vault through Git and shares the team's configuration, Split Explorer splits the file explorer into Human and Agent sections, and Diagrams draws Mermaid diagrams in the theme's colours, sized to their space. Git distributes immutable event files and the three built files per plugin. Identity, device bindings and delivery receipts stay on each device; what one GitHub account must see the same everywhere (read marks, archived to-dos, reminder receipts, open tabs) follows the account to each of its devices as account state.
 
 Comments shows threads as sticky notes in a margin beside the text, with selection actions without right-click, live Markdown/LaTeX, identity-colored underlines that stack for overlapping authors, and shared like/dislike, replies and resolution across document/task/decision threads. Suggested shortcut: **Mod+Shift+M**. Uncertain source mappings are refused, not guessed. Notify reads Git history without writing it and raises one grouped native banner when other members mention you (including `@all`), comment on or edit your text or pages, reply to you or record a decision result; it also delivers reminders and agent review requests, folds bursts, supports snooze and never falls back to a centered dialog. Permission and Focus settings still govern visibility. Every device of one account shows the same activity history, and a new device loads the last 30 days quietly. While a member is still editing a section, the text syncs within seconds but the notification waits until the edit is finished, and others see "@x is editing" on the note. Plugin settings are team settings shared from the maintainers' devices and applied live, the maintainers' sidebars become the team layout at startup, and conflicts show as one concise card from your side (**Keep mine** · **Use @x's** · **Keep both**). When a release is installed, every member gets an update to-do with a copyable agent prompt. **Acceptance is incomplete:** an isolated Obsidian check passed on 2026-10-20, but visible OS banners, Windows and real two-device sync remain unverified; see the [verification record](docs/orbit-upgrade-verification.md).
 
-All seven plugins default to Simplified Chinese, with English selectable in Identity. New formal tasks preserve their source content and live in personal Markdown documents; permissions are local collaboration guards, not repository ACLs.
+All eight plugins default to Simplified Chinese, with English selectable in Identity. New formal tasks preserve their source content and live in personal Markdown documents; permissions are local collaboration guards, not repository ACLs.
 
-The plugins are released together as the [**Orbit collaboration suite 0.0.3**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.3): Identity, Board and Decisions 0.0.3; Comments, Notify and Sync 0.0.2; Split Explorer 0.0.5, its seventh plugin. This implementation adapts Linear/Notion patterns, not their complete feature sets. Git identity is not authentication, sync is not real-time, and outcomes are explicit owner decisions. See the [shared design, references, build, checks and trust limits](Obsidian/orbit-collab-core/README.md). Build and check without dependency downloads:
+The plugins are released together as the suite **Orbit Collab**, currently [**0.0.5**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.5): Identity, Board and Decisions 0.0.5; Comments, Notify and Sync 0.0.4; Split Explorer 0.0.6; Diagrams 0.0.2, its eighth plugin. The suite version and the plugin versions of each release are in [`suite.json`](Obsidian/orbit-collab-core/suite.json); a plugin's version rises only when its shipped files change ([version rules](docs/releases.md#orbit-collab-versions)). This implementation adapts Linear/Notion patterns, not their complete feature sets. Git identity is not authentication, sync is not real-time, and outcomes are explicit owner decisions. See the [shared design, references, build, checks and trust limits](Obsidian/orbit-collab-core/README.md). Build and check without dependency downloads:
 
 ```sh
 pnpm --dir Obsidian/orbit-collab-core run build
@@ -148,10 +149,10 @@ See the [Rich Markdown guide](Pi/rich-markdown/README.md) for stable installatio
 
 ## Repository layout
 
-The canonical GitHub repository and checkout directory are `Orbit-Labs-AI/Orbit-Tools` and `Orbit-Tools`. Older lowercase GitHub links still resolve; do not create a second checkout just to change the spelling.
+The canonical GitHub repository and checkout directory are `Orbit-Labs-AI/Orbit-Tools` and `Orbit Tools`: Orbit Labs names local folders with spaces, while GitHub names keep their hyphens. Older lowercase GitHub links still resolve; rename an existing `Orbit-Tools` checkout instead of creating a second one.
 
 ```text
-Orbit-Tools/
+Orbit Tools/
 ├── README.md, README.zh-CN.md   # This overview, in English and Simplified Chinese
 ├── CONTRIBUTING.md              # How to contribute; documentation policy
 ├── AGENTS.md                    # Instructions for AI coding agents working in this repository
@@ -166,6 +167,7 @@ Orbit-Tools/
 │   ├── orbit-notify/            # Git activity, native desktop banners and a notification inbox
 │   ├── orbit-sync/              # Desktop Git sync, merging and shared plugin settings
 │   ├── orbit-collab-core/       # Shared protocol, builder and offline checks (not a plugin)
+│   ├── diagrams/                # Diagrams: Obsidian plugin, installer and documentation
 │   ├── split-explorer/          # Split Explorer: Obsidian plugin, installer, documentation and tests
 │   └── tweet-card/              # Tweet Card: Obsidian plugin, installer, documentation and tests
 ├── Gateways/
@@ -195,6 +197,13 @@ Tweet Card's tests also need Node.js 22.19 or newer; they use synthetic fixtures
 
 ```sh
 cd Obsidian/tweet-card
+npm test
+```
+
+Diagrams has no dependencies or build step; its check needs Node.js 22.19 or newer and covers syntax only. Rendering is checked by hand in an isolated test vault, as its [development and tests](Obsidian/diagrams/README.md#development-and-tests) section records:
+
+```sh
+cd Obsidian/diagrams
 npm test
 ```
 
@@ -238,7 +247,7 @@ Repository release-policy tests: `node --test scripts/release-policy.test.mjs`.
 
 ## Branches and releases
 
-Use separate long-lived branches: `translator`, `tweet-card`, `split-explorer`, `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, and `orbit-collab` (the seven Orbit collaboration plugins with their core; Split Explorer is released here from suite 0.0.3 on, and the `split-explorer` branch is kept but takes no new work). Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
+Use separate long-lived branches: `translator`, `tweet-card`, `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, and `orbit-collab` (the eight Orbit collaboration plugins with their core; Split Explorer is released here from suite 0.0.3 on and Diagrams from suite 0.0.5 on, and the `split-explorer` and `diagrams` branches are kept but take no new work). Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
 
 ## Contributing
 

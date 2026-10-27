@@ -1,6 +1,6 @@
 {
   "name": "@orbit-labs-ai/orbit-notify",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "description": "Native desktop notifications for Orbit collaboration, using pi-notify's shared adapter.",
   "main": "main.js",

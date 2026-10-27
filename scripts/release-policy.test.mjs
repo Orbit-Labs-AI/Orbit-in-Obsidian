@@ -53,23 +53,49 @@ test('initial Tweet Card release remains independent', t => {
   const f = fixture(t); f.tool('tweet-card', '0.0.1'); f.commit();
   assert.equal(f.check({ branch: 'tweet-card' }).version, '0.0.1');
 });
-test('Split Explorer is released with the orbit-collab suite from its 0.0.4 baseline, checking both manifests', t => {
+test('Orbit Collab has a suite version over plugin versions; Split Explorer continues from its 0.0.4 baseline', t => {
   assert.equal(TOOLS['split-explorer'], undefined);
   assert.equal(TOOLS['orbit-collab'].plugins['Obsidian/split-explorer'], '0.0.4');
-  const f = fixture(t); f.tool('orbit-collab', '0.0.2');
-  for (const [directory, version] of Object.entries(TOOLS['orbit-collab'].plugins)) {
-    for (const manifest of ['package.json', 'manifest.json']) f.write(`${directory}/${manifest}`, JSON.stringify({ version }));
-  }
+  const f = fixture(t);
+  const id = directory => directory === 'Obsidian/split-explorer' ? 'orbit-split-explorer' : path.basename(directory);
+  const versions = { ...Object.fromEntries(Object.entries(TOOLS['orbit-collab'].plugins)), 'Obsidian/orbit-identity': '0.0.2' };
+  const plugin = (directory, version, build) => {
+    versions[directory] = version;
+    for (const manifest of ['package.json', 'manifest.json']) f.write(`${directory}/${manifest}`, JSON.stringify({ id: id(directory), version }));
+    f.write(`${directory}/main.js`, `// ${directory} build ${build}\n`);
+    if (directory === 'Obsidian/orbit-identity') f.write(`${directory}/src/plugin.js`, `const BUILD = "${build}";\n`);
+  };
+  const suite = version => {
+    f.tool('orbit-collab', version);
+    const plugins = Object.fromEntries(Object.entries(versions).map(([directory, value]) => [id(directory), value]));
+    f.write('Obsidian/orbit-collab-core/suite.json', JSON.stringify({ name: 'Orbit Collab', version, date: '2026-10-09', plugins }));
+  };
+  for (const [directory, version] of Object.entries(versions)) plugin(directory, version, '2026.10.01');
+  suite('0.0.2');
   const released = f.commit();
-  f.tool('orbit-collab', '0.0.3');
-  for (const manifest of ['package.json', 'manifest.json']) f.write(`Obsidian/split-explorer/${manifest}`, JSON.stringify({ version: '0.0.5' }));
-  for (const lang of ['', '.zh-CN']) f.write(`Obsidian/split-explorer/CHANGELOG${lang}.md`, '## 0.0.5 — 2026-10-23\n\n- Fixture release.\n');
+  plugin('Obsidian/orbit-identity', '0.0.3', '2026.10.09');
+  plugin('Obsidian/split-explorer', '0.0.5', '2026.10.09');
+  for (const directory of ['Obsidian/orbit-identity', 'Obsidian/split-explorer']) {
+    for (const lang of ['', '.zh-CN']) f.write(`${directory}/CHANGELOG${lang}.md`, `## ${versions[directory]} — 2026-10-09\n\n- Fixture release.\n`);
+  }
+  suite('0.0.3');
   f.commit();
   const result = f.check({ base: released, branch: 'orbit-collab', tag: 'orbit-collab-v0.0.3' });
   assert.equal(result.tool, 'orbit-collab');
-  assert.deepEqual(result.plugins.find(plugin => plugin.directory === 'Obsidian/split-explorer'), { directory: 'Obsidian/split-explorer', before: '0.0.4', version: '0.0.5' });
+  assert.deepEqual(result.plugins.find(item => item.directory === 'Obsidian/split-explorer'), { directory: 'Obsidian/split-explorer', id: 'orbit-split-explorer', before: '0.0.4', version: '0.0.5' });
+  assert.equal(result.suite.build, '0.0.3+2026.10.09');
+  assert.equal(result.suite.plugins['orbit-board'], '0.0.1');
   assert.throws(() => f.check({ base: released, branch: 'split-explorer' }), /orbit-collab releases/);
-  f.write('Obsidian/split-explorer/manifest.json', JSON.stringify({ version: '0.0.6' })); f.commit();
+  // A plugin whose shipped files are unchanged keeps its version; a changed one must rise.
+  plugin('Obsidian/orbit-board', '0.0.2', '2026.10.01'); suite('0.0.3'); f.commit();
+  assert.throws(() => f.check({ base: released, branch: 'orbit-collab' }), /ships the same files/);
+  plugin('Obsidian/orbit-board', '0.0.1', '2026.10.09'); suite('0.0.3'); f.commit();
+  assert.throws(() => f.check({ base: released, branch: 'orbit-collab' }), /ships changed files/);
+  plugin('Obsidian/orbit-board', '0.0.1', '2026.10.01'); suite('0.0.3');
+  f.write('Obsidian/orbit-identity/src/plugin.js', 'const BUILD = "2026.10.08";\n'); f.commit();
+  assert.throws(() => f.check({ base: released, branch: 'orbit-collab' }), /BUILD must be/);
+  f.write('Obsidian/orbit-identity/src/plugin.js', 'const BUILD = "2026.10.09";\n');
+  f.write('Obsidian/split-explorer/manifest.json', JSON.stringify({ id: 'orbit-split-explorer', version: '0.0.6' })); f.commit();
   assert.throws(() => f.check({ base: released, branch: 'orbit-collab' }), /manifest.json must match/);
 });
 test('initial Pi Metrics release uses its own branch and zero baseline', t => {

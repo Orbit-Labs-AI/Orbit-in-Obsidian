@@ -99,6 +99,9 @@ module.exports = {
   "Notifications": "通知",
   "To-do": "待办",
   "{count} unread": "{count} 条未读",
+  // The status bar's to-do count and its tooltip.
+  "To-do {count}": "待办 {count}",
+  "{open} open to-dos, {unread} unread": "{open} 条待办，{unread} 条未读",
   "Mark all as read": "全部标为已读",
   "Notification settings": "通知设置",
   "Open notification inbox": "打开通知收件箱",

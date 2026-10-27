@@ -1,0 +1,10 @@
+{
+  "id": "orbit-diagrams",
+  "name": "Diagrams",
+  "version": "0.0.2",
+  "minAppVersion": "1.14.0",
+  "description": "Draw Mermaid diagrams in calm, theme-aware colours that fit their space, with a full-size view and a heatmap diagram type.",
+  "author": "Orbit Labs",
+  "authorUrl": "https://github.com/Orbit-Labs-AI",
+  "isDesktopOnly": false
+}
