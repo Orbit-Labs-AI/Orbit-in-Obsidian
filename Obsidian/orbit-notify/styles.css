@@ -1,6 +1,13 @@
 /* Orbit Notify inbox. The shared Orbit UI kit (Identity's stylesheet) supplies buttons, chips, counts, the segmented
    control, meta lines, Markdown, clamps, banners and empty states; these rules only lay them out. The header and the
    status stay fixed while the list scrolls on its own. */
+
+/* Status bar: the open to-do count, second in the Orbit group (Identity 101, this 102, Orbit Sync 103; Identity's fallback
+   reminder count shares 102 and shows only without Notify). Accent while some are unread. */
+.status-bar-item.orbit-notify-status { order: 102; cursor: pointer; }
+.status-bar-item.orbit-notify-status[hidden] { display: none !important; }
+.status-bar-item.orbit-notify-status.is-unread { color: var(--text-accent); }
+.status-bar-item.orbit-notify-status:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus, 0 0 0 2px var(--interactive-accent)); border-radius: var(--radius-s); }
 .orbit-notify-inbox { --orbit-notify-bg: var(--background-primary); display: flex; flex-direction: column; padding: 0 !important; overflow: hidden !important; }
 .mod-sidedock .orbit-notify-inbox { --orbit-notify-bg: var(--background-secondary); }
 

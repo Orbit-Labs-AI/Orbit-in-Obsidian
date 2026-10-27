@@ -1,3 +1,12 @@
+/* Status bar order (CSS order; Obsidian's and other plugins' items keep 0). The document badge describes the note in
+   front, so it follows the note items (50). The Orbit group closes the bar, the same after any plugin reload: identity
+   (101), to-do count (102: Notify's, or this fallback reminder count while Notify is off), Orbit Sync (103); Notify and
+   Sync set theirs in their own stylesheets. A little extra space marks where the group starts. */
+.status-bar-item.orbit-document-priority { order: 50; }
+.status-bar-item.orbit-identity-status { order: 101; margin-inline-start: 8px; }
+.status-bar-item.orbit-identity-reminders { order: 102; }
+.status-bar-item.orbit-identity-reminders[hidden] { display: none !important; }
+
 /* Status bar: avatar and name. A small dot on the avatar flags a missing identity, pending folder work or problems. */
 .orbit-identity-status {
   display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: var(--radius-s);
