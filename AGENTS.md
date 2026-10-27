@@ -29,7 +29,7 @@ working-tree changes.
 
 - Follow the [design and iteration guidelines](CONTRIBUTING.md#design-and-iteration-guidelines):
   small pull requests made of focused commits, merged with merge commits.
-- Use independent long-lived branches: `translator`, `tweet-card`,
+- Use independent long-lived branches: `translator`, `tweet-card`, `diagrams`,
   `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, and
   `orbit-collab` (the Orbit collaboration suite: its core and seven plugins, Split
   Explorer included from suite 0.0.3; the `split-explorer` branch is kept but takes no
@@ -65,7 +65,8 @@ working-tree changes.
 
 - Run the affected tool's documented tests. For Translator:
   `cd Hooks/translator && npm run test:all`. For Tweet Card:
-  `cd Obsidian/tweet-card && npm test`. For Split Explorer:
+  `cd Obsidian/tweet-card && npm test`. For Diagrams:
+  `cd Obsidian/diagrams && npm test`. For Split Explorer:
   `cd Obsidian/split-explorer && npm test`. For Pi Metrics:
   `cd Pi/pi-metrics && npm test && npm run typecheck` (requires the Pi SDK and
   TypeScript compiler; terminal checks also need tmux on macOS/Linux. See its
