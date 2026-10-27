@@ -2,6 +2,9 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.5 — 2026-10-27
+Carries Orbit Collab 0.0.5: device records name the suite build `0.0.5+2026.10.27`. The build also includes the shared translation that Orbit Sync's new status line uses; nothing else in Identity changed.
+
 ## 0.0.4 — 2026-10-26
 Round 6 ("Bug Fix 3"): authors follow edits and can be chosen by everyone who may edit a note, and document properties follow one standard order.
 

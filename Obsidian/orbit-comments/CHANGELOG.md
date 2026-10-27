@@ -2,6 +2,9 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.4 — 2026-10-27
+Released with Orbit Collab 0.0.5. The build includes the shared translation that Orbit Sync's new status line uses; Comments itself did not change.
+
 ## 0.0.3 — 2026-10-26
 Round 6 ("Bug Fix 3"): comments keep exactly their passage, follow renamed notes and can be given a new range.
 
