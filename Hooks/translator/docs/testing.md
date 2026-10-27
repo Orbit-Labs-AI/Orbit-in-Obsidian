@@ -1,5 +1,45 @@
 # Test plan, coverage and verification record
 
+## Unreleased auxiliary usage verification
+
+Local checks on **2026-10-27**, macOS, Node **26.12.0**, Pi **1.4.0** and Claude
+Code CLI **2.1.311**, using isolated settings/auth paths and synthetic localhost
+providers only. No installation, activation, paid calls or personal transcripts.
+
+- `node --test --test-concurrency=1 test/pi-usage*.test.mjs`: **34 tests passed**
+  (28 unit regressions and 6 real SDK cases). Covers returned numeric usage before
+  validation, refusal/fallback attribution, concurrent parts and sibling failure,
+  cancellation/timeout with late replies, missing/invalid usage, no duplicate
+  charges on cache/skips/repeated display events, stale context/branch/session
+  ownership, write failures, subagent task/report previews and the eight-task
+  parallel limit. Supported task preparation stays sequential.
+- Final `npm run test:all`: **1,387 Node tests and 61 native Claude plugin tests
+  passed, zero failures/skips**; generated shared-copy parity and plugin validation
+  passed. The first full run had **one unchanged Claude desktop fixture failure**
+  (mid-turn row still showed the original rather than the translated prompt).
+  Its isolated two-test rerun, the complete rerun and the coverage run all passed;
+  no Claude code/assertion/timeout was changed and no underlying timing fix is
+  claimed. The validator retains its missing-icon warning and marketplace advice.
+- `npm run test:coverage`: **1,387 passed**, zero failures/skips. Raw V8 coverage:
+  **94.08% lines, 90.36% branches, 91.97% functions** overall;
+  `pi/usage.mjs`: **99.22% lines, 93.33% branches, 95.83% functions**. The existing
+  jiti attribution and entry-point/native-plugin instrumentation limits below
+  still apply; this is not a billing-completeness or translation-quality score.
+- The real SDK confirms the custom entries never enter provider context or native
+  session totals; whole-session receipts survive disk resume, reload and tree
+  navigation. Pending reload/tree/replacement work records one null receipt under
+  the old owner and never appends late usage to a new owner. In-process reload
+  retains no-session and first-input buffered entries. A failed first input does
+  **not** create a native session file; later conversation delivery flushes its
+  receipts. No new usage sidecar is created.
+
+`bash -n install.sh`, `git diff --check`, and **171 local links/anchors** across
+the eight changed documents (including two reciprocal README pairs) passed.
+The new command examples are exercised by the focused tests above. LSP diagnostics
+are syntax-only, not a strict TypeScript check. Physical-terminal, Linux,
+older-host, real-provider billing and abrupt-process-loss behavior are not newly
+verified. This is development evidence, not a release or activation record.
+
 ## Verification record for 0.7.1
 
 Local release verification: **2026-10-23**, macOS, Node **26.12.0**, Pi **1.4.0**

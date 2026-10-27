@@ -13,6 +13,7 @@ const PATCH_FIELDS = [...CONTROLS.map(({ field }) => field), "provider", "model"
 const HELP = [
   "/translator — open Translator settings (TUI)",
   "/translator status|help",
+  "/translator usage — auxiliary translation usage (separate from Pi totals)",
   "/translator input|instruction|output [on|off|toggle|status]",
   "/translator model [follow|provider/model-id]",
   `/translator thinking [${THINKING_LEVELS.join("|")}]`,
@@ -41,7 +42,7 @@ export function translatorStatus(ctx, config) {
   return { selected, actual, effective, reason, requested: config.thinkingLevel };
 }
 
-export function createControls(pi, { createWidget, createPanel, cancelTranslations } = {}) {
+export function createControls(pi, { createWidget, createPanel, cancelTranslations, getUsage } = {}) {
   let widget, activeContext, widgetOwner, panel;
   let epoch = 0, closed = false;
   const capture = (ctx) => ({ epoch, manager: ctx.sessionManager, id: ctx.sessionManager.getSessionId?.() });
@@ -196,6 +197,7 @@ export function createControls(pi, { createWidget, createPanel, cancelTranslatio
         const [command, value] = parts;
         if (parts.length === 1 && command === "help") return notify(ctx, HELP);
         if (parts.length === 1 && command === "status") return notify(ctx, summary(ctx));
+        if (parts.length === 1 && command === "usage" && getUsage) return notify(ctx, getUsage(ctx));
         const control = CONTROLS.find((item) => item.command === command);
         const field = control?.field ?? (command === "model" ? "model" : command === "thinking" ? "thinkingLevel" : undefined);
         if (!field || parts.length > 2) throw new Error(HELP);

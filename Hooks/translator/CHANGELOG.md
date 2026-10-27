@@ -4,6 +4,17 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## Unreleased
+
+### Added
+
+- Pi `/translator usage` reports auxiliary translation tokens/cost separately from native totals. Numeric, non-context `orbit.translator.usage.v1` receipts identify each actual completion attempt—including failures, refusals, retries, concurrent answer parts and subagent previews—with no prompt/output text. Whole-session deduplication excludes cache hits, skips and legacy aggregates; `nativeAccounting` is always `false`.
+- Cancellation, missing usage and persistence limits are explicit: pending attempts await returned usage; navigation/reload/session replacement seals unresolved attempts as unreported on the original branch. No private session API or direct session-file writes are used. There is no usage sidecar: before Pi saves its first conversation message (including a blocked first input), receipts are memory-only; `--no-session`, write failures and bare disposal/termination also limit durability.
+
+### Fixed
+
+- Reject malformed subagent batches and parallel batches exceeding Pi's eight-task limit before any translation or Chinese-preview call. Supported task preparation remains sequential; dispatch and native usage are unchanged.
+
 ## 0.7.1 — 2026-10-23
 
 ### Changed

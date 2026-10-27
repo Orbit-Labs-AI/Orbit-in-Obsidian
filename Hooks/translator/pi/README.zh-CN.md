@@ -55,6 +55,7 @@
 ```text
 /translator
 /translator status
+/translator usage
 /translator help
 /translator input [on|off|toggle|status]
 /translator instruction [on|off|toggle|status]
@@ -78,6 +79,36 @@
 
 在 shell 中，`translator --host pi input on`、`translator --host pi output on`、`translator --host pi model provider/model-id` 和 `translator --host pi thinking low` 设置仅属于 Pi 的默认值，`/new` 后也使用它们。`instruction` 与 `cache` 用法相同。`model follow` 显式覆盖共同模型固定值；`model inherit` 或 `reset model` 移除 Pi 覆盖。`reset all` 移除全部已知 Pi 覆盖，包括后端 / 超时，同时保留未知字段与 Claude 默认值。已有分支覆盖仍优先。见[全部默认值命令](../README.zh-CN.md#新会话的默认设置)。
 
+## 辅助用量统计
+
+`/translator usage` 是只读命令，不调用模型。它按 `input`、`output` 和 `subagent` 报告 Translator 的**整个会话辅助** token / 费用，包含已放弃的分支，与 Pi 原生合计分开显示。它还显示未上报尝试、待完成请求（包括已取消 / 超时但仍等待回复的请求）、结果状态计数及持久化警告。输入 / 输出跳过、缓存命中，以及调用前配置 / 模型查找失败，不创建收据。每次已调用的隔离 completion 都有唯一收据，包括 API 失败、拒绝、重试、每个并发回答分段、任务准备的两个翻译方向及子代理报告展示。子代理执行用量仍由子代理工具负责，不属于 Translator。
+
+公开的 Metrics 互操作契约为：
+
+```typescript
+customType: "orbit.translator.usage.v1"
+data: {
+  version: 1,
+  requestId: string, // 每次实际 completion 尝试使用新的 UUID
+  provider: string,
+  model: string,
+  usage: Usage | null, // Pi Usage：仅包含返回的数值字段
+  status: string,
+  direction: "input" | "output" | "subagent",
+  nativeAccounting: false
+}
+```
+
+- 收据**只使用 `pi.appendEntry()`**，属于不进入上下文的 custom entry。不写原生 usage 条目、不改工具结果、不强制转换 / 修改私有 API，也不直接写会话 JSONL。本版本绝不输出 `nativeAccounting: true`。命令不改变 Pi `/session` 或页脚合计。Claude Code 和独立子进程后端不属于此 Pi 扩展契约。
+- 提供方结果返回后立即捕获用量，**早于**回复 / 字面量 / 运算符验证、后备请求或汇总。提供方 / 模型优先使用返回的身份，否则使用请求的身份。拒绝和后备请求分别在各自模型下记录收据。译文被拒绝也保留返回的用量；旧卡片 / 日志中的 `usage` 汇总不是统计来源。
+- `usage` 只复制有限、非负的数值 Pi 字段：`input`、`output`、`cacheRead`、`cacheWrite`、`totalTokens`，可选的 `reasoning` / `cacheWrite1h`，以及 `cost.{input,output,cacheRead,cacheWrite,total}`。缺失 / 格式错误时为 `null`，绝不依据文本、token 估算、费率或旧记录合成。上报为零时仍为零。这些是提供方 / SDK 上报值，不是账单保证；SDK 默认值本身可能是零。推理 token 和一小时缓存写入是子集，不额外相加。
+- `status` 描述尝试，**不代表译文被接受**：`completed`（提供方正常停止，即使内容为空或随后字面量验证失败）、`refused`、`incomplete`、`error`、`cancelled`、`timeout` 或 `interrupted`。只有返回的用量才是数值；抛出的异常不带推算用量或复制的错误原文。收据不含提示词、输出、路径、凭据或提供方载荷的额外字段。
+- 消费者读取 `getEntries()` 中的 custom entry（**不能只读 `getBranch()`**），求和前在整个会话内按 `requestId` 去重。`usage: null` 按未上报计数，不视为零。不要同时累加旧汇总，也不要把辅助收据加入原生合计。重载 / 恢复读取相同条目；分叉 / 复制的收据保留 ID，在目标会话内只计算一次。不回填旧历史。
+
+**取消与归属。** 普通取消 / 超时不会在提供方仍未结束时凭空生成零用量收据：命令显示该待完成尝试，最终回复即使文本被丢弃，也仍可携带数值用量。树导航、重载、shutdown 或替换会话之前，未完成尝试在原分支上以 `status: "interrupted"`、`usage: null` 封存。这些不可变收据不会被迟到回复修改；失效上下文也绝不写入新归属。这有意让过晚返回、已超出所属会话生命周期的费用保持未知。未触发 shutdown hook 的直接 SDK dispose，或终止进程，可能完全丢失待完成的统计。
+
+**持久化与隐私。** 不新增用量旁路文件。Pi 1.4.0 在首次用户 / assistant 对话消息之前缓冲 custom entry：首次输入被拦下时，收据在内存中，而非磁盘上的持久收据。进程内重载保留该缓冲；退出或替换会话可能丢失它。之后的对话消息会把缓冲收据写入磁盘。`--no-session` 完全只用内存。写入失败时会警告，并尽力保留当前运行时的内存合计；绝不重试模型调用，也不保证重载 / 退出后的持久性。原有含文本的翻译日志仍独立存在，遵循原有隐私规则；不会恢复为此统计流。卸载后，持久收据仍保留在原生会话文件中，直到删除该会话。不要将这些有限记录视为完整的提供方账单覆盖。
+
 ## 子代理
 
 子代理支持使用已在 **Pi 1.3.0 和 1.4.0** 上验证的公开工具契约。它识别名为 **`subagent`**、参数和结果契约与 Pi 随附示例一致的工具；已检查的 workbench 适配器也采用此契约。它不会安装、替换或启动子代理工具，不会发现 agent 配置文件，也不会改变其信任 / 审批策略。请单独加载你原有的子代理扩展。
@@ -92,7 +123,7 @@
 | 并行 | `{ tasks: [{ agent, task, cwd? }, …] }` | 每个 `tasks[i].task` |
 | 链式 | `{ chain: [{ agent, task, cwd? }, …] }` | 每个 `chain[i].task` 模板 |
 
-示例的可选顶层字段 `cwd`、`agentScope` 和 `confirmProjectAgents` 保持不变。Agent 名称、工作目录、数组顺序、审批标志及非任务字段从不翻译。必须恰好选择一种模式。名为 `subagent` 的工具若采用其他结构或额外的自定义字段，**开启 Input 时会被拦下，并警告参数不受支持**，而不是猜测。明确关闭 Input 后，该工具会接收原始参数。其他工具名不受影响。
+示例的可选顶层字段 `cwd`、`agentScope` 和 `confirmProjectAgents` 保持不变。Agent 名称、工作目录、数组顺序、审批标志及非任务字段从不翻译。必须恰好选择一种模式。并行批次必须包含 **1–8 个有效任务**，与随附工具的限制一致；任何预览模型调用之前都会校验整个批次（包括后续无效项目或稀疏数组）。名为 `subagent` 的工具若采用其他结构或额外的自定义字段，**开启 Input 时会被拦下，并警告参数不受支持**，而不是猜测。明确关闭 Input 后，该工具会接收原始参数。其他工具名不受影响。
 
 每项中文任务使用共享的输入预检、字面量遮蔽、回复安全检查、精确输入缓存、翻译模型 / 思考档位，以及可选的语言附加要求。英文任务逐字节原样提交、不加后缀，但 Input 同时为它准备**仅供显示的中文预览**，独立于 Output。混合任务保留已有中文段落，并将英文正文译成显示译文；回答的简短引言豁免不适用。纯字面量任务仍不调用模型、不写翻译记录。精确原文、提交的英文与中文 `displayText` 分别保留；只有中文转英文的结果进入输入缓存。已完成的调用 / agent / 序号标识防止重复预览。
 
@@ -137,6 +168,7 @@ Pi 文档明确说明 `event.input` 可变，并将其交给工具执行；后�
 | `widget.mjs` | 输入框下方开关布局、主题、换行和原生鼠标命中判断 |
 | `history.mjs` | 活动分支上的旧记录、共享的带版本精确匹配缓存，以及重新填充的编辑器历史和 `/tree`、`/fork` 放回的提示词所对应的原文 |
 | `trace.mjs` | 保存在会话旁的日志；从不写入 Pi 的原生会话文件 |
+| `usage.mjs` | 每次尝试的数值辅助收据、会话归属及整个会话用量摘要；不参与原生统计 |
 | `model.mjs` | 选择翻译模型：会话模型，以及按模型能力限制后的 `thinkingLevel`；还有拒绝之后改问的模型 |
 | `backend.mjs` | 隔离的 Pi 子进程，供命令行工具和 Claude Code 的可选 Pi 后端使用 |
 
@@ -167,6 +199,8 @@ node --test test/pi-*.test.mjs test/output-parts.test.mjs test/backend.test.mjs
 ```
 
 集成测试使用真实的 Pi SDK、安装器生成的设置条目、隔离的 agent 目录和本地 HTTP 模型 fixture。它检查实际发出的请求、渲染器、缓存复用、从磁盘恢复、分支设置恢复、两个方向中仅影响翻译器的模型 / 思考档位覆盖、回答的隔离，以及首次输入失败时写入的日志。缺少 SDK 时，测试会跳过并注明，这不算通过。Pi 不在常规 managed 布局中时，请设置 `PI_SDK_PATH`。
+
+`test/pi-usage.test.mjs` 覆盖验证失败、拒绝 / 后备请求、缺失 / 无效用量、取消、超时、并发分段失败、整个会话去重、过期归属、缓存 / 跳过、子代理预览 / 限制及持久化错误。`test/pi-usage-host.test.mjs` 使用 Pi 1.4.0 与仅 localhost 的提供方，验证实际 custom entry、原生合计 / 上下文保持不变、磁盘恢复、重载、树 / 会话替换、首次输入缓冲及无会话存储。两者可用 `node --test --test-concurrency=1 test/pi-usage*.test.mjs` 运行。
 
 子代理专项检查：
 

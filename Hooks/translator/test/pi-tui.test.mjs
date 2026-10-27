@@ -16,7 +16,9 @@ if (!sdkPath) {
     sdkPath = join(root, "releases", version, "node_modules/@earendil-works/pi-coding-agent/dist/index.js");
   } catch { /* Unit tests remain runnable without Pi. */ }
 }
-const cli = sdkPath && join(dirname(sdkPath), "bundle", "cli.js");
+const hostRoot = sdkPath && join(dirname(sdkPath), "..");
+const hostManifest = hostRoot && existsSync(join(hostRoot, "package.json")) ? JSON.parse(readFileSync(join(hostRoot, "package.json"), "utf8")) : undefined;
+const cli = hostRoot && hostManifest?.bin?.pi ? join(hostRoot, hostManifest.bin.pi) : undefined;
 const tmux = spawnSync("tmux", ["-V"], { encoding: "utf8" });
 const source = fileURLToPath(new URL("..", import.meta.url));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

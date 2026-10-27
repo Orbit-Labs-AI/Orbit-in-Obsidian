@@ -11,6 +11,8 @@ import { waitForOutputDisplay } from "./output.mjs";
 import { createParentHandoff, hasHandoffAnchor } from "./handoff.mjs";
 
 export const SUBAGENT_INPUT_ENTRY_TYPE = "subagent-input-translation";
+// Match Pi's shipped subagent tool: reject before any paid task preview.
+const MAX_PARALLEL_TASKS = 8;
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const keys = (value, allowed) => Object.keys(value).every((key) => allowed.includes(key));
 const item = (value) => object(value) && typeof value.agent === "string" && value.agent.trim() &&
@@ -27,7 +29,8 @@ export function subagentTasks(input) {
   if (input.confirmProjectAgents !== undefined && typeof input.confirmProjectAgents !== "boolean") return;
   if (modes[0]) return item(input) ? { mode: "single", tasks: [input] } : undefined;
   const mode = modes[1] ? "parallel" : "chain", tasks = input[modes[1] ? "tasks" : "chain"];
-  if (!Array.isArray(tasks) || !tasks.length || !tasks.every((task) => item(task) && keys(task, ["agent", "task", "cwd"]))) return;
+  if (!Array.isArray(tasks) || !tasks.length || (mode === "parallel" && tasks.length > MAX_PARALLEL_TASKS) ||
+    !Array.from(tasks).every((task) => item(task) && keys(task, ["agent", "task", "cwd"]))) return;
   return { mode, tasks };
 }
 
@@ -81,7 +84,7 @@ export function subagentAnswers(details) {
   });
 }
 
-export function createSubagentHandler(pi, output, { getConfig = () => loadConfig(undefined, "pi") } = {}) {
+export function createSubagentHandler(pi, output, { getConfig = () => loadConfig(undefined, "pi"), usage } = {}) {
   let generation = 0, disposed = false;
   const inputs = new Set(), outputs = new Set(), stores = new Map();
   const handoff = createParentHandoff();
@@ -123,7 +126,7 @@ export function createSubagentHandler(pi, output, { getConfig = () => loadConfig
         assertCurrent(job, ctx);
         const config = getConfig(ctx);
         if (!config.enabled) { if (plan) handoff.prepare(event.toolCallId, plan); return; }
-        if (!plan) throw new Error("Unsupported subagent parameters; expected single task, tasks[] or chain[] from the Pi subagent example");
+        if (!plan) throw new Error(`Unsupported subagent parameters; expected single task, tasks[] (1–${MAX_PARALLEL_TASKS} tasks) or chain[] from the Pi subagent example`);
         inputs.add(job);
         signal = AbortSignal.any([job.controller.signal, ctx.signal].filter(Boolean));
         const history = config.cacheEnabled ? sessionHistory(ctx, stores, () => warn(ctx, `${TOOL}: subagent input cache unavailable; tasks still translate.`)) : undefined;
@@ -160,7 +163,8 @@ export function createSubagentHandler(pi, output, { getConfig = () => loadConfig
             if (fallback) fallbackFrom ??= modelName;
             if (fallback || !fallbackFrom) [modelName, thinkingLevel] = [`${model.provider}/${model.id}`, options.reasoning ?? "off"];
             if (ctx.hasUI) ctx.ui.setStatus(SUBAGENT_INPUT_ENTRY_TYPE, `${compactStatus(config, { translating: "input" })} (subagent tasks)`);
-            return ctx.modelRegistry.streamSimple(model, context, options).result();
+            return usage ? usage.complete(ctx, model, context, options, "subagent")
+              : ctx.modelRegistry.streamSimple(model, context, options).result();
           });
           const result = await translatePrompt(task.task, { config, history: safeHistory, source: "subagent", signal,
             onStart: start, complete: ask(false), fallback: ask(true) });

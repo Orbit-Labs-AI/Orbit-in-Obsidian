@@ -39,7 +39,7 @@ function expands(pi, text) {
 }
 
 // Kept separate from TUI rendering so the hook can be tested without Pi.
-export function createInputHandler(pi, { getConfig = () => loadConfig(undefined, "pi") } = {}) {
+export function createInputHandler(pi, { getConfig = () => loadConfig(undefined, "pi"), usage } = {}) {
   let pending = 0;
   let disposed = false, generation = 0;
   const active = new Set();
@@ -173,7 +173,8 @@ export function createInputHandler(pi, { getConfig = () => loadConfig(undefined,
         if (!started) pending++;
         started = true;
         if (ctx.hasUI) ctx.ui.setStatus(ENTRY_TYPE, `${TOOL} · Input: translating to English…${ctx.mode === "tui" ? " (Ctrl+Alt+C to cancel)" : ""}`);
-        return await ctx.modelRegistry.streamSimple(model, context, options).result();
+        return usage ? usage.complete(ctx, model, context, options, "input")
+          : ctx.modelRegistry.streamSimple(model, context, options).result();
       };
       let result = await translatePrompt(event.text, {
         config, history, source: event.source, signal, onStart: startTrace, complete: ask(false), fallback: ask(true),

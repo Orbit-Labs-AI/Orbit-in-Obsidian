@@ -57,6 +57,7 @@ translator/
 │   ├── history.mjs                   # Pi active-branch cache adapter; editor and editor-history originals
 │   ├── trace.mjs                     # Pi-session sidecar write-ahead logs
 │   ├── model.mjs                     # Translator model + clamped thinking level
+│   ├── usage.mjs                     # Per-attempt numeric auxiliary receipts; no native accounting
 │   └── backend.mjs                   # Optional tool-less Pi CLI subprocess backend
 │
 ├── claude-code/                      # ALL Claude-specific integration implementation
@@ -641,6 +642,27 @@ callbacks belong to one interaction and branch/session generation. Tree navigati
 closes the panel; shutdown also disposes the bar, so stale callbacks cannot write
 to replacement sessions. No timers, watchers, editor replacement or custom footer
 are needed.
+
+### Pi auxiliary usage receipts
+
+`usage.mjs` wraps only actual isolated completion invocations from input, output
+and subagent preparation. It copies returned numeric Pi Usage before response,
+literal or chain-operator checks and before fallback; concurrent parts and retry
+attempts have separate UUIDs and model identities. It uses only public
+`pi.appendEntry("orbit.translator.usage.v1", data)` custom entries, never native
+usage writes or direct session-file writes. `nativeAccounting` is always false.
+The complete [receipt contract](../pi/README.md#auxiliary-usage-accounting) is also
+consumed by Metrics. Old successful-translation aggregates are not backfilled.
+
+The entry wires a shared accounting instance into all three handlers and seals
+unresolved attempts before branch/session invalidation. Cancellation within the
+same owner can still return numeric usage; unresolved attempts at invalidation
+become immutable `interrupted` / null receipts on the old branch. `/translator
+usage` reads all session entries, not only the active branch, deduplicates request
+IDs, and reports auxiliary totals separately from native totals. Persistence
+errors keep best-effort memory totals and never cause another provider call.
+There is no usage sidecar: Pi 1.4.0's first-conversation-message flush boundary and
+no-session behavior apply, so a blocked first input's receipts are not yet durable.
 
 ### Claude native (default; Pi not required)
 
