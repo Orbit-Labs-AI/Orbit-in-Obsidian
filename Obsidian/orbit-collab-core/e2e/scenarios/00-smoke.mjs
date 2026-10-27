@@ -1,6 +1,7 @@
 // Infrastructure smoke check: two devices of two members start isolated, load the suite, and one Orbit Sync cycle on
 // the maintainer pushes a note that the member's cycle pulls, with the maintainer's Git identity on the commit.
 import { syncNow, writeNote, readNote, log, actor, readDisk } from '../lib.mjs';
+import { PLUGINS } from '../env.mjs';
 
 export default {
   name: 'smoke', title: 'Two isolated devices: plugins load, one sync cycle pushes, the other pulls', devices: ['maint', 'bob1'], timeout: 180000,
@@ -8,8 +9,8 @@ export default {
     const maint = ctx.hosts.maint, bob = ctx.hosts.bob1, rel = '项目/示例项目/E2E smoke.md', text = `# E2E smoke\n\nWritten by maint at ${new Date().toISOString()}.\n`;
     ctx.check('maint actor is maint', (await actor(maint)) === 'maint', await actor(maint));
     ctx.check('bob1 actor is bob', (await actor(bob)) === 'bob', await actor(bob));
-    const loaded = await bob.eval(ids => ids.filter(id => window.app.plugins.plugins[id]), ['orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync', 'orbit-split-explorer']);
-    ctx.check('all seven plugins loaded on bob1', loaded.length === 7, loaded.join(', '));
+    const loaded = await bob.eval(ids => ids.filter(id => window.app.plugins.plugins[id]), PLUGINS);
+    ctx.check(`all ${PLUGINS.length} suite plugins loaded on bob1`, loaded.length === PLUGINS.length, loaded.join(', '));
     await writeNote(maint, rel, text);
     const pushed = await syncNow(maint);
     ctx.check('maint cycle ends synced with nothing unpushed', pushed?.state === 'synced' && !pushed.unpushed, { state: pushed?.state, unpushed: pushed?.unpushed, message: pushed?.message });
