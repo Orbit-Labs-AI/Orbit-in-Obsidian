@@ -27,6 +27,7 @@ const CROP_PAD = 10;               // drawing units kept around the cropped draw
 const FRAME_PAD = 14;              // px; matches --orbit-diagram-pad in styles.css
 const REDRAW_SHIFT = 0.06;         // width change that makes width-driven charts draw again
 const MIN_CHART = 200;             // px; width-driven charts are never drawn narrower
+const RECENT_MS = 5000;            // a width drawn this recently is not drawn again (see mayResize)
 const SOURCE_LIMIT = 400;          // diagram sources kept for redrawing
 const CHECK_ID = 'mcheck';         // render ids of the check API, whose drawings are not kept
 const WIDTH_DRIVEN = new Set(['gantt', 'xychart', 'sankey', 'packet', 'heatmap']);
@@ -1004,7 +1005,9 @@ class DiagramsPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on('window-open', (win) => this.watch(win.doc)));
     this.registerEvent(this.app.workspace.on('window-close', (win) => this.unwatch(win.doc, win.win)));
     this.registerEvent(this.app.workspace.on('css-change', () => requestAnimationFrame(() => this.refreshTheme())));
+    // A pane split or a sidebar changes a diagram's height or margins without changing its line.
     this.registerDomEvent(window, 'resize', () => this.queueAll());
+    this.registerEvent(this.app.workspace.on('resize', () => this.queueAll()));
     this.addCommand({ id: 'redraw', name: this.t().redraw, callback: () => this.redrawAll(true) });
     this.addSettingTab(new DiagramsSettingTab(this.app, this));
     // A post-processor registration makes Obsidian render every open note again, now with this
@@ -1019,7 +1022,7 @@ class DiagramsPlugin extends Plugin {
   onunload() {
     this.unloaded = true;
     if (globalThis[LIVE] === this) delete globalThis[LIVE];
-    if (this.frame) this.frameWin.cancelAnimationFrame(this.frame);
+    if (this.frame) this.cancelFrame();
     // Another plugin may have wrapped render after this one; then the wrapper stays and passes
     // every call straight through (see patchRender).
     if (this.mermaid && this.mermaid.render === this.wrappedRender) this.mermaid.render = this.originalRender;
@@ -1113,7 +1116,9 @@ class DiagramsPlugin extends Plugin {
     if (this.sources.size > SOURCE_LIMIT) this.sources.delete(this.sources.keys().next().value);
   }
 
-  // Heatmap parsing and drawing, for the definition that Mermaid keeps (heatmapDefinition).
+  // Heatmap parsing and drawing, for the definition that Mermaid keeps (heatmapDefinition). A
+  // definition that an earlier version of this plugin registered calls these too, so their names
+  // and arguments stay as they are in every later version.
   parseHeatmap(text) {
     return parseHeatmap(text);
   }
@@ -1163,13 +1168,15 @@ class DiagramsPlugin extends Plugin {
     observer.observe(div);
   }
 
+  // Lays queued diagrams out in the next frame of the first one's window. A timer backs the frame
+  // up: a covered, minimised or closing window may run its frames late or never.
   queue(div) {
     if (this.unloaded || div.parentElement === div.ownerDocument.body || div.classList.contains('orbit-diagrams-temp')) return;
     this.queued.add(div);
     if (this.frame) return;
-    this.frameWin = div.ownerDocument.defaultView || window;
-    this.frame = this.frameWin.requestAnimationFrame(() => {
-      this.frame = null;
+    const flush = () => {
+      if (!this.frame) return;
+      this.cancelFrame();
       const list = [...this.queued];
       this.queued.clear();
       for (const el of list) if (el.isConnected) this.layout(el);
@@ -1179,7 +1186,16 @@ class DiagramsPlugin extends Plugin {
         this.resizeObserver.unobserve(space);
         this.spaces.delete(space);
       }
-    });
+    };
+    this.frameWin = div.ownerDocument.defaultView || window;
+    this.frame = this.frameWin.requestAnimationFrame(flush);
+    this.frameTimer = window.setTimeout(flush, 500);
+  }
+
+  cancelFrame() {
+    try { this.frameWin?.cancelAnimationFrame(this.frame); } catch { /* the window is closed */ }
+    window.clearTimeout(this.frameTimer);
+    this.frame = this.frameTimer = null;
   }
 
   queueAll() {
@@ -1278,14 +1294,14 @@ class DiagramsPlugin extends Plugin {
     }
   }
 
-  // A width this diagram was drawn for in the last 10 seconds is not drawn again, so a chart whose
+  // A width this diagram was drawn for in the last 5 seconds is not drawn again, so a chart whose
   // drawing changes its own space (a scrollbar that comes and goes) settles; it is looked at again
   // once that time has passed.
   mayResize(div, target) {
     const now = Date.now();
-    const recent = (div.__orbitWidths || []).filter(item => now - item.at < 10000);
+    const recent = (div.__orbitWidths || []).filter(item => now - item.at < RECENT_MS);
     if (recent.some(item => Math.abs(item.width - target) <= 2)) {
-      if (!div.__orbitRecheck) div.__orbitRecheck = window.setTimeout(() => { div.__orbitRecheck = null; if (div.isConnected) this.queue(div); }, 10000);
+      if (!div.__orbitRecheck) div.__orbitRecheck = window.setTimeout(() => { div.__orbitRecheck = null; if (div.isConnected) this.queue(div); }, RECENT_MS);
       return false;
     }
     div.__orbitWidths = [...recent, { width: target, at: now }];

@@ -52,7 +52,7 @@ cd orbit-tools/Obsidian/diagrams
 ./install.sh /path/to/vault
 ```
 
-然后在 Obsidian 中打开**设置 → 第三方插件**，重新加载已安装插件列表（或重启 Obsidian），再开启 **Diagrams**。已打开的笔记会立即重新绘制。更新的方式相同；脚本从不改动库中的 `data.json`。重启 Obsidian，或关闭再开启插件，即可加载新版本。
+然后在 Obsidian 中打开**设置 → 第三方插件**，重新加载已安装插件列表（或重启 Obsidian），再开启 **Diagrams**。已打开的笔记会立即重新绘制。更新的方式相同；脚本从不改动库中的 `data.json`。重启 Obsidian，或关闭再开启插件，即可加载新版本。Mermaid 会一直保留它最先加载的热力图类型，直到 Obsidian 退出；从 0.0.1 起，这个类型总是交给正在运行的插件绘制，但从早于 0.0.1 的版本更新后，热力图要在重启 Obsidian 后才会使用新代码。
 
 ## 使用
 

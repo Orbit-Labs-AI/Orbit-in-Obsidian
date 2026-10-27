@@ -52,7 +52,7 @@ cd orbit-tools/Obsidian/diagrams
 ./install.sh /path/to/vault
 ```
 
-Then, in Obsidian, open **Settings → Community plugins**, reload the list of installed plugins (or restart Obsidian) and turn on **Diagrams**. Open notes are drawn again straight away. Updating works the same way; the script never touches the vault's `data.json`. Restart Obsidian, or turn the plugin off and on, to load a new version.
+Then, in Obsidian, open **Settings → Community plugins**, reload the list of installed plugins (or restart Obsidian) and turn on **Diagrams**. Open notes are drawn again straight away. Updating works the same way; the script never touches the vault's `data.json`. Restart Obsidian, or turn the plugin off and on, to load a new version. Mermaid keeps the heatmap type it loaded first until Obsidian quits; from 0.0.1 on, that type always draws with the plugin that runs, but after an update from a build older than 0.0.1, heatmaps use the new code only once Obsidian restarts.
 
 ## Usage
 
