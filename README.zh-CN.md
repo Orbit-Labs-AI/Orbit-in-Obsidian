@@ -140,20 +140,20 @@ pi -e ./Pi/pi-metrics/index.ts
 
 ### Rich Markdown（richmd）
 
-Markdown 渲染器，要求 **Pi 版本恰好为 1.3.0 或 1.4.0**。[**0.0.8 发布版**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/rich-markdown-v0.0.8) 新增 Pi 1.4.0 兼容，同时保留 1.3.0 的保护机制和已有偏好。提供增强标题／列表／表格／代码、整行彩色区域、结构化文本公式、兼容终端上的 MathJax 图像、终端 Mermaid，以及有资源上限的本地栅格缩略图。显式命令可创建使用随包资源的私密浏览器预览；每次预览加载远程图像都需要用户同意。不会调用模型、改写源消息或修改 Pi 发布文件。
+Markdown 渲染器，要求 **Pi 版本恰好为 1.3.0 或 1.4.0**。**0.0.9 — 2026-10-28** 以 **`fhgs-pi-rich-markdown`** 准备首次公开 npm 分发，采用精确的运行时／文档文件允许列表并随包提供 MIT 许可证。渲染、命令、偏好及依赖固定版本均与 0.0.8 保持一致。提供增强标题／列表／表格／代码、整行彩色区域、结构化文本公式、兼容终端上的 MathJax 图像、终端 Mermaid，以及有资源上限的本地栅格缩略图。显式命令可创建使用随包资源的私密浏览器预览；每次预览加载远程图像都需要用户同意。不会调用模型、改写源消息或修改 Pi 发布文件。
 
 [Rich Markdown **0.0.7**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/rich-markdown-v0.0.7) 新增以块为单位、进入时展开源码的富输入、本地列表／配对／数学补全，可选的独立草稿预览区，以及带缩放／平移查看器的完整引擎 Mermaid／图像预览。Mermaid 使用已安装的本地 Chrome／Chromium，不下载浏览器；像素预览需要直接运行 Ghostty／Kitty。支持全屏滚轮／按钮与键盘控制，不支持原生捏合。渲染仍只影响显示；输入辅助会显式编辑草稿文字。真实终端图形、IME 和 Linux 执行仍未验证。
 
-从已发布的 **0.0.6/0.0.7** 或更早的**本地 0.0.7 候选快照**升级，都需要使用 `--dir` 在全新目录中安装 **0.0.8** 发布快照并显式启用；不要覆盖正在使用的副本或同时加载两份。相同的本地版本号不能证明已安装发布版的功能或修复。详见[升级指南](Pi/rich-markdown/README.zh-CN.md#从-006-或本地-007-快照升级)。已有安装不会自动更新。
+已有安装不会自动更新。从 **0.0.8**、更早发布版或**本地 0.0.7 候选快照**升级时，请选择 [npm 迁移](Pi/rich-markdown/README.zh-CN.md#npm-安装与升级)或[全新目录源码升级](Pi/rich-markdown/README.zh-CN.md#从-006-或本地-007-快照升级)。只移除／替换旧登记，保留过滤条件和旧稳定源码以便回滚，不要同时加载两份。升级受管理 npm 副本前先停止使用它的会话。相同的本地版本号不能证明已安装发布版功能或修复；不带参数的 `pi update` 更新的是 Pi 本身，不只是本扩展。
 
-0.0.6 提供的只读状态覆盖层及需要显式批准的引导式安装仍然可用。首次仓库源码 **0.0.4** 导入到 `Pi/rich-markdown`。原始本地 README 记载了 0.0.1–0.0.3，但没有可用的独立快照；这些版本只保留为文档历史，不编造标签。该包保持 private，未发布到 npm。在检出目录中试用一次（不要与已安装的另一份副本同时加载）：
+0.0.6 提供的只读状态覆盖层及需要显式批准的引导式安装仍然可用。首次仓库源码 **0.0.4** 导入到 `Pi/rich-markdown`。原始本地 README 记载了 0.0.1–0.0.3，但没有可用的独立快照；这些版本只保留为文档历史，不编造标签。npm **0.0.9** 发布后，可通过 Pi 默认 npm 后端首次安装（先检查是否已有登记）：
 
 ```sh
-npm --prefix Pi/rich-markdown ci --ignore-scripts --legacy-peer-deps
-pi -e ./Pi/rich-markdown/index.ts
+pi list
+npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.9
 ```
 
-仓库外的稳定安装、`/rich-markdown` 命令、本地图像自动读取、隐私、兼容性及视觉测试边界见 [Rich Markdown 使用指南](Pi/rich-markdown/README.zh-CN.md)；完整的已记录版本演进见[更新日志](Pi/rich-markdown/CHANGELOG.zh-CN.md)。
+npm 包不含测试、开发／安装器脚本、凭据、历史或日志；引导式安装器和完整锁定依赖仍可通过源码快照使用。这些命令要求对应版本已经发布；准备本次发布不会发布包或改变正在使用的安装。仓库外的 npm／源码安装、升级与移除、`/rich-markdown` 命令、本地图像自动读取、隐私、兼容性及视觉测试边界见 [Rich Markdown 使用指南](Pi/rich-markdown/README.zh-CN.md)；完整的已记录版本演进见[更新日志](Pi/rich-markdown/CHANGELOG.zh-CN.md)。
 
 ## 仓库结构
 

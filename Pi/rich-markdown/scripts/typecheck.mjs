@@ -21,7 +21,12 @@ function typecheck() {
     // Absolute declaration paths need no home-specific baseUrl or generated file.
     const config = ts.parseJsonConfigFileContent(loaded.config, ts.sys, dirname(configPath), { paths }, configPath);
     const program = ts.createProgram(config.fileNames, config.options);
-    diagnostics = [...config.errors, ...ts.getPreEmitDiagnostics(program)];
+    // Moving the validator to native ESM must not drop its strict body checks.
+    // Keep this program separate so unrelated untyped workers remain unchanged.
+    const nativeProgram = ts.createProgram([fileURLToPath(new URL('../src/raster.mjs', import.meta.url))], {
+      ...config.options, allowJs: true, checkJs: true,
+    });
+    diagnostics = [...config.errors, ...ts.getPreEmitDiagnostics(program), ...ts.getPreEmitDiagnostics(nativeProgram)];
   }
   if (diagnostics.length) {
     process.stderr.write(ts.formatDiagnosticsWithColorAndContext(diagnostics, {

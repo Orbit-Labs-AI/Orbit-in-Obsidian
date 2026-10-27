@@ -2,6 +2,30 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.9 — 2026-10-28
+
+### Changed
+
+- Prepare the first public npm distribution under the unchanged package identity `fhgs-pi-rich-markdown`: remove the private barrier, declare public npm publication, and use an exact file allowlist with a package-local MIT license. Include runtime modules/workers, the synthetic demo asset and complete bilingual documentation; exclude tests, development/installer scripts, credentials, settings, conversation/history files, logs and dependency trees.
+- Add npm tarball regressions for exact paths and bytes, synthetic privacy probes, extracted-package loading on both supported Pi hosts, local workers/preview assets and package-name/filter registration semantics. Keep all renderer behavior, commands, preferences, dependency pins and exact Pi 1.3.0/1.4.0 guards unchanged.
+- Document pinned npm installation, deliberate upgrades, source-to-npm migration, rollback and removal without duplicate registrations. Retain the guided source installer as a separate alternative: npm excludes the lockfile it requires. Direct npm dependency versions remain pinned, but transitive resolution is not the source lockfile's reproducibility guarantee.
+- Preserve the unpublished checkout-naming documentation change: the local checkout is `Orbit Tools`, while the GitHub repository remains `Orbit-Labs-AI/Orbit-Tools`. Keep the full 0.0.1–0.0.3 documented local history without inventing snapshots or tags.
+
+### Fixed
+
+- Validate the complete package-local MIT notice when testing standalone source snapshots, without requiring repository ancestors. Add an isolated regression that uses the same release-metadata checks directly and rejects missing or damaged notices without recursive test execution. Keep repository-license equality as a separate repository-only check.
+- Keep native thumbnail/visual workers loadable from npm's `node_modules` directory, where Node refuses TypeScript stripping. Move the unchanged raster validator to plain ESM with a typed re-export and retain strict implementation type checking; its emitted JavaScript is identical after type erasure. Exercise all three native workers from an actual npm-style path, not only a source checkout. No rendering algorithm or resource limit changes.
+
+### Verification
+
+- Post-fix checks on macOS, Node.js 26.12.0 and official matching Pi SDK/TUI pairs: 687 tests on 1.3.0 and 691 on 1.4.0, zero failures/skips; both typechecks, locked installation and all 31 release-policy tests passed. Source and isolated installed-tarball production audits reported zero vulnerabilities. The real tarball passed worker/preview smoke tests and isolated Pi CLI install/repeat/list/remove checks on both hosts without live settings or installations.
+- Release approval requires the commit-based validator on the committed 0.0.9 candidate against then-current `origin/main`, followed by validation of the release merge against its first parent before tagging/publication. These gates are separate from the local checks above; neither gate approval nor publication is claimed here.
+
+### Upgrading
+
+- Existing installations do not update automatically. Choose one npm or fresh-directory source procedure, retain the previous stable source for rollback, preserve resource filters and unrelated settings, and activate exactly one registration. Stop sessions using a managed npm copy before replacing it. Do not use bare `pi update`, which updates Pi itself.
+- npm/tag installation commands require the version to have been published. Release preparation does not publish anything or change live installations. Physical-terminal graphics, IME and Linux execution remain unverified.
+
 ## 0.0.8 — 2026-10-23
 
 ### Changed

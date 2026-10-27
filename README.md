@@ -140,20 +140,20 @@ Existing local copies do not auto-update: remove their exact registration when i
 
 ### Rich Markdown (richmd)
 
-A Markdown renderer for **Pi exactly 1.3.0 or 1.4.0**. [Release **0.0.8**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/rich-markdown-v0.0.8) adds Pi 1.4.0 compatibility while retaining the 1.3.0 guards and existing preferences. It provides richer headings/lists/tables/code, full-row colored surfaces, structural text equations, MathJax images where supported, terminal Mermaid and bounded local raster thumbnails. An explicit command creates a private browser preview with bundled assets; remote images need per-preview consent. No model calls, source-message rewrites or Pi release-file patches are involved.
+A Markdown renderer for **Pi exactly 1.3.0 or 1.4.0**. **0.0.9 — 2026-10-28** prepares the first public npm distribution as **`fhgs-pi-rich-markdown`**, with an exact runtime/docs file allowlist and bundled MIT license. Rendering, commands, preferences and dependency pins remain unchanged from 0.0.8. It provides richer headings/lists/tables/code, full-row colored surfaces, structural text equations, MathJax images where supported, terminal Mermaid and bounded local raster thumbnails. An explicit command creates a private browser preview with bundled assets; remote images need per-preview consent. No model calls, source-message rewrites or Pi release-file patches are involved.
 
 [Rich Markdown **0.0.7**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/rich-markdown-v0.0.7) adds block-oriented rich input with source reveal, local list/pair/math completion, an opt-in separate draft dock, and full-engine Mermaid/image previews with a zoom/pan viewer. Mermaid uses installed local Chrome/Chromium without downloading a browser; pixel previews need direct Ghostty/Kitty. Fullscreen wheel/buttons and keyboard controls are supported, not native pinch. Rendering remains display-only; typing assistance explicitly edits draft text. Physical-terminal graphics, IME and Linux execution remain unverified.
 
-Upgrades from published **0.0.6/0.0.7** or an earlier **local 0.0.7 candidate** require explicit activation of the **0.0.8** release snapshot in a fresh directory using `--dir`; never overwrite the active copy or load two copies. A matching local version number is not proof that the release features or fixes are installed. See the [upgrade guide](Pi/rich-markdown/README.md#upgrading-from-006-or-a-local-007-snapshot). Existing installations do not update automatically.
+Existing installations do not update automatically. For **0.0.8**, older releases or **local 0.0.7 candidates**, choose either [npm migration](Pi/rich-markdown/README.md#npm-installation-and-upgrades) or a [fresh-directory source upgrade](Pi/rich-markdown/README.md#upgrading-from-006-or-a-local-007-snapshot). Remove/replace only the old registration, preserve filters and the old stable source for rollback, and never load both copies. Stop sessions using a managed npm copy before upgrading it. A matching local version number is not proof that release features or fixes are installed; bare `pi update` updates Pi itself, not just this extension.
 
-The read-only status overlay and explicitly approved guided installation from 0.0.6 remain available. The first repository source, **0.0.4**, was imported under `Pi/rich-markdown`. The original local README records 0.0.1–0.0.3, but their separate snapshots are unavailable; those versions remain documented history, not fabricated tags. The package is private and not published to npm. For a one-invocation test from this checkout (do not load a second copy alongside an existing installation):
+The read-only status overlay and explicitly approved guided installation from 0.0.6 remain available. The first repository source, **0.0.4**, was imported under `Pi/rich-markdown`. The original local README records 0.0.1–0.0.3, but their separate snapshots are unavailable; those versions remain documented history, not fabricated tags. After npm version **0.0.9** is published, a first installation with Pi's default npm backend is (check for existing registrations first):
 
 ```sh
-npm --prefix Pi/rich-markdown ci --ignore-scripts --legacy-peer-deps
-pi -e ./Pi/rich-markdown/index.ts
+pi list
+npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.9
 ```
 
-See the [Rich Markdown guide](Pi/rich-markdown/README.md) for stable installation outside Git, `/rich-markdown` commands, automatic local-image reads, privacy, compatibility and visual-test limits; see the [changelog](Pi/rich-markdown/CHANGELOG.md) for the complete recorded version sequence.
+The npm package omits tests, developer/installer scripts, credentials, history and logs; the guided installer and fully locked dependencies remain source-snapshot options. These commands require publication; preparing this release does not publish it or change live installations. See the [Rich Markdown guide](Pi/rich-markdown/README.md) for npm/source installation, upgrades and removal outside Git, `/rich-markdown` commands, automatic local-image reads, privacy, compatibility and visual-test limits; see the [changelog](Pi/rich-markdown/CHANGELOG.md) for the complete recorded version sequence.
 
 ## Repository layout
 

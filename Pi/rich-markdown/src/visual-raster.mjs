@@ -1,5 +1,5 @@
 import { Resvg } from '@resvg/resvg-js';
-import { boundedRaster } from './raster.ts';
+import { boundedRaster } from './raster.mjs';
 import { cameraGeometry } from './visual-geometry.mjs';
 
 export const RASTER_LIMITS = Object.freeze({
