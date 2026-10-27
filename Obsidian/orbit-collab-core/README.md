@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Shared protocol, Markdown workspace service, reproducible builder, local Agent CLI and offline checks for **separate Obsidian desktop plugins**. This directory is not installable as a plugin. **Released together as the Orbit collaboration suite 0.0.4 (Identity, Board and Decisions 0.0.4; Comments, Notify and Sync 0.0.3; Split Explorer 0.0.6, the suite's seventh plugin). Update all installed Orbit plugins together with the current Identity build.** Protocol API version 1 is distinct from the plugin version.
+Shared protocol, Markdown workspace service, reproducible builder, local Agent CLI and offline checks for **separate Obsidian desktop plugins**. This directory is not installable as a plugin. **Released together as the Orbit collaboration suite 0.0.5 (Identity, Board and Decisions 0.0.5; Comments, Notify and Sync 0.0.4; Split Explorer 0.0.6 and Diagrams 0.0.2, the suite's seventh and eighth plugins). Update all installed Orbit plugins together with the current Identity build.** Protocol API version 1 is distinct from the plugin version.
 
 | Plugin | Responsibility |
 | --- | --- |
@@ -13,6 +13,7 @@ Shared protocol, Markdown workspace service, reproducible builder, local Agent C
 | [Orbit Notify](../orbit-notify/README.md) | A read-only Git activity feed (including new tasks assigned to you), pi-notify's native macOS/Windows banner adapter with a banner test, a notification inbox with Activity and To-do tabs whose rows open the exact place (then mark it read), a to-do archive, rendered excerpts and actions that complete to-dos, agent review requests, folding and snooze; read marks, the archive and snoozes are the same on every device of an account, the history is identical on every device, edits someone is still making are announced once when finished, and a release record becomes an update to-do with a copyable agent prompt. |
 | [Orbit Sync](../orbit-sync/README.md) | Desktop Git sync in one commit, fetch, merge and push cycle that takes over from Obsidian Git: merges without conflict markers (word by word inside paragraphs), conflict records shown as one conflict card, editing sessions in commit trailers with presence ("@x is editing") and a faster fetch for notes in use, pause for agents, and the team settings sync of plugin settings, the maintainers' sidebar layout, themes, snippets and builds, with each account's open tabs and a managed `.gitignore` block. |
 | [Split Explorer](../split-explorer/README.md) | The file explorer as a Human and an Agent section over the same folders: drops move items into the folder under the pointer, archiving keeps the folder path, every drop can be undone; in the suite it follows Identity's language and login and Orbit Sync's team settings. Its `main.js` is its source; the core builder does not bundle it. |
+| [Diagrams](../diagrams/README.md) | Mermaid diagrams in colours from the current theme, sized to their space, with a full-size view and a heatmap type, and an `api.check` that reports render errors; in the suite it follows Identity's language and Orbit Sync's team settings. Its `main.js` is its source; the core builder does not bundle it. |
 
 ## Design and references
 
@@ -196,6 +197,7 @@ Agent requests **`reminders.list`** and **`reminders.ack`** expose the same inbo
 | `<config>/plugins/orbit-sync/device.json`, `config-state.json` | Orbit Sync's device settings, the saved Obsidian Git values and the settings sync's state (including the trusted maintainers); never tracked. |
 | `tools/obsidian/sync.json`, `tools/obsidian/plugins/`, `tools/obsidian/layout.json` | Orbit Sync's [team settings](CONTRACT.md#team-settings): the policy, the shared plugin values and the maintainers' sidebars ([team layout](CONTRACT.md#team-layout-and-account-tabs)); only maintainers change them. |
 | `<config>/plugins/orbit-split-explorer/data.json` | Split Explorer's settings: team settings where Orbit Sync shares them, except the device keys `author` and `history`. |
+| `<config>/plugins/orbit-diagrams/data.json` | Diagrams' settings: all of them are team settings where Orbit Sync shares them. |
 | Obsidian local storage `orbit-identity-device` | This device's random ID, which names its readiness record in `Agent/collaboration/devices/` and its account-state files; not a file. |
 | Obsidian local storage `orbit-identity-team` | The last valid tie-breaker this device read from `team.json`, used while the file is missing or invalid; not a file. |
 
@@ -243,7 +245,7 @@ From the repository root:
 node Obsidian/orbit-collab-core/build.mjs
 ```
 
-Development, debugging, fixes and upgrades of the suite follow its [development conventions](docs/development.md): rounds with evidence first, contracts before parallel work, isolated end-to-end tests, installation, the distribution notice and the bilingual fix record. Split Explorer needs no build step.
+Development, debugging, fixes and upgrades of the suite follow its [development conventions](docs/development.md): rounds with evidence first, contracts before parallel work, isolated end-to-end tests, installation, the distribution notice and the bilingual fix record. Split Explorer and Diagrams need no build step.
 
 Install each plugin with its documented installer, or copy its **`main.js`, `manifest.json`, `styles.css`** to `<vault>/<config>/plugins/<id>/`. Disable plugins before replacement, update all installed consumers with Identity, then enable Identity before its consumers. Do not install this core directory or source adapters as plugins. Installers neither enable plugins nor change Git/sync settings. Use stable copies and preserve local installation links/configuration.
 
@@ -264,6 +266,7 @@ node Obsidian/orbit-collab-core/build.mjs --check
 node --test Obsidian/orbit-collab-core/test/*.test.cjs Obsidian/orbit-identity/test/*.test.cjs
 node --test Obsidian/orbit-notify/test/*.test.cjs
 (cd Obsidian/split-explorer && npm test)
+(cd Obsidian/diagrams && npm test)
 node --test scripts/release-policy.test.mjs
 ```
 
@@ -271,7 +274,7 @@ node --test scripts/release-policy.test.mjs
 
 An isolated Obsidian 1.14.4 check on 2026-10-20 covered the comment provider handover, margin notes, broadcast mentions, the Git activity feed against a synthetic repository and the Notify inbox; isolated checks on 2026-10-21 covered the redesign, and then the Reviews tab, review trajectories, deletion with undo, archiving, the date picker, the conversion dialog and Notify's to-dos. See the [verification record](../../docs/orbit-upgrade-verification.md); deletion receipts, archive flags and review states across devices remain unverified. **Other host UI interaction, native rendering in other themes, Canvas/Tasks/Bases interaction, Identity's reminder inbox/status-count/hint behavior, visible OS banners and cross-device synchronization/delivery remain unverified.** Real Properties/mention/slash UI, the embedded Live Preview composer and Chinese IME input, the width-based Board layout, drag/drop, keyboard/themes, Canvas source-card/anchor rendering and editing, Tasks recurrence, Bases property reconciliation, Live Preview lifecycle, CLI execution, crashes and multi-device conflicts need isolated host acceptance. Do not use private/shared vaults or paid model calls merely for verification. Installed files, a local build or a manual sync are not acceptance evidence.
 
-The seven plugins (Split Explorer from suite 0.0.3 on, at its 0.0.4 baseline) and this core are released together as one tool, `orbit-collab` (branch `orbit-collab`, tag `orbit-collab-v<suite version>`), under the [release workflow](../../docs/releases.md), as the suite **Orbit Collab**. The suite has its own version in [`suite.json`](suite.json), which also lists the version of each plugin in the release; this package carries the same version. Each plugin keeps its own version: it rises by one patch when the files it ships (`main.js`, `styles.css`, `manifest.json` apart from its version) change, and stays the same otherwise. Identity carries the suite version, so device records name the suite build `<suite version>+<YYYY.MM.DD>`. See [Orbit Collab versions](../../docs/releases.md#orbit-collab-versions). Validate a candidate with:
+The eight plugins (Split Explorer from suite 0.0.3 on, at its 0.0.4 baseline, and Diagrams from suite 0.0.5 on, at its 0.0.1 baseline) and this core are released together as one tool, `orbit-collab` (branch `orbit-collab`, tag `orbit-collab-v<suite version>`), under the [release workflow](../../docs/releases.md), as the suite **Orbit Collab**. The suite has its own version in [`suite.json`](suite.json), which also lists the version of each plugin in the release; this package carries the same version. Each plugin keeps its own version: it rises by one patch when the files it ships (`main.js`, `styles.css`, `manifest.json` apart from its version) change, and stays the same otherwise. Identity carries the suite version, so device records name the suite build `<suite version>+<YYYY.MM.DD>`. See [Orbit Collab versions](../../docs/releases.md#orbit-collab-versions). Validate a candidate with:
 
 ```sh
 node scripts/release-policy.mjs --base origin/main --head HEAD --branch orbit-collab

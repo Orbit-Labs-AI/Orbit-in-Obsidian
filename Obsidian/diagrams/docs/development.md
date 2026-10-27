@@ -4,9 +4,9 @@ How Diagrams is built, how it hooks into Obsidian's Mermaid, and how to check a 
 
 ## Process
 
-- Diagrams is developed on the long-lived `diagrams` branch, apart from the branches of other tools. `main` receives it only through release pull requests, merged with a merge commit; the merge commit is tagged `diagrams-v<version>`.
-- A routine release raises only the last number, for example 0.0.1 → 0.0.2, in `package.json` and `manifest.json` together. Raising the middle number is a milestone that needs `yhyfhgs`'s explicit approval.
-- Release steps, checks and notes follow [the release workflow](../../../docs/releases.md), in particular [publishing a release by hand](../../../docs/releases.md#publishing-a-release-by-hand). `scripts/release-policy.mjs` knows the tool as `diagrams` (baseline 0.0.0).
+- From suite 0.0.5 on, Diagrams is part of the Orbit collaboration suite, Orbit Collab. It is developed on the `orbit-collab` branch and follows the suite's [development conventions](../../orbit-collab-core/docs/development.md). `main` receives it only through the suite's release pull requests, merged with a merge commit; the merge commit is tagged `orbit-collab-v<suite version>`. The `diagrams` branch, which carried the separate releases up to `diagrams-v0.0.1` (PR #77), is kept but takes no new work, and there are no new `diagrams-v*` tags.
+- A suite release raises Diagrams' version by exactly one patch when a file it ships changes (`main.js`, `styles.css`, or `manifest.json` apart from its version), in `package.json` and `manifest.json` together, and lists it in `Obsidian/orbit-collab-core/suite.json` as `orbit-diagrams`; suite 0.0.5 ships it as 0.0.2. Raising the middle number is a milestone that needs `yhyfhgs`'s explicit approval.
+- Release steps, checks and notes follow [the release workflow](../../../docs/releases.md), in particular [Orbit Collab versions](../../../docs/releases.md#orbit-collab-versions) and [publishing a release by hand](../../../docs/releases.md#publishing-a-release-by-hand). `scripts/release-policy.mjs` knows Diagrams as a plugin of `orbit-collab` (baseline 0.0.1, its last separate release).
 
 ## Files
 
@@ -34,8 +34,8 @@ The file is split into sections marked `/* ---------- Name ---------- */`, in th
 | Heatmap | `parseHeatmap` (the syntax in the README), `drawHeatmap` (cells, labels shortened with an ellipsis when too long, values, hover titles, legend gradient) and `heatmapDefinition`, the external diagram that Mermaid loads; it parses and draws through the running plugin (`globalThis[LIVE]`) |
 | Ids | `isolateIds`, which gives every id that a drawing references (markers, gradients, clip paths) the drawing's own prefix, in attributes and in its style rules; `renameCopy`, which gives the full view's copy ids of its own |
 | Full view | `FullView`, a `Modal` with a cloned svg whose ids get a further suffix, wheel and pinch zoom (0.1× to 8×), drag to pan, zoom buttons, the keys `+`/`=`, `-` and `0`, and double-click |
-| Plugin | `DiagramsPlugin`: loading and unloading, settings, the wrapped `render`, observers (`watch`, `unwatch`, `wait`), `layout` (crop, scale, margins, reflow, height, scroll, redraw for width), `mayResize`, `scroller`, `margins`, `addTools`, `redraw`, `redrawAll`, `check` (the check API), `refreshTheme`, `purge`; plus the helpers `crop`, `innerWidth` and `linkLabels` |
-| Settings tab | `DiagramsSettingTab`, grouped into Look, Size and Other |
+| Plugin | `DiagramsPlugin`: loading and unloading, settings (`saveSettings`, `settingsChanged`, `onExternalSettingsChange`), the suite (`identityLanguage`, `teamSettings`, `suiteChanged`, `relabel`, `redrawSettings`), the wrapped `render`, observers (`watch`, `unwatch`, `wait`), `layout` (crop, scale, margins, reflow, height, scroll, redraw for width), `mayResize`, `scroller`, `margins`, `addTools`, `redraw`, `redrawAll`, `check` (the check API), `refreshTheme`, `purge`; plus the helpers `crop`, `innerWidth` and `linkLabels` |
+| Settings tab | `DiagramsSettingTab`, grouped into Look, Size and Other. While Orbit Sync shares the settings it starts with a note on who manages them, marks each team setting with a **Team** chip (`orbit-diagrams-team`) and, on a member's device, turns its controls off (`orbit-diagrams-locked`); while Orbit Identity runs, the language dropdown shows the suite language and is off |
 
 ## How the plugin hooks into Obsidian's Mermaid
 
@@ -52,6 +52,14 @@ Obsidian renders each ` ```mermaid ` block itself, with its bundled Mermaid. Dia
 9. **Unloading.** `onunload` marks the plugin unloaded (queued layouts and redraws stop), restores the original `render` (when another plugin wrapped it later, the wrapper stays and passes every call through), calls `mermaid.initialize` with Obsidian's own settings, disconnects the observers, removes the body classes, purges drawn diagrams and triggers `post-processor-change`, so open notes are rendered again by Obsidian alone.
 
 **Ids.** Mermaid 11.13 gives some markers fixed ids, so two diagrams in one window could share them, and a hidden copy could blank another drawing's markers. Every id a drawing references (markers, gradients, clip paths) carries the drawing's own prefix: Obsidian already prefixes markers, and `isolateIds` covers the rest. The full view's clone gets a further suffix, so copies never share ids.
+
+**The suite.** Diagrams depends on no other plugin. It reads the other suite plugins' APIs on each use, so it works the same without them:
+
+- `identityLanguage()` reads `app.plugins.plugins["orbit-identity"].api.preferences().language` and returns `zh`, `en` or `null`. `t()` prefers it to the plugin's own language setting.
+- `teamSettings()` reads `app.plugins.plugins["orbit-sync"].api.teamSettings("orbit-diagrams")` and returns `{ shared, editable, maintainers }`, or `null` when Orbit Sync does not run or does not manage the plugin. `shared` is every settings key outside the policy's `local` list; TeamHub has no local keys, so all of them are shared.
+- `suiteChanged()` runs on `orbit-identity:preferences`, `orbit-language:changed`, `orbit-identity:loaded`, `orbit-identity:changed` and `orbit-sync:team-settings`. It calls `relabel()`, which renames the full-size buttons, and `redrawSettings()`, which draws the settings page again while it is open.
+- `saveSettings(before)` saves and calls `settingsChanged(before)`: the theme and fitting draw every diagram again, the other settings lay them out again, and a language change relabels the buttons.
+- `onExternalSettingsChange()` runs when `data.json` changed on disk; Orbit Sync calls it after it writes the team's settings. It reads the file again through `sanitizeSettings` and, when the result differs, applies it through `settingsChanged` and `redrawSettings`; without a change it does nothing.
 
 **Check API.** `api.check(pathOrText)` reads a vault note's ` ```mermaid ` blocks (or takes one source), renders each through the wrapped `mermaid.render` in a hidden 700 px element, and resolves to `{ path, blocks, failed, results }`; the last report is also stored in `window.orbitDiagramsCheck` for `obsidian eval`, which does not wait for promises. See the [README](../README.md#checking-diagrams).
 

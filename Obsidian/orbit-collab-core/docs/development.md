@@ -1,8 +1,9 @@
 # Orbit collaboration suite: development conventions
 
 How the suite is developed, debugged, fixed and upgraded. These rules apply to every agent and person who changes the
-shared core (`Obsidian/orbit-collab-core`) or a suite plugin: Orbit Identity, Board, Decisions, Comments, Notify, Sync and,
-from suite 0.0.3, Split Explorer (`Obsidian/split-explorer`). The [testing guide](testing.md) covers the isolated
+shared core (`Obsidian/orbit-collab-core`) or a suite plugin: Orbit Identity, Board, Decisions, Comments, Notify, Sync,
+from suite 0.0.3 Split Explorer (`Obsidian/split-explorer`) and, from suite 0.0.5, Diagrams (`Obsidian/diagrams`). Split
+Explorer's and Diagrams' `main.js` is their source; `build.mjs` does not bundle them. The [testing guide](testing.md) covers the isolated
 end-to-end harness; the [release workflow](../../../docs/releases.md) covers versions and publication.
 
 ## Why these rules exist
@@ -85,7 +86,7 @@ Each request from `yhyfhgs` is one round: **Bug Fix N** for fixes, **Feature N**
 ## Testing rules
 
 - Offline suites: `pnpm --dir Obsidian/orbit-collab-core test` (it runs `build.mjs --check`), `node --test
-  Obsidian/orbit-notify/test/*.test.cjs`, `cd Obsidian/split-explorer && npm test`, `node --test
+  Obsidian/orbit-notify/test/*.test.cjs`, `cd Obsidian/split-explorer && npm test`, `cd Obsidian/diagrams && npm test`, `node --test
   scripts/release-policy.test.mjs`. Add tests only on the maintainer's request; update existing tests when behavior
   changes on purpose.
 - End-to-end checks run only in the isolated harness: its own temporary Git remote, device clones, Obsidian HOME,

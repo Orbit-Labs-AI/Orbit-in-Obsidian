@@ -18,7 +18,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 |---|---|---|---|
 | [Translator](Hooks/translator/) | 用中文写提示词，向模型发送英文；可选地以中文阅读每个回答。原始提示词和显示用译文不进入模型上下文 | Pi、Claude Code | [简体中文](Hooks/translator/README.zh-CN.md) · [English](Hooks/translator/README.md) |
 | [Tweet Card](Obsidian/tweet-card/) | 把 X 帖子链接单独粘贴成一行，即可看到带正文、完整媒体、引用帖、链接预览、投票、文章或社区笔记的帖子卡片 | Obsidian | [简体中文](Obsidian/tweet-card/README.zh-CN.md) · [English](Obsidian/tweet-card/README.md) |
-| [Diagrams](Obsidian/diagrams/) | 用当前主题的颜色安静地绘制 Mermaid 图表，浅色和深色模式各自原生绘制，并适应所在空间；附可缩放、拖动的全尺寸查看和热力图类型 | Obsidian 1.14+ | [简体中文](Obsidian/diagrams/README.zh-CN.md) · [English](Obsidian/diagrams/README.md) |
+| [Diagrams](Obsidian/diagrams/) | 用当前主题的颜色安静地绘制 Mermaid 图表，浅色和深色模式各自原生绘制，并适应所在空间；附可缩放、拖动的全尺寸查看和热力图类型。从 0.0.5 起属于 Orbit 协作套件 | Obsidian 1.14+ | [简体中文](Obsidian/diagrams/README.zh-CN.md) · [English](Obsidian/diagrams/README.md) |
 | [Split Explorer](Obsidian/split-explorer/) | 把文件列表分成上方的 Human 区和下方的 Agent 区，两区沿用同一套文件夹，不新建文件夹；笔记按属性归类，其他文件和文件夹按规则归类；拖放会把条目移入指针下的文件夹，归档保留原目录结构，`.claude` 等隐藏项默认显示在 Agent 区，可由 Git 同步的历史能撤销每次拖放并保存还原点。从 0.0.3 起属于 Orbit 协作套件 | Obsidian（桌面端） | [简体中文](Obsidian/split-explorer/README.zh-CN.md) · [English](Obsidian/split-explorer/README.md) |
 | [Orbit Identity](Obsidian/orbit-identity/) | Git 身份、别名与彩色提及、受管理成员文件夹、受保护的署名及结构化 Markdown 索引 | Obsidian（桌面端） | [简体中文](Obsidian/orbit-identity/README.zh-CN.md) · [English](Obsidian/orbit-identity/README.md) |
 | [Orbit Board](Obsidian/orbit-board/) | 按状态组织的个人任务与子任务、富文本提及行、分组决策及行内嵌套讨论 | Obsidian + Orbit Identity | [简体中文](Obsidian/orbit-board/README.zh-CN.md) · [English](Obsidian/orbit-board/README.md) |
