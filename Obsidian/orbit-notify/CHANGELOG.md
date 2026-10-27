@@ -3,7 +3,9 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## 0.0.4 — 2026-10-27
-Released with Orbit Collab 0.0.5. The build includes the shared translation that Orbit Sync's new status line uses; Notify itself did not change.
+Released with Orbit Collab 0.0.5. The build includes the shared translation that Orbit Sync's new status line uses.
+
+- **To-do count in the status bar.** A new status bar item, **To-do {count}**, shows how many to-dos are open: exactly the open rows of the To-do tab, so to-dos you archived are not counted (Identity's old count included them). The tooltip names the open and unread counts, the accent colour means some are unread, and clicking it opens the inbox on the To-do tab. It is hidden while nothing is open and follows your marks and other devices at once. Counting writes nothing to your account state. While Notify runs, Identity's reminder count is hidden, so the bar shows one count.
 
 ## 0.0.3 — 2026-10-26
 Round 6 ("Bug Fix 3"): no more duplicate notifications and activity rows.
