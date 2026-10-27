@@ -1,6 +1,6 @@
 import { parentPort } from 'node:worker_threads';
 import { Resvg } from '@resvg/resvg-js';
-import { boundedRaster } from './raster.ts';
+import { boundedRaster } from './raster.mjs';
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_BASE64 = 4 * Math.ceil(MAX_BYTES / 3);

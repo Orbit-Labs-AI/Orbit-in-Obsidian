@@ -1,35 +1,49 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { checkReleaseMetadata } from './release-metadata.mjs';
 
-const read = file => readFile(new URL(`../${file}`, import.meta.url), 'utf8');
+const root = new URL('../', import.meta.url);
+const read = file => readFile(new URL(file, root), 'utf8');
 
 test('release metadata, lockfile and runtime release identifiers stay synchronized', async () => {
-  const manifest = JSON.parse(await read('package.json'));
-  const lock = JSON.parse(await read('package-lock.json'));
-  assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(manifest.name, 'fhgs-pi-rich-markdown', 'Keep the installed package identity');
-  assert.equal(manifest.private, true, 'This import does not authorize npm publication');
-  assert.equal(manifest.license, 'MIT');
-  assert.equal(manifest.repository.url, 'git+https://github.com/Orbit-Labs-AI/Orbit-Tools.git');
-  assert.equal(manifest.repository.directory, 'Pi/rich-markdown');
-  assert.deepEqual(manifest.pi.extensions, ['./index.ts']);
-  assert.equal(lock.name, manifest.name);
-  assert.equal(lock.version, manifest.version);
-  assert.equal(lock.packages[''].name, manifest.name);
-  assert.equal(lock.packages[''].version, manifest.version);
-  assert.equal(lock.packages[''].license, manifest.license);
-  assert.deepEqual(lock.packages[''].engines, manifest.engines);
-  assert.deepEqual(lock.packages[''].dependencies, manifest.dependencies);
-  assert.deepEqual(lock.packages[''].devDependencies, manifest.devDependencies);
-  assert.deepEqual(lock.packages[''].peerDependencies, manifest.peerDependencies);
-  for (const name of ['@earendil-works/pi-coding-agent', '@earendil-works/pi-tui']) {
-    assert.equal(manifest.peerDependencies[name], '*');
-    assert.equal(manifest.dependencies[name], undefined);
-    assert.equal(lock.packages[`node_modules/${name}`], undefined, 'Do not install a second Pi host');
+  await checkReleaseMetadata(root);
+});
+
+test('standalone source validates the entire package-local MIT notice without repository ancestors', async t => {
+  const temp = await mkdtemp(join(tmpdir(), 'pi-rich-release-'));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const source = join(temp, 'standalone', 'source');
+  await mkdir(source, { recursive: true });
+  const standalone = pathToFileURL(`${source}/`);
+  for (const file of ['package.json', 'package-lock.json', 'index.ts', 'LICENSE']) {
+    await copyFile(new URL(file, root), new URL(file, standalone));
   }
-  const source = await read('index.ts');
-  assert.equal(/const RELEASE_VERSION = '([^']+)';/.exec(source)?.[1], manifest.version);
+  await assert.rejects(readFile(new URL('../../LICENSE', standalone)), { code: 'ENOENT' });
+  // Exercise the same metadata checks directly, never recursively run node:test.
+  await checkReleaseMetadata(standalone);
+
+  const license = await read('LICENSE');
+  const paragraphs = license.trimEnd().split('\n\n');
+  const damaged = [
+    'MIT License\n',
+    license.replace('Copyright (c) 2026 Orbit Labs contributors', 'Copyright (c) 2026 Someone else'),
+    ...paragraphs.map((_, removed) => paragraphs.filter((_, index) => index !== removed).join('\n\n') + '\n'),
+    license.replace('AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\n', ''),
+    `${license}\nAdditional restrictions.\n`,
+  ];
+  for (const notice of damaged) {
+    assert.notEqual(notice, license, 'Each negative fixture must alter the notice');
+    await writeFile(new URL('LICENSE', standalone), notice);
+    await assert.rejects(checkReleaseMetadata(standalone), {
+      code: 'ERR_ASSERTION', message: /Keep the complete MIT notice in the package/,
+    });
+  }
+  await rm(new URL('LICENSE', standalone));
+  await assert.rejects(checkReleaseMetadata(standalone), { code: 'ENOENT' });
 });
 
 test('bilingual guides retain identical command examples and honest local version history', async () => {
@@ -41,7 +55,7 @@ test('bilingual guides retain identical command examples and honest local versio
   assert.match(chinese, /\[English\]\(README\.md\)/);
   for (const text of [english, chinese]) {
     assert.ok(text.includes('docs/provenance.md'));
-    assert.ok(text.includes('../../LICENSE'));
+    assert.ok(text.includes('[MIT](LICENSE)'));
     assert.ok(text.includes('PI_SDK_PATH'));
     assert.ok(text.includes('PI_TRANSLATOR_CARD_PATH'));
     assert.doesNotMatch(text, /\/Users\//);

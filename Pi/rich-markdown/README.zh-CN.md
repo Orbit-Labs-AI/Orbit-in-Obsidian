@@ -2,23 +2,46 @@
 
 [English](README.md) | 简体中文
 
-**Rich Markdown（richmd）0.0.8** 为 **Pi 1.3.0 和 1.4.0** 提供更丰富的 Markdown 和本地 LaTeX 排版，在回答仍流式输出时即可渲染已经闭合的公式。它不修改 Pi 的安装源码，不重写消息、已保存会话或工具结果。默认启用、可关闭的提示词规则要求模型使用 LaTeX，而非 Unicode／纯文本替代公式。渲染不调用模型，也不使用云服务。
+**Rich Markdown（richmd）0.0.9** 为 **Pi 1.3.0 和 1.4.0** 提供更丰富的 Markdown 和本地 LaTeX 排版，在回答仍流式输出时即可渲染已经闭合的公式。它不修改 Pi 的安装源码，不重写消息、已保存会话或工具结果。默认启用、可关闭的提示词规则要求模型使用 LaTeX，而非 Unicode／纯文本替代公式。渲染不调用模型，也不使用云服务。
 
 **GitHub 发布 0.0.7 — 2026-10-19：**提供**输入框内**的实时 Markdown／LaTeX 预览，光标进入时展开整个块的源码，并提供确定性的本地输入辅助，以及完整引擎 Mermaid／图像预览和缩放／平移查看器。默认值为 `input: "rich"`、`assist: true` 和 `draft: false`；独立实时草稿预览区、本地图像卡片及紧凑路径标签仍然可用。这是首次 GitHub 0.0.7 发布，包含并取代更新日志中记录的更早本地候选快照。
 
-已有安装不会自动升级。已发布的 0.0.6 和标为 0.0.7 的更早本地快照，都需要[显式升级到全新目录](#从-006-或本地-007-快照升级)才能获得这些功能与修复；仅凭版本字符串不能确定已安装的快照。此次发布不会修改正在使用的本地安装，也不向 npm 发布包。
+**分发发布 0.0.9 — 2026-10-28：**以既有包名 **`fhgs-pi-rich-markdown`** 准备首次公开 npm 分发，增加明确的文件允许列表、随包 MIT 许可证及打包回归测试。原生 worker 使用转为普通 ESM 的同一栅格验证器，以便在 Node 不允许剥离 TypeScript 类型的 npm `node_modules` 路径下运行。本次只改变分发与文档，不改变渲染功能、命令、偏好或依赖固定版本。下方 npm／标签命令要求相应版本已经发布；准备源码发布不代表它已在任一发布平台可用。
+
+已有安装不会自动升级。请选择 [npm 安装／迁移](#npm-安装与升级)或[全新目录源码升级](#从-006-或本地-007-快照升级)，不要同时使用两种登记方式。标为 0.0.7 的更早本地快照不是最终 GitHub 发布版；仅凭版本字符串不能确定已安装的快照。准备或发布版本都不会修改正在使用的本地安装。
 
 **要在 TUI 中显示类似数学文档的排版公式，请直接在 Ghostty 或 Kitty 中运行 Pi。Apple Terminal 无法显示这些像素，Pi 设置不能为它添加图像协议。** 正文仍是终端文字，不会变为浏览器的比例字体。其他终端保留可读的结构化文本，并可显式打开私密浏览器预览。
 
 ## 要求与安装
 
-**0.0.8 发布版新增 Pi 1.4.0 支持，并保留 Pi 1.3.0 兼容。** 未改动的 `rich-markdown-v0.0.7` 标签仍只支持 Pi 1.3.0。已发布的 0.0.7 或更早本地候选快照都应将 0.0.8 发布版安装到 Git 之外全新的 `--dir` 目录，仅替换已有登记并重载 Pi。不会自动修改已有安装；依赖和偏好设置不变。
+**0.0.9 发布版保留 0.0.8 引入的精确 Pi 1.3.0／1.4.0 兼容。** 未改动的 `rich-markdown-v0.0.7` 标签仍只支持 Pi 1.3.0。从 0.0.8、更早发布版或本地候选快照升级时，请选择下方一种流程，仅替换已有登记，再重载／重启 Pi。不会自动修改已有安装；依赖和偏好设置不变。
 
-要求 **Node.js 22.19+**，且 **Pi SDK/TUI 必须配套、版本恰好为 1.3.0 或 1.4.0**。带保护、可恢复的适配器使用私有 Markdown 及默认编辑器布局、点击定位和编辑辅助方法；其他 Pi 版本会保留原生渲染并显示警告。Pi 提供 peer 依赖，不要另装第二套 SDK/TUI。依赖固定在 `package-lock.json`；不需要构建、系统 TeX 或依赖生命周期脚本。完整 Mermaid 和静态 WebP 渲染另外要求 macOS／Linux 上**已安装 Chrome／Chromium**。锁定版本的 `puppeteer-core` 驱动不会下载浏览器。检查固定应用／系统位置；其他位置可通过 `RICH_MARKDOWN_BROWSER` 指定原生浏览器可执行文件的绝对路径。不会打开个人浏览器配置目录。
+要求 **Node.js 22.19+**，且 **Pi SDK/TUI 必须配套、版本恰好为 1.3.0 或 1.4.0**。带保护、可恢复的适配器使用私有 Markdown 及默认编辑器布局、点击定位和编辑辅助方法；其他 Pi 版本会保留原生渲染并显示警告。Pi 提供 peer 依赖，不要另装第二套 SDK/TUI。直接依赖版本固定在 `package.json`；源码安装还使用完整的 `package-lock.json`。npm 不分发该锁文件，因此 npm 安装按正常规则解析间接依赖；需要完整锁定依赖树时，请使用标签源码安装。不需要构建、系统 TeX 或依赖生命周期脚本。完整 Mermaid 和静态 WebP 渲染另外要求 macOS／Linux 上**已安装 Chrome／Chromium**。锁定版本的 `puppeteer-core` 驱动不会下载浏览器。检查固定应用／系统位置；其他位置可通过 `RICH_MARKDOWN_BROWSER` 指定原生浏览器可执行文件的绝对路径。不会打开个人浏览器配置目录。
+
+### npm 安装与升级
+
+**`fhgs-pi-rich-markdown@0.0.9`** 发布后，**首次安装**可使用 Pi 包管理器。安装前请审阅源码：扩展以 Pi 的操作系统权限执行。先检查 `pi list`、个人／项目设置、显式 `-e` 路径及自动发现的扩展目录。不要同时加载 npm 副本和本地、Git 或旧式扩展副本。
+
+```sh
+pi list
+npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.9
+```
+
+示例使用 Pi 默认的 npm 后端，仅在本次调用中禁用依赖生命周期脚本。如果自定义了 `npmCommand`，请使用对应包管理器的禁用生命周期选项，或改用源码安装器。Pi 提供 SDK/TUI peer 并禁止重复安装这些依赖。没有插件 install/postinstall 钩子，不下载浏览器、不调用模型，也不自动安装 Ghostty。个人包声明写入 `<agent-dir>/settings.json`，包存放于检出目录之外、由 Pi 管理的 npm 存储。只有确实需要项目范围安装时才使用 `--local`，并遵守 Pi 项目信任规则。重启 Pi 或 `/reload`，再运行 `/rich-markdown status`、`/rich-markdown setup` 和 `/rich-markdown demo math`。
+
+**添加 npm 之前，先迁移已有源码／旧式安装：**
+
+1. 私下记录当前精确来源、范围及对象形式的资源过滤条件。保留旧稳定源码目录和 `rich-markdown.json` 以便回滚。更改登记前停止使用旧副本的会话，不覆盖其文件或依赖。
+2. 仅在原范围内移除旧登记。个人本地包使用 `pi remove /absolute/path/to/old/copy`，只移除声明，不删除本地源码目录；项目声明加 `--local`。`extensions` 条目、通配符、自动发现副本／符号链接或显式 `-e` 参数则必须在实际来源处移除／禁用。不要覆盖整个设置文件或删除无关扩展。Pi 将 npm、Git 和本地路径视为不同身份，不会因为清单中的包名相同就自动去重。
+3. 在所选范围安装上方固定版本的 npm 来源，保留原资源过滤条件（包括禁用项），再通过 `pi list` 和 `pi config` 核对。如果安装失败，仅恢复旧登记及其过滤条件，不要让两项同时生效。确认只选中一份后再恢复／重载会话。
+
+**后续 npm 升级：**先停止使用受管理副本的会话，再在相同范围运行 `pi install npm:fhgs-pi-rich-markdown@<chosen-version>`，并禁用生命周期脚本。在受支持宿主上，Pi 替换同名 npm 条目并保留对象形式过滤条件，不会追加第二个版本。显式 `@0.0.9` 固定版本不会因 `pi update --extensions` 自动升到新版本，需主动选择。不要用不带参数的 `pi update` 升级本扩展：该命令更新 Pi 本身，可能超出精确支持的宿主版本。
+
+npm 包只包含明确列出的运行时模块／worker、合成演示图、完整双语指南／更新日志、设计／来源文档、包元数据及 `LICENSE`。不包含测试、开发／安装器脚本、锁文件、凭据、设置、会话／历史文件、日志或依赖树。`setup`、`check`、`test` 和 `test:package` npm 脚本是**源码工作副本工具**，不是已安装 npm 包的命令。Pi 内的 `/rich-markdown setup` 和 `/rich-markdown setup install` 仍然可用且行为不变。
 
 ### 引导式安装
 
-**从 0.0.6 开始包含引导式安装器。** 在对应发布标签的源码工作副本中运行：
+**从 0.0.6 开始，源码快照包含引导式安装器，npm 包不包含它。** 请在此方式与 npm 登记之间二选一。在对应发布标签的源码工作副本中运行：
 
 ```sh
 cd Pi/rich-markdown
@@ -36,7 +59,7 @@ cd Pi/rich-markdown
 - **可选 Ghostty**：本地 Mac 上未找到两种终端且 Homebrew 可用时，单独询问是否执行 `brew install --cask ghostty`。该 cask 重新打包官方签名 macOS DMG，不会安装 Homebrew 本身。缺少 Homebrew、SSH、Linux 发行版差异及不支持平台会获得[官方安装指引（英文）](https://ghostty.org/docs/install/binary)，而不是下载并执行 shell 脚本、添加软件源或自动提权。插件安装器支持 macOS／Linux，原生 Windows 仍需手动安装。
 - **其他 Pi 插件**：没有必需项。MathJax、KaTeX 和 Resvg 是包依赖，不是独立 Pi 扩展；不会安装或删除可能冲突的数学渲染插件。
 
-批准后，默认仅将本包及许可证复制到 Git 工作副本之外的 `<agent-dir>/local/rich-markdown-<version>`。已有相同源码副本会复用，不覆盖不同或不完整的源码副本。包内路径的每个组成部分都必须是真实目录或普通文件，不能是指向 Git 工作副本或其他位置的符号链接。可用 `--dir` 选择新目录；将已发布的 0.0.7 或更早本地候选快照升级到 0.0.8 发布版时也应这样做。已登记副本的损坏依赖不会原位修复。只新增／替换个人 Rich Markdown 包条目，使用 Pi 的设置锁，保留对象形式的资源过滤条件和无关设置。已有设置以 `0600` 权限备份到 `<agent-dir>/backups/`；安装期间若该包登记发生并发变化，则停止更新。也识别本地 `file://` 登记。多个已知个人登记或已知个人 `extensions` 条目必须先解决重复／完成迁移；项目、命令行、通配符及自动发现的扩展副本仍需用户自行管理。已有禁用过滤规则会保留，必要时使用 `pi config` 检查。
+批准后，默认仅将本包及许可证复制到 Git 工作副本之外的 `<agent-dir>/local/rich-markdown-<version>`。已有相同源码副本会复用，不覆盖不同或不完整的源码副本。包内路径的每个组成部分都必须是真实目录或普通文件，不能是指向 Git 工作副本或其他位置的符号链接。可用 `--dir` 选择新目录；将已发布的 0.0.8 或更早发布版／本地候选快照升级到 0.0.9 发布版时也应这样做。已登记副本的损坏依赖不会原位修复。只新增／替换个人 Rich Markdown 包条目，使用 Pi 的设置锁，保留对象形式的资源过滤条件和无关设置。已有设置以 `0600` 权限备份到 `<agent-dir>/backups/`；安装期间若该包登记发生并发变化，则停止更新。也识别本地 `file://` 登记。多个已知个人登记或已知个人 `extensions` 条目必须先解决重复／完成迁移；项目、命令行、通配符及自动发现的扩展副本仍需用户自行管理。已有禁用过滤规则会保留，必要时使用 `pi config` 检查。
 
 ```sh
 # Non-interactive: approve only the plugin, not an external terminal.
@@ -51,17 +74,19 @@ cd Pi/rich-markdown
 
 ### 从 0.0.6 或本地 0.0.7 快照升级
 
-- **已发布的 0.0.6 或 0.0.7：**安装 GitHub 0.0.8 源码快照，而非更早的本地候选快照。保留旧源码目录，直到没有会话使用且不再需要回滚。
-- **更早的本地 0.0.7：**版本号相同不代表已安装发布版的功能与修复。默认 `rich-markdown-0.0.7` 路径中的不同快照会被刻意保留，不会覆盖；无论旧版本标签是什么，都要通过 `--dir` 为 0.0.8 选择 Git 之外尚未使用的目录。
+本源码专用流程也适用于已发布的 **0.0.8**。npm 迁移请改用[单独流程](#npm-安装与升级)。
+
+- **已发布的 0.0.6、0.0.7 或 0.0.8：**安装 GitHub 0.0.9 源码快照，而非更早的本地候选快照。保留旧源码目录，直到没有会话使用且不再需要回滚。
+- **更早的本地 0.0.7：**版本号相同不代表已安装发布版的功能与修复。默认 `rich-markdown-0.0.7` 路径中的不同快照会被刻意保留，不会覆盖；无论旧版本标签是什么，都要通过 `--dir` 为 0.0.9 选择 Git 之外尚未使用的目录。
 
 在发布源码的 `Pi/rich-markdown` 目录（或独立归档根目录）中操作。先检查只读计划，再显式批准安装到**同一个全新目标目录**。如果示例目标已存在，请另选目录；不要指向正在使用的副本，也不要在其中原位修复依赖。
 
 ```sh
-./install.sh --check --dir "$HOME/.local/share/pi-extensions/rich-markdown-0.0.8-release"
-./install.sh --dir "$HOME/.local/share/pi-extensions/rich-markdown-0.0.8-release" --without-ghostty
+./install.sh --check --dir "$HOME/.local/share/pi-extensions/rich-markdown-0.0.9-release"
+./install.sh --dir "$HOME/.local/share/pi-extensions/rich-markdown-0.0.9-release" --without-ghostty
 ```
 
-批准后的安装器先验证新副本，再仅替换识别出的个人 Rich Markdown 登记，保留无关设置与资源过滤条件。请先处理重复／旧式登记；不要用 `pi install` 为另一条路径再新增一项，也不要同时加载两份。保留旧副本以便回滚，然后 `/reload` 或重启 Pi 以启用新登记。不会自动升级、覆盖正在使用的副本或发布到 npm。
+批准后的安装器先验证新副本，再仅替换识别出的个人 Rich Markdown 登记，保留无关设置与资源过滤条件。请先处理重复／旧式登记；不要用 `pi install` 为另一条路径再新增一项，也不要同时加载两份。保留旧副本以便回滚，然后 `/reload` 或重启 Pi 以启用新登记。本源码安装器不会自动升级、覆盖正在使用的副本或发布到 npm。
 
 缺少 `input` 和 `assist` 偏好时，现在使用富输入和输入辅助；缺少 `draft` 时默认为 false，显式保存的 `draft: true` 仍启用。使用 `input source` 回到原生编辑，`assist off` 只关闭输入辅助，`draft on` 恢复独立预览区；这些命令均不重写已有草稿。完整 Mermaid／静态 WebP 另外需要已安装 Chrome／Chromium，安装流程不会下载该浏览器。
 
@@ -79,20 +104,19 @@ pi -e ./Pi/rich-markdown/index.ts
 ```sh
 (
   set -eu
-  install_dir="$HOME/.local/share/pi-extensions/rich-markdown-0.0.8"
+  install_dir="$HOME/.local/share/pi-extensions/rich-markdown-0.0.9"
   test ! -e "$install_dir" || { printf 'Choose a new installation directory.\n' >&2; exit 1; }
-  git rev-parse --verify 'rich-markdown-v0.0.8^{commit}' >/dev/null
+  git rev-parse --verify 'rich-markdown-v0.0.9^{commit}' >/dev/null
   mkdir -p "$install_dir"
-  git archive rich-markdown-v0.0.8 Pi/rich-markdown | tar -x -C "$install_dir" --strip-components=2
-  git show rich-markdown-v0.0.8:LICENSE > "$install_dir/LICENSE"
+  git archive rich-markdown-v0.0.9 Pi/rich-markdown | tar -x -C "$install_dir" --strip-components=2
   npm --prefix "$install_dir" ci --ignore-scripts --legacy-peer-deps
   pi install "$install_dir"
 )
 ```
 
-基于标签的示例要求 `rich-markdown-v0.0.8` 标签已经发布。更早的本地候选快照标为 0.0.7，但既不是最终 0.0.7 发布版，也不是此次 0.0.8 发布版；不要复用其源码目录。请在新目录中测试开发快照，不要覆盖正在使用的副本。
+基于标签的示例要求 `rich-markdown-v0.0.9` 标签已经发布。更早的本地候选快照标为 0.0.7，但既不是最终 0.0.7 发布版，也不是此次 0.0.9 发布版；不要复用其源码目录。请在新目录中测试开发快照，不要覆盖正在使用的副本。
 
-`pi install` 只登记个人本地包，不发布任何内容。**升级时，先测试新副本，再只替换已有 Rich Markdown 包条目。不要同时登记两份、覆盖整个设置文件，或覆盖正在使用的源码目录。** 保留旧副本以便回滚。运行 `/reload` 或重启 Pi 后，新登记才生效。本工具不发布到 npm。
+`pi install` 只登记个人本地包，不发布任何内容。**升级时，先测试新副本，再只替换已有 Rich Markdown 包条目。不要同时登记两份、覆盖整个设置文件，或覆盖正在使用的源码目录。** 保留旧副本以便回滚。运行 `/reload` 或重启 Pi 后，新登记才生效。源码安装不会向 npm 发布包。
 
 ## 命令与配置
 
@@ -142,7 +166,7 @@ pi -e ./Pi/rich-markdown/index.ts
 - `prompt on|off`：控制交互式 TUI 轮次中的一条稳定 LaTeX 指引，要求行内使用 `$...$`、独立公式使用 `$$...$$`。它无法强制模型遵守，也不会重写已有回答；不会把代码、货币或普通符号猜测为公式。
 - `clear-images`：释放插件拥有的 Kitty 图像及可视化缓存，再重新渲染当前内容；适用于外部终端清屏后的恢复或重试失败的图像快照。
 
-偏好位于 `<agent-dir>/rich-markdown.json`，通常为 `~/.pi/agent/rich-markdown.json`。0.0.8 发布版保留 0.0.7 的默认值： `enabled: true`、`math: "auto"`、`prompt: true`、`input: "rich"`、`assist: true` 和 **`draft: false`**。尊重显式保存的 `draft` 布尔值，包括已有的 `true`；缺少 `draft` 时，现在默认为 `false`。缺少 `input` 和 `assist` 时，默认使用富输入并启用辅助。富输入／辅助要求兼容的默认编辑器；源码模式、自定义编辑器及关闭／不可用的渲染器保留原生输入。独立预览区可与任一输入视图同时使用。已有的 `math: "unicode"` 配置继续有效。遵守 Pi 的 `terminal.showImages`、`markdown.mermaid`、主题和项目信任设置；输入框／预览区中的闭合 Mermaid 围栏现在可以渲染，进入源码块时仍展开可编辑代码。RPC、JSON 和 print 模式均不提供输入辅助、草稿视图、渲染钩子或提示词规则。
+偏好位于 `<agent-dir>/rich-markdown.json`，通常为 `~/.pi/agent/rich-markdown.json`。0.0.9 发布版保留 0.0.7／0.0.8 的默认值： `enabled: true`、`math: "auto"`、`prompt: true`、`input: "rich"`、`assist: true` 和 **`draft: false`**。尊重显式保存的 `draft` 布尔值，包括已有的 `true`；缺少 `draft` 时，现在默认为 `false`。缺少 `input` 和 `assist` 时，默认使用富输入并启用辅助。富输入／辅助要求兼容的默认编辑器；源码模式、自定义编辑器及关闭／不可用的渲染器保留原生输入。独立预览区可与任一输入视图同时使用。已有的 `math: "unicode"` 配置继续有效。遵守 Pi 的 `terminal.showImages`、`markdown.mermaid`、主题和项目信任设置；输入框／预览区中的闭合 Mermaid 围栏现在可以渲染，进入源码块时仍展开可编辑代码。RPC、JSON 和 print 模式均不提供输入辅助、草稿视图、渲染钩子或提示词规则。
 
 ### 阅读状态界面
 
@@ -273,7 +297,7 @@ Mermaid 按需通过私有 DevTools 管道启动启用沙箱的无头浏览器�
 
 ## 隐私与资源限制
 
-显式批准的安装会访问已配置的 npm registry 或 Homebrew／应用下载服务，并使用其正常缓存；不发送会话内容，也不调用模型。安装器丢弃包管理器输出，不将其保存到 Pi 会话。包管理器可能保留自己的日志／缓存，并安装自身所需依赖。仅对安装器子进程禁用 Homebrew 自动更新、分析上报和 sudo 使用（`HOMEBREW_NO_SUDO=1`），不修改全局偏好。子进程没有交互式标准输入；需要密码／认证时会失败，不自动处理。取消时先发送 SIGINT，再向所拥有的进程组及已观察到的后代发送 SIGKILL，包括 Homebrew 单独建立的命令进程组。每次发送信号前，有上限的 `ps` 快照都会重新核对进程 ID、进程组及启动时间，不读取参数或环境。元数据缺失或变化时，不向后代进程／进程组发送信号；仅仍存活的直接子进程可使用备用信号路径。检查和 POSIX 信号发送并非原子操作，启动时间精度也受平台限制，因此进程逃逸或无法核实时只能尽力清理。这不是操作系统沙箱。设置流程不启动应用、不修改 shell 配置、不强制图形协议，也不在会话启动时安装内容。本地设置备份可能含私密信息，请保持私密，并在不再需要时自行删除。
+显式批准的安装会访问已配置的 npm registry 或 Homebrew／应用下载服务，并使用其正常缓存；不发送会话内容，也不调用模型。引导式源码安装器丢弃包管理器输出，不将其保存到 Pi 会话；Pi 管理的 npm 安装使用 Pi／npm 的正常输出与日志。包管理器可能保留自己的日志／缓存，并安装自身所需依赖。仅对安装器子进程禁用 Homebrew 自动更新、分析上报和 sudo 使用（`HOMEBREW_NO_SUDO=1`），不修改全局偏好。子进程没有交互式标准输入；需要密码／认证时会失败，不自动处理。取消时先发送 SIGINT，再向所拥有的进程组及已观察到的后代发送 SIGKILL，包括 Homebrew 单独建立的命令进程组。每次发送信号前，有上限的 `ps` 快照都会重新核对进程 ID、进程组及启动时间，不读取参数或环境。元数据缺失或变化时，不向后代进程／进程组发送信号；仅仍存活的直接子进程可使用备用信号路径。检查和 POSIX 信号发送并非原子操作，启动时间精度也受平台限制，因此进程逃逸或无法核实时只能尽力清理。这不是操作系统沙箱。设置流程不启动应用、不修改 shell 配置、不强制图形协议，也不在会话启动时安装内容。本地设置备份可能含私密信息，请保持私密，并在不再需要时自行删除。
 
 公式源码和 TUI 栅格保留在内存中，另会通过图形字节流发往终端；不会加入消息或主动记录／保存。终端日志、滚动历史和终端自身的图像缓存不受插件控制。worker 诊断被丢弃。渲染器不是操作系统沙箱。
 
@@ -310,14 +334,21 @@ cd Pi/rich-markdown
 npm ci --ignore-scripts --legacy-peer-deps
 npm run check
 npm test
+npm run test:package
 npm audit --omit=dev
 bash -n install.sh
 node --check scripts/install.mjs
 ```
 
+请在源码工作副本中运行这些开发检查，而非 npm 包内。独立源码快照请省略 `cd Pi/rich-markdown`，在快照根目录运行。发布元数据检查验证包内完整 MIT 声明，不依赖仓库祖先目录；隔离回归还会拒绝缺失或损坏的声明，不递归执行测试。仅在 Orbit Tools 仓库工作副本中，另外从仓库根目录运行 `cmp LICENSE Pi/rich-markdown/LICENSE`，检查与根许可证相等。该仓库专用比较独立于独立源码的 `npm test`。
+
+`test:package` 也包含在 `npm test` 中：它打包含合成隐私探针的隔离目录，核对精确包路径／字节，并通过所选真实 Pi 宿主、复用工作副本的锁定库，从真实 `node_modules` 路径加载解包后的包。它验证原生数学／缩略图／可视化 worker、随包预览资源，以及 Pi 的 npm 名称／过滤登记规则，不访问 registry 或修改正在使用的设置。
+
 完整测试要求 macOS／Linux、配套且版本恰好为 1.3.0 或 1.4.0 的 Pi SDK/TUI，以及仓库中的 Translator 卡片。使用 `PI_SDK_PATH` 对每个受支持的宿主分别运行一次；测试和基准测量向兼容保护传入实际加载的 SDK 版本。未知版本（包括其他补丁版本、预发布及带构建后缀的版本）和不配套的 SDK/TUI 均被拒绝。真实浏览器可视化测试还需要已安装 Chrome／Chromium；缺失时显式跳过，不算浏览器验证通过。`RICH_MARKDOWN_BROWSER` 可选择非标准可执行文件。宿主发现不依赖作者的主目录。`PI_SDK_PATH` 指向目标 SDK 的 `dist/index.js`，TUI 从同一安装解析；独立副本还需设置 `PI_TRANSLATOR_CARD_PATH` 指向 Translator 的 `pi/card.mjs`。缺依赖会**失败**，不会静默跳过。类型检查在内存中解析声明，不生成宿主文件。不支持原生 Windows 完整测试；使用 mock 测试其无文件系统回退，不访问真实网络共享。
 
-**Pi 兼容验证（2026-10-22，macOS，Node.js 26.12.0）：**更新后的源码在通过 `PI_SDK_PATH` 分别指定的两个宿主上通过 `npm run check` 和 `npm test`：**Pi 1.4.0 为 688 项测试、零跳过**，**Pi 1.3.0 为 684 项测试、零跳过**。1.4.0 新增的四项覆盖原生 CJK 强调、未闭合公式／表格解析，以及另一个真实 Pi 对话框位于草稿授权上方／下方时的取消。锁定依赖安装、`npm audit --omit=dev`（零漏洞）、shell 语法及安装器语法检查均通过。这些是本地合成／宿主检查，不代表真实终端或 Linux 验收。
+**0.0.9 验证（2026-10-28，macOS，Node.js 26.12.0）：**修复后的 `npm run check` 和 `npm test -- --test-concurrency=2` 在官方配套 SDK/TUI 上通过：**Pi 1.3.0 为 687 项测试**、**Pi 1.4.0 为 691 项**，无失败／跳过。锁定依赖安装及全部 31 项发布策略测试通过。源码依赖树和全新隔离 npm 包安装的生产依赖审计均为零漏洞。真实安装后的包在两个宿主上通过原生 worker／预览加载，以及隔离 Pi CLI 安装／重复安装／列出／移除测试；未使用正在运行的设置或安装。普通 ESM 栅格验证器与原 TypeScript 实现去除类型后生成的 JavaScript 字节完全一致。批准发布需要对已提交的 0.0.9 候选运行基于提交的验证器，与届时的 `origin/main` 比较；打标签／发布前，还需将发布合并提交与其第一父提交比较验证。这些是独立的发布门槛，并不宣称已经获批或发布。真实终端图形、IME 和 Linux 执行仍未验证。
+
+**先前 0.0.8 的 Pi 兼容验证（2026-10-22，macOS，Node.js 26.12.0）：**更新后的源码在通过 `PI_SDK_PATH` 分别指定的两个宿主上通过 `npm run check` 和 `npm test`：**Pi 1.4.0 为 688 项测试、零跳过**，**Pi 1.3.0 为 684 项测试、零跳过**。1.4.0 新增的四项覆盖原生 CJK 强调、未闭合公式／表格解析，以及另一个真实 Pi 对话框位于草稿授权上方／下方时的取消。锁定依赖安装、`npm audit --omit=dev`（零漏洞）、shell 语法及安装器语法检查均通过。这些是本地合成／宿主检查，不代表真实终端或 Linux 验收。
 
 草稿回归测试覆盖：源码／代码及未闭合公式保持字面内容、路径解析、命令／默认值、清空／提交／关闭后的清理、拒绝过期结果、精确文件授权／撤销、符号链接／元数据竞态、串行读取期限及字节／像素限制。`test/editor.test.mjs` 与 `test/editor-assist.test.mjs` 覆盖输入框内整块渲染／源码展开、光标／鼠标导航、原生粘贴／撤销／提交及快捷键、Unicode 列宽、自定义编辑器／自动补全回退、独立图形放置、可恢复钩子、列表／任务／引用续写、自生成配对及无歧义数学补全。这些说明回归范围，不是最终测试运行结果。最终发布验证需要修复后的实测检查；更新日志本地候选历史中的较早测量只适用于对应快照，不能作为最终发布的验证。
 
@@ -329,10 +360,10 @@ node --check scripts/install.mjs
 
 ## 版本、回滚与移除
 
-日期为 2026-10-19 的 GitHub 0.0.7 发布接续已发布的 0.0.6。此前已标为 0.0.7 的快照明确保留为本地候选历史，不是第二次 GitHub 发布或额外标签。0.0.4 是首次仓库源码发布。更早的本地序列 **0.0.1 → 0.0.2 → 0.0.3** 只是记录的历史，不是可独立恢复的 Git 发布。参见[更新日志](CHANGELOG.zh-CN.md)及[导入来源（英文）](docs/provenance.md)。开发分支为 `rich-markdown`，发布标签为 `rich-markdown-v<version>`。保留包身份、命令和持久化条目 ID。依赖／Pi 版本独立于插件版本，旧演示条目不迁移。
+0.0.9 准备首次 npm 分发；更早版本是 GitHub／源码发布，不是 npm 回滚目标。日期为 2026-10-19 的 GitHub 0.0.7 发布接续已发布的 0.0.6。此前已标为 0.0.7 的快照明确保留为本地候选历史，不是第二次 GitHub 发布或额外标签。0.0.4 是首次仓库源码发布。更早的本地序列 **0.0.1 → 0.0.2 → 0.0.3** 只是记录的历史，不是可独立恢复的 Git 发布。参见[更新日志](CHANGELOG.zh-CN.md)及[导入来源（英文）](docs/provenance.md)。开发分支为 `rich-markdown`，发布标签为 `rich-markdown-v<version>`。保留包身份、命令和持久化条目 ID。依赖／Pi 版本独立于插件版本，旧演示条目不迁移。
 
-使用 `off` 可立即回退为原生渲染／输入并清除预览区。`input source` 停用富输入及其辅助，但不改变会话渲染或预览区偏好；`assist off` 只关闭输入辅助；`draft off` 只关闭独立预览区。所有操作均保留已有编辑器源码。回滚时只登记上一稳定包路径并重新加载。卸载稳定副本运行 `pi remove /absolute/path/to/that/copy`，再 `/reload`；旧式 `local/rich-markdown` 只需从 Pi 设置移除对应条目。卸载后可按需删除该包目录和 `<agent-dir>/rich-markdown.json`（其中包含 `input`、`assist` 和 `draft` 偏好）。精确文件草稿授权仅保留在内存，无需删除额外的权限文件。不要删除其他扩展、设置或会话。崩溃后先检查遗留的 `pi-rich-preview-` 和 `pi-rich-visual-` 临时目录再删除。不再需要时自行移除 `RICH_MARKDOWN_BROWSER` 覆盖项；移除此包不会卸载 Chrome／Chromium。已保存的合成演示条目保留。Ghostty／Kitty 与 Homebrew 是独立应用：移除 Rich Markdown 不会卸载它们或其依赖。安装器产生的设置备份及失败稳定副本会保留，供自行检查／清理；不要用旧设置备份覆盖较新的无关变更。
+使用 `off` 可立即回退为原生渲染／输入并清除预览区。`input source` 停用富输入及其辅助，但不改变会话渲染或预览区偏好；`assist off` 只关闭输入辅助；`draft off` 只关闭独立预览区。所有操作均保留已有编辑器源码。从 npm 回滚时，先停止使用它的会话并仅移除其 npm 登记，再登记上一稳定源码路径、恢复原过滤条件并重新加载。不要尝试安装未发布的旧 npm 版本，也不要保留两个活跃副本。移除此 npm 版本时，运行 `pi remove npm:fhgs-pi-rich-markdown@0.0.9`（项目范围加 `--local`），再重启／重载 Pi。卸载稳定源码副本运行 `pi remove /absolute/path/to/that/copy`，再 `/reload`；旧式 `local/rich-markdown` 只需从 Pi 设置移除对应条目。卸载后可按需删除该包目录和 `<agent-dir>/rich-markdown.json`（其中包含 `input`、`assist` 和 `draft` 偏好）。精确文件草稿授权仅保留在内存，无需删除额外的权限文件。不要删除其他扩展、设置或会话。崩溃后先检查遗留的 `pi-rich-preview-` 和 `pi-rich-visual-` 临时目录再删除。不再需要时自行移除 `RICH_MARKDOWN_BROWSER` 覆盖项；移除此包不会卸载 Chrome／Chromium。已保存的合成演示条目保留。Ghostty／Kitty 与 Homebrew 是独立应用：移除 Rich Markdown 不会卸载它们或其依赖。安装器产生的设置备份及失败稳定副本会保留，供自行检查／清理；不要用旧设置备份覆盖较新的无关变更。
 
 ## 许可证
 
-[MIT](../../LICENSE)。依赖许可证与声明随各包保留。[设计参考（英文）](docs/rendering.md#prior-art-and-licenses)注明相关 Pi 扩展和图形规范；本包不安装、也不依赖这些可能冲突的渲染器。
+[MIT](LICENSE)。依赖许可证与声明随各包保留。[设计参考（英文）](docs/rendering.md#prior-art-and-licenses)注明相关 Pi 扩展和图形规范；本包不安装、也不依赖这些可能冲突的渲染器。
