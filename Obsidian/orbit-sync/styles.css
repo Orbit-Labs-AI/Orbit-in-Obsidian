@@ -1,5 +1,9 @@
 /* Orbit Sync: one quiet status bar item, the status panel and the conflict resolver. Kit classes come from Orbit Identity. */
 .orbit-sync-status { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+/* Last item of the Orbit group (Identity 101, to-dos 102). While Orbit Sync syncs this device, Obsidian Git's own status
+   items would repeat its state, so they are hidden; they return when Obsidian Git has the device again. */
+.status-bar-item.orbit-sync-status { order: 103; }
+body.orbit-sync-active .status-bar-item.plugin-obsidian-git { display: none !important; }
 .orbit-sync-status:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus, 0 0 0 2px var(--interactive-accent)); border-radius: var(--radius-s); }
 .orbit-sync-status-icon { display: inline-flex; }
 .orbit-sync-status-icon svg { width: var(--icon-xs, 14px); height: var(--icon-xs, 14px); }

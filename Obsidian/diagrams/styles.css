@@ -1,0 +1,224 @@
+/* Diagrams (Orbit Labs): the frame, the fitting and the full view of Mermaid diagrams.
+   Colours inside a diagram come from main.js, read from the theme; this file only frames
+   and sizes. Every rule waits for a body class, so turning a setting off restores Obsidian. */
+
+/* Mermaid measures labels in a hidden copy on <body>; the same line height there and in the
+   note keeps every label inside its box. */
+body.orbit-diagrams .mermaid {
+  line-height: 1.5;
+}
+
+/* Diagrams are drawn in the theme's own colours, so Obsidian's dark-mode inversion is off. */
+body.orbit-diagrams-theme .mermaid > svg,
+body.orbit-diagrams-theme .orbit-diagrams-stage > svg {
+  filter: none;
+}
+
+body.orbit-diagrams-theme .markdown-rendered .mermaid {
+  --orbit-diagram-pad: 14px;
+  position: relative;
+  box-sizing: border-box;
+  margin: 1.25em 0;
+  padding: var(--orbit-diagram-pad);
+  border: 1px solid color-mix(in srgb, var(--text-normal) 9%, transparent);
+  border-radius: 12px;
+  background-color: var(--background-primary);
+}
+
+body.orbit-diagrams-theme .cm-embed-block > .mermaid {
+  margin: 0;
+}
+
+body.orbit-diagrams-fit .markdown-rendered .mermaid > svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+
+/* Text would fall below the smallest size: the diagram keeps its size and scrolls sideways
+   inside the frame; the clipped edges fade. */
+.orbit-diagrams-scroller {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+body.orbit-diagrams-fit .markdown-rendered .orbit-diagrams-scroller > svg {
+  display: block;
+  max-width: none;
+  height: auto;
+}
+
+body:not(.orbit-diagrams-theme).theme-dark .orbit-diagrams-scroller > svg {
+  filter: invert(100%) hue-rotate(180deg) saturate(1.25);
+}
+
+@property --orbit-diagram-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --orbit-diagram-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes orbit-diagram-fade {
+  0% { --orbit-diagram-fade-start: 0px; --orbit-diagram-fade-end: 28px; }
+  6% { --orbit-diagram-fade-start: 28px; }
+  94% { --orbit-diagram-fade-end: 28px; }
+  100% { --orbit-diagram-fade-start: 28px; --orbit-diagram-fade-end: 0px; }
+}
+
+@supports (animation-timeline: scroll()) {
+  .orbit-diagrams-scroller {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--orbit-diagram-fade-start), #000 calc(100% - var(--orbit-diagram-fade-end)), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 var(--orbit-diagram-fade-start), #000 calc(100% - var(--orbit-diagram-fade-end)), transparent);
+    animation: orbit-diagram-fade linear both;
+    animation-timeline: scroll(self inline);
+  }
+}
+
+/* A narrow Gantt chart labels every other date, so the dates do not collide. */
+.orbit-diagrams-sparse svg .grid .tick:nth-of-type(even) text {
+  display: none;
+}
+
+/* The full-size button, shown on hover (always on touch devices). */
+.orbit-diagrams-tools {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.mermaid:hover > .orbit-diagrams-tools,
+.orbit-diagrams-tools:focus-within,
+.is-mobile .orbit-diagrams-tools {
+  opacity: 1;
+}
+
+.cm-embed-block .orbit-diagrams-tools {
+  right: 38px;
+}
+
+.orbit-diagrams-tools .clickable-icon {
+  padding: 4px;
+  border-radius: var(--radius-s, 6px);
+  background-color: var(--background-primary);
+  color: var(--text-muted);
+}
+
+.orbit-diagrams-tools .clickable-icon:hover {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+/* Full view */
+.modal.orbit-diagrams-modal {
+  width: min(96vw, 1680px);
+  height: min(92vh, 1100px);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+.orbit-diagrams-modal .modal-content {
+  position: relative;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.orbit-diagrams-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  background-color: var(--background-primary);
+}
+
+.orbit-diagrams-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.orbit-diagrams-stage > svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  transform-origin: 0 0;
+}
+
+body:not(.orbit-diagrams-theme).theme-dark .orbit-diagrams-stage > svg {
+  filter: invert(100%) hue-rotate(180deg) saturate(1.25);
+}
+
+.orbit-diagrams-zoombar {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+  background-color: var(--background-secondary);
+  box-shadow: var(--shadow-s);
+  transform: translateX(-50%);
+}
+
+.orbit-diagrams-probe {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Settings the team shares through Orbit Sync: a quiet chip after the name, in the Orbit suite's
+   pill style when it is loaded, a note on who manages them, and dimmed controls for members. */
+.orbit-diagrams-team {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: var(--size-4-2);
+  padding: 0 var(--size-4-2);
+  border-radius: var(--orbit-ui-radius-s, var(--radius-s));
+  background-color: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+  color: var(--text-accent);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+  line-height: 1.6;
+  vertical-align: middle;
+}
+
+.orbit-diagrams-team-note {
+  margin-bottom: var(--size-4-3);
+  padding-bottom: var(--size-4-2);
+  border-bottom: var(--border-width) solid var(--orbit-ui-border, var(--background-modifier-border));
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: var(--line-height-tight);
+}
+
+.orbit-diagrams-locked .setting-item-control {
+  opacity: 0.6;
+}
+
+@media print {
+  .orbit-diagrams-tools {
+    display: none;
+  }
+
+  body.orbit-diagrams-theme .markdown-rendered .mermaid {
+    border-color: #d9d9d9;
+    break-inside: avoid;
+  }
+}

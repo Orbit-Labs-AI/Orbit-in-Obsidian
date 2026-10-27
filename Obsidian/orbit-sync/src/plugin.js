@@ -176,6 +176,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   onunload() {
     this.active = false; clearTimeout(this.conflictTimer);
+    globalThis.document?.body?.classList?.remove?.("orbit-sync-active");
     // A running cycle finishes under the vault lock; the next instance's cycles wait for it there.
     this.engine?.stop();
     try { this.configSync?.stop(); } catch { /* Stopping is best effort. */ }
@@ -248,7 +249,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   async stopEngine() {
     const engine = this.engine;
     if (!engine) return;
-    engine.stop();
+    engine.stop(); this.markActive();
     try { await engine.running; } catch { /* The cycle reported its own error. */ }
   }
   // Git from the setting, then the system path, then the usual install places (Obsidian started from the Dock or the Start
@@ -398,12 +399,21 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       try {
         if (!this.local.branch && status.branch) { this.local.branch = status.branch; await this.writeLocal(); if (this.engine) this.engine.settings.branch = status.branch; }
         await this.takeOverObsidianGit();
-        this.claimed = true;
+        this.claimed = true; this.markActive();
       } catch (error) { this.lastError = error?.message || String(error); }
       finally { this.claiming = false; }
     })();
   }
-  async releaseObsidianGit() { this.claimed = false; await restoreObsidianGit(this.app, this.localStore()); }
+  async releaseObsidianGit() { this.claimed = false; this.markActive(); await restoreObsidianGit(this.app, this.localStore()); }
+  // Whether Orbit Sync has Obsidian Git's role on this device: its engine runs and the takeover holds (claimed in this
+  // session, or Obsidian Git's earlier timers are kept in device.json).
+  syncsDevice() {
+    const engine = this.engine;
+    return Boolean(this.active && engine && !engine.stopped && this.local.enabled && !this.local.letObsidianGit
+      && engine.state?.state !== "unsupported" && (this.claimed || this.local.obsidianGit));
+  }
+  // body.orbit-sync-active hides Obsidian Git's status bar items (styles.css), which would repeat this item's state.
+  markActive() { globalThis.document?.body?.classList?.toggle?.("orbit-sync-active", this.syncsDevice()); }
 
   // Status for the bar, the panel, Notify and agents.
   statusInfo() {
@@ -434,6 +444,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const full = this.statusText(info);
     this.statusLabel.textContent = info.state === "synced" && !info.conflicts && !info.skipped?.length ? clock(info.at) : full;
     this.statusEl.setAttribute("aria-label", full);
+    this.markActive();
     this.app.workspace.trigger("orbit-sync:changed", info);
   }
   openPanel() { new SyncPanel(this).open(); }

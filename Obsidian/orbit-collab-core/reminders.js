@@ -212,17 +212,31 @@ class ReminderService {
       for (const modal of this.modals) modal.render();
       this.schedule();
     }));
+    // Orbit Notify says when it loads and unloads (and after each of its refreshes): the fallback count follows at once.
+    this.plugin.registerEvent(this.app.workspace.on("orbit-notify:changed", () => this.syncVisibility()));
     // Review requests live in front matter, which can change before the workspace rescans the page.
     const reviews = this.app.metadataCache?.on?.("changed", (file, _data, cache) => { if (cache?.frontmatter && Object.hasOwn(cache.frontmatter, "orbit_reviewers")) this.schedule(); });
     if (reviews) this.plugin.registerEvent(reviews);
     this.plugin.registerInterval(setInterval(() => this.schedule(), 60000));
     this.status = this.plugin.addStatusBarItem();
+    this.status.addClass?.("orbit-identity-reminders"); this.syncVisibility();
     this.status.setAttribute("role", "button"); this.status.setAttribute("tabindex", "0");
     this.plugin.registerDomEvent(this.status, "click", () => { void this.show().catch(error => this.plugin.notifyError(error)); });
     this.plugin.registerDomEvent(this.status, "keydown", event => {
       if (["Enter", " "].includes(event.key)) { event.preventDefault(); void this.show().catch(error => this.plugin.notifyError(error)); }
     });
     this.schedule();
+  }
+  // Orbit Notify owns the status bar's to-do count while it runs (its api is set at load and cleared at unload); this
+  // count is the fallback for a vault without Notify.
+  notifyRunning() {
+    const plugins = this.app?.plugins, notify = plugins?.plugins?.["orbit-notify"];
+    return Boolean(notify?.api?.version === 1 && (!plugins.enabledPlugins?.has || plugins.enabledPlugins.has("orbit-notify")));
+  }
+  syncVisibility() {
+    if (!this.status) return;
+    const hidden = this.notifyRunning();
+    if (this.status.hidden !== hidden) this.status.hidden = hidden;
   }
   assertAvailable() {
     if (this.disposed || !this.started) throw new Error(t("Local reminders are not ready."));
@@ -261,7 +275,7 @@ class ReminderService {
     if (this.disposed || !this.started) return;
     clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(error => {
       this.lastError = error.message;
-      this.status?.setText(t("Orbit reminders unavailable"));
+      this.syncVisibility(); this.status?.setText(t("Reminders unavailable"));
       this.status?.setAttribute("title", error.message);
       for (const modal of this.modals) modal.render();
     }); }, 500);
@@ -361,7 +375,7 @@ class ReminderService {
   async refresh() {
     const rows = this.list(), pending = rows.filter(row => !row.acknowledged); this.lastError = "";
     this.keepAlive?.(rows);
-    this.status?.setText(t("Orbit reminders: {count}", { count: pending.length }));
+    this.syncVisibility(); this.status?.setText(t("Reminders: {count}", { count: pending.length }));
     for (const modal of this.modals) modal.render();
     if (!this.plugin.settings.remindersEnabled || !this.plugin.getActor()) return;
     const unseen = pending.filter(row => !this.receipt("shown", row.id));
