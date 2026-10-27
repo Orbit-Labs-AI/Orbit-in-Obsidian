@@ -4,6 +4,18 @@
 
 Pi Metrics 面向用户的变化。测量 schema 版本独立于包发布版本。
 
+## Unreleased
+
+### 修复
+
+- 修正计量标签：Pi 记录用量时，原生全会话总量动态更新，并且已包含当前 Workbench 通过顶层工具结果报告的子 agent 用量。Subagent details 是明细，不是被排除的费用，绝不再次相加。详情区分原生全会话用量、当前活动性能及当前分支上下文／缓存命中率。
+
+### 新增
+
+- 在 `/metrics` 和 `/metrics details` 中独立显示 **Translator reported usage（Translator 已报告用量）**，读取整个会话的数值型 `orbit.translator.usage.v1` 逐次尝试收据。显示已报告小计及 provider／model／方向／状态明细；原生页脚总量、提示词处理和性能计算不变。不显示合并账单：子会话翻译收据可能永远不到达父会话。
+- 校验收据字段和数值用量，跨分支／恢复按请求 ID 去重，排除冲突 ID，报告被忽略的数据，绝不累加旧 Translator outcome 聚合记录。缺少收据显示不可用（从升级兼容 Translator 后开始报告）；`usage: null` 表示未报告，不是免费。数值零费用也不能证明请求免费。
+- 新增合成收据单元／适配器／真实 SDK 回归，覆盖历史不变、命令显示、原生子 agent 计量不重复及磁盘恢复。保留离线 CLI／终端覆盖和双语计量／升级限制说明。本次变更不要求发布、更新活跃安装、调用 provider 或访问个人配置／历史。
+
 ## 0.0.6 — 2026-10-22
 
 页脚和 `/metrics` 现在可以把显式接入的子／其他 agent 的 TTFT／TPS 与父会话分开显示，折叠单行页脚优先显示父会话 TTFT／TPS。

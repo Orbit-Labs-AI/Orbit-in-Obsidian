@@ -5,6 +5,7 @@ import { hostImports, hostSkip } from "./host.mjs";
 import { ENTRY_TYPE, RUN_ENTRY_TYPE, TRACE_ENTRY_TYPE, SAMPLE_CHUNK_SIZE, sessionTotals } from "../metrics.ts";
 import { AGENT_EVENT, DELEGATION_ENTRY } from "../agents.ts";
 import { observation, subagentDetails } from "./agent-fixture.mjs";
+import { translatorEntry, translatorReceipt } from "./translator-fixture.mjs";
 
 const usage = { input: 120, output: 40, cacheRead: 80, cacheWrite: 5, totalTokens: 245,
   cost: { input: .001, output: .002, cacheRead: .001, cacheWrite: .001, total: .005 } };
@@ -635,7 +636,9 @@ test("subagent final details store usage only and stay branch-local; updates and
   assert.equal(records.length, 1); assert.equal(records[0].data.results.length, 2);
   assert.equal(sessionTotals(h.entries).output, 80, "only native parent and tool usage contribute");
   assert.doesNotMatch(JSON.stringify(records), /PRIVATE|ttftMs|responseMs/);
-  await h.command("details"); assert.match(h.editors.at(-1).text, /usage only, no observed TTFT\/TPS/);
+  await h.command("details"); assert.match(h.editors.at(-1).text, /breakdown only · usage only, no observed TTFT\/TPS/);
+  assert.match(h.editors.at(-1).text, /Native totals already include child usage reported through top-level tool usage/);
+  assert.doesNotMatch(h.editors.at(-1).text, /not added to session totals|excluded from (?:native|session) totals/);
   assert.match(h.editors.at(-1).text, /call-1\[2\].*worker-2.*OUT 200/);
   await h.emit("session_start"); await h.emit("turn_end", final);
   assert.equal(h.entries.filter(e => e.customType === DELEGATION_ENTRY).length, 1);
@@ -666,4 +669,66 @@ test("failure to save subagent details does not prevent finalizing the parent's 
   assert.equal(h.entries.filter(e => e.customType === DELEGATION_ENTRY).length, 0);
   h.failSaving(false); await h.emit("turn_end", event);
   assert.equal(h.records.length, 1); assert.equal(h.entries.filter(e => e.customType === DELEGATION_ENTRY).length, 1);
+});
+
+test("Translator receipts stay separate in commands/details across append, branch navigation and reload without changing performance", { skip: hostSkip }, async t => {
+  const h = await harness(t); await h.emit("session_start"); await h.response("anchor");
+  const parent = JSON.stringify(h.lastRecord), footer = h.view, branch = [...h.entries];
+  await h.command(); assert.match(h.notifications.at(-1).text, /Translator reported usage[\s\S]*Unavailable — no valid receipts/);
+  const receipt = translatorEntry(translatorReceipt());
+  h.entries.push({ ...receipt, id: "receipt-1" }, { ...receipt, id: "duplicate" },
+    { ...translatorEntry(translatorReceipt({ requestId: "unknown", direction: "subagent", usage: null, status: "error" })), id: "receipt-2" },
+    { type: "custom", customType: "translator-outcome", data: { usage }, id: "legacy" });
+  const check = text => {
+    assert.match(text, /Native usage · whole session \(all branches\)/);
+    assert.match(text, /Workbench child usage is already included/);
+    assert.match(text, /Translator reported usage · whole session \(all branches\) · separate from native totals/);
+    assert.match(text, /Recorded attempts: 2 · reported 1 · unreported 1/);
+    assert.match(text, /Reported subtotal only: IN 100 · OUT 40 · CACHE R 10 W 5 · COST \$0.004/);
+    assert.match(text, /subagent · error .*Usage unreported — not free/);
+    assert.match(text, /1 duplicate/);
+    assert.match(text, /child translation may not reach the parent/);
+  };
+  await h.command(); check(h.notifications.at(-1).text);
+  await h.command("details"); check(h.editors.at(-1).text);
+  assert.equal(h.view, footer, "native footer is unchanged by Translator receipts");
+  assert.equal(JSON.stringify(h.lastRecord), parent, "latencies, rate, coverage and recorded parent usage remain unchanged");
+  const before = JSON.stringify(h.entries);
+  h.branch(branch); await h.emit("session_tree"); await h.command(); check(h.notifications.at(-1).text);
+  await h.emit("session_start"); await h.command("details"); check(h.editors.at(-1).text);
+  assert.equal(JSON.stringify(h.entries), before, "display/restore only reads receipts, including abandoned branches");
+  assert.deepEqual(sessionTotals(h.entries), { input: 120, output: 40, cacheRead: 80, cacheWrite: 5, cost: .005 });
+  h.ctx.mode = "rpc"; await h.command("details"); check(h.notifications.at(-1).text);
+});
+
+test("Translator unavailable/unreported/malformed/zero states stay honest without a footer", { skip: hostSkip }, async t => {
+  const h = await harness(t, { noFooter: true }); await h.emit("session_start");
+  await h.command("details");
+  assert.match(h.editors.at(-1).text, /Reporting starts after a receipt-capable Translator upgrade/);
+  h.entries.push(translatorEntry(translatorReceipt({ usage: null })), translatorEntry(translatorReceipt({ requestId: "bad", usage: {} })),
+    translatorEntry(translatorReceipt({ requestId: "injection", provider: "PRIVATE\x1b[2J" })));
+  await h.command();
+  let section = h.notifications.at(-1).text.split("Translator reported usage")[1].split("Other agents")[0];
+  assert.match(section, /reported 0 · unreported 1/); assert.match(section, /Usage unreported — not free/);
+  assert.match(section, /2 malformed/); assert.doesNotMatch(section, /COST \$0|PRIVATE|\x1b/);
+  const zero = translatorReceipt({ requestId: "zero" }); zero.usage.cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+  h.entries.push(translatorEntry(zero)); await h.command("details");
+  section = h.editors.at(-1).text.split("Translator reported usage")[1].split("Other agents")[0];
+  assert.match(section, /reported 1 · unreported 1/); assert.match(section, /COST \$0/);
+  assert.match(section, /reported zero costs are not proof of free requests/);
+  assert.equal(h.footer, undefined); assert.equal(h.records.length, 0);
+});
+
+test("native detail totals refresh independently of the active branch and exclude Translator and detail breakdowns", { skip: hostSkip }, async t => {
+  const h = await harness(t); await h.emit("session_start"); await h.response("anchor");
+  h.branch([...h.entries]); await h.emit("session_tree");
+  await h.command("details"); assert.match(h.editors.at(-1).text, /↙ OUT 40/);
+  h.entries.push({ type: "message", id: "native-child", message: { role: "toolResult", toolName: "subagent", usage } },
+    translatorEntry(translatorReceipt()));
+  await h.command("details");
+  assert.match(h.editors.at(-1).text, /↗ IN 240[\s\S]*↙ OUT 80/);
+  assert.match(h.editors.at(-1).text, /Native totals update as usage is recorded/);
+  assert.doesNotMatch(h.editors.at(-1).text.split("Native usage")[0], /↗ IN|↙ OUT/, "whole-session tokens do not appear as current-activity performance");
+  await h.command(); assert.match(h.notifications.at(-1).text, /IN 240 · OUT 80 · CACHE R 160 W 10 · COST \$0.01/);
+  assert.equal(h.records.length, 1);
 });

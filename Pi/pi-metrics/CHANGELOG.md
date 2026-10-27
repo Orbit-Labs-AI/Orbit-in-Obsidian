@@ -4,6 +4,18 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
 
+## Unreleased
+
+### Fixed
+
+- Correct accounting labels: native whole-session totals update as Pi records usage and already include current Workbench child usage from top-level tool results. Subagent details are breakdowns, not excluded charges, and are never added again. Details distinguish native whole-session usage from current-activity performance and current-branch context/cache hit rate.
+
+### Added
+
+- Show a separate **Translator reported usage** section in `/metrics` and `/metrics details`, reading numeric `orbit.translator.usage.v1` per-attempt receipts across the whole session. Show reported subtotals and provider/model/direction/status breakdowns; leave native footer totals, prompt handling and performance calculations unchanged. Do not show a combined bill: child translation receipts may never reach the parent.
+- Validate receipt fields and numeric usage, deduplicate request IDs across branches/resume, exclude conflicting IDs, report ignored data, and never sum legacy Translator outcome aggregates. Missing receipts are unavailable (reporting starts after a compatible Translator upgrade); `usage: null` is unreported, not free. Numeric zero costs are not proof of free requests.
+- Add synthetic receipt unit/adapter/real-SDK regressions, including immutable history, command rendering, native child accounting without double counting and disk resume. Keep offline CLI/terminal coverage and bilingual accounting/upgrade limits. No release, active installation update, provider calls or personal configuration/history access is required by this change.
+
 ## 0.0.6 — 2026-10-22
 
 The footer and `/metrics` can now show TTFT/TPS for explicitly instrumented child or other agents separately from the parent session, and the collapsed one-line footer leads with the parent TTFT/TPS.

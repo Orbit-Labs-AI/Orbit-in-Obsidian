@@ -22,7 +22,7 @@ try {
       noEmit: true, allowImportingTsExtensions: true, skipLibCheck: true,
       paths, typeRoots: [dirname(dirname(require.resolve("@types/node/package.json")))], types: ["node"],
     },
-    files: ["index.ts", "metrics.ts", "footer.ts", "agents.ts", "agent-bridge.ts"].map(file => resolve(root, file)),
+    files: ["index.ts", "metrics.ts", "footer.ts", "agents.ts", "agent-bridge.ts", "translator.ts"].map(file => resolve(root, file)),
   }));
   if (process.env.PI_TSC_PATH) execFileSync(process.execPath, [process.env.PI_TSC_PATH, "-p", config], { stdio: "inherit" });
   else execFileSync("tsc", ["-p", config], { stdio: "inherit" });

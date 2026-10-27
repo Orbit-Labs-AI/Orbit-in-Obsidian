@@ -37,7 +37,7 @@ async function fixture(t) {
   const home = join(root, "home"), agent = join(root, "agent"), workspace = join(root, "workspace");
   const snapshot = join(root, "stable package with spaces");
   for (const dir of [home, agent, workspace, snapshot]) mkdirSync(dir);
-  for (const name of ["index.ts", "metrics.ts", "footer.ts", "agents.ts", "agent-bridge.ts", "package.json"]) copyFileSync(join(source, name), join(snapshot, name));
+  for (const name of ["index.ts", "metrics.ts", "footer.ts", "agents.ts", "agent-bridge.ts", "translator.ts", "package.json"]) copyFileSync(join(source, name), join(snapshot, name));
   const license = existsSync(join(source, "LICENSE")) ? join(source, "LICENSE") : join(source, "../../LICENSE");
   copyFileSync(license, join(snapshot, "LICENSE"));
   let slow = false, pause = false;
@@ -132,6 +132,18 @@ function terminal(f, mode, sessionFile, noFooter = false, oneRun = false) {
   const send = text => { tmux("send-keys", "-t", "fixture:0.0", "-l", text); tmux("send-keys", "-t", "fixture:0.0", "Enter"); };
   const hasFooter = (view, label = "TTFT") => view.split("\n").some(line => line.trimStart().startsWith(`◷ ${label}`));
   return { tmux, screen, wait, send, hasFooter, close,
+    async summary(count, description) {
+      // Accounting sections make the report taller than the normal footer-test viewport.
+      // Inspect the complete report, then restore the original 32-row terminal checks.
+      tmux("resize-window", "-t", "fixture:0", "-x", "100", "-y", "64");
+      send("/metrics");
+      const view = await wait(view => view.includes(`${count} recorded requests`) && view.includes("Translator reported usage"), description);
+      assert.match(view, /Native usage · whole session/);
+      assert.match(view, /Unavailable — no valid receipts/);
+      assert.match(view, /no parent request/);
+      tmux("resize-window", "-t", "fixture:0", "-x", "100", "-y", "32");
+      await wait(view => view.includes("[▾ Collapse]"), "restore normal terminal viewport");
+    },
     clickToggle(label) {
       const lines = screen().split("\n"), row = lines.findIndex(line => line.includes(label));
       assert.ok(row >= 0, `toggle ${label} is visible`);
@@ -237,8 +249,7 @@ for (const mode of ["fullscreen", "regular"]) test(`real ${mode} terminal: strea
   if (mode === "fullscreen") ui.clickToggle("[▸ Expand]");
   else ui.tmux("send-keys", "-t", "fixture:0.0", "-l", "\x1bm");
   await ui.wait(view => view.includes("[▾ Collapse]") && ui.hasFooter(view), "mouse/keyboard expansion restores the footer");
-  ui.send("/metrics");
-  await ui.wait(view => view.includes("0 recorded requests"), "summary command without a model request");
+  await ui.summary(0, "summary command without a model request");
   for (const exitKey of ["Escape", "Enter"]) {
     ui.send("/metrics details");
     await ui.wait(view => view.includes("Pi Metrics · details") && view.includes("LSP: idle (hidden when idle)"), "native details editor exposes even hidden statuses");
@@ -276,8 +287,7 @@ for (const mode of ["fullscreen", "regular"]) test(`real ${mode} terminal: strea
   writeFileSync(meterFile, readFileSync(meterFile, "utf8").replace("REFRESH_MS = 250", "REFRESH_MS = 333"));
   ui.send("/reload");
   await ui.wait(view => ui.hasFooter(view, "FIRST"), "reloaded nested footer module");
-  ui.send("/metrics");
-  await ui.wait(view => view.includes("1 recorded requests"), "restored summary after reload");
+  await ui.summary(1, "restored summary after reload");
   assert.equal(f.requests.length, 1, "commands and reload do not make completions");
   const firstRate = records(sessionFile)[0].data.run.effectiveTps.toFixed(1);
   f.pause(true);
@@ -307,8 +317,7 @@ for (const mode of ["fullscreen", "regular"]) test(`real ${mode} terminal: strea
   const resumed = terminal(f, mode, sessionFile);
   await resumed.wait(view => resumed.hasFooter(view, "FIRST") && view.includes("aborted")
     && view.includes(`EFF TPS ${secondRate} tok/s · last`), "disk resume restores the last estimate without treating the aborted activity as eligible");
-  resumed.send("/metrics");
-  await resumed.wait(view => view.includes("3 recorded requests"), "resumed summary");
+  await resumed.summary(3, "resumed summary");
   assert.equal(records(sessionFile).length, 3, "resume does not duplicate metrics");
   assert.equal(f.requests.length, 3, "no extra request on resume");
   await resumed.exit();
