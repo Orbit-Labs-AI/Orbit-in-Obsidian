@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+- **Fix:** Plugin updates that arrive through sync now load while notes are open. Before, Obsidian's own editable fields (a note's tab title, its inline title, the Properties editor and the find bar) counted as unsaved text, so updated plugins never reloaded and members kept running old builds until they restarted Obsidian. Unsaved text in plugin views, dialogs and comment composers still holds a reload back, now also a comment draft in a note's margin while the note is in editing view.
+- **Fix:** A plugin whose view stays in front (for example the Board tab) now delays only its own reload; the other updated plugins load meanwhile.
+- When updated plugins have waited more than 2 minutes, the status panel names them and says they load at the next pause or when Obsidian restarts.
+
 ## 0.0.3 — 2026-10-26
 Round 6 ("Bug Fix 3"): the editing pill lines up with the header, and simultaneous property changes merge.
 
