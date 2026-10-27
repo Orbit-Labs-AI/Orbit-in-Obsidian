@@ -1,0 +1,194 @@
+# Diagrams
+
+English | [简体中文](README.zh-CN.md)
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
+[![Obsidian](https://img.shields.io/badge/Obsidian-%3E%3D1.14.0-7C3AED?logo=obsidian&logoColor=white)](#requirements)
+
+**Mermaid diagrams in calm colours from your theme, sized to the space they have.**
+
+Diagrams is an Obsidian plugin. Obsidian draws every ` ```mermaid ` block with the Mermaid build it bundles (Mermaid 11.13.0 in Obsidian 1.14.5). Diagrams keeps that renderer and changes what is around it: the colours, the size of each diagram, a full-size view, and one diagram type that Mermaid lacks, the heatmap. It has no dependencies and no build step: `main.js` is the source.
+
+- [What it does](#what-it-does)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Heatmaps](#heatmaps)
+- [Settings and commands](#settings-and-commands)
+- [Data and privacy](#data-and-privacy)
+- [Development and tests](#development-and-tests)
+- [Limitations](#limitations)
+- [Uninstalling](#uninstalling)
+
+## What it does
+
+- **Colours from your theme.** The palette is read live from the current Obsidian theme: background, normal, muted and faint text, accent colour, and the text and monospace fonts. Diagrams are drawn natively in light and in dark mode, instead of Obsidian's colour inversion, and each one sits in a quiet frame. When you change the theme or switch between light and dark, open diagrams are drawn again in place.
+- **Five style classes, no `classDef` needed.** `accent`, `ok`, `warn`, `crit` and `muted` work on flowchart nodes, states, classes, entities, blocks, mindmap nodes and requirements (see [Usage](#usage)).
+- **Charts in a colour-blind-safe order.** Pie, XY, Sankey, radar, Venn, Git graph, journey and quadrant charts use eight series colours in a fixed order: blue, orange, aqua, yellow, magenta, green, violet, red. Architecture icons, C4 boxes, the Gantt grid and Sankey nodes are recoloured to the theme as well.
+- **Your own colours stay.** Colours that an author sets with `style` or `classDef` win, because Mermaid writes them inline with `!important`.
+- **Sized to fit.** Each diagram is cropped to its drawing and scaled to the width it has:
+  - small diagrams grow, up to the **Largest enlargement** (115 % by default); charts with a fixed drawing size do not grow;
+  - tall diagrams shrink to the **Tallest diagram** share of the visible height (85 % by default);
+  - text never goes below the **Smallest text size** (11 px by default). It may go up to 10 % lower to avoid scrolling, and pie, quadrant, radar and Venn charts, which have few labels, may shrink to half size;
+  - in Reading view, a diagram too wide for the line may extend into the pane margins (**Wide diagrams use the pane**);
+  - a left-to-right flowchart that would need scrolling is drawn top-down, and turns back when there is room again (**Turn wide flowcharts**);
+  - as a last resort the diagram scrolls sideways inside its frame, with faded edges.
+- **Charts drawn for their width.** Gantt, XY, Sankey, packet and heatmap charts are drawn for the width they fill, and drawn again when that space changes by more than 6 %. A narrow Gantt chart labels every other date.
+- **Full view.** A button at the top right of each diagram (shown on hover; always shown on touch devices) opens it full size. Use the wheel or a pinch to zoom and drag to pan. The buttons zoom out, fit the window, show the actual size and zoom in; `+` or `=` zoom in, `-` zooms out, `0` fits; a double-click switches between fit and actual size.
+- **A heatmap diagram type.** A `heatmap` block draws a table of numbers as coloured cells, with values, hover details and a legend. See [Heatmaps](#heatmaps).
+
+## Requirements
+
+- Obsidian 1.14.0 or newer, which bundles Mermaid 11. The plugin is not desktop-only, but it has only been checked on desktop.
+- Obsidian 1.14 asks you to trust a vault before it renders Mermaid diagrams. Diagrams does not change that: in a vault that is not trusted, nothing is drawn.
+
+## Installation
+
+Copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/orbit-diagrams/`, or let the script do it:
+
+```sh
+git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
+cd orbit-tools/Obsidian/diagrams
+./install.sh /path/to/vault
+```
+
+Then, in Obsidian, open **Settings → Community plugins**, reload the list of installed plugins (or restart Obsidian) and turn on **Diagrams**. Open notes are drawn again straight away. Updating works the same way; the script never touches the vault's `data.json`. Restart Obsidian, or turn the plugin off and on, to load a new version.
+
+## Usage
+
+Write Mermaid as usual. Every ` ```mermaid ` block in Reading view and Live Preview gets the theme and the fitting; nothing in the note changes.
+
+Mark nodes with a style class instead of writing a `classDef`:
+
+````markdown
+```mermaid
+flowchart LR
+  A[Request]:::accent --> B{Review}
+  B -->|approved| C[Merge]
+  B -->|changes| D[Revise]
+  class C ok
+  class D warn
+```
+````
+
+| Diagram | How to apply a class |
+|---|---|
+| Flowchart | `A:::accent` or `class A accent` |
+| State | `A:::accent` or `class A accent` |
+| Class | `cssClass "A" accent` or `class A:::accent` |
+| Entity relationship | `E:::accent` |
+| Block | `class a accent` |
+| Mindmap | `:::accent` on the line after the node |
+| Requirement | `class r accent` |
+
+`accent` uses the theme's accent colour, `ok` green, `warn` yellow, `crit` red, and `muted` a dashed outline with muted text.
+
+## Heatmaps
+
+Mermaid has no heatmap, so Diagrams adds one:
+
+````markdown
+```mermaid
+heatmap
+  title Review load (hours)
+  columns [Mon, Tue, Wed, Thu, Fri]
+  row yhyfhgs [3, 5, 0, 2, 8]
+  row "Second row" [1, -, 4, 6, 2]
+  scale 0 --> 8
+  colors sequential
+  unit h
+```
+````
+
+| Line | Meaning | Default |
+|---|---|---|
+| `heatmap` | First line of the block | Required |
+| `title …` | Title above the grid | None |
+| `columns [a, b, …]` | Column labels; quote a label that contains a comma | Required |
+| `row Label [1, 2, …]` | One row: a label (quoted if it has spaces) and one value per column; `-` or an empty entry is a missing value | At least one row |
+| `scale low --> high` | The values at the two ends of the colour scale | The data's range; `sequential` and `risk` scales start at 0 when every value is positive |
+| `colors sequential` / `diverging` / `risk` | One-colour ramp; two colours around a centre; green to red | `sequential` |
+| `center x` | The centre of a `diverging` scale | 0 when the data crosses 0, otherwise the middle of the scale |
+| `values on` / `off` | Write each value in its cell | On when cells are wide enough and there are at most 16 columns |
+| `unit …` | Suffix for values in hover details and the legend | None |
+| `accTitle: …`, `accDescr: …` | Accessible title and description | None |
+
+Each cell shows its value; a missing value shows a dash. Hovering a cell shows its row, column and value. A row label longer than the label column is shortened with an ellipsis; hovering it shows the full label. A legend under the grid shows the scale. Lines starting with `%%` are comments; a line that cannot be read, or a row with the wrong number of values, shows an error that says what is wrong.
+
+A heatmap is drawn only by Obsidian with this plugin. GitHub and other Mermaid renderers show an error instead, so use heatmaps only in notes that stay in the vault.
+
+## Settings and commands
+
+**Settings → Diagrams** applies every change to open notes straight away.
+
+| Setting | What it does | Default |
+|---|---|---|
+| **Look** | | |
+| Orbit theme | Draw diagrams in colours read from the current theme, in light and dark mode, inside a quiet frame. When off, Obsidian's own colours return | On |
+| Full-size button | Show the button that opens a diagram with zoom and pan | On |
+| **Size** | | |
+| Fit to the space | Crop each diagram to its drawing and scale it to the width and height it has. When off, Obsidian's own sizing returns | On |
+| Wide diagrams use the pane | In Reading view, a diagram too wide for the line may extend into the pane margins | On |
+| Turn wide flowcharts | Draw a left-to-right flowchart top-down where it would need scrolling; turn it back when there is room | On |
+| Largest enlargement | How far small diagrams may grow, 100–160 % | 115 % |
+| Tallest diagram | Share of the visible height a diagram may take, 40–100 %; taller diagrams shrink, down to the smallest text size | 85 % |
+| Smallest text size | 8–14 px; below it a diagram keeps its size and its frame scrolls | 11 px |
+| **Other** | | |
+| Language | Follow Obsidian, English or 简体中文, for the settings page and the buttons | 简体中文 |
+| Reset settings → **Reset** | Restore every setting to its default | — |
+
+Command: **Redraw diagrams** draws every open diagram again, for example after editing a CSS snippet.
+
+### Checking diagrams
+
+Scripts and agents can check whether diagrams render without opening the note. Given a vault path, `app.plugins.plugins['orbit-diagrams'].api.check(pathOrText)` renders every ` ```mermaid ` block of that note; given Mermaid source text, it renders that one diagram. It renders exactly as notes are drawn and resolves to:
+
+```js
+{ path, blocks, failed, results: [{ line, ok, type } | { line, ok: false, error }] }
+```
+
+`line` is the line where the block starts; `path` is `null` for a source. The last result also stays in `window.orbitDiagramsCheck`, because `obsidian eval` does not wait for promises. With the Obsidian CLI, start the check, then read the result a few seconds later:
+
+```sh
+obsidian vault=<name> eval code="app.plugins.plugins['orbit-diagrams'].api.check('folder/note.md')"
+obsidian vault=<name> eval code="JSON.stringify(window.orbitDiagramsCheck)"
+```
+
+## Data and privacy
+
+- Diagrams makes no network requests, and no data leaves the device.
+- Settings are stored in `.obsidian/plugins/orbit-diagrams/data.json`.
+- Diagram sources are kept in memory only, so that diagrams can be drawn again after a theme or width change. Notes are never changed.
+
+## Development and tests
+
+Diagrams has no dependencies and no build step: `main.js` is the source. Node.js 22.19 or newer runs the checks:
+
+```sh
+cd Obsidian/diagrams
+npm test
+```
+
+`npm test` checks the syntax of `main.js` (`node --check`) and of the installer (`bash -n install.sh`). There are no automated rendering tests. Rendering was checked by hand in two ways: in a headless render harness that loads Obsidian 1.14.5's own app CSS, the Things theme and Obsidian's Mermaid 11.13.0 bundle, covering all 28 diagram types in light and dark mode, in panes 390, 900 and 1,500 px wide, with Reading view and Live Preview layout; and in an isolated Obsidian test vault on desktop. In that vault the checks covered Reading view and Live Preview; a switch between light and dark mode, after which every diagram was drawn again, including drawings Obsidian recycled; a 480 px window with the sidebar collapsed, where wide flowcharts turned top-down, width-driven charts were drawn again and the rest scrolled; the full view, opened in the first session (the sequence markers of its copy were then verified in the harness); and the check API. Mobile Obsidian is untested. The [development guide](docs/development.md) maps the code and describes how the plugin hooks into Obsidian's Mermaid and how to check a change.
+
+Diagrams is developed on the `diagrams` branch and reaches `main` only through release pull requests; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
+
+## Limitations
+
+- Diagrams drawn by other plugins that bring their own copy of Mermaid are not themed or fitted.
+- The stylesheet relies on class names of Mermaid 11.13. A later Obsidian with a newer Mermaid may change them, and some parts may then lose their theme colours.
+- C4 diagrams are themed coarsely: people and systems in a darkened accent, external ones in grey.
+- Sankey node names must be ASCII, a limitation of Mermaid 11.13.
+- Colours that an author sets with `style` or `classDef` always win over the theme.
+- Heatmaps render only in Obsidian with this plugin.
+- Live Preview does not extend wide diagrams into the pane margins; they shrink or scroll instead.
+- Changing the language renames the command after Obsidian restarts.
+- Mobile Obsidian is untested.
+
+## Uninstalling
+
+Turn the plugin off in **Settings → Community plugins** and delete `<vault>/.obsidian/plugins/orbit-diagrams/`. Obsidian's default rendering returns at once; notes are not changed.
+
+## License
+
+[MIT](../../LICENSE)
