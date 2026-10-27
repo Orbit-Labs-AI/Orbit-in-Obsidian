@@ -115,7 +115,7 @@ heatmap
 
 Each cell shows its value; a missing value shows a dash. Hovering a cell shows its row, column and value. A row label longer than the label column is shortened with an ellipsis; hovering it shows the full label. A legend under the grid shows the scale. Lines starting with `%%` are comments; a line that cannot be read, or a row with the wrong number of values, shows an error that says what is wrong.
 
-A heatmap is drawn only by Obsidian with this plugin. GitHub and other Mermaid renderers show an error instead, so use heatmaps only in notes that stay in the vault.
+A heatmap is drawn only by Obsidian with this plugin. GitHub and other Mermaid renderers show an error instead, so use heatmaps only in notes that stay in the vault. While the plugin is turned off, a heatmap block shows an error that says so.
 
 ## Settings and commands
 
@@ -147,7 +147,7 @@ Scripts and agents can check whether diagrams render without opening the note. G
 { path, blocks, failed, results: [{ line, ok, type } | { line, ok: false, error }] }
 ```
 
-`line` is the line where the block starts; `path` is `null` for a source. The last result also stays in `window.orbitDiagramsCheck`, because `obsidian eval` does not wait for promises. With the Obsidian CLI, start the check, then read the result a few seconds later:
+`line` is the line where the block starts; `path` is `null` for a source. Blocks inside callouts and quotes are checked too. A path that names no note, or a folder, gives one failed result with `line` 0 that says so. Like Obsidian, the check draws nothing in a vault that this device does not trust yet, and says so. Checks never take the place of the drawings kept for redrawing. The last result also stays in `window.orbitDiagramsCheck`, because `obsidian eval` does not wait for promises. With the Obsidian CLI, start the check, then read the result a few seconds later:
 
 ```sh
 obsidian vault=<name> eval code="app.plugins.plugins['orbit-diagrams'].api.check('folder/note.md')"
@@ -169,7 +169,7 @@ cd Obsidian/diagrams
 npm test
 ```
 
-`npm test` checks the syntax of `main.js` (`node --check`) and of the installer (`bash -n install.sh`). There are no automated rendering tests. Rendering was checked by hand in two ways: in a headless render harness that loads Obsidian 1.14.5's own app CSS, the Things theme and Obsidian's Mermaid 11.13.0 bundle, covering all 28 diagram types in light and dark mode, in panes 390, 900 and 1,500 px wide, with Reading view and Live Preview layout; and in an isolated Obsidian test vault on desktop. In that vault the checks covered Reading view and Live Preview; a switch between light and dark mode, after which every diagram was drawn again, including drawings Obsidian recycled; a 480 px window with the sidebar collapsed, where wide flowcharts turned top-down, width-driven charts were drawn again and the rest scrolled; the full view, opened in the first session (the sequence markers of its copy were then verified in the harness); and the check API. Mobile Obsidian is untested. The [development guide](docs/development.md) maps the code and describes how the plugin hooks into Obsidian's Mermaid and how to check a change.
+`npm test` checks the syntax of `main.js` (`node --check`) and of the installer (`bash -n install.sh`). There are no automated rendering tests. Rendering was checked by hand in two ways: in a headless render harness that loads Obsidian 1.14.5's own app CSS, the Things theme and Obsidian's Mermaid 11.13.0 bundle, covering all 28 diagram types in light and dark mode, in panes 390, 900 and 1,500 px wide, with Reading view and Live Preview layout; and in an isolated Obsidian test vault on desktop. In that vault the checks covered Reading view and Live Preview; a switch between light and dark mode, after which every diagram was drawn again, including drawings Obsidian recycled; a 480 px window with the sidebar collapsed, where wide flowcharts turned top-down, width-driven charts were drawn again and the rest scrolled; the full view, opened in the first session (the sequence markers of its copy were then verified in the harness); and the check API. An independent code review before the first release found an endless redraw of width-driven charts in narrow panes or with the theme off, and other problems; all were fixed and checked again in a second isolated session: width-driven charts settle at the width of their line (or the 200 px minimum) with the theme off in a 480 px window and in a 180 px line, turning **Fit to the space** off leaves no scroller or margin behind, note links in flowchart nodes survive a redraw, the full view's copy has ids of its own, heatmaps are drawn by the running plugin after it was turned off and on and show an error while it is off, and the check API reports missing notes, folders and blocks inside callouts. Mobile Obsidian is untested; pinch zoom in the full view is untested on a touch screen. The [development guide](docs/development.md) maps the code and describes how the plugin hooks into Obsidian's Mermaid and how to check a change.
 
 Diagrams is developed on the `diagrams` branch and reaches `main` only through release pull requests; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 

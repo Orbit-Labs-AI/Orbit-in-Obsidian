@@ -26,8 +26,13 @@ const FONT_SIZE = 14;              // Mermaid's base text size; the readable flo
 const CROP_PAD = 10;               // drawing units kept around the cropped drawing
 const FRAME_PAD = 14;              // px; matches --orbit-diagram-pad in styles.css
 const REDRAW_SHIFT = 0.06;         // width change that makes width-driven charts draw again
+const MIN_CHART = 200;             // px; width-driven charts are never drawn narrower
 const SOURCE_LIMIT = 400;          // diagram sources kept for redrawing
+const CHECK_ID = 'mcheck';         // render ids of the check API, whose drawings are not kept
 const WIDTH_DRIVEN = new Set(['gantt', 'xychart', 'sankey', 'packet', 'heatmap']);
+// The loaded plugin, for the heatmap type: Mermaid keeps the first heatmap definition it loaded for
+// as long as Obsidian runs, so that definition asks for the plugin that runs now, also after a reload.
+const LIVE = Symbol.for('orbit-diagrams.live');
 // Pictures with few labels may shrink further than graphs of boxes and text before they scroll.
 const PICTURES = new Set(['pie', 'quadrantChart', 'radar', 'venn']);
 const PICTURE_FLOOR = 0.5;
@@ -218,7 +223,7 @@ function readTheme(doc) {
     text: color('--text-normal', dark ? '#dadada' : '#222222'),
     muted: color('--text-muted', dark ? '#b3b3b3' : '#5c5c5c'),
     faint: color('--text-faint', dark ? '#666666' : '#ababab'),
-    accent: color('--color-accent', color('--interactive-accent', '#7852ee')),
+    accent: color('--color-accent', 'var(--interactive-accent, #7852ee)'),
   };
   probe.style.fontFamily = 'var(--font-text)';
   theme.font = cleanFont(style.fontFamily, 'sans-serif');
@@ -608,6 +613,7 @@ function splitList(body, line) {
 }
 
 const unquote = s => { s = s.trim(); return s.length > 1 && s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s; };
+const NUMBER = '-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)';
 
 function parseHeatmap(text) {
   const model = { title: '', accTitle: '', accDescr: '', columns: null, rows: [], scale: null, colors: 'sequential', center: null, values: null, unit: '' };
@@ -635,9 +641,9 @@ function parseHeatmap(text) {
         return x;
       });
       model.rows.push({ label: unquote(m[1]), values });
-    } else if ((m = /^scale\s+(-?[\d.]+)\s*-->\s*(-?[\d.]+)$/i.exec(line))) model.scale = [Number(m[1]), Number(m[2])];
+    } else if ((m = new RegExp(`^scale\\s+(${NUMBER})\\s*-->\\s*(${NUMBER})$`, 'i').exec(line))) model.scale = [Number(m[1]), Number(m[2])];
     else if ((m = /^colors\s+(sequential|diverging|risk)$/i.exec(line))) model.colors = m[1].toLowerCase();
-    else if ((m = /^center\s+(-?[\d.]+)$/i.exec(line))) model.center = Number(m[1]);
+    else if ((m = new RegExp(`^center\\s+(${NUMBER})$`, 'i').exec(line))) model.center = Number(m[1]);
     else if ((m = /^values\s+(on|off)$/i.exec(line))) model.values = m[1].toLowerCase() === 'on';
     else if ((m = /^unit\s+(.+)$/i.exec(line))) model.unit = unquote(m[1]);
     else throw new Error(`Heatmap line ${n}: cannot read "${line}".`);
@@ -684,8 +690,12 @@ function drawHeatmap(model, svg, p, width) {
   const font = p.font;
   const labelFont = `13px ${font}`, smallFont = `12px ${font}`;
   const cols = model.columns.length;
-  const values = model.rows.flatMap(r => r.values).filter(v => v !== null);
-  let [lo, hi] = model.scale || [Math.min(...values), Math.max(...values)];
+  // A loop, not Math.min(...values): a large matrix would overflow the argument list.
+  let lo = Infinity, hi = -Infinity;
+  for (const row of model.rows) for (const v of row.values) if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const empty = lo > hi;
+  if (model.scale) [lo, hi] = model.scale;
+  else if (empty) [lo, hi] = [0, 1];
   if (!model.scale && lo > 0 && model.colors !== 'diverging') lo = 0;
   if (hi === lo) hi = lo + 1;
   const center = model.colors === 'diverging' ? (model.center ?? (lo < 0 && hi > 0 ? 0 : (lo + hi) / 2)) : null;
@@ -751,12 +761,22 @@ function drawHeatmap(model, svg, p, width) {
   svgEl(g, 'rect', { x: lx, y: legendY, width: legendW, height: 8, rx: 4, fill: `url(#${gradId})`, class: 'orbit-heatmap-legend' });
   const unit = model.unit ? ` ${model.unit}` : '';
   const legendText = (x, anchor, text) => svgEl(g, 'text', { x, y: legendY + 24, 'text-anchor': anchor, fill: p.ink2, 'font-size': 11.5, 'font-family': font }, text);
-  legendText(lx, 'start', formatNumber(lo) + unit);
-  legendText(lx + legendW, 'end', formatNumber(hi) + unit);
-  if (center !== null) legendText(lx + legendW / 2, 'middle', formatNumber(center));
+  // Without any value and without a scale, the legend has no ends to name.
+  const end = (v) => (empty && !model.scale ? formatNumber(null) : formatNumber(v) + unit);
+  legendText(lx, 'start', end(lo));
+  legendText(lx + legendW, 'end', end(hi));
+  if (center !== null && !(empty && !model.scale)) legendText(lx + legendW / 2, 'middle', formatNumber(center));
 }
 
-function heatmapDefinition(plugin) {
+// Mermaid loads this definition once and keeps it until Obsidian quits, also when the plugin is
+// turned off, turned on again or updated. Parsing and drawing therefore go to the plugin that runs
+// at that moment (globalThis[LIVE]); with the plugin off, a heatmap block shows an error.
+function heatmapDefinition() {
+  const live = () => {
+    const plugin = globalThis[LIVE];
+    if (!plugin) throw new Error('Heatmaps need the Diagrams plugin. Turn it on to draw this diagram.');
+    return plugin;
+  };
   const db = {
     model: null, title: '', accTitle: '', accDescr: '',
     clear() { this.model = null; this.title = this.accTitle = this.accDescr = ''; },
@@ -766,14 +786,8 @@ function heatmapDefinition(plugin) {
   };
   const diagram = {
     db,
-    parser: { parse: async (text) => { db.model = parseHeatmap(text); if (db.title && !db.model.title) db.model.title = db.title; } },
-    renderer: {
-      draw: (text, id) => {
-        const svg = (plugin.renderDocument || document).getElementById(id);
-        if (!svg || !db.model) return;
-        drawHeatmap(db.model, svg, plugin.palette || buildPalette(readTheme(document)), plugin.widthFor(id) || 640);
-      },
-    },
+    parser: { parse: async (text) => { db.model = live().parseHeatmap(text); if (db.title && !db.model.title) db.model.title = db.title; } },
+    renderer: { draw: (text, id) => { if (db.model) live().drawHeatmap(db.model, id); } },
     styles: () => '',
   };
   return { id: 'heatmap', detector: (text) => /^\s*heatmap\b/i.test(text), loader: async () => ({ id: 'heatmap', diagram }) };
@@ -818,6 +832,30 @@ function isolateIds(svg, tag) {
   }
 }
 
+// A copy shown next to its original gets ids of its own, after isolateIds has given the referenced
+// ones the copy's prefix: the svg itself (Mermaid scopes the diagram's style rules by it) and every
+// other id, such as the title that aria-labelledby names or a Gantt task's.
+function renameCopy(svg, suffix) {
+  const prefix = `${svg.id}${suffix}`;
+  const rename = new Map();
+  for (const el of [svg, ...svg.querySelectorAll('[id]')]) {
+    if (el.id && !el.id.startsWith(prefix)) rename.set(el, `${el.id}${suffix}`);
+  }
+  const names = new Map([...rename].map(([el, to]) => [el.id, to]));
+  const root = svg.id;
+  for (const [el, to] of rename) el.id = to;
+  for (const el of [svg, ...svg.querySelectorAll('[aria-labelledby], [aria-describedby]')]) {
+    for (const name of ['aria-labelledby', 'aria-describedby']) {
+      const value = el.getAttribute(name);
+      if (value) el.setAttribute(name, value.split(/\s+/).map(id => names.get(id) || id).join(' '));
+    }
+  }
+  // Mermaid's style rules name only the svg itself; other ids could look like colours (#aaa).
+  for (const style of svg.querySelectorAll('style')) {
+    style.textContent = style.textContent.replace(new RegExp(`#${escapeRegex(root)}(?![\\w-])`, 'g'), `#${names.get(root)}`);
+  }
+}
+
 /* ---------- Full view ---------- */
 
 class FullView extends Modal {
@@ -833,6 +871,7 @@ class FullView extends Modal {
     const stage = this.contentEl.createDiv({ cls: 'orbit-diagrams-stage' });
     const svg = this.svg.cloneNode(true);
     isolateIds(svg, `${this.svg.id}-full`);
+    renameCopy(svg, '-full');
     const box = this.svg.viewBox.baseVal;
     this.size = { w: box.width || this.svg.clientWidth, h: box.height || this.svg.clientHeight };
     svg.setAttribute('width', String(this.size.w));
@@ -857,10 +896,37 @@ class FullView extends Modal {
       const r = stage.getBoundingClientRect();
       this.zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025)), e.clientX - r.left, e.clientY - r.top);
     }, { passive: false });
-    let drag = null;
-    stage.addEventListener('pointerdown', (e) => { drag = { x: e.clientX - this.x, y: e.clientY - this.y }; stage.setPointerCapture(e.pointerId); stage.addClass('is-dragging'); });
-    stage.addEventListener('pointermove', (e) => { if (drag) { this.x = e.clientX - drag.x; this.y = e.clientY - drag.y; this.apply(); } });
-    const end = () => { drag = null; stage.removeClass('is-dragging'); };
+    // One pointer pans; two pointers (fingers on a touch screen) pinch to zoom around their midpoint.
+    const pointers = new Map();
+    let drag = null, pinch = null;
+    const start = () => {
+      const [a, b] = [...pointers.values()];
+      drag = pointers.size === 1 ? { x: a.x - this.x, y: a.y - this.y } : null;
+      pinch = pointers.size === 2 ? { distance: Math.hypot(a.x - b.x, a.y - b.y) || 1, scale: this.scale } : null;
+    };
+    stage.addEventListener('pointerdown', (e) => {
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      stage.setPointerCapture(e.pointerId);
+      stage.addClass('is-dragging');
+      start();
+    });
+    stage.addEventListener('pointermove', (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        const r = stage.getBoundingClientRect();
+        const factor = pinch.scale * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.distance) / this.scale;
+        this.zoom(factor, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
+      } else if (drag) {
+        this.x = e.clientX - drag.x; this.y = e.clientY - drag.y; this.apply();
+      }
+    });
+    const end = (e) => {
+      pointers.delete(e.pointerId);
+      start();
+      if (!pointers.size) stage.removeClass('is-dragging');
+    };
     stage.addEventListener('pointerup', end);
     stage.addEventListener('pointercancel', end);
     stage.addEventListener('dblclick', () => (Math.abs(this.scale - 1) < 0.01 ? this.fitView() : this.place(1)));
@@ -909,25 +975,34 @@ class FullView extends Modal {
 class DiagramsPlugin extends Plugin {
   async onload() {
     this.settings = sanitizeSettings(await this.loadData());
-    this.sources = new Map();       // svg id → { text, type, width }
+    this.sources = new Map();       // svg id → { text, type, width, signature }
     this.widths = new Map();        // render id → width the chart was asked to fill
-    this.observed = new WeakSet();
-    this.waiting = new IntersectionObserver((entries) => {
-      for (const entry of entries) if (entry.isIntersecting) { this.waiting.unobserve(entry.target); this.queue(entry.target); }
-    });
+    this.targets = new Map();       // render id → exact width a redraw asks for
+    this.watchers = new Map();      // document → its MutationObserver
+    this.waiters = new Map();       // window → IntersectionObserver for diagrams not laid out yet
+    this.spaces = new Set();        // elements the ResizeObserver watches
     this.api = { check: (pathOrText) => this.check(pathOrText) };
     this.unturnable = new Set();     // flowchart sources that are no narrower top-down
     this.queued = new Set();
     this.mermaid = await loadMermaid();
+    if (this.unloaded) return;
+    globalThis[LIVE] = this;
     this.patchRender();
-    this.mermaid.registerExternalDiagrams([heatmapDefinition(this)]);
+    this.mermaid.registerExternalDiagrams([heatmapDefinition()]);
     this.applySettings({ redraw: false });
 
+    // Only a change of width moves diagrams; typing a line changes the height of the whole note.
     this.resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) for (const div of entry.target.querySelectorAll('.mermaid')) this.queue(div);
+      for (const entry of entries) {
+        const width = Math.round(entry.contentRect.width);
+        if (entry.target.__orbitWidth === width) continue;
+        entry.target.__orbitWidth = width;
+        for (const div of entry.target.querySelectorAll('.mermaid')) this.queue(div);
+      }
     });
     this.watch(document);
     this.registerEvent(this.app.workspace.on('window-open', (win) => this.watch(win.doc)));
+    this.registerEvent(this.app.workspace.on('window-close', (win) => this.unwatch(win.doc, win.win)));
     this.registerEvent(this.app.workspace.on('css-change', () => requestAnimationFrame(() => this.refreshTheme())));
     this.registerDomEvent(window, 'resize', () => this.queueAll());
     this.addCommand({ id: 'redraw', name: this.t().redraw, callback: () => this.redrawAll(true) });
@@ -942,12 +1017,18 @@ class DiagramsPlugin extends Plugin {
   }
 
   onunload() {
-    if (this.originalRender) this.mermaid.render = this.originalRender;
-    this.mermaid.initialize(obsidianConfig());
+    this.unloaded = true;
+    if (globalThis[LIVE] === this) delete globalThis[LIVE];
+    if (this.frame) this.frameWin.cancelAnimationFrame(this.frame);
+    // Another plugin may have wrapped render after this one; then the wrapper stays and passes
+    // every call straight through (see patchRender).
+    if (this.mermaid && this.mermaid.render === this.wrappedRender) this.mermaid.render = this.originalRender;
+    this.mermaid?.initialize(obsidianConfig());
     this.resizeObserver?.disconnect();
-    this.waiting?.disconnect();
-    for (const observer of this.mutationObservers || []) observer.disconnect();
+    for (const observer of this.waiters?.values() || []) observer.disconnect();
+    for (const observer of this.watchers?.values() || []) observer.disconnect();
     for (const cls of ['orbit-diagrams', 'orbit-diagrams-theme', 'orbit-diagrams-fit']) document.body.removeClass(cls);
+    if (!this.mermaid) return;
     this.purge();
     this.app.workspace.trigger('post-processor-change');
   }
@@ -957,9 +1038,13 @@ class DiagramsPlugin extends Plugin {
     return STRINGS[lang] || STRINGS.en;
   }
 
-  async saveSettings() {
+  // The theme and fitting change how a diagram is drawn, so they draw every diagram again; the
+  // other settings only change how a drawing is placed.
+  async saveSettings(before) {
     await this.saveData(this.settings);
-    this.applySettings({ redraw: true });
+    const drawn = !before || before.theme !== this.settings.theme || before.fit !== this.settings.fit;
+    this.applySettings({ redraw: drawn });
+    if (!drawn) this.queueAll();
   }
 
   applySettings({ redraw }) {
@@ -968,9 +1053,14 @@ class DiagramsPlugin extends Plugin {
     document.body.toggleClass('orbit-diagrams-theme', s.theme);
     document.body.toggleClass('orbit-diagrams-fit', s.fit);
     this.palette = buildPalette(readTheme(document));
-    this.signature = JSON.stringify(this.palette);
+    this.signature = this.signatureOf(this.palette);
     this.mermaid.initialize(s.theme ? mermaidConfig(this.palette) : obsidianConfig());
     if (redraw) this.redrawAll(true);
+  }
+
+  // What a drawing was made with: a recycled drawing with another signature is drawn again.
+  signatureOf(palette) {
+    return JSON.stringify({ palette, theme: this.settings.theme, fit: this.settings.fit });
   }
 
   // Wraps mermaid.render: width-driven charts get the width they will fill, and every source is
@@ -980,11 +1070,17 @@ class DiagramsPlugin extends Plugin {
     const original = mermaid.render;
     this.originalRender = original;
     const plugin = this;
-    mermaid.render = async function (id, text, container) {
+    this.wrappedRender = mermaid.render = async function (id, text, container) {
+      if (plugin.unloaded) return original.call(this, id, text, container);
+      // The palette in use when the drawing starts, also if the theme changes before it ends.
+      const signature = plugin.signature;
       let type = null;
       try { type = mermaid.detectType(text); } catch { /* the render reports the error */ }
+      // A redraw names the exact width (the frame's inner width). Obsidian's first render gives a
+      // container as wide as the code block; the frame, which the theme draws, takes its padding.
       const raw = parseFloat(container?.style?.width) || container?.clientWidth || 0;
-      const width = raw ? Math.max(200, raw - 2 * (FRAME_PAD + 1)) : 0;
+      const frame = plugin.settings.theme ? 2 * (FRAME_PAD + 1) : 0;
+      const width = plugin.targets.get(id) || (raw ? Math.max(MIN_CHART, Math.round(raw - frame)) : 0);
       let source = text;
       if (plugin.settings.fit && width && WIDTH_DRIVEN.has(type)) {
         source = withSize(text, type, width);
@@ -996,12 +1092,14 @@ class DiagramsPlugin extends Plugin {
         if (type === 'sankey' && plugin.settings.theme && plugin.palette && result?.svg) {
           const p = plugin.palette;
           const colors = [...p.series, mix(p.series[1], p.ink, 0.4), mix(p.bg, p.ink, 0.4)];
-          result.svg = TABLEAU.reduce((svg, hex, i) => svg.split(hex).join(colors[i]), result.svg);
+          // Only colour values (attributes and style declarations), never label text.
+          result.svg = TABLEAU.reduce((svg, hex, i) => svg.replace(new RegExp(`(="|:\\s*)${hex}(?![0-9a-f])`, 'gi'), `$1${colors[i]}`), result.svg);
         }
         return result;
       } finally {
         plugin.widths.delete(id);
-        plugin.remember(id, { text, type, width, signature: plugin.signature });
+        // Checks render notes only to report errors; their drawings are never shown.
+        if (!id.startsWith(CHECK_ID)) plugin.remember(id, { text, type, width, signature });
       }
     };
   }
@@ -1015,10 +1113,19 @@ class DiagramsPlugin extends Plugin {
     if (this.sources.size > SOURCE_LIMIT) this.sources.delete(this.sources.keys().next().value);
   }
 
+  // Heatmap parsing and drawing, for the definition that Mermaid keeps (heatmapDefinition).
+  parseHeatmap(text) {
+    return parseHeatmap(text);
+  }
+
+  drawHeatmap(model, id) {
+    const svg = document.getElementById(id);
+    if (svg) drawHeatmap(model, svg, this.palette || buildPalette(readTheme(document)), this.widthFor(id) || 640);
+  }
+
   // Watches a document for new diagrams.
   watch(doc) {
-    if (this.observed.has(doc)) return;
-    this.observed.add(doc);
+    if (this.watchers.has(doc)) return;
     const observer = new MutationObserver((records) => {
       for (const record of records) {
         for (const node of record.addedNodes) {
@@ -1030,19 +1137,48 @@ class DiagramsPlugin extends Plugin {
       }
     });
     observer.observe(doc.body, { childList: true, subtree: true });
-    (this.mutationObservers ||= []).push(observer);
+    this.watchers.set(doc, observer);
     for (const div of doc.body.getElementsByClassName('mermaid')) this.queue(div);
   }
 
+  // A closed popout window takes its observers with it.
+  unwatch(doc, win) {
+    this.watchers.get(doc)?.disconnect();
+    this.watchers.delete(doc);
+    this.waiters.get(win)?.disconnect();
+    this.waiters.delete(win);
+  }
+
+  // Waits until a diagram that cannot be measured yet becomes visible, with an observer of its own
+  // window: an observer of the main window never sees an element of a popout window intersect.
+  wait(div) {
+    const win = div.ownerDocument.defaultView || window;
+    let observer = this.waiters.get(win);
+    if (!observer) {
+      observer = new win.IntersectionObserver((entries) => {
+        for (const entry of entries) if (entry.isIntersecting) { observer.unobserve(entry.target); this.queue(entry.target); }
+      });
+      this.waiters.set(win, observer);
+    }
+    observer.observe(div);
+  }
+
   queue(div) {
-    if (div.parentElement === div.ownerDocument.body || div.classList.contains('orbit-diagrams-temp')) return;
+    if (this.unloaded || div.parentElement === div.ownerDocument.body || div.classList.contains('orbit-diagrams-temp')) return;
     this.queued.add(div);
     if (this.frame) return;
-    this.frame = requestAnimationFrame(() => {
+    this.frameWin = div.ownerDocument.defaultView || window;
+    this.frame = this.frameWin.requestAnimationFrame(() => {
       this.frame = null;
       const list = [...this.queued];
       this.queued.clear();
       for (const el of list) if (el.isConnected) this.layout(el);
+      // Spaces of closed notes are no longer watched.
+      for (const space of this.spaces) {
+        if (space.isConnected) continue;
+        this.resizeObserver.unobserve(space);
+        this.spaces.delete(space);
+      }
     });
   }
 
@@ -1058,21 +1194,31 @@ class DiagramsPlugin extends Plugin {
 
   // Crops, sizes and decorates one rendered diagram.
   layout(div) {
+    if (this.unloaded) return;
     const svg = div.querySelector(':scope > svg, :scope > .orbit-diagrams-scroller > svg');
     if (!svg) return;
     const known = this.sources.get(svg.id);
-    // A drawing from before a theme change (Obsidian recycles drawings) is drawn again.
+    // A drawing from before a theme or settings change (Obsidian recycles drawings) is drawn again.
     if (known && known.signature !== this.signature && !div.__orbitRedrawing) { this.redraw(div, svg, known, keepTurn(known)); return; }
     if (!svg.__orbitIds) { svg.__orbitIds = true; isolateIds(svg, svg.id); }
     const space = this.spaceOf(div);
-    if (space && !space.__orbitObserved) { space.__orbitObserved = true; this.resizeObserver.observe(space); }
+    if (space && !this.spaces.has(space)) { this.spaces.add(space); this.resizeObserver.observe(space); }
     if (this.settings.fullView) this.addTools(div);
-    if (!this.settings.fit) return;
+    else div.querySelector(':scope > .orbit-diagrams-tools')?.remove();
     div.style.removeProperty('margin-inline');
     div.style.removeProperty('width');
+    if (!this.settings.fit) {
+      // Without fitting, a drawing stays as Mermaid made it: no scroller and no layout classes.
+      div.removeClass('orbit-diagrams-pending', 'orbit-diagrams-sparse', 'orbit-diagrams-scroll');
+      this.scroller(div, svg, false);
+      return;
+    }
     let inner = innerWidth(div);
-    if (inner < 2 || !crop(svg)) { div.addClass('orbit-diagrams-pending'); this.waiting.observe(div); return; }
+    if (inner < 2 || !crop(svg)) { div.addClass('orbit-diagrams-pending'); this.wait(div); return; }
     div.removeClass('orbit-diagrams-pending');
+    // The line's own width, before any pane margins: width-driven charts are drawn for it, so a
+    // chart that borrows the margins never asks for a wider drawing because of them.
+    const line = div.__orbitLine = inner;
     const info = this.sources.get(svg.id);
     const box = svg.__orbitBox;
     const s = this.settings;
@@ -1096,13 +1242,18 @@ class DiagramsPlugin extends Plugin {
       }
     }
 
-    // A left-to-right flowchart that would scroll is drawn top-down, and back when it fits.
+    // A left-to-right flowchart that would scroll is drawn top-down, and back when it fits or when
+    // turning is switched off.
+    if (info?.original && !s.reflow) { this.redraw(div, svg, { ...info, text: info.original }); return; }
     if (s.reflow && info && type === 'flowchart-v2') {
       if (!info.original && inner / box.w < floor * SOFT_FLOOR && !this.unturnable.has(info.text)) {
         const down = turnDown(info.text);
         if (down) { this.redraw(div, svg, { ...info, text: down }, { original: info.text, wideWidth: box.w }); return; }
       } else if (info.original && (box.w >= info.wideWidth || inner / info.wideWidth >= floor)) {
-        if (box.w >= info.wideWidth) this.unturnable.add(info.original);
+        if (box.w >= info.wideWidth) {
+          this.unturnable.add(info.original);
+          if (this.unturnable.size > SOURCE_LIMIT) this.unturnable.delete(this.unturnable.values().next().value);
+        }
         this.redraw(div, svg, { ...info, text: info.original });
         return;
       }
@@ -1120,10 +1271,25 @@ class DiagramsPlugin extends Plugin {
     svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     div.toggleClass('orbit-diagrams-sparse', type === 'gantt' && w < 560);
 
-    // Width-driven charts draw again when their space changes noticeably.
-    if (info && WIDTH_DRIVEN.has(type) && info.width && Math.abs(inner - info.width) / info.width > REDRAW_SHIFT) {
-      this.redraw(div, svg, info);
+    // Width-driven charts draw again when their space changes noticeably, at exactly that width.
+    const target = Math.max(MIN_CHART, Math.round(line));
+    if (info && WIDTH_DRIVEN.has(type) && info.width && !div.__orbitRedrawing && Math.abs(target - info.width) / info.width > REDRAW_SHIFT && this.mayResize(div, target)) {
+      this.redraw(div, svg, info, {}, target);
     }
+  }
+
+  // A width this diagram was drawn for in the last 10 seconds is not drawn again, so a chart whose
+  // drawing changes its own space (a scrollbar that comes and goes) settles; it is looked at again
+  // once that time has passed.
+  mayResize(div, target) {
+    const now = Date.now();
+    const recent = (div.__orbitWidths || []).filter(item => now - item.at < 10000);
+    if (recent.some(item => Math.abs(item.width - target) <= 2)) {
+      if (!div.__orbitRecheck) div.__orbitRecheck = window.setTimeout(() => { div.__orbitRecheck = null; if (div.isConnected) this.queue(div); }, 10000);
+      return false;
+    }
+    div.__orbitWidths = [...recent, { width: target, at: now }];
+    return true;
   }
 
   // A diagram that scrolls sits in its own scroller, so the frame keeps its border while the
@@ -1163,6 +1329,8 @@ class DiagramsPlugin extends Plugin {
     const tools = div.createDiv({ cls: 'orbit-diagrams-tools' });
     const open = tools.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': t.fullView } });
     setIcon(open, 'maximize-2');
+    // In Live Preview a press would otherwise move the cursor into the code block.
+    open.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
     open.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -1171,29 +1339,40 @@ class DiagramsPlugin extends Plugin {
     });
   }
 
-  // Draws one diagram again from its source, in place; extra facts go with the new drawing.
-  async redraw(div, oldSvg, info, extra = {}) {
-    if (div.__orbitRedrawing) return;
+  // Draws one diagram again from its source, in place; extra facts go with the new drawing. A
+  // width-driven chart is drawn for `width`, or else for the line width that layout measured last
+  // (the frame's inner width without pane margins), the width that layout compares it with.
+  async redraw(div, oldSvg, info, extra = {}, width = null) {
+    if (this.unloaded || div.__orbitRedrawing) return;
     div.__orbitRedrawing = true;
     const tmp = document.body.createDiv({ cls: 'mermaid orbit-diagrams-temp' });
     tmp.style.width = `${div.clientWidth || 640}px`;
     tmp.style.visibility = 'hidden';
     tmp.style.position = 'absolute';
+    const id = 'm' + Math.random().toString(16).slice(2, 18);
+    const line = div.__orbitLine ?? (div.clientWidth ? innerWidth(div) : 0);
+    const target = width ?? (WIDTH_DRIVEN.has(info.type) && line ? Math.max(MIN_CHART, Math.round(line)) : null);
+    if (target) this.targets.set(id, target);
+    let shown = false;
     try {
-      const id = 'm' + Math.random().toString(16).slice(2, 18);
       const { svg } = await this.mermaid.render(id, info.text, tmp);
-      const entry = this.sources.get(id);
-      if (entry) Object.assign(entry, extra);
       const parsed = new DOMParser().parseFromString(svg, 'text/html').body.firstElementChild;
-      if (parsed && oldSvg.isConnected) {
+      if (parsed && oldSvg.isConnected && !this.unloaded) {
         const fresh = div.ownerDocument.importNode(parsed, true);
+        linkLabels(fresh);
         oldSvg.replaceWith(fresh);
         this.sources.delete(oldSvg.id);
+        const entry = this.sources.get(id);
+        if (entry) Object.assign(entry, extra);
+        shown = true;
         this.queue(div);
       }
     } catch (error) {
       console.warn('[Diagrams] redraw failed', error);
     } finally {
+      this.targets.delete(id);
+      // A drawing that never reached the note keeps no source.
+      if (!shown) this.sources.delete(id);
       tmp.remove();
       div.__orbitRedrawing = false;
     }
@@ -1218,12 +1397,19 @@ class DiagramsPlugin extends Plugin {
   // returns one result per block. Agents call it through the Obsidian CLI; the last result also
   // stays in window.orbitDiagramsCheck, because `obsidian eval` does not wait for promises.
   async check(pathOrText) {
-    let text = pathOrText;
-    const file = this.app.vault.getAbstractFileByPath(pathOrText);
-    if (file && 'extension' in file) text = await this.app.vault.cachedRead(file);
+    let text = String(pathOrText ?? '');
+    const file = this.app.vault.getAbstractFileByPath(text);
+    // One line that names a note or a folder is a path, not a diagram.
+    const fail = (error) => (window.orbitDiagramsCheck = { path: text, blocks: 0, failed: 1, results: [{ line: 0, ok: false, error }] });
+    if (file && !('extension' in file)) return fail('This path is a folder, not a note.');
+    if (!file && !text.includes('\n') && /\.(md|canvas)$/i.test(text.trim())) return fail('There is no note at this path.');
+    // Obsidian 1.14 draws Mermaid only in a vault this device trusts; neither does the check.
+    if (this.app.loadLocalStorage?.('mermaid-vault-trust') !== true) return fail('Obsidian draws Mermaid diagrams in this vault only after you trust it on this device.');
+    if (file) text = await this.app.vault.cachedRead(file);
     const blocks = [];
     if (file) {
-      const lines = text.split('\n');
+      // Blocks inside callouts and quotes count too: their quote markers are left out.
+      const lines = text.split('\n').map(line => line.replace(/^(?:\s*>)+ ?/, ''));
       let open = null;
       lines.forEach((line, i) => {
         const fence = /^\s*(`{3,}|~{3,})\s*([\w-]*)/.exec(line);
@@ -1241,7 +1427,7 @@ class DiagramsPlugin extends Plugin {
       tmp.style.cssText = 'width: 700px; visibility: hidden; position: absolute;';
       try {
         const type = this.mermaid.detectType(source);
-        await this.mermaid.render('mcheck' + Math.random().toString(16).slice(2, 12), source, tmp);
+        await this.mermaid.render(CHECK_ID + Math.random().toString(16).slice(2, 12), source, tmp);
         results.push({ line: block.line, ok: true, type });
       } catch (error) {
         results.push({ line: block.line, ok: false, error: String(error?.message || error).split('\n').slice(0, 3).join(' ') });
@@ -1255,9 +1441,8 @@ class DiagramsPlugin extends Plugin {
   }
 
   refreshTheme() {
-    const palette = buildPalette(readTheme(document));
-    const signature = JSON.stringify(palette);
-    if (signature === this.signature) return;
+    if (this.unloaded) return;
+    if (this.signatureOf(buildPalette(readTheme(document))) === this.signature) return;
     this.applySettings({ redraw: true });
   }
 
@@ -1306,6 +1491,21 @@ function innerWidth(div) {
   return div.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
 }
 
+// What Obsidian 1.14 does to each drawing it shows, done again for a drawing made in place: labels
+// of nodes with the class internal-link become note links, and every link gets its target as an
+// SVG href as well.
+function linkLabels(svg) {
+  for (const label of svg.querySelectorAll('[class*="internal-link"] > g.label foreignObject > div')) {
+    const text = label.textContent;
+    if (!text) continue;
+    label.empty();
+    label.createEl('a', { cls: 'internal-link', href: text, text });
+  }
+  for (const link of svg.querySelectorAll('a')) {
+    if (link.instanceOf(SVGAElement) && link.href && !link.href.baseVal) link.href.baseVal = link.getAttribute('href');
+  }
+}
+
 /* ---------- Settings tab ---------- */
 
 class DiagramsSettingTab extends PluginSettingTab {
@@ -1320,12 +1520,17 @@ class DiagramsSettingTab extends PluginSettingTab {
     const s = plugin.settings;
     const t = plugin.t();
     containerEl.empty();
-    const save = async () => { await plugin.saveSettings(); this.display(); };
+    const update = async (key, value, redisplay = true) => {
+      const before = { ...plugin.settings };
+      plugin.settings[key] = value;
+      await plugin.saveSettings(before);
+      if (redisplay) this.display();
+    };
     const toggle = (key, name, desc) => new Setting(containerEl).setName(name).setDesc(desc)
-      .addToggle(c => c.setValue(s[key]).onChange(async (v) => { s[key] = v; await save(); }));
+      .addToggle(c => c.setValue(s[key]).onChange((v) => update(key, v)));
     const slider = (key, name, desc, step) => new Setting(containerEl).setName(name).setDesc(desc(DEFAULTS[key]))
       .addSlider(c => c.setLimits(LIMITS[key][0], LIMITS[key][1], step).setValue(s[key]).setDynamicTooltip()
-        .onChange(async (v) => { s[key] = v; await plugin.saveSettings(); }));
+        .onChange((v) => update(key, v, false)));
 
     new Setting(containerEl).setName(t.look).setHeading();
     toggle('theme', t.theme, t.themeDesc);
@@ -1340,9 +1545,14 @@ class DiagramsSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName(t.other).setHeading();
     new Setting(containerEl).setName(t.language).setDesc(t.languageDesc)
       .addDropdown(d => d.addOptions({ auto: t.languageAuto, en: 'English', zh: '简体中文' }).setValue(s.language)
-        .onChange(async (v) => { s.language = v; await save(); }));
+        .onChange((v) => update('language', v)));
     new Setting(containerEl).setName(t.reset).setDesc(t.resetDesc)
-      .addButton(b => b.setButtonText(t.resetButton).onClick(async () => { plugin.settings = { ...DEFAULTS }; await save(); }));
+      .addButton(b => b.setButtonText(t.resetButton).onClick(async () => {
+        const before = { ...plugin.settings };
+        plugin.settings = { ...DEFAULTS };
+        await plugin.saveSettings(before);
+        this.display();
+      }));
   }
 }
 
