@@ -1,5 +1,101 @@
 # Test plan, coverage and verification record
 
+## Verification record for 0.7.2
+
+Local release preparation: **2026-10-28**, macOS, Node **26.12.0**, npm
+**11.20.0**, **unmodified official Pi 1.4.0**, Claude Code CLI **2.1.311** and
+tmux **3.8**. The candidate includes `9bb9b59` and released main; package and
+Claude plugin manifests both advance **0.7.1 → 0.7.2**. This preparation changes
+release metadata, documentation and packaging assertions, not runtime code.
+
+The official Pi `docs/index.md`, `packages.md`, `extensions.md` and the linked
+session-state example were read before preparation. `PI_SDK_PATH` explicitly
+selected the official managed **1.4.0** `dist/index.js`, not a patched local core.
+The SDK fixtures and CLI/terminal/subagent-process fixtures use that host.
+Only synthetic local responses were used, with an isolated outer HOME, Pi/Claude
+configuration directories, empty npm configuration files and a clean environment.
+No credentials or private histories were inspected; no live installation,
+activation, host selection, project resources or Pi release files were changed.
+
+| Check | Actual result |
+|---|---|
+| `npm run test:all` | **1,387 Node tests and 61 native Claude plugin tests passed**, zero failures/skips; generated shared-copy parity and plugin validation passed |
+| `node --test --test-concurrency=1 test/package.test.mjs test/pi-usage*.test.mjs` | **38 passed**, zero failures/skips: 4 package checks, 28 usage unit regressions and 6 real official-SDK cases |
+| `npm pack --dry-run --json --ignore-scripts` | **50 files**, version **0.7.2**; includes `pi/usage.mjs`, `pi/subagents.mjs`, `pi/handoff.mjs` and the complete repository MIT license; excludes personal config/history, tests and generated host declarations |
+| JavaScript/TypeScript and installer syntax | **37 `node --check` checks** and `bash -n install.sh` passed; package/plugin versions and the sole Pi entry point match |
+| `node --test scripts/release-policy.test.mjs` (repository root) | **31 passed**, zero failures/skips |
+| Local documentation check | **374 relative links/anchors** across 12 documents, **4 reciprocal README pairs**, and syntax of **58 shell blocks** passed; install/publication examples were not executed |
+| Working-tree metadata precheck against `origin/main` | Next patch **0.7.1 → 0.7.2**, matching manifests and bilingual **2026-10-28** notes passed via the existing policy helpers; this is not committed-ref validation |
+| Scope and whitespace | `git diff --check` passed; both root READMEs remain unchanged outside their Translator section; no runtime changes or absolute personal paths were added during preparation |
+
+The real usage fixtures confirm that numeric receipts remain outside provider
+context and Pi's native totals, survive reload/resume and whole-session tree
+navigation, and seal unresolved attempts under their original owner before
+replacement. Pi 1.4.0 does **not** save a native session file for a failed first
+input: its receipts are buffered in memory until a later conversation message
+flushes them. No usage sidecar or historical backfill is added. Missing usage,
+late replies, cancellation and storage failures remain explicitly bounded by the
+[receipt contract](../pi/README.md#auxiliary-usage-accounting).
+
+The full run passed on its first attempt; the earlier development-only Claude
+desktop timing failure below was not reproduced, and no timing fix is claimed.
+The validator retains its non-gating **ICON_MISSING** warning and marketplace
+installation advice; it does not establish catalog acceptance. An initial local
+runner setup used the same empty file for npm's user/global config, which npm
+refused; distinct empty files corrected that setup before any test suite ran.
+No personal npm configuration was read. LSP diagnostics for the packaging test
+are **syntax-only**, not a strict project typecheck.
+
+Coverage was **not remeasured** for this candidate; the 2026-10-27 development
+coverage below remains historical. Pi 1.3.0/older minimum hosts, the bundled
+Claude desktop engine, physical-terminal/GUI acceptance, Linux, hosted-model
+quality, real-provider billing and abrupt-process-loss behavior were not newly
+verified. Local preparation does not prove GitHub/npm availability or update
+an existing installation. The publishing parent must commit the candidate,
+run `node scripts/release-policy.mjs --base origin/main --head HEAD --branch translator`,
+then perform the documented post-merge/tag and publication checks. A validator
+that reads committed refs cannot validate these uncommitted release files.
+
+## Auxiliary usage development verification (2026-10-27)
+
+Local checks on **2026-10-27**, macOS, Node **26.12.0**, Pi **1.4.0** and Claude
+Code CLI **2.1.311**, using isolated settings/auth paths and synthetic localhost
+providers only. No installation, activation, paid calls or personal transcripts.
+
+- `node --test --test-concurrency=1 test/pi-usage*.test.mjs`: **34 tests passed**
+  (28 unit regressions and 6 real SDK cases). Covers returned numeric usage before
+  validation, refusal/fallback attribution, concurrent parts and sibling failure,
+  cancellation/timeout with late replies, missing/invalid usage, no duplicate
+  charges on cache/skips/repeated display events, stale context/branch/session
+  ownership, write failures, subagent task/report previews and the eight-task
+  parallel limit. Supported task preparation stays sequential.
+- Final `npm run test:all`: **1,387 Node tests and 61 native Claude plugin tests
+  passed, zero failures/skips**; generated shared-copy parity and plugin validation
+  passed. The first full run had **one unchanged Claude desktop fixture failure**
+  (mid-turn row still showed the original rather than the translated prompt).
+  Its isolated two-test rerun, the complete rerun and the coverage run all passed;
+  no Claude code/assertion/timeout was changed and no underlying timing fix is
+  claimed. The validator retains its missing-icon warning and marketplace advice.
+- `npm run test:coverage`: **1,387 passed**, zero failures/skips. Raw V8 coverage:
+  **94.08% lines, 90.36% branches, 91.97% functions** overall;
+  `pi/usage.mjs`: **99.22% lines, 93.33% branches, 95.83% functions**. The existing
+  jiti attribution and entry-point/native-plugin instrumentation limits below
+  still apply; this is not a billing-completeness or translation-quality score.
+- The real SDK confirms the custom entries never enter provider context or native
+  session totals; whole-session receipts survive disk resume, reload and tree
+  navigation. Pending reload/tree/replacement work records one null receipt under
+  the old owner and never appends late usage to a new owner. In-process reload
+  retains no-session and first-input buffered entries. A failed first input does
+  **not** create a native session file; later conversation delivery flushes its
+  receipts. No new usage sidecar is created.
+
+`bash -n install.sh`, `git diff --check`, and **171 local links/anchors** across
+the eight changed documents (including two reciprocal README pairs) passed.
+The new command examples are exercised by the focused tests above. LSP diagnostics
+are syntax-only, not a strict TypeScript check. Physical-terminal, Linux,
+older-host, real-provider billing and abrupt-process-loss behavior are not newly
+verified. This is development evidence, not a release or activation record.
+
 ## Verification record for 0.7.1
 
 Local release verification: **2026-10-23**, macOS, Node **26.12.0**, Pi **1.4.0**
@@ -626,8 +722,24 @@ npm run test:claude
 npm run test:all
 npm run test:coverage
 npm run check:shared
+node --test --test-concurrency=1 test/package.test.mjs test/pi-usage*.test.mjs
+npm pack --dry-run --json --ignore-scripts
 bash -n install.sh
 ```
+
+For an official Pi 1.4.0 run, explicitly set the SDK before these commands:
+
+```sh
+export PI_SDK_PATH="$HOME/.pi/agent/install/releases/1.4.0/node_modules/@earendil-works/pi-coding-agent/dist/index.js"
+```
+
+Use an equivalent path for a different official installation. Do not redirect
+this verification to a patched host. The release run also isolates the outer
+HOME and Pi/Claude directories and uses **distinct empty files** for
+`npm_config_userconfig` and `npm_config_globalconfig`, with a temporary npm cache
+and offline npm mode; no `.npmrc` or live credentials are needed. Set the SDK
+path before replacing HOME. The host tests supply their own localhost providers
+and fixture keys; never run `eval:live` as a release check.
 
 There are no npm runtime dependencies to install. Tests use temporary directories,
 HOME/config overrides, local HTTP servers and fake executables. Claude may
@@ -694,7 +806,7 @@ exhaustively testing all external API / operating-system failures.
 ## Functional test matrix
 
 This matrix is a **behavior contract and test-location map**, not a separate
-verification result. The current results are in the 0.7.1 record above; earlier
+verification result. The current results are in the 0.7.2 record above; earlier
 version records remain historical. The new regression table above extends this
 baseline for host defaults, subagents, selections and tolerant output filtering.
 
@@ -755,6 +867,15 @@ instead of being silently accepted.
 
 ### Pi-specific functionality
 
+- Auxiliary usage (`pi-usage.test.mjs`, `pi-usage-host.test.mjs`): one numeric-only
+  `orbit.translator.usage.v1` custom receipt per invoked completion, captured
+  before validation/fallback; whole-session request-ID deduplication; no native
+  totals/context changes or legacy backfill; retries, concurrent parts, previews,
+  unknown usage, cancellation, stale ownership and persistence warnings. Real
+  official Pi 1.4.0 tests cover reload/resume/tree/replacement, failed-first-input
+  buffering, later flush and no-session memory. Malformed and over-eight-task
+  subagent batches are rejected before preview calls; eight valid tasks still
+  prepare sequentially.
 - Process-local automation bypass (`pi-gateway.test.mjs`): real JSON/print CLI,
   synthetic task/cron/peer prompts and a localhost provider that rejects any
   translation. Enabled saved branch overrides, unavailable translation pins and

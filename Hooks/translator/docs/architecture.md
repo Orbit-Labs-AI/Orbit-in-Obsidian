@@ -2,7 +2,11 @@
 
 This document describes how Translator is built: the source layout, the
 dependency rules, what the installer creates, and how each agent translates a
-prompt, task or answer. The **0.7.0** candidate adds independent host defaults,
+prompt, task or answer. Version **0.7.2** adds [Pi auxiliary usage receipts](#pi-auxiliary-usage-receipts)
+through public custom entries, separately from native accounting, and validates
+subagent batches before any translation call. It needs no Pi core patch; see the
+[0.7.2 verification record](testing.md#verification-record-for-072) for the
+unmodified official Pi 1.4.0 checks and persistence limits. The **0.7.0** release added independent host defaults,
 Pi/Claude subagent boundaries, pending-selection display, and asymmetric
 input/output filtering (`literal-whitelist-v9`), including Chinese display previews
 for English task instructions without rewriting their English submission. See the
@@ -57,6 +61,7 @@ translator/
 │   ├── history.mjs                   # Pi active-branch cache adapter; editor and editor-history originals
 │   ├── trace.mjs                     # Pi-session sidecar write-ahead logs
 │   ├── model.mjs                     # Translator model + clamped thinking level
+│   ├── usage.mjs                     # Per-attempt numeric auxiliary receipts; no native accounting
 │   └── backend.mjs                   # Optional tool-less Pi CLI subprocess backend
 │
 ├── claude-code/                      # ALL Claude-specific integration implementation
@@ -119,6 +124,8 @@ translator/
 │   ├── package.test.mjs              # npm data directory, npx refusal, tarball contents
 │   ├── pi-input.test.mjs             # Pi submission, images, failure blocking
 │   ├── pi-output.test.mjs            # Pi final-answer lifecycle and failure isolation
+│   ├── pi-usage.test.mjs             # Numeric receipts, ownership, failure and deduplication
+│   ├── pi-usage-host.test.mjs        # Official Pi 1.4.0 persistence and native/context isolation
 │   ├── pi-history.test.mjs           # Pi editor history: refilled English rows mapped to originals
 │   ├── pi-tui.test.mjs               # Real Pi terminal via tmux: /tree and /fork put originals back
 │   ├── output-parts.test.mjs         # Long answers: cuts, parts at once, deadlines, stops
@@ -641,6 +648,27 @@ callbacks belong to one interaction and branch/session generation. Tree navigati
 closes the panel; shutdown also disposes the bar, so stale callbacks cannot write
 to replacement sessions. No timers, watchers, editor replacement or custom footer
 are needed.
+
+### Pi auxiliary usage receipts
+
+`usage.mjs` wraps only actual isolated completion invocations from input, output
+and subagent preparation. It copies returned numeric Pi Usage before response,
+literal or chain-operator checks and before fallback; concurrent parts and retry
+attempts have separate UUIDs and model identities. It uses only public
+`pi.appendEntry("orbit.translator.usage.v1", data)` custom entries, never native
+usage writes or direct session-file writes. `nativeAccounting` is always false.
+The complete [receipt contract](../pi/README.md#auxiliary-usage-accounting) is also
+consumed by Metrics. Old successful-translation aggregates are not backfilled.
+
+The entry wires a shared accounting instance into all three handlers and seals
+unresolved attempts before branch/session invalidation. Cancellation within the
+same owner can still return numeric usage; unresolved attempts at invalidation
+become immutable `interrupted` / null receipts on the old branch. `/translator
+usage` reads all session entries, not only the active branch, deduplicates request
+IDs, and reports auxiliary totals separately from native totals. Persistence
+errors keep best-effort memory totals and never cause another provider call.
+There is no usage sidecar: Pi 1.4.0's first-conversation-message flush boundary and
+no-session behavior apply, so a blocked first input's receipts are not yet durable.
 
 ### Claude native (default; Pi not required)
 

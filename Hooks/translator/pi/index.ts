@@ -10,6 +10,7 @@ const { childHandoff } = require("./handoff.mjs");
 const { originalsInEditor, originalsInHistory } = require("./history.mjs");
 const { createTranslationCard } = require("./card.mjs");
 const { createControls } = require("./controls.mjs");
+const { createUsageAccounting } = require("./usage.mjs");
 const { createToggleWidget } = require("./widget.mjs");
 const { createSettingsPanel } = require("./settings.mjs");
 
@@ -40,15 +41,18 @@ export default function (pi: ExtensionAPI) {
   for (const type of [ENTRY_TYPE, OUTPUT_ENTRY_TYPE, SUBAGENT_INPUT_ENTRY_TYPE]) pi.registerEntryRenderer<TranslationEntry>(type, (entry, { expanded }, theme) =>
     createTranslationCard(entry.data, { output: type === OUTPUT_ENTRY_TYPE, expanded }, theme,
       { Box, Text, Spacer, Markdown, markdownTheme: getMarkdownTheme() }));
+  const usage = createUsageAccounting(pi);
   const controls = createControls(pi, {
+    getUsage: (ctx) => usage.summary(ctx),
     createWidget: (tui, theme, options) => createToggleWidget(tui, theme, options, { visibleWidth, truncateToWidth }),
     createPanel: (tui, theme, keybindings, options) => createSettingsPanel(tui, theme, keybindings, options,
       { SettingsList, SelectList, Input, decodeKittyPrintable, fuzzyFilter, matchesKey, truncateToWidth }),
     cancelTranslations,
   });
-  const input = createInputHandler(pi, controls);
-  const output = createOutputHandler(pi, controls);
-  const subagents = createSubagentHandler(pi, output, controls);
+  const accounting = { ...controls, usage };
+  const input = createInputHandler(pi, accounting);
+  const output = createOutputHandler(pi, accounting);
+  const subagents = createSubagentHandler(pi, output, accounting);
   const handoff = childHandoff();
   input.nested = handoff.input;
   output.ownedByParent = handoff.output;
@@ -97,6 +101,7 @@ export default function (pi: ExtensionAPI) {
     } catch { /* A stale UI must not keep a translation alive. */ }
   };
   const invalidateTranslations = (ctx: ExtensionContext) => {
+    usage.invalidate();
     input.invalidate();
     output.invalidate();
     subagents.invalidate();
@@ -111,6 +116,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_tree", (_event, ctx) => { invalidateTranslations(ctx); editorOriginals.moved(); });
   pi.on("session_shutdown", (_event, ctx) => {
     unlisten?.();
+    usage.dispose();
     input.dispose();
     output.dispose();
     subagents.dispose();

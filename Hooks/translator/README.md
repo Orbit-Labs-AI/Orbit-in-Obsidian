@@ -85,27 +85,27 @@ See the [changelog](CHANGELOG.md) for what changed in each version.
 ## Requirements
 
 - **Node.js 22.19 or newer**, available as `node` on your `PATH`. The tool has no npm dependencies.
-- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; these remain the installer's minimums for ordinary translation. **Pi subagent support requires the Pi 1.3.0 public tool contract.** Release **0.7.1** is verified on Pi **1.4.0** and Claude Code CLI **2.1.309**, the npm latest CLI checked on **2026-10-23**. The existing runtime needs no compatibility patch or configuration migration. See the [0.7.1 verification record](docs/testing.md#verification-record-for-071), including native Pi dialog-stack regressions. Claude uses the official Mods API; remote-render tests do not claim manual GUI acceptance.
-- **Historical hosts.** The [0.7.0 record](docs/testing.md#verification-record-for-070) retains the full Pi **1.3.0**, CLI **2.1.302** and desktop-engine **2.1.299** results (app **2.42304.0**). The focused Pi 1.3.0 UI regressions are rerun for 0.7.1; its complete suite, older minimums and the desktop engine are not newly retested.
+- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; these remain the installer's minimums for ordinary translation. **Pi subagent support requires the Pi 1.3.0 public tool contract.** Version **0.7.2** is verified on the **unmodified official Pi 1.4.0** and Claude Code CLI **2.1.311** on **2026-10-28**, using isolated local model fixtures. No Pi core patch or configuration migration is required. See the [0.7.2 verification record](docs/testing.md#verification-record-for-072), including auxiliary usage receipts and native Pi dialog-stack regressions. Claude uses the official Mods API; remote-render tests do not claim manual GUI acceptance.
+- **Historical hosts.** The [0.7.0 record](docs/testing.md#verification-record-for-070) retains the full Pi **1.3.0**, CLI **2.1.302** and desktop-engine **2.1.299** results (app **2.42304.0**). The [0.7.1 record](docs/testing.md#verification-record-for-071) retains its focused Pi 1.3.0 UI rerun. Pi 1.3.0, older minimums and the desktop engine are not newly retested for 0.7.2; auxiliary usage is verified only on Pi 1.4.0.
 - **macOS or Linux.** It has been exercised on macOS; Windows is not supported, and the installer refuses to run there. No `sudo` is needed.
 - A working model login in your agent. Translations run on your agent's own model, so they use your usual account; the installer itself never calls a model or touches credentials.
 
 ## Quick start
 
-**0.7.1 is a [GitHub release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/translator-v0.7.1).** npm registry publication is separate: the npm commands below select the registry's release, not necessarily 0.7.1. To install this exact release, use its packaged tarball as described in [Upgrading from earlier versions](#upgrading-from-earlier-versions).
+**0.7.2 adds Pi auxiliary usage reporting without changing native totals or your preferences.** GitHub and npm publication are separate steps; local verification does not establish availability in either channel. Once published, use the exact npm version below or its matching GitHub archive as described in [Upgrading from earlier versions](#upgrading-from-earlier-versions). An unversioned npm install may select an older release.
 
-1. Install the package from npm and run its installer:
+1. Once 0.7.2 is available on npm, install the package and run its installer:
 
    ```sh
-   npm install -g @orbit-labs-ai/translator
+   npm install -g --ignore-scripts @orbit-labs-ai/translator@0.7.2
    translator install
    ```
 
    Or clone the repository and run the installer from the clone:
 
    ```sh
-   git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
-   cd orbit-tools/Hooks/translator
+   git clone https://github.com/Orbit-Labs-AI/Orbit-Tools.git "Orbit Tools"
+   cd "Orbit Tools/Hooks/translator"
    ./install.sh
    ```
 
@@ -147,6 +147,14 @@ To change the defaults for new sessions, use [`translator`](#default-settings-fo
 - All five settings apply to the current scope: Pi saves overrides per **conversation branch**, Claude per **session ID**. They override file defaults without editing the shared config. New sessions use file defaults; persisted settings restore on resume, and Pi tree navigation restores the active branch's values. No-persistence modes keep them in memory. Changes affect subsequent translations, not the settings snapshot of an in-flight request.
 - The existing toggle rows stay synchronized with the panel, commands and shortcuts. In Pi fullscreen mode, click **Input**, **Instruction** or **Output** below the editor. The bar wraps without changing your draft or focus; regular mode keeps keyboard controls. RPC/JSON/print create no terminal widget or panel; the no-argument command reports status/help instead. Global defaults refresh at input/agent boundaries or reload; `TRANSLATOR_DISABLE=1` visibly locks input off.
 - In Claude Code, the **Input**, **Instruction** and **Output** buttons above the prompt have no keys of their own: before this version, a digit typed into an empty prompt box pressed them after a short pause. Click them, or press **Ctrl+X, then Tab** to reach the row, then Enter; the open settings pane keeps keys **1**–**3**. No global Ctrl shortcut or existing binding is overridden. If the row or settings pane is unavailable, use the direct subcommands. Claude serializes overlapping panel, button and command updates per session, including memory-only mode.
+
+### Pi auxiliary usage
+
+**`/translator usage` (Pi only)** shows Translator's reported tokens and cost separately from Pi's native totals, grouped as input, output and subagent translations. Every actual isolated completion attempt has its own numeric receipt, including retries, refusals, failed validation, long-answer parts, task previews and child-report previews. Skips and cache hits add no attempts or charges. These are provider/SDK-reported values, not a billing audit or an estimate; unreported usage is unknown, not free. The command also shows pending/cancelled requests and persistence warnings. It makes no model call.
+
+Receipts are non-context `orbit.translator.usage.v1` custom entries containing only a unique request ID, provider/model, numeric Pi usage (or `null`), outcome and direction, with `nativeAccounting: false`. No prompt, answer or error text is included. Totals deduplicate request IDs across the **whole session**, including abandoned branches; old translation-card aggregates are not counted. Main-model totals, tool results and context are unchanged. Claude Code and the standalone CLI do not emit this Pi contract.
+
+**Persistence limits:** receipts use only Pi's public session-entry API, with no new sidecar. In Pi 1.4.0, before the first conversation message is saved—including a blocked first input—they are memory-only and may be lost on exit or session replacement; a later conversation message flushes buffered entries. `--no-session` always stays in memory. A receipt write failure warns and keeps a best-effort in-memory total, without retrying the model call. Cancellation/timeout may still return numeric usage; while no reply has arrived, the command reports the attempt as pending. Navigation, reload or session replacement closes unresolved attempts as `interrupted` with `usage: null` on the old branch; late replies cannot overwrite those receipts or write into a new owner. Bare disposal or process termination can lose unresolved accounting. See the [Pi receipt contract and limits](pi/README.md#auxiliary-usage-accounting).
 
 ### Cancel pending translations
 
@@ -206,7 +214,7 @@ Host defaults are partial overrides under `hosts.pi` / `hosts.claude`; unscoped 
 ### Subagents and selection dialogs
 
 - **Chinese task previews (Input).** Chinese task prose is translated to English before delivery; English tasks are delivered byte-for-byte, without an added language instruction. Both get a Chinese task preview: existing Chinese is retained and English prose is translated for display only, even when Output is off. Mixed tasks retain their original Chinese sections. This may add a separate display completion; literal-only tasks still skip. The short-English-preface exemption for answers does not apply to task instructions. Display-translation failure warns and retains the valid English task; cancellation still prevents undispatched work. Your own prompt history keeps exactly what you typed, in either language; generated tasks/previews never become human recall entries.
-- **Pi 1.3.0 / 1.4.0:** the parent translates the documented `subagent` tool's `task`, every `tasks[].task`, or every `chain[].task` before dispatch. A failed Chinese-to-English conversion, recording failure or cancelled preparation blocks the whole batch. Agent names, directories, trust flags and `{previous}` operators stay intact; the chain receives original previous results. Completed successful child answers appear in labelled cards. Unknown custom shapes are blocked with an explanation while Input is on, not guessed. An explicit task-hash handoff coordinates matching direct JSON children without suppressing unrelated child sessions or retranslating chain results. With Input on, a chain task must contain fixed non-whitespace task text outside `{previous}`; placeholder-only tasks are blocked rather than treated as wildcard ownership. See [Pi's supported contract](pi/README.md#subagents).
+- **Pi 1.3.0 / 1.4.0:** the parent translates the documented `subagent` tool's `task`, every `tasks[].task`, or every `chain[].task` before dispatch. A failed Chinese-to-English conversion, recording failure or cancelled preparation blocks the whole batch. Agent names, directories, trust flags and `{previous}` operators stay intact; the chain receives original previous results. Completed successful child answers appear in labelled cards. Unknown custom shapes, invalid batches and parallel batches outside the supported 1–8 task limit are blocked before preview model calls while Input is on, not guessed. An explicit task-hash handoff coordinates matching direct JSON children without suppressing unrelated child sessions or retranslating chain results. With Input on, a chain task must contain fixed non-whitespace task text outside `{previous}`; placeholder-only tasks are blocked rather than treated as wildcard ownership. See [Pi's supported contract](pi/README.md#subagents).
 - **Claude Code:** `agent.spawn` handles foreground/background/nested agents and teammates; `session.send` handles identifiable parent-to-child follow-ups, including resumed children. Completed, non-aborted reports translate for child rows, matching Agent results or background notifications. Other peer messages and child-to-parent delivery remain unchanged. Unsupported, non-rewritable workflow prompts fail closed; remote children without local completion events cannot display a local translation. See [Claude's task contract](claude-code/README.md#subagent-input-and-display-only-output).
 - **Selection boxes:** an answer whose tools are only `AskUserQuestion` / `ExitPlanMode` translates while the selection waits. Question text/options receive an annotation above the unchanged native question, using the official dialog render contract. Approval controls, option values and the user's answer are never rewritten. Ordinary operational-tool chatter still skips.
 - **Interruption and display:** Cancel stops translation, not already-dispatched children. Failures retain original answers/results. Parallel identities, repeat events and reloads are de-duplicated; completed task/selection drawings restore from journals. Pi navigation/reload invalidates pending work; Claude's completed-answer jobs can outlive a turn or session switch. Quitting still ends unfinished work. No tool result is replaced, and no display translation enters parent/child model context.
@@ -410,7 +418,7 @@ The tool keeps **plain-text records** on your machine:
 |---|---|
 | `history/input.jsonl`, next to the configuration file | Successful translations (original, English, rule version and source), shared by Pi and Claude Code |
 | `claude-sessions/<session-id>.jsonl`, next to the configuration file | Claude Code write-ahead records for input and answers: translations, submitted text, the translating model and thinking level, usage, request IDs, and which transcript row shows each translation |
-| Pi's own session file | Entries the model does not read: bilingual records and branch settings (switches, translator model and thinking) |
+| Pi's own session file | Entries the model does not read: bilingual records, branch settings (switches, translator model and thinking), and numeric auxiliary usage receipts (subject to the [first-input persistence limit](#pi-auxiliary-usage)) |
 | `prompt-translations/` and `output-translations/`, next to Pi's session files | This tool's own write-ahead journals and results; Pi's session file is never written to directly |
 | Claude Code's own transcript | Bilingual notices, which the model never reads (they are not system prompts) |
 | Claude Code's private plugin store | The three switches, translator model and thinking overrides, kept per session ID |
@@ -514,13 +522,22 @@ npm replaces the package directory on every update, so an npm install keeps `con
 
 ### Upgrading from earlier versions
 
-**From 0.7.0 to 0.7.1.** Runtime code, preferences and cache contracts are unchanged. Download the GitHub Release's packed package (requires GitHub CLI access), then install it in a fresh stable prefix, not over an active copy:
+**From 0.7.0 or 0.7.1 to 0.7.2.** Pi gains `/translator usage` and rejects malformed/oversized subagent batches before translation. Translation rules, preferences, cache contracts and Claude runtime behavior are unchanged. No Pi core patch, cache reset or configuration migration is needed. New receipts begin with actual attempts after reload; old translation records are not backfilled. Read the [receipt persistence limits](#pi-auxiliary-usage), especially for blocked first input.
+
+Once the GitHub Release is published, download its packed package (requires GitHub CLI access), then install it in a fresh stable prefix, not over an active copy:
 
 ```sh
-gh release download translator-v0.7.1 --repo Orbit-Labs-AI/Orbit-Tools \
-  --pattern orbit-labs-ai-translator-0.7.1.tgz --dir /path/to/downloads
-npm install -g --prefix "$HOME/.local/share/orbit-tools/translator-0.7.1" \
-  --ignore-scripts /path/to/downloads/orbit-labs-ai-translator-0.7.1.tgz
+gh release download translator-v0.7.2 --repo Orbit-Labs-AI/Orbit-Tools \
+  --pattern orbit-labs-ai-translator-0.7.2.tgz --dir /path/to/downloads
+npm install -g --prefix "$HOME/.local/share/orbit-tools/translator-0.7.2" \
+  --ignore-scripts /path/to/downloads/orbit-labs-ai-translator-0.7.2.tgz
+```
+
+After npm publication, the equivalent version-pinned install is:
+
+```sh
+npm install -g --prefix "$HOME/.local/share/orbit-tools/translator-0.7.2" \
+  --ignore-scripts @orbit-labs-ai/translator@0.7.2
 ```
 
 The package is under that prefix's `lib/node_modules/@orbit-labs-ai/translator`. For a new installation, run its `install.sh`. For an existing **npm installation**, finish/cancel translations, back up and deliberately repoint only the existing `~/.agents/hooks/translator` symlink and CLI link to that package; the installer correctly refuses a conflicting old target. Keep `~/.agents/translator/` and existing Pi/Claude registrations unchanged. Reload Pi and Claude plugins or start new sessions; retain the old package while any session uses it. This local package installation does not publish to npm.
@@ -629,6 +646,7 @@ npm test                 # Node tests, plus real Pi and Claude Code against loca
 npm run test:claude      # validate the Claude Code plugin and run its mod tests
 npm run test:all         # both of the above; full verification needs both agents installed
 npm run test:coverage    # coverage for the Node modules; the scope is documented separately
+npm pack --dry-run --json --ignore-scripts  # inspect runtime/license and private-data exclusions
 bash -n install.sh
 ```
 
@@ -641,7 +659,7 @@ When the Pi SDK or Claude Code is missing, the matching integration tests are sk
 
 `test/claude-tui.test.mjs` and `test/pi-tui.test.mjs` drive the real Claude Code and Pi terminals through tmux and are skipped, saying so, when tmux or that agent is not installed.
 
-The [0.7.1 verification record](docs/testing.md#verification-record-for-071) covers Pi 1.4.0, Claude Code 2.1.309 and native dialog-stack regressions. The [0.7.0 verification record](docs/testing.md#verification-record-for-070) preserves the release-time Pi 1.3.0 / CLI / desktop-engine results, review fixes and GUI acceptance boundaries.
+The [0.7.2 verification record](docs/testing.md#verification-record-for-072) covers unmodified official Pi 1.4.0, Claude Code 2.1.311, auxiliary usage and packaging: **1,387 Node tests and 61 native Claude plugin tests passed, zero failures/skips**. All checks use isolated local fixtures, not paid providers. The [0.7.1 record](docs/testing.md#verification-record-for-071) retains its earlier compatibility evidence; the [0.7.0 record](docs/testing.md#verification-record-for-070) preserves Pi 1.3.0 / CLI / desktop-engine results and GUI acceptance boundaries. Coverage was not remeasured for 0.7.2.
 
 ## Further reading
 

@@ -26,7 +26,7 @@ export function waitForOutputDisplay(done, ctx) {
 
 // turn_end has the authoritative saved message ID. Display-only metadata must
 // never replace a completed answer or enter the main model's context.
-export function createOutputHandler(pi, { getConfig = () => loadConfig(undefined, "pi") } = {}) {
+export function createOutputHandler(pi, { getConfig = () => loadConfig(undefined, "pi"), usage } = {}) {
   let disposed = false, generation = 0, pending = 0, warned = false;
   // Each running translation, and how to record that something else stopped it.
   const active = new Map();
@@ -113,7 +113,8 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig(undefined
       if (!started) pending++;
       started = true;
       if (ctx.hasUI) ctx.ui.setStatus(OUTPUT_ENTRY_TYPE, `${TOOL} · Output: translating to Chinese…${tui ? " (Ctrl+Alt+C to cancel)" : ""}`);
-      return ctx.modelRegistry.streamSimple(model, context, options).result();
+      return usage ? usage.complete(ctx, model, context, options, subagent ? "subagent" : "output")
+        : ctx.modelRegistry.streamSimple(model, context, options).result();
     };
     const done = (async () => {
       try {

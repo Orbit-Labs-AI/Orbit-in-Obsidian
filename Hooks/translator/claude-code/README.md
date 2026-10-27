@@ -24,7 +24,7 @@ This directory is the Claude Code adapter of [Translator](../README.md), package
 
 ## Requirements
 
-- **Claude Code 2.1.292 or newer**, the installer's existing minimum. Release **0.7.1** is verified against CLI **2.1.309**, npm `latest` checked on **2026-10-23**, using local fixtures rather than paid models; see the [0.7.1 record](../docs/testing.md#verification-record-for-071). Runtime behavior and settings are unchanged. The 0.7.0 CLI **2.1.302** and desktop-engine **2.1.299** results (app **2.42304.0**) remain historical; the desktop engine is not newly retested. Optional `agent.spawn` and `session.send` registrations are guarded; missing support does not disable ordinary translation, but those task-input paths need a host that offers the events. The older minimum is not newly verified; [earlier verification records](../docs/testing.md#verification-record-for-0616) remain historical.
+- **Claude Code 2.1.292 or newer**, the installer's existing minimum. Version **0.7.2** is verified against CLI **2.1.311** on **2026-10-28**, using isolated local fixtures rather than paid models; see the [0.7.2 record](../docs/testing.md#verification-record-for-072). Claude runtime behavior and settings are unchanged. The new `/translator usage` command and auxiliary receipt contract are Pi-only. The 0.7.0 CLI **2.1.302** and desktop-engine **2.1.299** results (app **2.42304.0**) remain historical; the desktop engine is not newly retested. Optional `agent.spawn` and `session.send` registrations are guarded; missing support does not disable ordinary translation, but those task-input paths need a host that offers the events. The older minimum is not newly verified; [earlier verification records](../docs/testing.md#verification-record-for-0616) remain historical.
 - **Node.js 22.19 or newer.**
 - The **complete `translator` directory**, not just this folder: the worker, `bridge.mjs`, imports `../shared/`.
 - Pi is **not** required. The default native backend translates through Claude Code's own isolated `$.model.complete` API, without copying credentials or starting another Claude process.
@@ -428,9 +428,13 @@ pane/command/button updates, persistent and memory-only queues, failed updates,
 stale session callbacks and repeated answer endings. Cancellation tests cover
 pending worker/model/finish phases and discarded late results; the separate
 real-host fixtures distinguish explicit output cancellation from ordinary headless interruption in both backends. No paid
-model calls are made by these fixtures. The [0.7.0 verification record](../docs/testing.md#verification-record-for-070)
-records actual suites on the CLI and bundled desktop engine, task/selection
-coverage, review fixes and remaining GUI/release acceptance boundaries.
+model calls are made by these fixtures. The [0.7.2 verification record](../docs/testing.md#verification-record-for-072)
+records the full suite on CLI 2.1.311, including **61 native plugin tests** with
+zero failures/skips. The missing-icon warning and marketplace advice remain
+non-gating; no marketplace acceptance or registry publication is implied.
+The [0.7.0 verification record](../docs/testing.md#verification-record-for-070)
+retains the earlier CLI and bundled desktop-engine evidence; that engine and
+manual GUI acceptance were not rerun for 0.7.2.
 
 To remove the mod, delete the `translator` link under each account's `skills/` directory and restart Claude Code. Keep the shared `translator` directory if Pi still uses it. Local records and caches are not deleted automatically.
 

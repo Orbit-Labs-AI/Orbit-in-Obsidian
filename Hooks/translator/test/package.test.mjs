@@ -63,12 +63,15 @@ test("the npm package ships the runtime and documentation, never tests or person
   const [packed] = Array.isArray(report) ? report : Object.values(report);
   const paths = packed.files.map((file) => file.path);
   for (const required of ["LICENSE", "README.md", "README.zh-CN.md", "CHANGELOG.md", "CHANGELOG.zh-CN.md", "package.json", "install.sh", "scripts/install.mjs", "cli.mjs",
-    "control.mjs", "import-history.mjs", "config.example.json", "shared/core.mjs", "shared/features.mjs", "shared/history.mjs", "shared/literals.mjs", "shared/recall.mjs", "shared/file-update.mjs", "pi/index.ts", "pi/settings.mjs", "pi/widget.mjs", "scripts/sync-shared.mjs",
+    "control.mjs", "import-history.mjs", "config.example.json", "shared/core.mjs", "shared/features.mjs", "shared/history.mjs", "shared/literals.mjs", "shared/recall.mjs", "shared/file-update.mjs", "pi/index.ts", "pi/settings.mjs", "pi/widget.mjs", "pi/subagents.mjs", "pi/handoff.mjs", "pi/usage.mjs", "scripts/sync-shared.mjs",
     "claude-code/bridge.mjs", "claude-code/SKILL.md", "claude-code/hooks/hooks.json", "claude-code/hooks/register.js", "claude-code/hooks/features.js", "claude-code/hooks/literals.js", "claude-code/hooks/recall.js", "claude-code/hooks/settings.js",
     "claude-code/.claude-plugin/plugin.json", "claude-code/types/index.d.ts", "docs/architecture.md"]) {
     assert.ok(paths.includes(required), `The package must include ${required}`);
   }
   assert.deepEqual(paths.filter((path) => /^(config\.json|history\/|claude-sessions\/|test\/|claude-code\/tests\/|claude-code\/\.claude-plugin\/types\/)/.test(path)), []);
+  assert.equal(packed.version, pkg.version, "The packed release version matches the source manifest");
+  assert.equal(pkg.license, "MIT");
+  assert.equal(readFileSync(join(root, "LICENSE"), "utf8"), readFileSync(new URL("../../../LICENSE", import.meta.url), "utf8"), "The package ships the complete repository license");
   assert.equal(pkg.bin["translator"], "control.mjs");
   assert.match(readFileSync(join(root, pkg.bin["translator"]), "utf8"), /^#!\/usr\/bin\/env node\n/);
   assert.equal(JSON.parse(readFileSync(join(root, "claude-code/.claude-plugin/plugin.json"), "utf8")).version, pkg.version, "The mod and the package share one version");

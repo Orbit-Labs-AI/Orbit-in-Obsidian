@@ -57,6 +57,7 @@ Use **↑/↓** to move, **Enter/Space** to change, and **Esc** to close; change
 ```text
 /translator
 /translator status
+/translator usage
 /translator help
 /translator input [on|off|toggle|status]
 /translator instruction [on|off|toggle|status]
@@ -94,6 +95,36 @@ same way. `model follow` explicitly masks a common pin; `model inherit` or
 including backend/timeout, while preserving unknown fields and Claude defaults.
 Existing branch overrides still win. See [all default commands](../README.md#default-settings-for-new-sessions).
 
+## Auxiliary usage accounting
+
+`/translator usage` is read-only and makes no model call. It reports Translator's **whole-session auxiliary** tokens/cost by `input`, `output` and `subagent`, including abandoned branches, separately from Pi's native totals. It shows unreported attempts, pending requests (including cancellation/timeouts awaiting a reply), outcome counts and persistence warnings. Input/output skips, cache hits, and pre-call configuration/model lookup failures create no receipts. Each invoked isolated completion has a unique receipt, including API failures, refusals, retries, each concurrent answer part, both directions of task preparation and child-report display. Child execution usage remains the subagent tool's responsibility, not Translator's.
+
+The public Metrics interoperability contract is:
+
+```typescript
+customType: "orbit.translator.usage.v1"
+data: {
+  version: 1,
+  requestId: string, // fresh UUID for each actual completion attempt
+  provider: string,
+  model: string,
+  usage: Usage | null, // Pi Usage: returned numeric fields only
+  status: string,
+  direction: "input" | "output" | "subagent",
+  nativeAccounting: false
+}
+```
+
+- Receipts use **only `pi.appendEntry()`**, a non-context custom entry. No native usage entry, tool-result rewrite, private API cast/patch or direct session JSONL write is involved. This release never emits `nativeAccounting: true`. The command does not change Pi's `/session` or footer totals. Claude Code and the standalone subprocess backend are outside this Pi extension contract.
+- Capture happens immediately when the provider result returns, **before** response/literal/operator validation, fallback or aggregation. Provider/model use the returned identity when available, otherwise the requested identity. Refusal and fallback are separate receipts under their own models. Returned usage survives a rejected translation; legacy card/journal `usage` aggregates are not an accounting source.
+- `usage` copies only finite nonnegative numeric Pi fields: `input`, `output`, `cacheRead`, `cacheWrite`, `totalTokens`, optional `reasoning` / `cacheWrite1h`, and `cost.{input,output,cacheRead,cacheWrite,total}`. Missing/malformed usage is `null`, never synthesized from text, token estimates, rates or earlier records. Reported zeros remain zeros. These are provider/SDK-reported values, not a billing guarantee; SDK defaults may themselves be zero. Reasoning and one-hour cache writes are subsets, not extra tokens to add.
+- `status` describes the attempt, **not translation acceptance**: `completed` (provider stop, even if empty or literals later fail), `refused`, `incomplete`, `error`, `cancelled`, `timeout`, or `interrupted`. Only returned usage is numeric; thrown errors carry no inferred usage or copied error text. No prompts, outputs, paths, credentials or provider payload extras are in the receipt.
+- Consumers read custom entries across `getEntries()` (**not only `getBranch()`**) and deduplicate `requestId` across the whole session before summing. Count `usage: null` as unreported, not zero. Do not sum legacy aggregates alongside these receipts, or add these auxiliary receipts into native totals. Reload/resume reads the same entries; forked/copied receipts retain their IDs and are counted once within the destination session. No historical backfill is attempted.
+
+**Cancellation and ownership.** Ordinary cancellation/timeout does not invent a zero receipt while the provider is still pending: the command shows that pending attempt, and its eventual result can still carry numeric usage even though its text is discarded. Before tree navigation, reload, shutdown or session replacement, unresolved attempts are sealed on the original branch with `status: "interrupted"` and `usage: null`. Those immutable receipts cannot later be revised by a late reply, and an invalid context never writes into a new owner. This deliberately leaves unknown costs when a provider reports too late for the owning session. Bare SDK disposal without a shutdown hook, or process termination, can lose pending accounting altogether.
+
+**Persistence and privacy.** No usage sidecar is added. Pi 1.4.0 buffers custom entries until its first user/assistant conversation message: a blocked first input has receipts in memory, not durable receipts on disk. In-process reload retains that buffer; exit or replacing that session can lose it. A later conversation message flushes buffered receipts. `--no-session` remains entirely in memory. A write failure warns and keeps best-effort in-memory totals for the current runtime; it never retries a model call and cannot promise durability after reload/exit. The older text-bearing translation journals remain separate, with their existing privacy rules; they are not recovered into this accounting stream. Durable receipts remain in the native session file after uninstall until that session is deleted. Do not treat these limits as complete provider billing coverage.
+
 ## Subagents
 
 Subagent support uses the public tool contract verified on **Pi 1.3.0 and 1.4.0**. It recognizes the tool named **`subagent`** with the parameter/result contract of Pi's shipped subagent example, also used by the inspected workbench adapter. It does not install, replace or launch a subagent tool, discover agent profiles, or change its trust/approval policy. Load your existing subagent extension separately.
@@ -108,7 +139,7 @@ With Input on, a public `tool_call` handler translates only these task strings:
 | Parallel | `{ tasks: [{ agent, task, cwd? }, …] }` | Every `tasks[i].task` |
 | Chain | `{ chain: [{ agent, task, cwd? }, …] }` | Every `chain[i].task` template |
 
-The example's optional top-level `cwd`, `agentScope` and `confirmProjectAgents` fields are preserved. Agent names, working directories, array order, approval flags and non-task fields are never translated. There must be exactly one mode. Other shapes or extra custom fields on a tool named `subagent` are **blocked with an unsupported-parameters warning when Input is on**, not guessed. Input off deliberately lets that tool receive its original arguments. Other tool names are untouched.
+The example's optional top-level `cwd`, `agentScope` and `confirmProjectAgents` fields are preserved. Agent names, working directories, array order, approval flags and non-task fields are never translated. There must be exactly one mode. Parallel batches must contain **1–8 valid tasks**, matching the shipped tool's limit; the complete batch is validated before any preview model call (including malformed later items or sparse arrays). Other shapes or extra custom fields on a tool named `subagent` are **blocked with an unsupported-parameters warning when Input is on**, not guessed. Input off deliberately lets that tool receive its original arguments. Other tool names are untouched.
 
 Each Chinese task uses the shared input preflight, literal masking, response safety, exact-input cache, translator model/thinking and optional language instruction. English tasks are submitted byte-for-byte without a suffix, but Input also prepares their **Chinese display-only preview**, independently of Output. Mixed tasks preserve already-Chinese sections and translate the English prose for display; the answer's brief-preface exemption does not apply. Literal-only tasks still need no call or record. The exact source, English submission and Chinese `displayText` remain separate; only Chinese-to-English results enter the input cache. Completed invocation/agent/index identities prevent repeat previews.
 
@@ -153,6 +184,7 @@ For supported tasks, the parent publishes an explicit `TRANSLATOR_PI_HANDOFF` co
 | `widget.mjs` | Below-editor toggle layout, theme, wrapping and native mouse hit testing |
 | `history.mjs` | Older records on the active branch, the shared, versioned exact-match cache, and the originals of refilled editor history and of a prompt `/tree` or `/fork` puts back |
 | `trace.mjs` | Journals kept beside the session; never writes to Pi's native session file |
+| `usage.mjs` | Per-attempt numeric auxiliary receipts, session ownership and whole-session usage summaries; never native accounting |
 | `model.mjs` | Chooses the translator: the session model, at `thinkingLevel` clamped to what it supports, and the model asked after a refusal |
 | `backend.mjs` | Isolated Pi subprocess used by the command-line tool and by Claude Code's optional Pi backend |
 
@@ -184,6 +216,8 @@ node --test test/pi-*.test.mjs test/output-parts.test.mjs test/backend.test.mjs
 
 The integration test uses the real Pi SDK, a settings entry generated by the installer, an isolated agent directory and a local HTTP model fixture. It checks the requests actually sent, the renderers, cache reuse, resuming from disk, restoring branch settings, translator-only model/thinking overrides in both directions, the isolation of answers, and the journal written when the first input fails. If the SDK is missing, the test is skipped and says so, which is not a pass. Set `PI_SDK_PATH` when Pi is not installed in its usual managed layout.
 
+`test/pi-usage.test.mjs` covers failed validation, refusal/fallback, missing/malformed usage, cancellation, timeout, concurrent-part failures, whole-session deduplication, stale owners, cache/skips, subagent previews/limits and persistence errors. `test/pi-usage-host.test.mjs` uses Pi 1.4.0 and a localhost-only provider to verify actual custom entries, unchanged native totals/context, disk resume, reload, tree/session replacement, first-input buffering and no-session storage. Run both with `node --test --test-concurrency=1 test/pi-usage*.test.mjs`.
+
 The focused subagent checks are:
 
 ```sh
@@ -212,9 +246,12 @@ local translator responses to verify Ctrl+Alt+C cancellation of input, output an
 both simultaneously. Reload/dispose/session replacement reject late results; a
 separate regression documents the ordinary idle-input abort limitation. Real CLI
 wire tests exclude synthetic global/ancestor instructions. These are not
-physical-terminal tests. The [0.7.1 compatibility record](../docs/testing.md#verification-record-for-071)
-records the new full-suite verification; no runtime adapter or configuration
-change is required. The [0.7.0 verification record](../docs/testing.md#verification-record-for-070)
+physical-terminal tests. The [0.7.2 verification record](../docs/testing.md#verification-record-for-072)
+records the full suite and auxiliary usage checks on **unmodified official Pi 1.4.0**.
+No host-core patch or configuration migration is required; reload after updating
+Translator to enable the new receipts. Pi 1.3.0 and older hosts were not rerun for
+0.7.2, and auxiliary usage is verified only on 1.4.0.
+The [0.7.0 verification record](../docs/testing.md#verification-record-for-070)
 reports the complete passing suite on Pi 1.3.0, including task boundaries,
 asymmetric filtering, literal safety, long parts, cache integrity and real
 steer/follow-up delivery ordering. Older minimum hosts were not retested for this

@@ -4,6 +4,22 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## 0.7.2 — 2026-10-28
+
+### Added
+
+- Pi `/translator usage` reports auxiliary translation tokens/cost separately from native totals. Numeric, non-context `orbit.translator.usage.v1` receipts identify each actual completion attempt—including failures, refusals, retries, concurrent answer parts and subagent previews—with no prompt/output text. Whole-session deduplication excludes cache hits, skips and legacy aggregates; `nativeAccounting` is always `false`.
+- Cancellation, missing usage and persistence limits are explicit: pending attempts await returned usage; navigation/reload/session replacement seals unresolved attempts as unreported on the original branch. No private session API or direct session-file writes are used. There is no usage sidecar: before Pi saves its first conversation message (including a blocked first input), receipts are memory-only; `--no-session`, write failures and bare disposal/termination also limit durability.
+
+### Fixed
+
+- Reject malformed subagent batches and parallel batches exceeding Pi's eight-task limit before any translation or Chinese-preview call. Supported task preparation remains sequential; dispatch and native usage are unchanged.
+
+### Notes
+
+- Verified with unmodified official Pi 1.4.0 and Claude Code CLI 2.1.311 using isolated local fixtures: 1,387 Node tests and 61 native Claude plugin tests passed, zero failures/skips. Packaging checks explicitly require the new `pi/usage.mjs` helper and the complete MIT license, and exclude personal data, tests and generated host declarations. See the [0.7.2 verification record](docs/testing.md#verification-record-for-072) for checks, warnings and limits.
+- Existing preferences, translation/cache contracts and Claude runtime behavior remain unchanged. No Pi core patch or configuration migration is required. Finish/cancel translations before updating a stable installed copy, preserve its data and registrations, then reload Pi and Claude plugins or start new sessions. Usage receipts begin with new attempts; old records are not backfilled. GitHub and npm publication are separate from local verification and do not update existing installations automatically.
+
 ## 0.7.1 — 2026-10-23
 
 ### Changed
