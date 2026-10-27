@@ -1,0 +1,19 @@
+{
+  "name": "@orbit-labs-ai/diagrams",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Obsidian plugin that draws Mermaid diagrams in calm, theme-aware colours that fit their space, with a full-size view and a heatmap diagram type",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Orbit-Labs-AI/orbit-tools.git",
+    "directory": "Obsidian/diagrams"
+  },
+  "homepage": "https://github.com/Orbit-Labs-AI/orbit-tools/tree/main/Obsidian/diagrams",
+  "bugs": { "url": "https://github.com/Orbit-Labs-AI/orbit-tools/issues" },
+  "keywords": ["obsidian", "obsidian-plugin", "mermaid", "diagrams", "theme", "heatmap"],
+  "engines": { "node": ">=22.19" },
+  "scripts": {
+    "test": "node --check main.js && bash -n install.sh"
+  }
+}

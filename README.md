@@ -18,6 +18,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 |---|---|---|---|
 | [Translator](Hooks/translator/) | Write prompts in Chinese and send English to the model; optionally read each answer in Chinese. Original prompts and display translations stay out of model context | Pi, Claude Code | [English](Hooks/translator/README.md) · [简体中文](Hooks/translator/README.zh-CN.md) |
 | [Tweet Card](Obsidian/tweet-card/) | Paste an X post link on its own line and see the post as a card with its text, uncropped media, quoted post, link preview, poll, article or Community Note | Obsidian | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
+| [Diagrams](Obsidian/diagrams/) | Mermaid diagrams in calm colours read from the current theme, natively in light and dark mode, sized to their space, with a full-size view with zoom and pan and a heatmap diagram type | Obsidian 1.14+ | [English](Obsidian/diagrams/README.md) · [简体中文](Obsidian/diagrams/README.zh-CN.md) |
 | [Split Explorer](Obsidian/split-explorer/) | Show the file explorer as a Human section above an Agent section, with the same folders and no new ones; notes are sorted by a property, other files and folders by rules; drops move items into the folder under the pointer, archiving keeps the folder path, hidden items such as `.claude` are shown in the Agent section by default, and Git-syncable history undoes every drop and keeps saved restore points. Part of the Orbit collaboration suite from 0.0.3 on | Obsidian (desktop) | [English](Obsidian/split-explorer/README.md) · [简体中文](Obsidian/split-explorer/README.zh-CN.md) |
 | [Orbit Identity](Obsidian/orbit-identity/) | Git identity, aliases and colored mentions, managed member folders, guarded attribution and structural Markdown indexes | Obsidian (desktop) | [English](Obsidian/orbit-identity/README.md) · [简体中文](Obsidian/orbit-identity/README.zh-CN.md) |
 | [Orbit Board](Obsidian/orbit-board/) | Status-based personal tasks and subtasks, rich mention rows, grouped decisions and inline threaded discussions | Obsidian + Orbit Identity | [English](Obsidian/orbit-board/README.md) · [简体中文](Obsidian/orbit-board/README.zh-CN.md) |
@@ -166,6 +167,7 @@ Orbit-Tools/
 │   ├── orbit-notify/            # Git activity, native desktop banners and a notification inbox
 │   ├── orbit-sync/              # Desktop Git sync, merging and shared plugin settings
 │   ├── orbit-collab-core/       # Shared protocol, builder and offline checks (not a plugin)
+│   ├── diagrams/                # Diagrams: Obsidian plugin, installer and documentation
 │   ├── split-explorer/          # Split Explorer: Obsidian plugin, installer, documentation and tests
 │   └── tweet-card/              # Tweet Card: Obsidian plugin, installer, documentation and tests
 ├── Gateways/
@@ -195,6 +197,13 @@ Tweet Card's tests also need Node.js 22.19 or newer; they use synthetic fixtures
 
 ```sh
 cd Obsidian/tweet-card
+npm test
+```
+
+Diagrams has no dependencies or build step; its check needs Node.js 22.19 or newer and covers syntax only. Rendering is checked by hand in an isolated test vault, as its [development and tests](Obsidian/diagrams/README.md#development-and-tests) section records:
+
+```sh
+cd Obsidian/diagrams
 npm test
 ```
 
