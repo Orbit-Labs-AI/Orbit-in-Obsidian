@@ -20,7 +20,7 @@
  * and Mermaid (loadMermaid); there are no other dependencies and no network requests.
  */
 
-const { Plugin, PluginSettingTab, Setting, Modal, loadMermaid, setIcon, moment } = require('obsidian');
+const { Plugin, PluginSettingTab, Setting, Modal, loadMermaid, setIcon, setTooltip, moment } = require('obsidian');
 
 const FONT_SIZE = 14;              // Mermaid's base text size; the readable floor is relative to it
 const CROP_PAD = 10;               // drawing units kept around the cropped drawing
@@ -34,6 +34,9 @@ const WIDTH_DRIVEN = new Set(['gantt', 'xychart', 'sankey', 'packet', 'heatmap']
 // The loaded plugin, for the heatmap type: Mermaid keeps the first heatmap definition it loaded for
 // as long as Obsidian runs, so that definition asks for the plugin that runs now, also after a reload.
 const LIVE = Symbol.for('orbit-diagrams.live');
+// Plugins of the Orbit collaboration suite that this one follows when they run.
+const IDENTITY_PLUGIN = 'orbit-identity';
+const SYNC_PLUGIN = 'orbit-sync';
 // Pictures with few labels may shrink further than graphs of boxes and text before they scroll.
 const PICTURES = new Set(['pie', 'quadrantChart', 'radar', 'venn']);
 const PICTURE_FLOOR = 0.5;
@@ -88,6 +91,10 @@ const STRINGS = {
     minFont: 'Smallest text size', minFontDesc: (n) => `Pixels. Below it a diagram keeps its size and its frame scrolls. Default ${n}.`,
     fullViewName: 'Full-size button', fullViewDesc: 'Show a button that opens a diagram with zoom and pan.',
     language: 'Language', languageDesc: 'Words in these settings and on buttons.', languageAuto: 'Follow Obsidian',
+    languageSuite: (name) => `Follows Orbit Identity: ${name}. Change it in Orbit Identity’s settings.`,
+    team: 'Team', teamTip: 'The team shares this setting: every member gets the same value.',
+    teamIntro: (maintainers) => `Team settings · managed by ${maintainers}. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device.`,
+    teamMaintainer: 'Team settings: the settings marked Team are the same for every member, and as a maintainer your changes reach everyone through Orbit Sync.',
     reset: 'Reset settings', resetDesc: 'Restore every option on this page to its default.', resetButton: 'Reset',
   },
   zh: {
@@ -103,6 +110,10 @@ const STRINGS = {
     minFont: '最小字号', minFontDesc: (n) => `像素。图再缩小就会低于它时，图保持大小，边框内可以滚动。默认 ${n}。`,
     fullViewName: '全尺寸按钮', fullViewDesc: '显示一个按钮，用来放大查看图表，可以缩放和拖动。',
     language: '语言', languageDesc: '设置页和按钮上的文字。', languageAuto: '跟随 Obsidian',
+    languageSuite: (name) => `跟随 Orbit Identity：${name}。请在 Orbit Identity 的设置中修改。`,
+    team: '团队', teamTip: '这是团队共享的设置：每位成员的值都相同。',
+    teamIntro: (maintainers) => `团队设置 · 由 ${maintainers} 统一管理。标有“团队”的设置对每位成员都相同，只能由维护者修改，Orbit Sync 会把它们应用到本设备。`,
+    teamMaintainer: '团队设置：标有“团队”的设置对每位成员都相同。你是维护者，你的修改会通过 Orbit Sync 同步给所有人。',
     reset: '恢复默认', resetDesc: '把本页所有选项恢复为默认值。', resetButton: '恢复',
   },
 };
@@ -1009,7 +1020,11 @@ class DiagramsPlugin extends Plugin {
     this.registerDomEvent(window, 'resize', () => this.queueAll());
     this.registerEvent(this.app.workspace.on('resize', () => this.queueAll()));
     this.addCommand({ id: 'redraw', name: this.t().redraw, callback: () => this.redrawAll(true) });
-    this.addSettingTab(new DiagramsSettingTab(this.app, this));
+    this.addSettingTab(this.settingTab = new DiagramsSettingTab(this.app, this));
+    // The suite: Orbit Identity's language and Orbit Sync's team settings, when they run.
+    for (const name of ['orbit-identity:preferences', 'orbit-language:changed', 'orbit-identity:loaded', 'orbit-identity:changed', 'orbit-sync:team-settings']) {
+      this.registerEvent(this.app.workspace.on(name, () => this.suiteChanged()));
+    }
     // A post-processor registration makes Obsidian render every open note again, now with this
     // theme (and with heatmaps known). Drawings made before the plugin ran are removed first, so
     // that Obsidian draws them again instead of recycling them.
@@ -1036,18 +1051,75 @@ class DiagramsPlugin extends Plugin {
     this.app.workspace.trigger('post-processor-change');
   }
 
+  // Words follow the suite's language while Orbit Identity runs, else this plugin's setting.
   t() {
-    const lang = this.settings.language === 'auto' ? (moment.locale().startsWith('zh') ? 'zh' : 'en') : this.settings.language;
-    return STRINGS[lang] || STRINGS.en;
+    const own = this.settings.language === 'auto' ? (moment.locale().startsWith('zh') ? 'zh' : 'en') : this.settings.language;
+    return STRINGS[this.identityLanguage() ?? own] || STRINGS.en;
+  }
+
+  // The suite's language from Orbit Identity, 'zh' or 'en', or null without it.
+  identityLanguage() {
+    let language;
+    try { language = this.app.plugins?.plugins?.[IDENTITY_PLUGIN]?.api?.preferences?.()?.language; } catch { return null; }
+    return typeof language === 'string' && language ? (/^zh/i.test(language) ? 'zh' : 'en') : null;
+  }
+
+  // Which settings the team shares through Orbit Sync while it runs ({ shared, editable, maintainers }),
+  // or null. On a member's device the shared settings are the maintainers' and cannot be changed here.
+  teamSettings() {
+    let info;
+    try { info = this.app.plugins?.plugins?.[SYNC_PLUGIN]?.api?.teamSettings?.(this.manifest.id); } catch { return null; }
+    if (!info || typeof info !== 'object' || !info.managed) return null;
+    const list = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []);
+    const local = list(info.local);
+    const shared = Object.keys(DEFAULTS).filter((key) => !local.includes(key));
+    return shared.length ? { shared, editable: info.editable !== false, maintainers: list(info.maintainers) } : null;
+  }
+
+  // The suite's language or team settings changed: buttons and an open settings page follow.
+  suiteChanged() {
+    if (this.unloaded) return;
+    this.relabel();
+    this.redrawSettings();
+  }
+
+  relabel() {
+    const label = this.t().fullView;
+    for (const doc of this.documents()) {
+      for (const button of doc.body.querySelectorAll('.orbit-diagrams-tools button')) button.setAttribute('aria-label', label);
+    }
+  }
+
+  redrawSettings() {
+    if (this.settingTab?.containerEl?.isConnected) this.settingTab.display();
   }
 
   // The theme and fitting change how a diagram is drawn, so they draw every diagram again; the
   // other settings only change how a drawing is placed.
   async saveSettings(before) {
     await this.saveData(this.settings);
+    this.settingsChanged(before);
+  }
+
+  settingsChanged(before) {
     const drawn = !before || before.theme !== this.settings.theme || before.fit !== this.settings.fit;
     this.applySettings({ redraw: drawn });
     if (!drawn) this.queueAll();
+    if (before?.language !== this.settings.language) this.relabel();
+  }
+
+  // Obsidian, and Orbit Sync after it writes the team's settings, call this when data.json changed
+  // on disk. The settings are read again and applied at once; without a change it does nothing.
+  async onExternalSettingsChange() {
+    if (this.unloaded || !this.mermaid) return;
+    let data;
+    try { data = await this.loadData(); } catch (error) { console.error('[Diagrams] could not read the settings', error); return; }
+    const next = sanitizeSettings(data);
+    if (JSON.stringify(next) === JSON.stringify(this.settings)) return;
+    const before = this.settings;
+    this.settings = next;
+    this.settingsChanged(before);
+    this.redrawSettings();
   }
 
   applySettings({ redraw }) {
@@ -1535,18 +1607,34 @@ class DiagramsSettingTab extends PluginSettingTab {
     const plugin = this.plugin;
     const s = plugin.settings;
     const t = plugin.t();
+    const team = plugin.teamSettings();
+    const scroll = containerEl.scrollTop;
     containerEl.empty();
+    // Team settings (Orbit Sync): who manages them; on a member's device their controls are off.
+    if (team) {
+      const who = team.maintainers.map((login) => `@${login}`).join(t === STRINGS.zh ? '、' : ', ') || t.team;
+      containerEl.createDiv({ cls: 'orbit-diagrams-team-note', text: team.editable ? t.teamMaintainer : t.teamIntro(who) });
+    }
+    const mark = (setting, ...keys) => {
+      if (!team || !keys.some((key) => team.shared.includes(key))) return setting;
+      setTooltip(setting.nameEl.createSpan({ cls: 'orbit-diagrams-team', text: t.team }), t.teamTip);
+      if (!team.editable) {
+        setting.setDisabled(true);
+        setting.settingEl.addClass('orbit-diagrams-locked');
+      }
+      return setting;
+    };
     const update = async (key, value, redisplay = true) => {
       const before = { ...plugin.settings };
       plugin.settings[key] = value;
       await plugin.saveSettings(before);
       if (redisplay) this.display();
     };
-    const toggle = (key, name, desc) => new Setting(containerEl).setName(name).setDesc(desc)
-      .addToggle(c => c.setValue(s[key]).onChange((v) => update(key, v)));
-    const slider = (key, name, desc, step) => new Setting(containerEl).setName(name).setDesc(desc(DEFAULTS[key]))
+    const toggle = (key, name, desc) => mark(new Setting(containerEl).setName(name).setDesc(desc)
+      .addToggle(c => c.setValue(s[key]).onChange((v) => update(key, v))), key);
+    const slider = (key, name, desc, step) => mark(new Setting(containerEl).setName(name).setDesc(desc(DEFAULTS[key]))
       .addSlider(c => c.setLimits(LIMITS[key][0], LIMITS[key][1], step).setValue(s[key]).setDynamicTooltip()
-        .onChange((v) => update(key, v, false)));
+        .onChange((v) => update(key, v, false))), key);
 
     new Setting(containerEl).setName(t.look).setHeading();
     toggle('theme', t.theme, t.themeDesc);
@@ -1559,16 +1647,21 @@ class DiagramsSettingTab extends PluginSettingTab {
     slider('maxHeight', t.maxHeight, t.maxHeightDesc, 5);
     slider('minFont', t.minFont, t.minFontDesc, 1);
     new Setting(containerEl).setName(t.other).setHeading();
-    new Setting(containerEl).setName(t.language).setDesc(t.languageDesc)
-      .addDropdown(d => d.addOptions({ auto: t.languageAuto, en: 'English', zh: '简体中文' }).setValue(s.language)
+    // While Orbit Identity runs, the words follow the suite's language, set there.
+    const suite = plugin.identityLanguage();
+    const names = { auto: t.languageAuto, en: 'English', zh: '简体中文' };
+    const language = new Setting(containerEl).setName(t.language).setDesc(suite ? t.languageSuite(names[suite]) : t.languageDesc)
+      .addDropdown(d => d.addOptions(names).setValue(suite ?? s.language).setDisabled(Boolean(suite))
         .onChange((v) => update('language', v)));
-    new Setting(containerEl).setName(t.reset).setDesc(t.resetDesc)
+    if (!suite) mark(language, 'language');
+    mark(new Setting(containerEl).setName(t.reset).setDesc(t.resetDesc)
       .addButton(b => b.setButtonText(t.resetButton).onClick(async () => {
         const before = { ...plugin.settings };
         plugin.settings = { ...DEFAULTS };
         await plugin.saveSettings(before);
         this.display();
-      }));
+      })), ...Object.keys(DEFAULTS));
+    containerEl.scrollTop = scroll;
   }
 }
 
