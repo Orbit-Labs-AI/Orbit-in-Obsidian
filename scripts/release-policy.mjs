@@ -6,6 +6,7 @@ import path from 'node:path';
 export const TOOLS = {
   translator: { directory: 'Hooks/translator', branch: 'translator', baseline: '0.6.1', manifests: ['package.json', 'claude-code/.claude-plugin/plugin.json'] },
   'tweet-card': { directory: 'Obsidian/tweet-card', branch: 'tweet-card', baseline: '0.0.0', manifests: ['package.json', 'manifest.json'] },
+  diagrams: { directory: 'Obsidian/diagrams', branch: 'diagrams', baseline: '0.0.0', manifests: ['package.json', 'manifest.json'] },
   'pi-metrics': { directory: 'Pi/pi-metrics', branch: 'pi-metrics', baseline: '0.0.0', manifests: ['package.json'] },
   // Last documented local predecessor; only the 0.0.4 source snapshot is available.
   // See Pi/rich-markdown/docs/provenance.md; do not synthesize older release tags.
