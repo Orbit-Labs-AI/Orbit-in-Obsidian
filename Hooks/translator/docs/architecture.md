@@ -2,7 +2,11 @@
 
 This document describes how Translator is built: the source layout, the
 dependency rules, what the installer creates, and how each agent translates a
-prompt, task or answer. The **0.7.0** candidate adds independent host defaults,
+prompt, task or answer. Version **0.7.2** adds [Pi auxiliary usage receipts](#pi-auxiliary-usage-receipts)
+through public custom entries, separately from native accounting, and validates
+subagent batches before any translation call. It needs no Pi core patch; see the
+[0.7.2 verification record](testing.md#verification-record-for-072) for the
+unmodified official Pi 1.4.0 checks and persistence limits. The **0.7.0** release added independent host defaults,
 Pi/Claude subagent boundaries, pending-selection display, and asymmetric
 input/output filtering (`literal-whitelist-v9`), including Chinese display previews
 for English task instructions without rewriting their English submission. See the
@@ -120,6 +124,8 @@ translator/
 │   ├── package.test.mjs              # npm data directory, npx refusal, tarball contents
 │   ├── pi-input.test.mjs             # Pi submission, images, failure blocking
 │   ├── pi-output.test.mjs            # Pi final-answer lifecycle and failure isolation
+│   ├── pi-usage.test.mjs             # Numeric receipts, ownership, failure and deduplication
+│   ├── pi-usage-host.test.mjs        # Official Pi 1.4.0 persistence and native/context isolation
 │   ├── pi-history.test.mjs           # Pi editor history: refilled English rows mapped to originals
 │   ├── pi-tui.test.mjs               # Real Pi terminal via tmux: /tree and /fork put originals back
 │   ├── output-parts.test.mjs         # Long answers: cuts, parts at once, deadlines, stops

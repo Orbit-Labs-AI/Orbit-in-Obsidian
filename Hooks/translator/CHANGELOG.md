@@ -4,7 +4,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
-## Unreleased
+## 0.7.2 — 2026-10-28
 
 ### Added
 
@@ -14,6 +14,11 @@ All notable changes to Translator, newest first. A routine release raises only t
 ### Fixed
 
 - Reject malformed subagent batches and parallel batches exceeding Pi's eight-task limit before any translation or Chinese-preview call. Supported task preparation remains sequential; dispatch and native usage are unchanged.
+
+### Notes
+
+- Verified with unmodified official Pi 1.4.0 and Claude Code CLI 2.1.311 using isolated local fixtures: 1,387 Node tests and 61 native Claude plugin tests passed, zero failures/skips. Packaging checks explicitly require the new `pi/usage.mjs` helper and the complete MIT license, and exclude personal data, tests and generated host declarations. See the [0.7.2 verification record](docs/testing.md#verification-record-for-072) for checks, warnings and limits.
+- Existing preferences, translation/cache contracts and Claude runtime behavior remain unchanged. No Pi core patch or configuration migration is required. Finish/cancel translations before updating a stable installed copy, preserve its data and registrations, then reload Pi and Claude plugins or start new sessions. Usage receipts begin with new attempts; old records are not backfilled. GitHub and npm publication are separate from local verification and do not update existing installations automatically.
 
 ## 0.7.1 — 2026-10-23
 
