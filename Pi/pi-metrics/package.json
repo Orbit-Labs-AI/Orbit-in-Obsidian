@@ -1,13 +1,26 @@
 {
   "name": "@orbit-labs-ai/pi-metrics",
-  "version": "0.0.6",
-  "private": true,
+  "version": "0.0.7",
+  "publishConfig": { "access": "public" },
+  "files": [
+    "index.ts",
+    "metrics.ts",
+    "footer.ts",
+    "agents.ts",
+    "agent-bridge.ts",
+    "translator.ts",
+    "LICENSE",
+    "README.md",
+    "README.zh-CN.md",
+    "CHANGELOG.md",
+    "CHANGELOG.zh-CN.md"
+  ],
   "description": "Observed latency, TTFT-excluded decode-speed estimates, live stream rates, and full numerical session measurements for Pi.",
   "type": "module",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Orbit-Labs-AI/orbit-tools.git",
+    "url": "https://github.com/Orbit-Labs-AI/Orbit-Tools.git",
     "directory": "Pi/pi-metrics"
   },
   "keywords": ["pi-package", "pi-extension", "ttft", "tps", "metrics"],
@@ -26,6 +39,7 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "test:cli": "node --test test/pi-cli.test.mjs",
+    "test:package": "node --test test/package.test.mjs",
     "typecheck": "node scripts/typecheck.mjs"
   }
 }

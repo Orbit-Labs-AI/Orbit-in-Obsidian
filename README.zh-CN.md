@@ -27,7 +27,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | [Orbit Notify](Obsidian/orbit-notify/) | 根据只读 Git 动态（含 `@所有人` 在内的提及、评论、编辑、决策结果）、Orbit 提醒和 Agent 审阅请求发出 macOS／Windows 原生横幅；双分区收件箱、合并、延后及本地去重 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-notify/README.zh-CN.md) · [English](Obsidian/orbit-notify/README.md) |
 | [Orbit Sync](Obsidian/orbit-sync/) | 共享笔记库的桌面端 Git 同步：在一个周期内提交、拉取、不写冲突标记地合并同时进行的编辑并推送，附冲突记录及团队共享的插件设置 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-sync/README.zh-CN.md) · [English](Obsidian/orbit-sync/README.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，使用 Pi 当前工具配置，支持持久并行任务、双向媒体、引用续聊、共享偏好／目标、有界任务／每日记忆、单独开启的小时反馈、指定范围复盘、有上下文的提醒及静默等待的编号结果 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
-| [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 活动 TTFT／TPS 和性能优先单行页脚；显式接入子／其他智能体观测，单列只有用量的 subagent 报告 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
+| [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 活动 TTFT／TPS 和性能优先单行页脚；显式接入子／其他智能体观测，显示原生用量及独立的 Translator 收据小计 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
 | [pi-notify](Pi/pi-notify/README.zh-CN.md) | 默认 macOS 原生横幅，可选声音／铃声、Pi 适配器及 Orbit Notify 复用的原生模块；可见性由系统权限控制 | macOS 12+、Python 3.10+；已验证 Pi 1.4.0；桌面 JS 适配器 | [简体中文](Pi/pi-notify/README.zh-CN.md) · [English](Pi/pi-notify/README.md) |
 | [Rich Markdown（richmd）](Pi/rich-markdown/) | 丰富 Markdown／公式、本地输入辅助与可缩放图表／图像，以及私密预览；不改写已存消息 | Pi 版本恰好为 1.3.0 或 1.4.0 | [简体中文](Pi/rich-markdown/README.zh-CN.md) · [English](Pi/rich-markdown/README.md) |
 
@@ -120,15 +120,23 @@ pnpm --dir Obsidian/orbit-collab-core test
 
 ### Pi Metrics
 
-本地 Pi 扩展：活动 TTFT 跨工具轮次保持不变，有效 TPS 用报告的输出量（包含推理）除以首次观测到 token 至响应完成的时间来估计解码速度，排除每个请求的 TTFT，并另行显示实时近似已观测流速率。0.0.6 版增加性能优先单行布局，以及显式接入的子／其他智能体 TTFT／TPS。自带 subagent 详情只有用量、没有请求时钟；调度器接入文档所述桥接前，这些报告仍只显示用量，绝不用父工具总耗时替代。带版本的会话记录保留逐请求、活动／工具计时及所有采样点，不降采样、不额外调用模型。页脚显示上下文、缓存及原生全会话用量／费用，性能跟随当前分支。无法观测的隐藏思考细节保持未知：这些是客户端观测估计，不是精确的服务端 TTFT 或解码速度测量。
+本地 Pi 扩展：活动 TTFT 跨工具轮次保持不变，有效 TPS 用报告的输出量（包含推理）除以首次观测到 token 至响应完成的时间来估计解码速度，排除每个请求的 TTFT，并另行显示实时近似已观测流速率。性能优先单行布局也显示显式接入的子／其他智能体 TTFT／TPS。自带 subagent 详情只有用量、没有请求时钟；调度器接入文档所述桥接前，这些报告仍只显示用量，绝不用父工具总耗时替代。带版本的会话记录保留逐请求、活动／工具计时及所有采样点，不降采样、不额外调用模型。页脚显示上下文、缓存及原生全会话用量／费用，性能跟随当前分支。无法观测的隐藏思考细节保持未知：这些是客户端观测估计，不是精确的服务端 TTFT 或解码速度测量。
 
-需要 Pi 1.1.0+ 和 Node.js 22.19+；依赖由 Pi 提供，无需 npm install 或构建。版本 [`0.0.6`](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/pi-metrics-v0.0.6) 通过 GitHub Release 分发；包保持 private，未发布到 npm。在仓库根目录试用一次：
+**0.0.7** 版澄清原生全会话计量（已包含通过工具报告的子 agent 用量），并根据兼容的逐次尝试收据独立显示 **Translator reported usage（Translator 已报告用量）** 小计。缺少收据或未报告用量不能证明零费用；不显示合并账单，性能和原生总量不变。
+
+需要 Pi 1.1.0+ 和 Node.js 22.19+；候选版使用未经修改的官方 Pi 1.4.0 SDK 检查。宿主 peer 依赖由 Pi 提供，不内置 Pi，无需单独安装依赖或构建。已为以 `@orbit-labs-ai/pi-metrics` 名称进行**首次公开 npm 分发**及 GitHub 发布做好准备，尚未确认发布完成。维护者验证 npm 可获取后：
+
+```sh
+pi install npm:@orbit-labs-ai/pi-metrics@0.0.7
+```
+
+该版本已固定。发布前，或从仓库根目录单次试用源码：
 
 ```sh
 pi -e ./Pi/pi-metrics/index.ts
 ```
 
-持久使用时，请手动复制到切分支工作目录之外一个全新、稳定的目录。安装、指标定义、页脚冲突、隐私和验证边界见 [Pi Metrics 使用指南](Pi/pi-metrics/README.zh-CN.md)，版本历史见[更新日志](Pi/pi-metrics/CHANGELOG.zh-CN.md)。
+现有本地副本不会自动更新：切换到 npm 前，请在空闲时移除其精确注册项，或在切分支工作目录之外注册全新的稳定副本。不要加载两份。白名单 npm tarball 包含 `translator.ts` 和本地 MIT 许可证，不含测试、日志、个人运行数据、生成的宿主声明或打包依赖。安装／卸载、指标定义、页脚冲突、隐私和验证边界见 [Pi Metrics 使用指南](Pi/pi-metrics/README.zh-CN.md)，版本历史见[更新日志](Pi/pi-metrics/CHANGELOG.zh-CN.md)。
 
 ### Rich Markdown（richmd）
 
@@ -227,9 +235,10 @@ Pi Metrics 使用离线核心、真实 SDK 本地 provider，以及渲染器／�
 ```sh
 npm --prefix Pi/pi-metrics test
 npm --prefix Pi/pi-metrics run typecheck
+npm --prefix Pi/pi-metrics run test:package
 ```
 
-缺少 Pi 时，依赖宿主的测试会跳过；真实 fullscreen／regular 终端测试还需要 macOS／Linux 上的 tmux。可用 `npm --prefix Pi/pi-metrics run test:cli` 单独运行隔离的安装／卸载、JSON、重载与终端检查。类型检查需要 Pi SDK 和现有 TypeScript 编译器。[测试说明](Pi/pi-metrics/README.zh-CN.md#开发与测试)涵盖 `PI_SDK_PATH`、`PI_TSC_PATH`、本机已验证结果，以及尚待完成的桌面终端／provider 验证。
+打包检查覆盖 dry-run／实际 tarball 内容及隔离 SDK 加载，不执行安装或调用 provider。npm 包不包含测试和开发脚本。缺少 Pi 时，依赖宿主的测试会跳过；真实 fullscreen／regular 终端测试还需要 macOS／Linux 上的 tmux。可用 `npm --prefix Pi/pi-metrics run test:cli` 单独运行隔离的安装／卸载、JSON、重载与终端检查。类型检查需要 Pi SDK 和现有 TypeScript 编译器。[测试说明](Pi/pi-metrics/README.zh-CN.md#开发与测试)涵盖 `PI_SDK_PATH`、`PI_TSC_PATH`、本机已验证结果，以及尚待完成的桌面终端／provider 验证。
 
 Rich Markdown 完整测试要求 macOS／Linux，且 Pi SDK/TUI 必须配套、版本恰好为 1.3.0 或 1.4.0；缺少必需的宿主测试依赖时会失败，而非跳过。不使用付费模型或个人设置：
 

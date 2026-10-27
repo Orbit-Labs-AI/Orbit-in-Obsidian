@@ -4,29 +4,53 @@
 
 为 Pi 提供可观测的活动延迟、包含推理用量但**排除 TTFT 的解码速度估计**，以及快速、实时变化的近似已观测流速率。显式接入的 bridge 可为子 SDK 会话及其他 agent 提供独立归属的请求 TTFT／TPS；兼容的 `subagent` 工具 details 在没有计时时提供仅用量报告。数值测量保存在 Pi 会话中。存在兼容的逐次尝试收据时，`/metrics` 和详情还会独立显示 **Translator reported usage（Translator 已报告用量）**；原生总量仍保持原生口径。扩展不修改提示词、不包装 provider、不额外调用模型，也不尝试恢复模型的私有推理内容。
 
-**版本：** `0.0.6`（[GitHub Release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.6)）；父会话测量 schema 为 **2**，agent 事件契约为 **1**。包保持 private，未发布到 npm。参见[更新日志](CHANGELOG.zh-CN.md)。
+**版本：** `0.0.7`；父会话测量 schema 为 **2**，agent 事件契约为 **1**。已为以 `@orbit-labs-ai/pi-metrics` 名称进行**首次公开 npm 分发**及 GitHub 发布做好准备。尚未确认发布完成；下文 npm 命令仅在维护者验证 `0.0.7` 已可获取后适用。参见[更新日志](CHANGELOG.zh-CN.md)。
 
 ## 环境要求
 
 - **Pi 1.1.0+**、**Node.js 22.19+**。
-- Pi 提供 `@earendil-works/pi-coding-agent`、`@earendil-works/pi-ai` 和 `@earendil-works/pi-tui`，无需 `npm install` 或构建。
+- Pi 以宿主 peer 依赖提供 `@earendil-works/pi-coding-agent`、`@earendil-works/pi-ai` 和 `@earendil-works/pi-tui`，不将其打包。无需单独执行 `npm install` 或构建。发布候选版使用未经修改的官方 Pi **1.4.0** SDK 检查。
 - 页脚需要交互式终端 UI。print、JSON、RPC 和 SDK 会话仍可记录数据。`/metrics` 通知需要支持 UI 的宿主，例如 TUI 或支持相应协议的 RPC 客户端。
 
 ## 快速开始
 
-在**仓库根目录**运行，仅本次加载，不注册持久安装：
+确认 npm 发布后，加载固定版本的包，仅本次使用，不注册持久安装：
 
 ```sh
-pi -e ./Pi/pi-metrics/index.ts
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.7
 ```
 
 如需只记录、不替换页脚：
 
 ```sh
-pi -e ./Pi/pi-metrics/index.ts --metrics-no-footer
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.7 --metrics-no-footer
 ```
 
-加载本身不发送模型请求。日常提示词及 Pi 自身的后台工作仍遵循你的 provider 配置和计费规则。
+发布前，或进行源码开发时，改在**仓库根目录**加载：
+
+```sh
+pi -e ./Pi/pi-metrics/index.ts
+```
+
+源码命令也接受 `--metrics-no-footer`。不要与现有安装同时加载第二份。加载本身不发送模型请求；解析 npm 来源会从注册表下载包代码。日常提示词及 Pi 自身的后台工作仍遵循你的 provider 配置和计费规则。
+
+## 持久 npm 安装
+
+维护者确认 npm 可获取后：
+
+```sh
+pi install npm:@orbit-labs-ai/pi-metrics@0.0.7
+```
+
+Pi 将包安装到其托管 npm 目录，并注册到个人 Pi 设置。新建会话，或在空闲时执行 `/reload`。精确版本已**固定**：`pi update --extensions` 会核对安装状态，但不会将其提升到新版本。更新需要明确指定新版本；不要替换活跃会话正在使用的文件，也不要加载两份副本。
+
+### 从 0.0.6 升级
+
+已有本地副本不会自动更新。先检查 `pi list`，等待空闲后，使用旧 Metrics 注册项的精确来源／路径移除注册，再安装固定 npm 版本（确认发布之后），或注册一个全新的稳定副本。保留旧本地目录，直到没有会话使用它。不要移除无关包或改写会话历史。父会话 schema 2 和 agent 契约 1 不变。Translator 用量报告需要单独升级到支持收据的 Translator；无法回填早期缺失收据，也不会自动转发子会话收据。
+
+### 包含文件
+
+公开 tarball 使用明确的文件白名单：六个运行时 TypeScript 模块（`index.ts`、`metrics.ts`、`footer.ts`、`agents.ts`、`agent-bridge.ts`、**`translator.ts`**）、`package.json`、中英文 README、中英文更新日志，以及从仓库复制的本地 **MIT `LICENSE`**。不包含测试、开发脚本、日志、个人运行数据、生成的宿主类型声明或打包依赖。`translator.ts` 仅读取兼容的用量收据，不是内置的 Translator 工具副本。Pi 仍是运行宿主，而不是与 Metrics 一同安装的包依赖。
 
 ## 持久本地安装
 
@@ -36,7 +60,6 @@ pi -e ./Pi/pi-metrics/index.ts --metrics-no-footer
 mkdir -p "$HOME/.local/share/orbit-tools" &&
 mkdir "$HOME/.local/share/orbit-tools/pi-metrics" &&
 cp -R ./Pi/pi-metrics/. "$HOME/.local/share/orbit-tools/pi-metrics/" &&
-cp ./LICENSE "$HOME/.local/share/orbit-tools/pi-metrics/LICENSE" &&
 pi install "$HOME/.local/share/orbit-tools/pi-metrics"
 ```
 
@@ -293,7 +316,11 @@ const childMetrics = createAgentMetricsBridge({
 npm --prefix Pi/pi-metrics test
 npm --prefix Pi/pi-metrics run typecheck
 npm --prefix Pi/pi-metrics run test:cli
+npm --prefix Pi/pi-metrics run test:package
+(cd Pi/pi-metrics && npm pack --dry-run --ignore-scripts)
 ```
+
+请在仓库检出目录中运行：npm tarball 有意不包含测试和开发脚本。`test:package` 验证 dry-run 及实际 tarball 的精确文件清单、公开发布元数据、仅由宿主提供的 peer 依赖及复制的 MIT 许可证，然后在检出目录之外解包，使用真实 SDK 和干净的临时配置加载包清单。通过合成 Translator 收据验证 `/metrics` 和 `/metrics details`，不执行安装，不调用 provider 或网络。打包使用离线 npm 和空的临时 npm 配置，不读取注册表凭据或真实 provider 设置。解包需要 `tar`（受支持的 macOS／Linux 测试宿主已提供）。
 
 测试使用合成时钟、隔离的本地 HTTP provider、真实 Pi SDK 及已安装包声明的 `bin.pi` 可执行文件。完整测试包含**仅在临时配置目录中**的安装／移除。如果禁止执行安装命令，可运行不安装的子集；Node 参数必须位于文件列表**之前**（通过 `npm test --` 追加参数不会过滤此脚本）：
 
@@ -322,7 +349,7 @@ npm --prefix Pi/pi-metrics run typecheck
 
 `PI_SDK_PATH` 指向文件而非目录；`PI_TSC_PATH` 指向编译器 JavaScript 入口，而非 shell wrapper。运行时不需要这两个设置。类型检查不生成构建产物。
 
-**未发布版本验证：** 完整离线测试集在 macOS、Pi 1.4.0、Node.js 26.12.0 和 tmux 3.8 下通过 **93 项测试，无跳过**。另外单独运行的 `test:cli` **6 项全部通过**。通过 `PI_TSC_PATH` 使用现有 TypeScript 5.9.3 编译器，严格 SDK 类型检查通过。较早一次完整运行有两项终端 fixture 失败，原因是摘要首行超出 32 行视口；现用更高视口检查报告，保留断言，再恢复 32 行执行原有页脚检查。完整重跑通过。Translator 收据是合成 fixture，不是真实 provider 或生产者到父会话转发测试。这不是发布或激活：更新仍需使用全新、经过测试的稳定快照，收据可用性还要求升级到兼容的 Translator。
+**0.0.7 发布候选版验证（2026-10-28）：** 在 macOS、**未经修改的官方 Pi 1.4.0** SDK、Node.js 26.12.0 和 tmux 3.8 下，最终不加过滤的 `npm test` **通过 95 项测试，零失败／跳过**，包括全部四项安装／移除 CLI 测试，以及两项无需安装的单次加载终端测试。使用现有 TypeScript **5.9.3** 编译器，通过严格 SDK 类型检查。较早的委派检查通过 91 项选定测试，把四项安装测试留给维护者；父任务的完整运行取代该部分结果。打包检查 **2/2 通过**，包含 `npm pack --dry-run`、无打包依赖的实际 **12 文件** tarball，以及无 provider／网络调用的隔离清单加载和两个命令。npm／GitHub 发布和活跃安装启用是独立操作。本套件的 Translator 收据是合成 fixture，不是真实 provider 或生产者到父会话转发测试。
 
 **本机发布验证：** 0.0.6 通过完整测试集 **84 项测试，无跳过**，包括在临时配置中执行的四项依赖安装操作的 CLI 测试、真实 SDK 子会话接入／工具 details 计量，以及隔离 tmux 的 fullscreen／regular 检查；环境为 macOS、Pi 1.4.0 SDK、Node.js 26.12.0、tmux 3.8。使用已存在的 TypeScript 5.9.3 编译器及文档中的 `PI_TSC_PATH` 覆盖参数，通过严格 SDK 类型检查。较早一次完整运行在本机同时运行其他测试集时，fullscreen 终端测试等待折叠页脚超时；随后的完整重跑及另外两次 `test:cli` 运行均通过。0.0.5 在 macOS、Pi 1.3.0、Node.js 26.12.0 下通过 **69 项测试，无跳过**，严格 TypeScript 检查通过，包含隔离 tmux 的鼠标／键盘／详情检查。0.0.4 在 Pi 1.2.0、Node.js 26.8.2、tmux 3.7c 下通过 62 项测试，无跳过，严格 TypeScript 检查通过。0.0.3 及以前的版本在 Pi 1.1.0 上验证。
 
@@ -330,14 +357,20 @@ npm --prefix Pi/pi-metrics run typecheck
 
 ## 卸载
 
-对于示例安装：
+对于固定 npm 版本示例：
+
+```sh
+pi remove npm:@orbit-labs-ai/pi-metrics@0.0.7
+```
+
+对于本地副本示例：
 
 ```sh
 pi remove "$HOME/.local/share/orbit-tools/pi-metrics"
 ```
 
-若路径不同，使用实际注册路径，再在空闲时重载或重启 Pi。单次加载则退出后不再传入 `-e`。移除只取消注册，不删除工具副本目录；确认没有会话使用后才能删除。**会话历史及指标保留**：卸载不改写会话、不清除用量／费用。删除会话是需要单独明确执行的操作。
+若来源／路径不同，使用实际注册项，再在空闲时重载或重启 Pi。单次加载则退出后不再传入 `-e`。npm 移除会取消注册并删除托管包；本地移除只取消路径注册，不删除工具副本目录。确认没有会话使用后才能删除该目录。**会话历史及指标保留**：卸载不改写会话、不清除用量／费用。删除会话是需要单独明确执行的操作。
 
 ## 许可证
 
-[MIT](../../LICENSE) © 2026 Orbit Labs contributors。稳定副本安装示例会将许可证一并复制。
+[MIT](LICENSE) © 2026 Orbit Labs contributors。npm tarball 和稳定副本安装示例均在工具目录内包含仓库的 MIT 许可证。

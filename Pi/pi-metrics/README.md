@@ -4,29 +4,53 @@ English | [简体中文](README.zh-CN.md)
 
 Observed activity latency, a reasoning-inclusive **decode-speed estimate excluding TTFT**, and a quick, real-time approximate observed-stream rate for Pi. An opt-in bridge adds separately attributed request TTFT/TPS for child SDK sessions and other agents; compatible `subagent` tool details provide usage-only reports when timing is unavailable. Numerical measurements stay in Pi's session storage. `/metrics` and details also show **Translator reported usage** separately when compatible per-attempt receipts are present; native totals remain native. The extension does not change prompts, wrap providers, make extra model calls, or attempt to recover private model reasoning.
 
-**Version:** `0.0.6` ([GitHub release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.6)); parent measurement schema **2**, agent event contract **1**. The package remains private and is not published to npm. See the [changelog](CHANGELOG.md).
+**Version:** `0.0.7`; parent measurement schema **2**, agent event contract **1**. Prepared for the **first public npm distribution** as `@orbit-labs-ai/pi-metrics`, alongside the GitHub release. Publication is not yet confirmed; the npm commands below apply only after the maintainer verifies that `0.0.7` is available. See the [changelog](CHANGELOG.md).
 
 ## Requirements
 
 - **Pi 1.1.0+**, **Node.js 22.19+**.
-- Pi supplies `@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, and `@earendil-works/pi-tui`. No `npm install` or build is needed.
+- Pi supplies `@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, and `@earendil-works/pi-tui` as host peers; they are not bundled. No separate `npm install` or build is needed. The release candidate is checked against the unmodified official Pi **1.4.0** SDK.
 - The footer requires the interactive terminal UI. Recording also works in print, JSON, RPC and SDK sessions. `/metrics` notifications require a UI-capable host, such as the TUI or a supporting RPC client.
 
 ## Quick start
 
-From the **repository root**, load for one invocation without registering an installation:
+After npm publication is confirmed, load the pinned package for one invocation without registering an installation:
 
 ```sh
-pi -e ./Pi/pi-metrics/index.ts
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.7
 ```
 
 To record without replacing the footer:
 
 ```sh
-pi -e ./Pi/pi-metrics/index.ts --metrics-no-footer
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.7 --metrics-no-footer
 ```
 
-Loading does not send a model request. Ordinary prompts and Pi's own background work still follow your provider configuration and billing.
+Before publication, or for source development, load from the **repository root** instead:
+
+```sh
+pi -e ./Pi/pi-metrics/index.ts
+```
+
+The source command also accepts `--metrics-no-footer`. Do not load a second copy alongside an existing installation. Loading does not send a model request; resolving an npm source downloads package code from the registry. Ordinary prompts and Pi's own background work still follow your provider configuration and billing.
+
+## Persistent npm installation
+
+After the maintainer confirms npm availability:
+
+```sh
+pi install npm:@orbit-labs-ai/pi-metrics@0.0.7
+```
+
+Pi installs the package in its managed npm directory and registers it in your personal Pi settings. Start a new session or use `/reload` when idle. The exact version is **pinned**: `pi update --extensions` reconciles it but does not advance it to a newer version. Updating requires an explicit new version specification; do not replace files used by active sessions or load two copies.
+
+### Upgrading from 0.0.6
+
+Existing local copies do not update automatically. Inspect `pi list`, wait until idle, remove the old Metrics registration using its exact source/path, then install the pinned npm version (after publication is confirmed) or register a fresh stable copy. Keep the old local directory until no session uses it. Do not remove unrelated packages or rewrite session history. Parent schema 2 and agent contract 1 remain unchanged. Translator usage reporting needs a separately upgraded, receipt-capable Translator; missing earlier receipts cannot be backfilled, and child receipts are not automatically forwarded.
+
+### Package contents
+
+The public tarball has an explicit file allowlist: six runtime TypeScript modules (`index.ts`, `metrics.ts`, `footer.ts`, `agents.ts`, `agent-bridge.ts`, **`translator.ts`**), `package.json`, both READMEs, both changelogs and a local **MIT `LICENSE`** copied from the repository. It excludes tests, development scripts, logs, personal runtime data, generated host declarations and bundled dependencies. `translator.ts` only reads compatible usage receipts; it is not a bundled copy of the Translator tool. Pi remains the runtime host, not a package dependency installed alongside Metrics.
 
 ## Persistent local installation
 
@@ -36,7 +60,6 @@ Loading does not send a model request. Ordinary prompts and Pi's own background 
 mkdir -p "$HOME/.local/share/orbit-tools" &&
 mkdir "$HOME/.local/share/orbit-tools/pi-metrics" &&
 cp -R ./Pi/pi-metrics/. "$HOME/.local/share/orbit-tools/pi-metrics/" &&
-cp ./LICENSE "$HOME/.local/share/orbit-tools/pi-metrics/LICENSE" &&
 pi install "$HOME/.local/share/orbit-tools/pi-metrics"
 ```
 
@@ -293,7 +316,11 @@ From the repository root:
 npm --prefix Pi/pi-metrics test
 npm --prefix Pi/pi-metrics run typecheck
 npm --prefix Pi/pi-metrics run test:cli
+npm --prefix Pi/pi-metrics run test:package
+(cd Pi/pi-metrics && npm pack --dry-run --ignore-scripts)
 ```
+
+Run these from the repository checkout: tests and development scripts are intentionally absent from the npm tarball. `test:package` verifies the exact dry-run and actual tarball contents, public metadata, host-only peers and the copied MIT license, then extracts the tarball outside the checkout and loads its package manifest with the real SDK in a clean temporary profile. It exercises `/metrics` and `/metrics details` with a synthetic Translator receipt, without installation or any provider/network call. Packing uses offline npm with empty temporary npm configuration; no registry credentials or real provider settings are read. Tarball extraction requires `tar` (available on the supported macOS/Linux test hosts).
 
 Tests use synthetic clocks, isolated local HTTP providers, the real Pi SDK and the installed package's declared `bin.pi` executable. The full suite includes installation/removal **only in temporary profiles**. If installation commands are prohibited, run the non-installation subset with the Node option **before** the file list (appending it through `npm test --` does not filter this script):
 
@@ -322,7 +349,7 @@ npm --prefix Pi/pi-metrics run typecheck
 
 `PI_SDK_PATH` points to a file, not a directory. `PI_TSC_PATH` points to the compiler's JavaScript entry, not a shell wrapper. Neither setting is required at runtime. Type checking emits no build output.
 
-**Unreleased verification:** the full offline suite passed **93 tests with zero skips** on macOS with Pi 1.4.0, Node.js 26.12.0 and tmux 3.8. A separate `test:cli` run passed all **6 tests**. Strict SDK type checking passed with an existing TypeScript 5.9.3 compiler via `PI_TSC_PATH`. An earlier full run had two terminal-fixture failures because the first summary line was above the 32-row viewport; report inspection now uses a taller viewport, retains the assertions and restores 32 rows for the original footer checks. The full rerun passed. Translator receipts are synthetic fixtures, not a live-provider or producer-to-parent forwarding test. This is not a release or activation: updates still require a fresh tested stable snapshot, and receipt availability requires a compatible Translator upgrade.
+**0.0.7 release-candidate verification (2026-10-28):** on macOS with the **unmodified official Pi 1.4.0** SDK, Node.js 26.12.0 and tmux 3.8, the final unfiltered `npm test` passed **95 tests, zero failures/skips**, including all four install/remove CLI cases and both no-install one-run terminal cases. Strict SDK type checking passed with the existing TypeScript **5.9.3** compiler. The earlier delegated run passed 91 selected tests while reserving four installation cases for the maintainer; the full parent run supersedes that partial result. Package checks passed **2/2**, including `npm pack --dry-run`, an actual **12-file** tarball with no bundled dependencies, and isolated manifest loading plus both commands with no provider/network calls. npm/GitHub publication and live activation are separate operations. Translator receipts in this suite are synthetic fixtures, not a live-provider or producer-to-parent forwarding test.
 
 **Local release verification:** version 0.0.6 passed the full suite, **84 tests with zero skips**, including the four install-dependent CLI cases in temporary profiles, real-SDK child instrumentation/tool-details accounting and isolated tmux fullscreen/regular checks, on macOS with the Pi 1.4.0 SDK, Node.js 26.12.0 and tmux 3.8. Strict SDK type checking passed using the documented `PI_TSC_PATH` override with an existing TypeScript 5.9.3 compiler. One earlier full run, made while other test suites shared the machine, timed out in the fullscreen terminal test waiting for the collapsed footer; the full rerun and two further `test:cli` runs passed. Version 0.0.5 passed **69 tests with zero skips** and strict TypeScript checking on macOS with Pi 1.3.0 and Node.js 26.12.0, including isolated tmux mouse/keyboard/details checks. Version 0.0.4 passed 62 tests with zero skips and strict TypeScript checking on Pi 1.2.0, Node.js 26.8.2 and tmux 3.7c. Releases up to 0.0.3 were checked on Pi 1.1.0.
 
@@ -330,14 +357,20 @@ npm --prefix Pi/pi-metrics run typecheck
 
 ## Uninstall
 
-For the example installation:
+For the pinned npm example:
+
+```sh
+pi remove npm:@orbit-labs-ai/pi-metrics@0.0.7
+```
+
+For the local-copy example:
 
 ```sh
 pi remove "$HOME/.local/share/orbit-tools/pi-metrics"
 ```
 
-Use your actual registered path if different, then reload when idle or restart Pi. For a one-run load, exit and omit `-e` next time. Removal unregisters the package but does not delete the copied directory; delete it only after no session uses it. **Session history and metrics are retained**: uninstall does not rewrite sessions or clear usage/cost data. Session deletion is a separate explicit action.
+Use your actual registered source/path if different, then reload when idle or restart Pi. For a one-run load, exit and omit `-e` next time. npm removal unregisters and removes the managed package; local removal unregisters the path but does not delete the copied directory. Delete that directory only after no session uses it. **Session history and metrics are retained**: uninstall does not rewrite sessions or clear usage/cost data. Session deletion is a separate explicit action.
 
 ## License
 
-[MIT](../../LICENSE) © 2026 Orbit Labs contributors. The stable-copy example includes the license alongside the tool.
+[MIT](LICENSE) © 2026 Orbit Labs contributors. The npm tarball and stable-copy example include the repository's MIT license alongside the tool.

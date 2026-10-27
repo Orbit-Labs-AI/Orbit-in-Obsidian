@@ -4,7 +4,9 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
 
-## Unreleased
+## 0.0.7 — 2026-10-28
+
+Prepare the first public npm distribution under the existing `@orbit-labs-ai/pi-metrics` name and keep Translator receipt subtotals separate from native session accounting. Registry publication still requires maintainer verification; preparing this release does not activate or update any installation.
 
 ### Fixed
 
@@ -14,7 +16,13 @@ User-visible changes to Pi Metrics. Measurement schema versions are independent 
 
 - Show a separate **Translator reported usage** section in `/metrics` and `/metrics details`, reading numeric `orbit.translator.usage.v1` per-attempt receipts across the whole session. Show reported subtotals and provider/model/direction/status breakdowns; leave native footer totals, prompt handling and performance calculations unchanged. Do not show a combined bill: child translation receipts may never reach the parent.
 - Validate receipt fields and numeric usage, deduplicate request IDs across branches/resume, exclude conflicting IDs, report ignored data, and never sum legacy Translator outcome aggregates. Missing receipts are unavailable (reporting starts after a compatible Translator upgrade); `usage: null` is unreported, not free. Numeric zero costs are not proof of free requests.
-- Add synthetic receipt unit/adapter/real-SDK regressions, including immutable history, command rendering, native child accounting without double counting and disk resume. Keep offline CLI/terminal coverage and bilingual accounting/upgrade limits. No release, active installation update, provider calls or personal configuration/history access is required by this change.
+- Add synthetic receipt unit/adapter/real-SDK regressions, including immutable history, command rendering, native child accounting without double counting and disk resume. Keep offline CLI/terminal coverage and bilingual accounting/upgrade limits, without real provider calls or personal configuration/history access.
+- Add offline npm dry-run and actual packed-tarball regressions: verify the exact file list, public metadata, local license and host peers; load the extracted package in an isolated official-SDK profile and run both accounting commands with a synthetic receipt, without installation or provider calls.
+
+### Changed
+
+- Remove the npm-private barrier and declare public publish access. Ship only the six runtime TypeScript modules (including the required `translator.ts`), package manifest, paired READMEs/changelogs and a local copy of the repository MIT license. Exclude tests, scripts, logs, personal runtime data, generated host declarations and bundled dependencies. Retain Pi-provided peers; do not bundle Pi or add external dependencies.
+- Document pinned npm installation, one-run loading, manual upgrades from local 0.0.6 copies and removal in both languages, while retaining stable-copy installation outside branch-switching checkouts. npm commands apply after publication is verified. Existing sessions and schema versions remain unchanged; receipt reporting still needs a compatible Translator upgrade.
 
 ## 0.0.6 — 2026-10-22
 
