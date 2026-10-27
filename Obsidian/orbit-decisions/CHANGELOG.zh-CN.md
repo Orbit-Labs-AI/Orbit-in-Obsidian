@@ -2,6 +2,9 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## 0.0.5 — 2026-10-27
+随 Orbit Collab 0.0.5 发布。构建中包含 Orbit Sync 新状态文字所用的共享翻译；Decisions 本身没有变化。
+
 ## 0.0.4 — 2026-10-26
 第 6 轮（“Bug Fix 3”）：关联页面跟随页面移动。
 

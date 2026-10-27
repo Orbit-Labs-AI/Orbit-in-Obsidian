@@ -55,7 +55,7 @@ const CAPACITY_WARNINGS = Object.freeze({
 });
 // This device's readiness record names its build: the manifest version plus this constant. Bump it with every release,
 // so each device announces a new build once.
-const BUILD = "2026.10.26";
+const BUILD = "2026.10.27";
 // The random ID of this device, per vault, in Obsidian's local storage: never in data.json (written only by Save in the
 // settings), Git or sync, so two devices never share it.
 const DEVICE_KEY = "orbit-identity-device";
@@ -5800,6 +5800,7 @@ module.exports = {
   "Not shared from {plugin}: {keys} look like a device path or a secret.": "{plugin} 的 {keys} 看起来是本机路径或密钥，未共享。",
   "Could not reload {plugin}: {error}": "无法重新加载 {plugin}：{error}",
   "Reloading {plugins} when you pause.": "将在你停下操作时重新加载 {plugins}。",
+  "Updated {plugins} load at the next pause or when Obsidian restarts.": "{plugins} 的更新将在你下次停下操作或重启 Obsidian 时加载。",
   // Orbit Identity: Orbit Sync turned on but not loaded
 };
 
@@ -6074,6 +6075,9 @@ module.exports = {
   "Notifications": "通知",
   "To-do": "待办",
   "{count} unread": "{count} 条未读",
+  // The status bar's to-do count and its tooltip.
+  "To-do {count}": "待办 {count}",
+  "{open} open to-dos, {unread} unread": "{open} 条待办，{unread} 条未读",
   "Mark all as read": "全部标为已读",
   "Notification settings": "通知设置",
   "Open notification inbox": "打开通知收件箱",
@@ -7426,9 +7430,9 @@ module.exports = {
   "Local reminders are not ready.": "本机提醒尚未就绪。",
   "My reminders": "我的提醒",
   "No pending reminders.": "暂无待处理的提醒。",
-  "Orbit reminders unavailable": "Orbit 提醒暂不可用",
-  "Orbit reminders: {count}": "Orbit 提醒：{count}",
   "Orbit: {count} new reminder(s). Open Show my reminders to review them.": "Orbit：有 {count} 条新提醒。请运行“查看我的提醒”命令查看。",
+  "Reminders unavailable": "提醒暂不可用",
+  "Reminders: {count}": "提醒：{count}",
   "Reminder changed or disappeared; refresh before acknowledging it.": "提醒已更改或消失；请刷新后再标为已读。",
   "Reminder changed or disappeared; refresh before opening it.": "提醒已更改或消失；请刷新后再打开。",
   "Resolve collaboration diagnostics before reading reminders.": "请先处理协作诊断中的问题，再查看提醒。",
@@ -9595,17 +9599,31 @@ class ReminderService {
       for (const modal of this.modals) modal.render();
       this.schedule();
     }));
+    // Orbit Notify says when it loads and unloads (and after each of its refreshes): the fallback count follows at once.
+    this.plugin.registerEvent(this.app.workspace.on("orbit-notify:changed", () => this.syncVisibility()));
     // Review requests live in front matter, which can change before the workspace rescans the page.
     const reviews = this.app.metadataCache?.on?.("changed", (file, _data, cache) => { if (cache?.frontmatter && Object.hasOwn(cache.frontmatter, "orbit_reviewers")) this.schedule(); });
     if (reviews) this.plugin.registerEvent(reviews);
     this.plugin.registerInterval(setInterval(() => this.schedule(), 60000));
     this.status = this.plugin.addStatusBarItem();
+    this.status.addClass?.("orbit-identity-reminders"); this.syncVisibility();
     this.status.setAttribute("role", "button"); this.status.setAttribute("tabindex", "0");
     this.plugin.registerDomEvent(this.status, "click", () => { void this.show().catch(error => this.plugin.notifyError(error)); });
     this.plugin.registerDomEvent(this.status, "keydown", event => {
       if (["Enter", " "].includes(event.key)) { event.preventDefault(); void this.show().catch(error => this.plugin.notifyError(error)); }
     });
     this.schedule();
+  }
+  // Orbit Notify owns the status bar's to-do count while it runs (its api is set at load and cleared at unload); this
+  // count is the fallback for a vault without Notify.
+  notifyRunning() {
+    const plugins = this.app?.plugins, notify = plugins?.plugins?.["orbit-notify"];
+    return Boolean(notify?.api?.version === 1 && (!plugins.enabledPlugins?.has || plugins.enabledPlugins.has("orbit-notify")));
+  }
+  syncVisibility() {
+    if (!this.status) return;
+    const hidden = this.notifyRunning();
+    if (this.status.hidden !== hidden) this.status.hidden = hidden;
   }
   assertAvailable() {
     if (this.disposed || !this.started) throw new Error(t("Local reminders are not ready."));
@@ -9644,7 +9662,7 @@ class ReminderService {
     if (this.disposed || !this.started) return;
     clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(error => {
       this.lastError = error.message;
-      this.status?.setText(t("Orbit reminders unavailable"));
+      this.syncVisibility(); this.status?.setText(t("Reminders unavailable"));
       this.status?.setAttribute("title", error.message);
       for (const modal of this.modals) modal.render();
     }); }, 500);
@@ -9744,7 +9762,7 @@ class ReminderService {
   async refresh() {
     const rows = this.list(), pending = rows.filter(row => !row.acknowledged); this.lastError = "";
     this.keepAlive?.(rows);
-    this.status?.setText(t("Orbit reminders: {count}", { count: pending.length }));
+    this.syncVisibility(); this.status?.setText(t("Reminders: {count}", { count: pending.length }));
     for (const modal of this.modals) modal.render();
     if (!this.plugin.settings.remindersEnabled || !this.plugin.getActor()) return;
     const unseen = pending.filter(row => !this.receipt("shown", row.id));

@@ -203,6 +203,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   onunload() {
     this.active = false; clearTimeout(this.conflictTimer);
+    globalThis.document?.body?.classList?.remove?.("orbit-sync-active");
     // A running cycle finishes under the vault lock; the next instance's cycles wait for it there.
     this.engine?.stop();
     try { this.configSync?.stop(); } catch { /* Stopping is best effort. */ }
@@ -275,7 +276,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   async stopEngine() {
     const engine = this.engine;
     if (!engine) return;
-    engine.stop();
+    engine.stop(); this.markActive();
     try { await engine.running; } catch { /* The cycle reported its own error. */ }
   }
   // Git from the setting, then the system path, then the usual install places (Obsidian started from the Dock or the Start
@@ -425,12 +426,21 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       try {
         if (!this.local.branch && status.branch) { this.local.branch = status.branch; await this.writeLocal(); if (this.engine) this.engine.settings.branch = status.branch; }
         await this.takeOverObsidianGit();
-        this.claimed = true;
+        this.claimed = true; this.markActive();
       } catch (error) { this.lastError = error?.message || String(error); }
       finally { this.claiming = false; }
     })();
   }
-  async releaseObsidianGit() { this.claimed = false; await restoreObsidianGit(this.app, this.localStore()); }
+  async releaseObsidianGit() { this.claimed = false; this.markActive(); await restoreObsidianGit(this.app, this.localStore()); }
+  // Whether Orbit Sync has Obsidian Git's role on this device: its engine runs and the takeover holds (claimed in this
+  // session, or Obsidian Git's earlier timers are kept in device.json).
+  syncsDevice() {
+    const engine = this.engine;
+    return Boolean(this.active && engine && !engine.stopped && this.local.enabled && !this.local.letObsidianGit
+      && engine.state?.state !== "unsupported" && (this.claimed || this.local.obsidianGit));
+  }
+  // body.orbit-sync-active hides Obsidian Git's status bar items (styles.css), which would repeat this item's state.
+  markActive() { globalThis.document?.body?.classList?.toggle?.("orbit-sync-active", this.syncsDevice()); }
 
   // Status for the bar, the panel, Notify and agents.
   statusInfo() {
@@ -461,6 +471,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const full = this.statusText(info);
     this.statusLabel.textContent = info.state === "synced" && !info.conflicts && !info.skipped?.length ? clock(info.at) : full;
     this.statusEl.setAttribute("aria-label", full);
+    this.markActive();
     this.app.workspace.trigger("orbit-sync:changed", info);
   }
   openPanel() { new SyncPanel(this).open(); }
@@ -895,6 +906,7 @@ module.exports = {
   "Not shared from {plugin}: {keys} look like a device path or a secret.": "{plugin} 的 {keys} 看起来是本机路径或密钥，未共享。",
   "Could not reload {plugin}: {error}": "无法重新加载 {plugin}：{error}",
   "Reloading {plugins} when you pause.": "将在你停下操作时重新加载 {plugins}。",
+  "Updated {plugins} load at the next pause or when Obsidian restarts.": "{plugins} 的更新将在你下次停下操作或重启 Obsidian 时加载。",
   // Orbit Identity: Orbit Sync turned on but not loaded
 };
 
@@ -1169,6 +1181,9 @@ module.exports = {
   "Notifications": "通知",
   "To-do": "待办",
   "{count} unread": "{count} 条未读",
+  // The status bar's to-do count and its tooltip.
+  "To-do {count}": "待办 {count}",
+  "{open} open to-dos, {unread} unread": "{open} 条待办，{unread} 条未读",
   "Mark all as read": "全部标为已读",
   "Notification settings": "通知设置",
   "Open notification inbox": "打开通知收件箱",
@@ -2521,9 +2536,9 @@ module.exports = {
   "Local reminders are not ready.": "本机提醒尚未就绪。",
   "My reminders": "我的提醒",
   "No pending reminders.": "暂无待处理的提醒。",
-  "Orbit reminders unavailable": "Orbit 提醒暂不可用",
-  "Orbit reminders: {count}": "Orbit 提醒：{count}",
   "Orbit: {count} new reminder(s). Open Show my reminders to review them.": "Orbit：有 {count} 条新提醒。请运行“查看我的提醒”命令查看。",
+  "Reminders unavailable": "提醒暂不可用",
+  "Reminders: {count}": "提醒：{count}",
   "Reminder changed or disappeared; refresh before acknowledging it.": "提醒已更改或消失；请刷新后再标为已读。",
   "Reminder changed or disappeared; refresh before opening it.": "提醒已更改或消失；请刷新后再打开。",
   "Resolve collaboration diagnostics before reading reminders.": "请先处理协作诊断中的问题，再查看提醒。",
@@ -3488,6 +3503,16 @@ const MAX_ATTEMPTS = 3;
 const ALWAYS_TOLD = new Set(["app.json", "appearance.json", "hotkeys.json"]);
 // Orbit Identity first: the other Orbit plugins reacquire its API when it reloads.
 const RELOAD_FIRST = ["orbit-identity"];
+// Reloads that waited this long get their own line in the status panel.
+const RELOAD_LATE_MS = 120000;
+// Obsidian's own fields, which hold a file name, a property or a search term and never unsaved plugin text (Obsidian
+// 1.14 app.js): the tab header title and the inline title (both contenteditable file names, the inline title outside the
+// note editor in Reading view), the Properties editor (key inputs, text inputs, contenteditable value and list fields)
+// and the in-note find and replace bar. A plugin reload leaves them alone, so they never hold a reload back.
+const CORE_FIELDS = ".view-header-title, .inline-title, .metadata-container, .document-search-container";
+// A note's own text: the content of a note editor, with the table cells and embeds inside it. Plugin UI that sits in
+// the editor's scroller beside the text (the Orbit Comments margin and its composers) is not note text.
+const NOTE_TEXT = ".markdown-source-view .cm-content";
 // Survives Orbit Sync's own reload in this window, so startup views open once per Obsidian session.
 const STARTUP_DONE = Symbol.for("orbit-sync.startup-done");
 const RELOADING = Symbol.for("orbit-sync.reloading");
@@ -3525,6 +3550,7 @@ class ConfigSync {
     this.captureTimers = new Map();
     this.timers = new Set();
     this.reloadTimer = null;
+    this.reloadsSince = 0;      // when the waiting reloads started waiting
     this.buffered = [];         // [{ paths, reverted }] that arrived before start or while the role was unknown
     this.attempts = new Map();  // plugin ID → settings applies without a shared change
     this.reverts = new Map();   // path → undo count this session
@@ -3597,7 +3623,7 @@ class ConfigSync {
     for (const id of this.timers) window.clearTimeout(id);
     for (const id of this.captureTimers.values()) window.clearTimeout(id);
     this.timers.clear(); this.captureTimers.clear(); this.reloads.clear();
-    this.reloadTimer = null;
+    this.reloadTimer = null; this.reloadsSince = 0; this.pending.delete("reloads");
   }
 
   // ---- Trust: who may change team configuration ----
@@ -4062,13 +4088,12 @@ class ConfigSync {
 
   // ---- Reloads at idle moments ----
 
-  // Unsaved text outside a note's own editor: comment composers, task editors, form fields.
+  // Unsaved text outside a note's own editor and Obsidian's own fields: comment composers, task editors, form fields.
   hasDrafts() {
     for (const element of document.querySelectorAll?.("textarea, input[type=text], [contenteditable=true]") || []) {
       const text = element.tagName === "TEXTAREA" || element.tagName === "INPUT" ? element.value : element.textContent;
       if (!text || !String(text).trim()) continue;
-      const editor = element.closest?.(".cm-editor");
-      if (!(editor && editor.parentElement?.classList?.contains("markdown-source-view"))) return true;
+      if (!element.closest?.(`${NOTE_TEXT}, ${CORE_FIELDS}`)) return true;
     }
     return false;
   }
@@ -4092,15 +4117,31 @@ class ConfigSync {
   }
 
   scheduleReloads() {
+    this.noteWaitingReloads();
     if (!this.running || !this.reloads.size || this.reloadTimer) return;
     this.reloadTimer = this.later(() => { this.reloadTimer = null; void this.runReloads(); }, RETRY_MS);
   }
 
+  // After RELOAD_LATE_MS the status panel names the waiting plugins; the line goes once they have loaded.
+  noteWaitingReloads() {
+    const had = this.pending.has("reloads");
+    if (!this.reloads.size) { this.reloadsSince = 0; this.pending.delete("reloads"); }
+    else {
+      this.reloadsSince ||= Date.now();
+      if (Date.now() - this.reloadsSince >= RELOAD_LATE_MS) this.pending.set("reloads", t("Updated {plugins} load at the next pause or when Obsidian restarts.", { plugins: [...this.reloads.keys()].join(", ") }));
+    }
+    if (had !== this.pending.has("reloads")) this.plugin.render?.();
+  }
+
+  // Reloads the first plugin in rank order that is not busy, so a plugin whose view stays in front holds back only its
+  // own reload. Orbit Sync reloads itself after every other plugin.
   async runReloads() {
     if (!this.running || !this.reloads.size) return;
-    const [id] = [...this.reloads.keys()].sort((a, b) => this.rank(a) - this.rank(b));
-    if (!this.idle(id === this.selfId ? null : id)) { this.scheduleReloads(); return; }
-    if (id === this.selfId) { this.reloadSelf(); return; }
+    if (!this.idle(null)) { this.scheduleReloads(); return; }
+    const ids = [...this.reloads.keys()].sort((a, b) => this.rank(a) - this.rank(b));
+    if (ids.length === 1 && ids[0] === this.selfId) { this.reloadSelf(); return; }
+    const id = ids.find(item => item !== this.selfId && !pluginBusy(this.app, item));
+    if (!id) { this.scheduleReloads(); return; }
     const job = this.reloads.get(id);
     this.reloads.delete(id);
     await this.serial(async () => {
@@ -4230,7 +4271,7 @@ class ConfigSync {
 
   status() {
     const problems = [...this.problems.values()], pending = [...this.pending.values()];
-    if (this.reloads.size) pending.push(t("Reloading {plugins} when you pause.", { plugins: [...this.reloads.keys()].join(", ") }));
+    if (this.reloads.size && !this.pending.has("reloads")) pending.push(t("Reloading {plugins} when you pause.", { plugins: [...this.reloads.keys()].join(", ") }));
     if (!this.running) return { state: "off", message: t("Team settings are not running."), problems, pending };
     if (this.syncError?.error === "missing") return { state: "off", message: t("This vault shares no Obsidian settings ({path} is missing).", { path: policy.SYNC_FILE }), problems, pending };
     if (this.syncError?.error === "newer") return { state: "update-needed", message: t("Update Orbit Sync to read the team settings (format {schema}).", { schema: this.syncError.schema }), problems, pending };

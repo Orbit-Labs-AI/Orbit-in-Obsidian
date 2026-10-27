@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.5 — 2026-10-27
+Carries Orbit Collab 0.0.5: device records name the suite build `0.0.5+2026.10.27`. The build also includes the shared translation that Orbit Sync's new status line uses.
+
+- **A fixed status bar order.** The Orbit items now keep one place at the right end of the status bar, also after a plugin reloads: your name, then the to-do count, then Orbit Sync, with a little space before the group. The document priority badge sits right after the note's own items (backlinks, word count).
+- **One reminder count.** The reminder count is now a fallback: while Orbit Notify runs it is hidden, and Notify's **To-do** count (the open to-dos of its To-do tab) shows instead. Before, Identity's count also included reminders you had archived in Notify, so it could read 16 while Notify listed 10. Without Notify it shows as before, now labelled **Reminders: {count}** (without the repeated "Orbit").
+
 ## 0.0.4 — 2026-10-26
 Round 6 ("Bug Fix 3"): authors follow edits and can be chosen by everyone who may edit a note, and document properties follow one standard order.
 
