@@ -29,11 +29,11 @@ working-tree changes.
 
 - Follow the [design and iteration guidelines](CONTRIBUTING.md#design-and-iteration-guidelines):
   small pull requests made of focused commits, merged with merge commits.
-- Use independent long-lived branches: `translator`, `tweet-card`, `diagrams`,
+- Use independent long-lived branches: `translator`, `tweet-card`,
   `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, and
-  `orbit-collab` (the Orbit collaboration suite: its core and seven plugins, Split
-  Explorer included from suite 0.0.3; the `split-explorer` branch is kept but takes no
-  new work). Commit focused improvements frequently; never mix unpublished
+  `orbit-collab` (the Orbit collaboration suite: its core and eight plugins, Split
+  Explorer included from suite 0.0.3 and Diagrams from suite 0.0.5; the
+  `split-explorer` and `diagrams` branches are kept but take no new work). Commit focused improvements frequently; never mix unpublished
   changes from different tools. Only tested version-release PRs enter `main`.
 - Develop, debug, fix and upgrade the Orbit collaboration suite by
   [its development conventions](Obsidian/orbit-collab-core/docs/development.md):
@@ -50,6 +50,11 @@ working-tree changes.
   the middle or first number (`0.7.0`, `1.0.0`) without the user's explicit
   approval for the exact tool/version: those are periodic milestone releases,
   not the default for feature work. Do not manufacture approval comments.
+- The Orbit collaboration suite, Orbit Collab, has a suite version in
+  `Obsidian/orbit-collab-core/suite.json` and a version per plugin. Every suite
+  release raises the suite version by one patch; a plugin rises only when the
+  files it ships change. Identity carries the suite version. Follow
+  [Orbit Collab versions](docs/releases.md#orbit-collab-versions).
 - Run `node --test scripts/release-policy.test.mjs` and validate the release
   against `origin/main` with `scripts/release-policy.mjs`. There is no CI
   (GitHub Actions is disabled), so record these results in the release PR.
@@ -73,7 +78,7 @@ working-tree changes.
   README for path overrides and explicit host-test skips).
 - For the Orbit collaboration suite: `pnpm --dir Obsidian/orbit-collab-core test`
   (includes `build.mjs --check`), `node --test Obsidian/orbit-notify/test/*.test.cjs`
-  and Split Explorer's `npm test`; end-to-end scenarios run only in the isolated
+  and Split Explorer's and Diagrams' `npm test`; end-to-end scenarios run only in the isolated
   harness described in `Obsidian/orbit-collab-core/docs/testing.md`.
 - For Rich Markdown: `cd Pi/rich-markdown && npm ci --ignore-scripts --legacy-peer-deps && npm run check && npm test && npm audit --omit=dev`.
   Full tests require macOS/Linux and matching Pi SDK/TUI at exactly 1.3.0 or
@@ -94,5 +99,6 @@ working-tree changes.
   installer against a user's configuration unless the task calls for it.
 - Retain the MIT license and notices. Keep package license/repository metadata
   and README badges accurate; do not invent build, release, or coverage claims.
-- GitHub repository: `Orbit-Labs-AI/Orbit-Tools`; canonical checkout name: `Orbit-Tools`. Do not change its visibility
+- GitHub repository: `Orbit-Labs-AI/Orbit-Tools`; canonical checkout name: `Orbit Tools` (Orbit Labs names
+  local folders with spaces, never hyphens; GitHub names keep theirs). Do not change its visibility
   unless explicitly requested.

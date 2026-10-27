@@ -4,6 +4,15 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Diagrams, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## 0.0.2 — 2026-10-27
+Diagrams joins the Orbit collaboration suite and ships with Orbit Collab 0.0.5.
+
+### Added
+
+- **Suite language.** While Orbit Identity runs, the settings page and the buttons follow the suite's language, which is set in Orbit Identity. The plugin's own language setting applies otherwise.
+- **Team settings.** In a vault where Orbit Sync shares Diagrams' settings, the settings page says who manages them and marks each team setting **Team**. On a member's device these controls are off, so every member sees diagrams the same way.
+- **Settings from other devices apply at once.** When Orbit Sync writes the team's settings, open diagrams are drawn or laid out again straight away, without a restart.
+
 ## 0.0.1 — 2026-10-27
 
 The first version: Obsidian's own Mermaid diagrams in colours from your theme, sized to their space, with a full-size view and a heatmap type.

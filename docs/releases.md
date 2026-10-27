@@ -6,14 +6,14 @@
 |---|---|---|---|
 | Translator | `translator` | `Hooks/translator` | 0.6.1 |
 | Tweet Card | `tweet-card` | `Obsidian/tweet-card` | 0.0.1 |
-| Diagrams | `diagrams` | `Obsidian/diagrams` | New tool; first release 0.0.1 |
+| Diagrams | `diagrams` | `Obsidian/diagrams` | Released on its own up to `diagrams-v0.0.1` (baseline 0.0.1) and through `orbit-collab` from suite 0.0.5 on. The `diagrams` branch is kept but takes no new work |
 | WeChat Gateway | `wechat-gateway` | `Gateways/wechat-gateway` | Imported local 0.2.0 |
 | Pi Metrics | `pi-metrics` | `Pi/pi-metrics` | New tool; first release 0.0.1 |
 | pi-notify | `pi-notify` | `Pi/pi-notify` | New tool; first release 0.0.1 |
 | Rich Markdown (richmd) | `rich-markdown` | `Pi/rich-markdown` | Last documented local predecessor 0.0.3; import available 0.0.4 snapshot |
-| Orbit collaboration suite | `orbit-collab` | `Obsidian/orbit-collab-core` (suite version) and the plugins `Obsidian/orbit-identity`, `orbit-board`, `orbit-decisions`, `orbit-comments`, `orbit-notify`, `orbit-sync`, `split-explorer` | Core, Identity, Board and Decisions in use as 0.0.2 before the first release (baseline 0.0.1); Comments, Notify and Sync new (baseline 0.0.0); Split Explorer released on its own up to `split-explorer-v0.0.4` (baseline 0.0.4) and through `orbit-collab` from suite 0.0.3 on. The `split-explorer` branch is kept but takes no new work |
+| Orbit Collab (the Orbit collaboration suite) | `orbit-collab` | `Obsidian/orbit-collab-core` (suite manifest `suite.json`) and the plugins `Obsidian/orbit-identity`, `orbit-board`, `orbit-decisions`, `orbit-comments`, `orbit-notify`, `orbit-sync`, `split-explorer`, `diagrams` | Core, Identity, Board and Decisions in use as 0.0.2 before the first release (baseline 0.0.1); Comments, Notify and Sync new (baseline 0.0.0); Split Explorer released on its own up to `split-explorer-v0.0.4` (baseline 0.0.4) and through `orbit-collab` from suite 0.0.3 on; Diagrams released on its own up to `diagrams-v0.0.1` (baseline 0.0.1) and through `orbit-collab` from suite 0.0.5 on. The `split-explorer` and `diagrams` branches are kept but take no new work |
 
-Use one checkout of `Orbit-Labs-AI/Orbit-Tools`, named `Orbit-Tools`; no other organization repository is required. Before switching branches, commit completed work or explicitly preserve unfinished changes. Never discard another agent's edits. Do not mix unpublished code from other tool branches, merge those branches into each other, force-push or delete their histories. Shared repository rules may accompany a tool release; do not include another tool's source changes.
+Use one checkout of `Orbit-Labs-AI/Orbit-Tools`, named `Orbit Tools` (Orbit Labs names local folders with spaces, never hyphens; GitHub names keep their hyphens); no other organization repository is required. Before switching branches, commit completed work or explicitly preserve unfinished changes. Never discard another agent's edits. Do not mix unpublished code from other tool branches, merge those branches into each other, force-push or delete their histories. Shared repository rules may accompany a tool release; do not include another tool's source changes.
 
 Commit small, complete improvements frequently, with English messages and offline tests. Add user-visible changes to both tool changelogs under `## Unreleased`. Development commits do not need a version bump or PR every time. When a coherent increment is ready, open a **version-release PR** from the tool branch to `main`; use a merge commit, not squash/rebase, so progress remains visible. Do not push development commits straight to `main`.
 
@@ -25,13 +25,38 @@ Agents may increment **only the last component, exactly once per routine release
 
 - Translator: `0.6.1 → 0.6.2`.
 - WeChat Gateway: `0.2.0 → 0.2.1 → 0.2.2`.
-- Tweet Card, Diagrams, Pi Metrics and pi-notify: first `0.0.1`, then `0.0.2`.
+- Tweet Card, Pi Metrics and pi-notify: first `0.0.1`, then `0.0.2`.
 - Rich Markdown: import the available `0.0.4` snapshot, then `0.0.5`. The baseline `0.0.3` is its last documented local predecessor, not a Git release. Preserve 0.0.1–0.0.3 as documented history only; do not fabricate old snapshots, dates or tags. See [import provenance](../Pi/rich-markdown/docs/provenance.md).
-- Orbit collaboration suite: first `0.0.2` (the core's version, tag `orbit-collab-v0.0.2`), then `0.0.3`. The seven plugins ship together; each keeps its own version and rises by at most one patch per suite release, and a plugin whose version changes needs its own dated changelog sections. Split Explorer joins with suite 0.0.3 and continues from its last separate release (`0.0.4 → 0.0.5`); it gets no new `split-explorer-v*` tags.
+- Orbit Collab: the suite version, first `0.0.2` (tag `orbit-collab-v0.0.2`), then `0.0.3`, `0.0.4`, `0.0.5`; each plugin keeps its own version under the suite ([Orbit Collab versions](#orbit-collab-versions)). Split Explorer joins with suite 0.0.3 and continues from its last separate release (`0.0.4 → 0.0.5`); it gets no new `split-explorer-v*` tags. Diagrams joins with suite 0.0.5 and continues from its last separate release (`0.0.1 → 0.0.2`); it gets no new `diagrams-v*` tags.
 
 “Small version” means the patch component, not resetting an existing version to `0.0.x`. New features, refactoring, many commits or elapsed time never authorize a minor/major bump. `0.3.0`, `0.7.0`, `1.0.0`, and later minor/major releases require `yhyfhgs`' explicit authorization for the **specific tool and target version**. Do not infer authorization from this policy or from a request to improve a feature. If changes are incompatible, wait for a milestone decision rather than hiding them in a patch.
 
-Keep all version manifests synchronized: Translator's package and Claude plugin; Tweet Card's and Diagrams' package and Obsidian manifest; Gateway's and Rich Markdown's package and both root versions in their lockfiles; the suite core's package and each suite plugin's package and Obsidian manifest (Split Explorer included). Turn Unreleased entries into a dated `## x.y.z — YYYY-MM-DD` section in both changelogs, retaining prior sections. No global repository version is bumped, and releasing one tool never bumps the others. npm/Obsidian registry publication is a separate explicitly authorized operation; Gateway stays npm-private.
+Keep all version manifests synchronized: Translator's package and Claude plugin; Tweet Card's package and Obsidian manifest; Gateway's and Rich Markdown's package and both root versions in their lockfiles; the suite core's package and each suite plugin's package and Obsidian manifest (Split Explorer and Diagrams included). Turn Unreleased entries into a dated `## x.y.z — YYYY-MM-DD` section in both changelogs, retaining prior sections. No global repository version is bumped, and releasing one tool never bumps the others. npm/Obsidian registry publication is a separate explicitly authorized operation; Gateway stays npm-private.
+
+## Orbit Collab versions
+
+Orbit Collab, the Orbit collaboration suite, has one suite version and one version per plugin.
+
+- **Suite version.** `Obsidian/orbit-collab-core/suite.json` holds it; the core package (`package.json`) carries the same version, and the core changelog holds the suite's release notes. Every suite release raises it by exactly one patch (`0.0.4 → 0.0.5`); a minor or major suite version needs the [milestone approval](#explicit-milestone-approval) for `orbit-collab-v<version>`. The tag is `orbit-collab-v<suite version>` and the GitHub Release title is `Orbit Collab <suite version>`.
+- **Plugin versions.** Each of the eight plugins keeps its own version in its `package.json` and `manifest.json`. In a suite release, a plugin raises its version by exactly one patch when a file it ships changes against `main` (`main.js`, `styles.css`, or `manifest.json` apart from its version), with dated sections in both of its changelogs. A plugin that ships the same files keeps its version. A change to a shared core module changes the bundle of every plugin that includes it.
+- **Host plugin.** Orbit Identity carries the suite version: its version equals the suite version, and its `BUILD` constant (`Obsidian/orbit-identity/src/plugin.js`) is the release date as `YYYY.MM.DD`. Every device therefore records the suite build, `<suite version>+<YYYY.MM.DD>`, in `Agent/collaboration/devices/`.
+
+`suite.json` names one release: the suite name, the suite version, the date of the suite's dated changelog heading and every plugin by its Obsidian ID with the version it ships.
+
+```json
+{ "name": "Orbit Collab", "version": "0.0.5", "date": "2026-10-27",
+  "plugins": { "orbit-identity": "0.0.5", "orbit-board": "0.0.5", "orbit-decisions": "0.0.5", "orbit-comments": "0.0.4",
+    "orbit-notify": "0.0.4", "orbit-sync": "0.0.4", "orbit-split-explorer": "0.0.6", "orbit-diagrams": "0.0.2" } }
+```
+
+To prepare a suite release:
+
+1. Raise the version of each plugin whose shipped files changed, and date its changelog sections.
+2. Raise Identity to the new suite version and set `BUILD` to the release date.
+3. Set the suite version and date in `suite.json` and `package.json`, list every plugin's version, and date the core changelog section.
+4. Rebuild with `node Obsidian/orbit-collab-core/build.mjs`, commit, and run the release checks.
+
+`scripts/release-policy.mjs` enforces these rules. Its result includes a `suite` object (name, version, date, build and plugin versions). Copy it into the release notes and the TeamHub records: the release record `Agent/collaboration/releases/orbit-collab-v<suite version>.json` (`version`, `build`, `plugins`, title `Orbit Collab <suite version>`) and the `suite` entry of `tools/obsidian/collaboration-plugins.json`.
 
 ## Release checks
 
@@ -45,7 +70,7 @@ npm ci --ignore-scripts
 npm test
 ```
 
-Use the appropriate branch/test commands for other tools. The Orbit collaboration suite uses `pnpm --dir Obsidian/orbit-collab-core test` (which runs `build.mjs --check`), `node --test Obsidian/orbit-notify/test/*.test.cjs` and `cd Obsidian/split-explorer && npm test`; its GitHub Release attaches each plugin's built files. Translator's complete local check is `npm run test:all`; it may skip host integrations that are unavailable. Pi Metrics uses `npm test` and `npm run typecheck` in `Pi/pi-metrics`; the latter requires Pi and a TypeScript compiler (see its README). Rich Markdown uses `npm ci --ignore-scripts --legacy-peer-deps`, `npm run check`, `npm test` and `npm audit --omit=dev` in `Pi/rich-markdown` on macOS/Linux with matching Pi SDK/TUI at exactly 1.3.0 and 1.4.0 (select each with `PI_SDK_PATH`); missing SDK/Translator fixtures fail rather than skip. Report skips and untested phone/host behavior honestly; do not call paid models for release checks.
+Use the appropriate branch/test commands for other tools. The Orbit collaboration suite uses `pnpm --dir Obsidian/orbit-collab-core test` (which runs `build.mjs --check`), `node --test Obsidian/orbit-notify/test/*.test.cjs`, `cd Obsidian/split-explorer && npm test` and `cd Obsidian/diagrams && npm test`; its GitHub Release attaches each plugin's built files. Translator's complete local check is `npm run test:all`; it may skip host integrations that are unavailable. Pi Metrics uses `npm test` and `npm run typecheck` in `Pi/pi-metrics`; the latter requires Pi and a TypeScript compiler (see its README). Rich Markdown uses `npm ci --ignore-scripts --legacy-peer-deps`, `npm run check`, `npm test` and `npm audit --omit=dev` in `Pi/rich-markdown` on macOS/Linux with matching Pi SDK/TUI at exactly 1.3.0 and 1.4.0 (select each with `PI_SDK_PATH`); missing SDK/Translator fixtures fail rather than skip. Report skips and untested phone/host behavior honestly; do not call paid models for release checks.
 
 The policy rejects mixed-tool releases, unknown tool paths/branches, unchanged/downgraded/skipped-patch/prerelease versions, inconsistent manifests and missing bilingual dated release notes. It compares changed paths from the merge base but versions against current main, so an independent release does not pick up another branch's changes or reuse a stale version.
 
@@ -105,7 +130,7 @@ Existing tags are never moved, deleted or recreated. To correct a published rele
 
 The publishing agent writes the title and notes itself, from the dated changelog sections and the PR record; do not paste the changelog unedited.
 
-- **Title:** `<Tool> <version>`, for example `Translator 0.6.3`, `Tweet Card 0.0.3` or `WeChat Gateway 0.2.4`. The tag message is the same text.
+- **Title:** `<Tool> <version>`, for example `Translator 0.6.3`, `Tweet Card 0.0.3` or `WeChat Gateway 0.2.4`; for the suite, `Orbit Collab <suite version>`. The tag message is the same text. Suite notes list every plugin's version after the first sentence and mark the plugins that changed.
 - **Body**, in this order:
   1. One sentence on what the release means for users.
   2. The changes, under the changelog's headings (`### Highlights`, `### Added`, `### Changed`, `### Fixed`, `### Notes`) and rewritten for readers. Add `### Upgrading from <previous version>` when users must act.

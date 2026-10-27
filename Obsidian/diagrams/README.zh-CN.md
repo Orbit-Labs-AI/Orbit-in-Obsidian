@@ -7,7 +7,7 @@
 
 **用当前主题的颜色安静地绘制 Mermaid 图表，并让每张图适应它所在的空间。**
 
-Diagrams 是一个 Obsidian 插件。Obsidian 用自带的 Mermaid（Obsidian 1.14.5 中为 Mermaid 11.13.0）绘制每个 ` ```mermaid ` 代码块。Diagrams 保留这个渲染器，只改变它周围的部分：颜色、每张图的尺寸、全尺寸查看，以及 Mermaid 没有的一种图表类型——热力图。插件没有依赖，也没有构建步骤：`main.js` 就是源码。
+Diagrams 是一个 Obsidian 插件。Obsidian 用自带的 Mermaid（Obsidian 1.14.5 中为 Mermaid 11.13.0）绘制每个 ` ```mermaid ` 代码块。Diagrams 保留这个渲染器，只改变它周围的部分：颜色、每张图的尺寸、全尺寸查看，以及 Mermaid 没有的一种图表类型——热力图。插件没有依赖，也没有构建步骤：`main.js` 就是源码。从套件 0.0.5（Diagrams 0.0.2）起，它属于 Orbit 协作套件 [Orbit Collab](../orbit-collab-core/README.zh-CN.md)；也可以单独使用。
 
 - [功能](#功能)
 - [环境要求](#环境要求)
@@ -43,6 +43,8 @@ Diagrams 是一个 Obsidian 插件。Obsidian 用自带的 Mermaid（Obsidian 1.
 - Obsidian 1.14 在渲染 Mermaid 图表前会要求你信任该库。Diagrams 不改变这一点：未被信任的库中不会绘制任何图表。
 
 ## 安装
+
+在运行 Orbit 协作套件的团队仓库（例如 TeamHub）中，Diagrams 由套件安装：它随其他套件插件一起安装和更新（[构建、安装与分发](../orbit-collab-core/README.zh-CN.md#构建安装与分发)），Orbit Sync 把它的构建文件共享给每位成员。在其他仓库中，可以单独安装：
 
 把 `main.js`、`manifest.json` 和 `styles.css` 复制到 `<库>/.obsidian/plugins/orbit-diagrams/`，或者用脚本完成：
 
@@ -134,10 +136,12 @@ heatmap
 | 最大高度 | 图表最多占可见高度的比例，40–100 %；更高的图会缩小，但不小于最小字号 | 85 % |
 | 最小字号 | 8–14 px；再缩小就会低于它时，图保持大小，边框内可以滚动 | 11 px |
 | **其他** | | |
-| 语言 | 设置页和按钮上的文字：跟随 Obsidian、English 或简体中文 | 简体中文 |
+| 语言 | 设置页和按钮上的文字：跟随 Obsidian、English 或简体中文。Orbit Identity 运行时跟随它的语言设置 | 简体中文 |
 | 恢复默认 → **恢复** | 把所有设置恢复为默认值 | — |
 
 命令：**重新绘制图表**会把所有已打开的图表重新绘制一遍，例如在修改 CSS 片段之后。
+
+**在 Orbit 协作套件中。** Diagrams 可以单独使用，其他 Orbit 插件运行时会自动适配：语言跟随 Orbit Identity（修改后立即生效）；当 Orbit Sync 与团队共享本插件的设置时（例如在 TeamHub 中），全部设置都是团队设置。设置页说明由谁管理，并用 **团队** 标出每项设置；在成员的设备上不能在这里修改，新的团队设置无需重新加载插件即可立即生效：主题或适应空间的修改会重新绘制图表，其他修改会重新排布图表。
 
 ### 检查图表
 
@@ -157,7 +161,7 @@ obsidian vault=<name> eval code="JSON.stringify(window.orbitDiagramsCheck)"
 ## 数据与隐私
 
 - Diagrams 不发送任何网络请求，数据不会离开本机。
-- 设置保存在 `.obsidian/plugins/orbit-diagrams/data.json`。
+- 设置保存在 `.obsidian/plugins/orbit-diagrams/data.json`。由 Orbit Sync 共享时，它把这个文件中的值与团队同步。Diagrams 不写入任何 Orbit 协作记录。
 - 图表源码只保存在内存中，用于在主题或宽度变化后重新绘制。笔记永远不会被修改。
 
 ## 开发与测试
@@ -171,7 +175,7 @@ npm test
 
 `npm test` 检查 `main.js` 的语法（`node --check`）和安装脚本的语法（`bash -n install.sh`）。没有自动化的渲染测试。渲染效果通过两种方式人工检查：一是无界面的渲染环境，它加载 Obsidian 1.14.5 自己的应用 CSS、Things 主题和 Obsidian 的 Mermaid 11.13.0 包，覆盖全部 28 种图表类型、浅色和深色模式、390、900 和 1,500 px 宽的窗格，以及阅读视图和实时预览的版式；二是桌面端一个隔离的 Obsidian 测试库。在这个测试库中检查了：阅读视图和实时预览；在浅色和深色模式间切换后，每张图都重新绘制，包括 Obsidian 复用的旧绘图；侧栏收起的 480 px 窗口中，宽流程图转为从上到下，按宽度绘制的图表重新绘制，其余的图滚动显示；全尺寸查看（在第一轮检查中打开过，其副本的时序图箭头随后在渲染环境中验证）；以及检查 API。首次发布前的一次独立代码审查发现：在窄窗格中或关闭主题时，按宽度绘制的图表会无休止地重新绘制，另外还有其他问题；这些问题都已修复，并在第二轮隔离检查中复查：关闭主题的 480 px 窗口和 180 px 宽的行中，按宽度绘制的图表停在所在行的宽度（或最小 200 px）；关闭**适应空间**后不留下滚动容器或外边距；流程图节点中的笔记链接在重新绘制后仍然有效；全尺寸查看的副本使用自己的 ID；插件关闭再开启后，热力图由正在运行的插件绘制，关闭期间显示错误；检查 API 会报告不存在的笔记、文件夹以及标注中的代码块。未在移动端 Obsidian 上测试；全尺寸查看中的双指缩放未在触摸屏上测试。[开发指南](docs/development.md)（英文）介绍代码结构、插件如何接入 Obsidian 的 Mermaid，以及如何检查改动。
 
-Diagrams 在 `diagrams` 分支上开发，只通过发布 PR 进入 `main`；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
+从套件 0.0.5 起，Diagrams 在 `orbit-collab` 分支上开发，随 Orbit Collab 一起发布，标签为 `orbit-collab-v<套件版本>`，遵循套件的[开发规范（英文）](../orbit-collab-core/docs/development.md)和[发布流程（英文）](../../docs/releases.md)。`diagrams` 分支承载了到 `diagrams-v0.0.1` 为止的版本，现在保留但不再接收新工作；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
 ## 限制
 

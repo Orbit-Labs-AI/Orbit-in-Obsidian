@@ -7,7 +7,7 @@ English | [简体中文](README.zh-CN.md)
 
 **Mermaid diagrams in calm colours from your theme, sized to the space they have.**
 
-Diagrams is an Obsidian plugin. Obsidian draws every ` ```mermaid ` block with the Mermaid build it bundles (Mermaid 11.13.0 in Obsidian 1.14.5). Diagrams keeps that renderer and changes what is around it: the colours, the size of each diagram, a full-size view, and one diagram type that Mermaid lacks, the heatmap. It has no dependencies and no build step: `main.js` is the source.
+Diagrams is an Obsidian plugin. Obsidian draws every ` ```mermaid ` block with the Mermaid build it bundles (Mermaid 11.13.0 in Obsidian 1.14.5). Diagrams keeps that renderer and changes what is around it: the colours, the size of each diagram, a full-size view, and one diagram type that Mermaid lacks, the heatmap. It has no dependencies and no build step: `main.js` is the source. From suite 0.0.5 on (Diagrams 0.0.2) it is part of the Orbit collaboration suite, [Orbit Collab](../orbit-collab-core/README.md); it also works on its own.
 
 - [What it does](#what-it-does)
 - [Requirements](#requirements)
@@ -43,6 +43,8 @@ Diagrams is an Obsidian plugin. Obsidian draws every ` ```mermaid ` block with t
 - Obsidian 1.14 asks you to trust a vault before it renders Mermaid diagrams. Diagrams does not change that: in a vault that is not trusted, nothing is drawn.
 
 ## Installation
+
+In a team vault that runs the Orbit collaboration suite, such as TeamHub, the suite installs Diagrams: it is installed and updated with the other suite plugins ([build, install and distribution](../orbit-collab-core/README.md#build-install-and-distribution)), and Orbit Sync shares its build with every member. In other vaults, install it on its own.
 
 Copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/orbit-diagrams/`, or let the script do it:
 
@@ -134,10 +136,12 @@ A heatmap is drawn only by Obsidian with this plugin. GitHub and other Mermaid r
 | Tallest diagram | Share of the visible height a diagram may take, 40–100 %; taller diagrams shrink, down to the smallest text size | 85 % |
 | Smallest text size | 8–14 px; below it a diagram keeps its size and its frame scrolls | 11 px |
 | **Other** | | |
-| Language | Follow Obsidian, English or 简体中文, for the settings page and the buttons | 简体中文 |
+| Language | Follow Obsidian, English or 简体中文, for the settings page and the buttons. While Orbit Identity runs, the language follows its setting | 简体中文 |
 | Reset settings → **Reset** | Restore every setting to its default | — |
 
 Command: **Redraw diagrams** draws every open diagram again, for example after editing a CSS snippet.
+
+**In the Orbit collaboration suite.** Diagrams works on its own and adapts when the other Orbit plugins run: the language follows Orbit Identity's (and changes live), and where Orbit Sync shares this plugin's settings with the team, as in TeamHub, all of its settings are team settings. The settings page says who manages them and marks each one with **Team**; on a member's device they cannot be changed there, and new team values apply at once, without reloading the plugin: a change to the theme or fitting draws diagrams again, other changes lay them out again.
 
 ### Checking diagrams
 
@@ -157,7 +161,7 @@ obsidian vault=<name> eval code="JSON.stringify(window.orbitDiagramsCheck)"
 ## Data and privacy
 
 - Diagrams makes no network requests, and no data leaves the device.
-- Settings are stored in `.obsidian/plugins/orbit-diagrams/data.json`.
+- Settings are stored in `.obsidian/plugins/orbit-diagrams/data.json`. Where Orbit Sync shares them, it syncs that file's values with the team. Diagrams writes no Orbit collaboration records.
 - Diagram sources are kept in memory only, so that diagrams can be drawn again after a theme or width change. Notes are never changed.
 
 ## Development and tests
@@ -171,7 +175,7 @@ npm test
 
 `npm test` checks the syntax of `main.js` (`node --check`) and of the installer (`bash -n install.sh`). There are no automated rendering tests. Rendering was checked by hand in two ways: in a headless render harness that loads Obsidian 1.14.5's own app CSS, the Things theme and Obsidian's Mermaid 11.13.0 bundle, covering all 28 diagram types in light and dark mode, in panes 390, 900 and 1,500 px wide, with Reading view and Live Preview layout; and in an isolated Obsidian test vault on desktop. In that vault the checks covered Reading view and Live Preview; a switch between light and dark mode, after which every diagram was drawn again, including drawings Obsidian recycled; a 480 px window with the sidebar collapsed, where wide flowcharts turned top-down, width-driven charts were drawn again and the rest scrolled; the full view, opened in the first session (the sequence markers of its copy were then verified in the harness); and the check API. An independent code review before the first release found an endless redraw of width-driven charts in narrow panes or with the theme off, and other problems; all were fixed and checked again in a second isolated session: width-driven charts settle at the width of their line (or the 200 px minimum) with the theme off in a 480 px window and in a 180 px line, turning **Fit to the space** off leaves no scroller or margin behind, note links in flowchart nodes survive a redraw, the full view's copy has ids of its own, heatmaps are drawn by the running plugin after it was turned off and on and show an error while it is off, and the check API reports missing notes, folders and blocks inside callouts. Mobile Obsidian is untested; pinch zoom in the full view is untested on a touch screen. The [development guide](docs/development.md) maps the code and describes how the plugin hooks into Obsidian's Mermaid and how to check a change.
 
-Diagrams is developed on the `diagrams` branch and reaches `main` only through release pull requests; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
+From suite 0.0.5 on, Diagrams is developed on the `orbit-collab` branch and released with Orbit Collab under the tag `orbit-collab-v<suite version>`, following the suite's [development conventions](../orbit-collab-core/docs/development.md) and the [release workflow](../../docs/releases.md). The `diagrams` branch, which carried it up to `diagrams-v0.0.1`, is kept but takes no new work; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## Limitations
 

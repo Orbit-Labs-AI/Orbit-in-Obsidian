@@ -939,6 +939,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       markRead: (ids, read = true) => this.markReadIds(ids, read), archive: ids => this.archiveIds(ids), restore: ids => this.restoreIds(ids),
       // The overflow menu of a shown to-do: [{ action, label }], and running one of its entries by action.
       actions: id => this.menuActions(id), runAction: (id, action) => this.runMenuAction(id, action) });
+    this.startCount();
+    // Identity hides its fallback reminder count while Notify runs; it listens for this.
+    this.changed();
     this.app.workspace.onLayoutReady(() => {
       if (!this.active) return;
       this.stopWatch = this.feed?.watch(() => this.schedule());
@@ -1291,7 +1294,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // with its state until it is archived, unless a new reminder about the same subject replaced it. Acknowledged reminders
   // read as archived. Archive marks of listed to-dos never expire (they are refreshed while listed); snapshots and the
   // archive marks of to-dos that are no longer listed last 30 days. Release to-dos complete by themselves and leave.
-  todoList(rows, api, actor, now = Date.now()) {
+  // `record: false` computes the same lists without any write (no snapshots, touches, prunes or titles): the status bar
+  // count reads it, so counting never adds account-state writes or Git commits. Only the tab's own render records.
+  todoList(rows, api, actor, now = Date.now(), { record: keep = true } = {}) {
     const store = this.store(actor), listed = this.todos(rows, api), acknowledged = rows.filter(row => row.acknowledged);
     const subject = row => `${row.kind}:${row.targetId}`, subjects = new Set([...listed, ...acknowledged].map(subject)), ids = new Set([...listed, ...acknowledged].map(row => row.id));
     const titles = { ...this.device.titles }, writes = {};
@@ -1301,7 +1306,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       const next = snapshotOf(row.id, { ...row, at: now });
       if (!next) return;
       const shared = shareable(next), previous = store.get(`s:${row.id}`);
-      if (JSON.stringify(previous) !== JSON.stringify(shared)) writes[`s:${row.id}`] = shared; else store.touch(`s:${row.id}`);
+      if (JSON.stringify(previous) !== JSON.stringify(shared)) writes[`s:${row.id}`] = shared; else if (keep) store.touch(`s:${row.id}`);
       if (next.title && titles[row.id] !== next.title) { titles[row.id] = next.title; titlesDirty = true; }
     };
     const open = [], done = [];
@@ -1310,7 +1315,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       const archivedAt = this.archivedAt(row, store);
       if (archivedAt !== undefined) {
         // Still listed: the archive mark stays (touch refreshes it at most daily, so retention never drops it).
-        store.touch(`a:${row.id}`); const key = subjectKey(row); if (key) store.touch(`as:${key}`);
+        if (keep) { store.touch(`a:${row.id}`); const key = subjectKey(row); if (key) store.touch(`as:${key}`); }
         done.push({ ...row, archivedAt });
       } else open.push(row);
     }
@@ -1338,8 +1343,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       else open.push({ ...item, ended: this.endState(item, api, actor) });
     }
     if (kept.length > SNAPSHOT_MAX) for (const item of kept.sort((a, b) => b.at - a.at).slice(SNAPSHOT_MAX)) writes[`s:${item.id}`] = null;
-    if (Object.keys(writes).length) { try { store.setMany(writes); } catch (error) { console.error("Orbit Notify", error); } }
-    if (titlesDirty) this.saveDevice({ titles: Object.fromEntries(Object.entries(titles).slice(-SNAPSHOT_MAX)) }, { quiet: true });
+    if (keep && Object.keys(writes).length) { try { store.setMany(writes); } catch (error) { console.error("Orbit Notify", error); } }
+    if (keep && titlesDirty) this.saveDevice({ titles: Object.fromEntries(Object.entries(titles).slice(-SNAPSHOT_MAX)) }, { quiet: true });
     return { open, archived: done.sort((a, b) => b.archivedAt - a.archivedAt) };
   }
   // Why a to-do that is no longer listed went away, from the live records.
@@ -1382,6 +1387,32 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       converted ||= new Set(records(api, "task").filter(item => item.source?.managed && item.values?.sourceId).map(item => item.values.sourceId));
       return !converted.has(row.targetId);
     });
+  }
+  // The status bar's to-do count: the To-do tab's open list (same rows, filters, archive and read marks), computed without
+  // writes. Hidden while nothing is open or the identity is not ready; Identity's reminder count stands in without Notify.
+  startCount() {
+    const el = this.countEl = this.addStatusBarItem();
+    el.classList.add("orbit-notify-status", "mod-clickable"); el.hidden = true;
+    el.setAttribute("role", "button"); el.setAttribute("tabindex", "0"); el.setAttribute("data-tooltip-position", "top");
+    const open = () => { void this.run(async () => { if (this.tab() !== "todo") this.setTab("todo"); await this.openInbox(); }); };
+    this.registerDomEvent(el, "click", open);
+    this.registerDomEvent(el, "keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } });
+    for (const name of ["orbit-notify:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-collab:changed", "orbit-language:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queueCount()));
+  }
+  queueCount() { if (!this.active || !this.countEl) return; clearTimeout(this.countTimer); this.countTimer = setTimeout(() => { void this.renderCount(); }, 250); }
+  async renderCount() {
+    const el = this.countEl, generation = (this.countGeneration = (this.countGeneration || 0) + 1);
+    let open = 0, unread = 0;
+    try {
+      const { rows, api, actor } = await this.snapshot();
+      const list = this.todoList(rows, api, actor, Date.now(), { record: false }).open;
+      open = list.length; unread = list.filter(row => !this.todoRead(row.id)).length;
+    } catch { open = 0; unread = 0; }
+    if (!this.active || el !== this.countEl || generation !== this.countGeneration) return;
+    el.hidden = !open; el.classList.toggle("is-unread", unread > 0);
+    el.textContent = t("To-do {count}", { count: open });
+    const tip = t("{open} open to-dos, {unread} unread", { open, unread });
+    el.setAttribute("aria-label", tip);
   }
   // One cycle: the Git feed first, then reminder delivery, so a pull is analyzed before reminder banners are decided.
   async refresh({ force = false } = {}) {
@@ -1957,10 +1988,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       activity: this.activity(actor).map(strip), todo: this.todos(rows, api).map(row => ({ ...strip(row), delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: this.archivedAt(row) !== undefined })) };
   }
   onunload() {
-    this.active = false; clearTimeout(this.timer); clearTimeout(this.moreTimer); this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null;
+    this.active = false; clearTimeout(this.timer); clearTimeout(this.moreTimer); clearTimeout(this.countTimer); this.countEl = null; this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null;
     // Pending account marks are written before the plugin goes.
     void this.account?.store?.dispose?.(); this.account = null;
     this.app.workspace.detachLeavesOfType(VIEW);
+    // Identity shows its fallback reminder count again (api is gone now).
+    this.app.workspace.trigger("orbit-notify:changed");
   }
 };
 
@@ -2421,6 +2454,7 @@ module.exports = {
   "Not shared from {plugin}: {keys} look like a device path or a secret.": "{plugin} 的 {keys} 看起来是本机路径或密钥，未共享。",
   "Could not reload {plugin}: {error}": "无法重新加载 {plugin}：{error}",
   "Reloading {plugins} when you pause.": "将在你停下操作时重新加载 {plugins}。",
+  "Updated {plugins} load at the next pause or when Obsidian restarts.": "{plugins} 的更新将在你下次停下操作或重启 Obsidian 时加载。",
   // Orbit Identity: Orbit Sync turned on but not loaded
 };
 
@@ -2695,6 +2729,9 @@ module.exports = {
   "Notifications": "通知",
   "To-do": "待办",
   "{count} unread": "{count} 条未读",
+  // The status bar's to-do count and its tooltip.
+  "To-do {count}": "待办 {count}",
+  "{open} open to-dos, {unread} unread": "{open} 条待办，{unread} 条未读",
   "Mark all as read": "全部标为已读",
   "Notification settings": "通知设置",
   "Open notification inbox": "打开通知收件箱",
@@ -4047,9 +4084,9 @@ module.exports = {
   "Local reminders are not ready.": "本机提醒尚未就绪。",
   "My reminders": "我的提醒",
   "No pending reminders.": "暂无待处理的提醒。",
-  "Orbit reminders unavailable": "Orbit 提醒暂不可用",
-  "Orbit reminders: {count}": "Orbit 提醒：{count}",
   "Orbit: {count} new reminder(s). Open Show my reminders to review them.": "Orbit：有 {count} 条新提醒。请运行“查看我的提醒”命令查看。",
+  "Reminders unavailable": "提醒暂不可用",
+  "Reminders: {count}": "提醒：{count}",
   "Reminder changed or disappeared; refresh before acknowledging it.": "提醒已更改或消失；请刷新后再标为已读。",
   "Reminder changed or disappeared; refresh before opening it.": "提醒已更改或消失；请刷新后再打开。",
   "Resolve collaboration diagnostics before reading reminders.": "请先处理协作诊断中的问题，再查看提醒。",
@@ -10589,17 +10626,31 @@ class ReminderService {
       for (const modal of this.modals) modal.render();
       this.schedule();
     }));
+    // Orbit Notify says when it loads and unloads (and after each of its refreshes): the fallback count follows at once.
+    this.plugin.registerEvent(this.app.workspace.on("orbit-notify:changed", () => this.syncVisibility()));
     // Review requests live in front matter, which can change before the workspace rescans the page.
     const reviews = this.app.metadataCache?.on?.("changed", (file, _data, cache) => { if (cache?.frontmatter && Object.hasOwn(cache.frontmatter, "orbit_reviewers")) this.schedule(); });
     if (reviews) this.plugin.registerEvent(reviews);
     this.plugin.registerInterval(setInterval(() => this.schedule(), 60000));
     this.status = this.plugin.addStatusBarItem();
+    this.status.addClass?.("orbit-identity-reminders"); this.syncVisibility();
     this.status.setAttribute("role", "button"); this.status.setAttribute("tabindex", "0");
     this.plugin.registerDomEvent(this.status, "click", () => { void this.show().catch(error => this.plugin.notifyError(error)); });
     this.plugin.registerDomEvent(this.status, "keydown", event => {
       if (["Enter", " "].includes(event.key)) { event.preventDefault(); void this.show().catch(error => this.plugin.notifyError(error)); }
     });
     this.schedule();
+  }
+  // Orbit Notify owns the status bar's to-do count while it runs (its api is set at load and cleared at unload); this
+  // count is the fallback for a vault without Notify.
+  notifyRunning() {
+    const plugins = this.app?.plugins, notify = plugins?.plugins?.["orbit-notify"];
+    return Boolean(notify?.api?.version === 1 && (!plugins.enabledPlugins?.has || plugins.enabledPlugins.has("orbit-notify")));
+  }
+  syncVisibility() {
+    if (!this.status) return;
+    const hidden = this.notifyRunning();
+    if (this.status.hidden !== hidden) this.status.hidden = hidden;
   }
   assertAvailable() {
     if (this.disposed || !this.started) throw new Error(t("Local reminders are not ready."));
@@ -10638,7 +10689,7 @@ class ReminderService {
     if (this.disposed || !this.started) return;
     clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(error => {
       this.lastError = error.message;
-      this.status?.setText(t("Orbit reminders unavailable"));
+      this.syncVisibility(); this.status?.setText(t("Reminders unavailable"));
       this.status?.setAttribute("title", error.message);
       for (const modal of this.modals) modal.render();
     }); }, 500);
@@ -10738,7 +10789,7 @@ class ReminderService {
   async refresh() {
     const rows = this.list(), pending = rows.filter(row => !row.acknowledged); this.lastError = "";
     this.keepAlive?.(rows);
-    this.status?.setText(t("Orbit reminders: {count}", { count: pending.length }));
+    this.syncVisibility(); this.status?.setText(t("Reminders: {count}", { count: pending.length }));
     for (const modal of this.modals) modal.render();
     if (!this.plugin.settings.remindersEnabled || !this.plugin.getActor()) return;
     const unseen = pending.filter(row => !this.receipt("shown", row.id));
