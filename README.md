@@ -27,7 +27,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 | [Orbit Notify](Obsidian/orbit-notify/) | Native macOS/Windows banners from read-only Git activity (mentions including `@all`, comments, edits, decision results), Orbit reminders and agent review requests; a two-section inbox, folding, snooze and local deduplication | Obsidian desktop + Orbit Identity | [English](Obsidian/orbit-notify/README.md) · [简体中文](Obsidian/orbit-notify/README.zh-CN.md) |
 | [Orbit Sync](Obsidian/orbit-sync/) | Desktop Git sync for a shared vault: commit, fetch, merge simultaneous edits without conflict markers and push in one cycle, with conflict records and the team's shared plugin settings | Obsidian desktop + Orbit Identity | [English](Obsidian/orbit-sync/README.md) · [简体中文](Obsidian/orbit-sync/README.zh-CN.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | Owner-only WeChat access to Pi, with Pi's configured tools, durable parallel tasks, bidirectional media, quoted follow-ups, shared preferences/goals, bounded task/daily memory, opt-in hourly feedback, scoped reviews, contextual reminders and quiet numbered results | Pi, WeChat ClawBot; macOS service | [English](Gateways/wechat-gateway/README.md) · [简体中文](Gateways/wechat-gateway/README.zh-CN.md) |
-| [Pi Metrics](Pi/pi-metrics/README.md) | Activity TTFT/TPS and a performance-first single-line footer; opt-in child/other-agent observations and separate usage-only subagent reports | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
+| [Pi Metrics](Pi/pi-metrics/README.md) | Activity TTFT/TPS and a performance-first single-line footer; opt-in child/other-agent observations, native usage and separate Translator receipt subtotals | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
 | [pi-notify](Pi/pi-notify/README.md) | Native macOS banners by default, optional sound/bell, a Pi adapter and the shared native module used by Orbit Notify; OS permissions govern visibility | macOS 12+, Python 3.10+; Pi 1.4.0 verified; desktop JS adapter | [English](Pi/pi-notify/README.md) · [简体中文](Pi/pi-notify/README.zh-CN.md) |
 | [Rich Markdown (richmd)](Pi/rich-markdown/) | Rich Markdown/math, local input assistance and zoomable diagrams/images, plus private previews; saved messages stay unchanged | Pi exactly 1.3.0 or 1.4.0 | [English](Pi/rich-markdown/README.md) · [简体中文](Pi/rich-markdown/README.zh-CN.md) |
 
@@ -120,15 +120,23 @@ An independent local Tencent iLink gateway using Pi's complete configured tools,
 
 ### Pi Metrics
 
-A local Pi extension with activity TTFT that stays fixed across tool rounds, effective TPS estimating decode speed from reported output (including reasoning) over first-observed-token-to-completion time, excluding each request's TTFT, and a separate real-time approximate observed-stream rate. Version 0.0.6 adds a performance-first one-line layout and explicitly instrumented child/other-agent TTFT/TPS. The shipped subagent details expose usage but not request clocks: those reports remain usage-only until their dispatcher uses the documented bridge; parent tool wall time is never substituted. Versioned session records retain individual requests, activity/tool timings and all sampled observations without downsampling or extra model calls. Its footer shows context, cache and native whole-session usage/cost; performance follows the current branch. Unobservable hidden-thinking details remain unknown: these are client-observed estimates, not exact server TTFT or decode-speed measurements.
+A local Pi extension with activity TTFT that stays fixed across tool rounds, effective TPS estimating decode speed from reported output (including reasoning) over first-observed-token-to-completion time, excluding each request's TTFT, and a separate real-time approximate observed-stream rate. The performance-first one-line layout also shows explicitly instrumented child/other-agent TTFT/TPS. The shipped subagent details expose usage but not request clocks: those reports remain usage-only until their dispatcher uses the documented bridge; parent tool wall time is never substituted. Versioned session records retain individual requests, activity/tool timings and all sampled observations without downsampling or extra model calls. Its footer shows context, cache and native whole-session usage/cost; performance follows the current branch. Unobservable hidden-thinking details remain unknown: these are client-observed estimates, not exact server TTFT or decode-speed measurements.
 
-Requires Pi 1.1.0+ and Node.js 22.19+; dependencies come from Pi, with no npm install or build. Version [`0.0.6`](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/pi-metrics-v0.0.6) is distributed as a GitHub release; the package remains private and is not published to npm. Try it for one invocation from the repository root:
+Version **0.0.7** clarifies native whole-session accounting (reported child tool usage is already included) and adds separate **Translator reported usage** subtotals from compatible per-attempt receipts. Missing receipts or unreported usage are not zero-cost proof; no combined bill is shown and performance/native totals stay unchanged.
+
+Requires Pi 1.1.0+ and Node.js 22.19+; the candidate is checked on the unmodified official Pi 1.4.0 SDK. Host peers come from Pi, with no bundled Pi, separate dependency installation or build. **First public npm distribution is prepared** under `@orbit-labs-ai/pi-metrics`, alongside GitHub; publication is not yet confirmed. After the maintainer verifies npm availability:
+
+```sh
+pi install npm:@orbit-labs-ai/pi-metrics@0.0.7
+```
+
+The version is pinned. Before publication, or to try the source for one invocation from the repository root:
 
 ```sh
 pi -e ./Pi/pi-metrics/index.ts
 ```
 
-For persistent use, manually copy it to a fresh stable directory outside the branch-switching checkout. See the [Pi Metrics guide](Pi/pi-metrics/README.md) for installation, metric definitions, footer conflicts, privacy and validation limits, and the [changelog](Pi/pi-metrics/CHANGELOG.md) for version history.
+Existing local copies do not auto-update: remove their exact registration when idle before switching to npm, or register a fresh stable copy outside the branch-switching checkout. Never load two copies. The allowlisted npm tarball includes `translator.ts` and a local MIT license, not tests, logs, personal runtime data, generated host declarations or bundled dependencies. See the [Pi Metrics guide](Pi/pi-metrics/README.md) for installation/removal, metric definitions, footer conflicts, privacy and validation limits, and the [changelog](Pi/pi-metrics/CHANGELOG.md) for version history.
 
 ### Rich Markdown (richmd)
 
@@ -227,9 +235,10 @@ Pi Metrics uses offline core, real-SDK local-provider, and renderer/lifecycle fi
 ```sh
 npm --prefix Pi/pi-metrics test
 npm --prefix Pi/pi-metrics run typecheck
+npm --prefix Pi/pi-metrics run test:package
 ```
 
-Host-dependent tests skip when Pi is missing; actual fullscreen/regular terminal tests also need tmux on macOS/Linux. Use `npm --prefix Pi/pi-metrics run test:cli` for the isolated install/uninstall, JSON, reload and terminal checks alone. Type checking requires the Pi SDK and an existing TypeScript compiler. The [test instructions](Pi/pi-metrics/README.md#development-and-tests) cover `PI_SDK_PATH`, `PI_TSC_PATH`, verified local results and remaining desktop-terminal/provider validation.
+Packaging checks cover dry-run/actual tarball contents and isolated SDK loading without installation or provider calls. Tests and development scripts are not shipped in the npm package. Host-dependent tests skip when Pi is missing; actual fullscreen/regular terminal tests also need tmux on macOS/Linux. Use `npm --prefix Pi/pi-metrics run test:cli` for the isolated install/uninstall, JSON, reload and terminal checks alone. Type checking requires the Pi SDK and an existing TypeScript compiler. The [test instructions](Pi/pi-metrics/README.md#development-and-tests) cover `PI_SDK_PATH`, `PI_TSC_PATH`, verified local results and remaining desktop-terminal/provider validation.
 
 Rich Markdown's full suite requires macOS/Linux and a matching Pi SDK/TUI pair at exactly 1.3.0 or 1.4.0; required host fixtures fail rather than skip. No paid models or personal settings are used:
 

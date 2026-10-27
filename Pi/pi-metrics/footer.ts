@@ -5,6 +5,9 @@ import type { ContextUsage, Theme } from "@earendil-works/pi-coding-agent";
 import { sliceByColumn, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { effectiveRate, type Measurement, type MetricRecord, type RunRecord, type Totals } from "./metrics.ts";
 import { agentRate, summarizeAgents, type AgentView } from "./agents.ts";
+import { translatorUsage, type TranslatorSummary } from "./translator.ts";
+
+export const NATIVE_ACCOUNTING_NOTE = "Native totals update as usage is recorded, including reported tool/child usage. Workbench child usage is already included via top-level tool usage; detail reports are breakdowns, never added again.";
 
 export interface FooterState {
   cwd: string;
@@ -185,8 +188,13 @@ function agentPerformance(state: FooterState, theme: Theme): string[] {
   return latest ? [chips(theme)("◇", `AGENT ${clean(latest.source)}/${clean(latest.agentId)}`, `TTFT ${formatTime(latest.ttftMs)} · TPS ${formatRate(agentRate(latest))} · ${latest.state}`)] : [];
 }
 
-/** Activity TTFT, effective and observed throughput, and session token totals. */
-function performanceGroups(state: FooterState, theme: Theme): string[] {
+function nativeTokenGroups(state: FooterState, theme: Theme): string[] {
+  const chip = chips(theme);
+  return [chip("↗", "IN", formatTokens(state.totals.input)), chip("↙", "OUT", formatTokens(state.totals.output))];
+}
+
+/** Activity TTFT, effective and observed throughput, optionally alongside native session token totals. */
+function performanceGroups(state: FooterState, theme: Theme, includeUsage = true): string[] {
   const chip = chips(theme), p = performanceValues(state);
   const observedRate = state.active?.liveTps;
   return [
@@ -194,8 +202,7 @@ function performanceGroups(state: FooterState, theme: Theme): string[] {
     chip("↯", "EFF TPS", formatRate(p.rate) + p.qualifier, "success"),
     ...(observedRate != null && observedRate > 0 ? [chip("⋯", "OBS TPS", `≈${formatRate(observedRate)}`)] : []),
     ...agentPerformance(state, theme),
-    chip("↗", "IN", formatTokens(state.totals.input)),
-    chip("↙", "OUT", formatTokens(state.totals.output)),
+    ...(includeUsage ? nativeTokenGroups(state, theme) : []),
   ];
 }
 
@@ -241,25 +248,49 @@ export function renderFooter(state: FooterState, theme: Theme, width: number): s
   return layoutFooter(state, theme, width).lines;
 }
 
-/** Separate accounting: these values are NEVER added to parent EFF TPS or native session totals. */
+/** Separate observations/breakdowns: never add them again to native totals or parent EFF TPS. */
 export function agentDetails(view: AgentView): string[] {
   return ["Other agents · active branch · opt-in request observations",
     ...summarizeAgents(view.requests).map(g => `${g.source}/${g.agentId}: latest request TTFT(obs) ${formatTime(g.ttftMs)} · covered EFF TPS ${formatRate(g.tps)} · coverage ${g.covered}/${g.requests} · ${g.active} active`),
     ...view.requests.map(d => `${d.source}/${d.agentId}/${d.requestId} · ${d.provider ?? "?"}/${d.model ?? "?"} · ${d.state}/${d.stopReason ?? "pending"} · TTFT(obs) ${formatTime(d.ttftMs)} · EFF TPS ${formatRate(agentRate(d))}\n  response ${formatTime(d.responseMs)} · elapsed ${formatTime(d.elapsedMs)} · output ${d.outputTokens ?? "?"} · reasoning subset ${d.reasoningTokens ?? "?"} · ${d.timingBasis} · seq ${d.sequence}\n  target ${d.sessionId}/${d.anchorId} · tool ${d.toolCallId ?? "none"}`),
     ...(view.requests.length ? [] : ["No instrumented agent requests. Parent tool duration cannot supply child TTFT/TPS."]),
-    "Subagent tool reports · usage only, no observed TTFT/TPS; not added to session totals or request coverage",
+    "Subagent tool reports · breakdown only · usage only, no observed TTFT/TPS; no parent request coverage",
+    "Native totals already include child usage reported through top-level tool usage (including Workbench). Details are never added again; details-only tools may lack native accounting.",
     ...view.delegations.flatMap(d => d.results.map(r => `${d.toolCallId}[${r.slot}] · ${d.mode} · ${r.agent} · ${r.model ?? "?"} · exit ${r.exitCode} · turns ${r.turns ?? "?"} · IN ${r.input ?? "?"} · OUT ${r.output ?? "?"} · CACHE R ${r.cacheRead ?? "?"} W ${r.cacheWrite ?? "?"} · COST ${r.cost === null ? "?" : `$${r.cost}`} · entry ${d.toolResultEntryId}`)),
     `Rejected agent events since restore: ${view.rejected}. Pending history restores as interrupted.`,
   ];
 }
 
+function reportedTotals(summary: TranslatorSummary | TranslatorSummary["groups"][number]): string {
+  const t = summary.totals;
+  return t ? `IN ${t.input} · OUT ${t.output} · CACHE R ${t.cacheRead} W ${t.cacheWrite} · COST $${t.cost}`
+    : summary.reported ? "Reported totals unavailable (numeric range exceeded)." : "Usage unreported — not free.";
+}
+
+/** Receipt-only amounts, never a combined native + Translator total or a performance measurement. */
+export function translatorDetails(summary: TranslatorSummary = translatorUsage([])): string[] {
+  return ["Translator reported usage · whole session (all branches) · separate from native totals",
+    ...(summary.attempts ? [
+      `Recorded attempts: ${summary.attempts} · reported ${summary.reported} · unreported ${summary.unreported}`,
+      `Reported subtotal only: ${reportedTotals(summary)}`,
+      ...summary.groups.map(g => `${clean(g.provider)}/${clean(g.model)} · ${g.direction} · ${clean(g.status)} · attempts ${g.attempts} (${g.reported} reported, ${g.unreported} unreported) · ${reportedTotals(g)}`),
+    ] : ["Unavailable — no valid receipts in this session. Reporting starts after a receipt-capable Translator upgrade; earlier usage is not backfilled."]),
+    ...(summary.invalid || summary.duplicates || summary.conflicts
+      ? [`Ignored receipts: ${summary.invalid} malformed · ${summary.duplicates} duplicate · ${summary.conflicts} conflicting request IDs (excluded).`] : []),
+    "Only receipts present in this session are counted; child translation may not reach the parent. No combined total is shown.",
+    "Unreported or missing usage is not free; reported zero costs are not proof of free requests. Legacy Translator outcome aggregates are ignored.",
+  ];
+}
+
 /** Complete, copyable text. Native editor edits are discarded; nothing enters model context. */
-export function footerDetails(state: FooterState, theme: Theme): string {
+export function footerDetails(state: FooterState, theme: Theme, translator?: TranslatorSummary): string {
   return [
     "Location", clean(state.cwd), state.branch ? `Branch: ${clean(state.branch)}` : "Branch: unavailable",
     ...(state.name ? [`Session: ${clean(state.name)}`] : []), "", "Model", modelName(state),
-    "", "Performance · current activity", ...performanceGroups(state, theme).map(clean),
-    "", "Usage · whole session", ...usageGroups(state, theme).map(clean),
+    "", "Performance · current activity", ...performanceGroups(state, theme, false).map(clean),
+    "", "Native usage · whole session (all branches)", ...nativeTokenGroups(state, theme).map(clean), ...usageGroups(state, theme).map(clean),
+    "CTX and cache HIT follow the current branch; usage/cost are stored reported totals, not live stream estimates.", NATIVE_ACCOUNTING_NOTE,
+    "", ...translatorDetails(translator),
     "", ...agentDetails(state.agents ?? { requests: [], delegations: [], rejected: 0 }),
     "", "Extension statuses · includes known idle states",
     ...statuses(state).map(status => status.text + (status.idle ? " (hidden when idle)" : "")),

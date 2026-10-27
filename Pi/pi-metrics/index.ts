@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { agentDetails, footerDetails, formatRate, formatTime, layoutFooter, type FooterState } from "./footer.ts";
+import { agentDetails, footerDetails, formatRate, formatTime, layoutFooter, NATIVE_ACCOUNTING_NOTE, translatorDetails, type FooterState } from "./footer.ts";
 import { AGENT_EVENT, AgentLedger, branchDelegations, DELEGATION_ENTRY, subagentUsage, type AgentView } from "./agents.ts";
+import { translatorUsage } from "./translator.ts";
 import {
   branchRecords, branchRuns, ENTRY_TYPE, RUN_ENTRY_TYPE, TRACE_ENTRY_TYPE, isDeltaKind, lastEffectiveRate, makeRecord, mean, REFRESH_MS,
   RequestMeter, RunMeter, SAMPLE_CHUNK_SIZE, sessionTotals, snapshotContext, summarize,
@@ -17,6 +18,7 @@ type TraceKind = "samples" | "request_start" | "first_observation" | "response_c
 function branchSummary(ctx: ExtensionContext, agents: AgentView): string {
   const branch = ctx.sessionManager.getBranch(), records = branchRecords(branch);
   const summary = summarize(records), runs = branchRuns(branch, records);
+  const entries = ctx.sessionManager.getEntries(), totals = sessionTotals(entries);
   return [
     `Pi Metrics · active branch: ${summary.requests} recorded requests · ${runs.length} activities`,
     `Mean activity TTFT(obs) ${formatTime(mean(runs.map(run => run.ttftMs)))} · mean request TTFT(obs) ${formatTime(summary.meanTtftMs)}`,
@@ -26,6 +28,10 @@ function branchSummary(ctx: ExtensionContext, agents: AgentView): string {
     "OBS TPS ≈ streamed characters / 4, rolling 2s; unstreamed thinking cannot be estimated live.",
     "Per-request, activity, tool timing and all sampled observations are session metadata. Missing reasoning breakdown is not zero.",
     "Historical rates are recomputed from observed stream time where available; schema 1 activity TTFT is unavailable. Session token/cost totals include all branches.",
+    "", "Native usage · whole session (all branches)",
+    `IN ${totals.input} · OUT ${totals.output} · CACHE R ${totals.cacheRead} W ${totals.cacheWrite} · COST $${totals.cost}`,
+    NATIVE_ACCOUNTING_NOTE,
+    "", ...translatorDetails(translatorUsage(entries)),
     "", ...agentDetails(agents),
   ].join("\n");
 }
@@ -433,7 +439,8 @@ export default function metricsExtension(pi: ExtensionAPI): void {
         }
         if (action === "footer toggle" || footerCollapsed !== (action === "footer collapse")) toggleFooter();
       } else if (action === "details") {
-        const details = footerDetails(footerSnapshot?.() ?? displayState(ctx), ctx.ui.theme)
+        stats = undefined; // Always inspect current stored totals, including entries added by other extensions.
+        const details = footerDetails(footerSnapshot?.() ?? displayState(ctx), ctx.ui.theme, translatorUsage(ctx.sessionManager.getEntries()))
           + (footerSnapshot ? "" : "\nFooter is disabled or replaced; Git branch and extension statuses are unavailable.");
         if (ctx.mode === "tui") await ctx.ui.editor("Pi Metrics · details · edits are discarded, nothing is sent", details);
         else ctx.ui.notify(details, "info");

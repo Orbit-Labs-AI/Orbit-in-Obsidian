@@ -2,31 +2,55 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Observed activity latency, a reasoning-inclusive **decode-speed estimate excluding TTFT**, and a quick, real-time approximate observed-stream rate for Pi. An opt-in bridge adds separately attributed request TTFT/TPS for child SDK sessions and other agents; compatible `subagent` tool details provide usage-only reports when timing is unavailable. Numerical measurements stay in Pi's session storage. The extension does not change prompts, wrap providers, make extra model calls, or attempt to recover private model reasoning.
+Observed activity latency, a reasoning-inclusive **decode-speed estimate excluding TTFT**, and a quick, real-time approximate observed-stream rate for Pi. An opt-in bridge adds separately attributed request TTFT/TPS for child SDK sessions and other agents; compatible `subagent` tool details provide usage-only reports when timing is unavailable. Numerical measurements stay in Pi's session storage. `/metrics` and details also show **Translator reported usage** separately when compatible per-attempt receipts are present; native totals remain native. The extension does not change prompts, wrap providers, make extra model calls, or attempt to recover private model reasoning.
 
-**Version:** `0.0.6` ([GitHub release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.6)); parent measurement schema **2**, agent event contract **1**. The package remains private and is not published to npm. See the [changelog](CHANGELOG.md).
+**Version:** `0.0.7`; parent measurement schema **2**, agent event contract **1**. Prepared for the **first public npm distribution** as `@orbit-labs-ai/pi-metrics`, alongside the GitHub release. Publication is not yet confirmed; the npm commands below apply only after the maintainer verifies that `0.0.7` is available. See the [changelog](CHANGELOG.md).
 
 ## Requirements
 
 - **Pi 1.1.0+**, **Node.js 22.19+**.
-- Pi supplies `@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, and `@earendil-works/pi-tui`. No `npm install` or build is needed.
+- Pi supplies `@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, and `@earendil-works/pi-tui` as host peers; they are not bundled. No separate `npm install` or build is needed. The release candidate is checked against the unmodified official Pi **1.4.0** SDK.
 - The footer requires the interactive terminal UI. Recording also works in print, JSON, RPC and SDK sessions. `/metrics` notifications require a UI-capable host, such as the TUI or a supporting RPC client.
 
 ## Quick start
 
-From the **repository root**, load for one invocation without registering an installation:
+After npm publication is confirmed, load the pinned package for one invocation without registering an installation:
 
 ```sh
-pi -e ./Pi/pi-metrics/index.ts
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.7
 ```
 
 To record without replacing the footer:
 
 ```sh
-pi -e ./Pi/pi-metrics/index.ts --metrics-no-footer
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.7 --metrics-no-footer
 ```
 
-Loading does not send a model request. Ordinary prompts and Pi's own background work still follow your provider configuration and billing.
+Before publication, or for source development, load from the **repository root** instead:
+
+```sh
+pi -e ./Pi/pi-metrics/index.ts
+```
+
+The source command also accepts `--metrics-no-footer`. Do not load a second copy alongside an existing installation. Loading does not send a model request; resolving an npm source downloads package code from the registry. Ordinary prompts and Pi's own background work still follow your provider configuration and billing.
+
+## Persistent npm installation
+
+After the maintainer confirms npm availability:
+
+```sh
+pi install npm:@orbit-labs-ai/pi-metrics@0.0.7
+```
+
+Pi installs the package in its managed npm directory and registers it in your personal Pi settings. Start a new session or use `/reload` when idle. The exact version is **pinned**: `pi update --extensions` reconciles it but does not advance it to a newer version. Updating requires an explicit new version specification; do not replace files used by active sessions or load two copies.
+
+### Upgrading from 0.0.6
+
+Existing local copies do not update automatically. Inspect `pi list`, wait until idle, remove the old Metrics registration using its exact source/path, then install the pinned npm version (after publication is confirmed) or register a fresh stable copy. Keep the old local directory until no session uses it. Do not remove unrelated packages or rewrite session history. Parent schema 2 and agent contract 1 remain unchanged. Translator usage reporting needs a separately upgraded, receipt-capable Translator; missing earlier receipts cannot be backfilled, and child receipts are not automatically forwarded.
+
+### Package contents
+
+The public tarball has an explicit file allowlist: six runtime TypeScript modules (`index.ts`, `metrics.ts`, `footer.ts`, `agents.ts`, `agent-bridge.ts`, **`translator.ts`**), `package.json`, both READMEs, both changelogs and a local **MIT `LICENSE`** copied from the repository. It excludes tests, development scripts, logs, personal runtime data, generated host declarations and bundled dependencies. `translator.ts` only reads compatible usage receipts; it is not a bundled copy of the Translator tool. Pi remains the runtime host, not a package dependency installed alongside Metrics.
 
 ## Persistent local installation
 
@@ -36,7 +60,6 @@ Loading does not send a model request. Ordinary prompts and Pi's own background 
 mkdir -p "$HOME/.local/share/orbit-tools" &&
 mkdir "$HOME/.local/share/orbit-tools/pi-metrics" &&
 cp -R ./Pi/pi-metrics/. "$HOME/.local/share/orbit-tools/pi-metrics/" &&
-cp ./LICENSE "$HOME/.local/share/orbit-tools/pi-metrics/LICENSE" &&
 pi install "$HOME/.local/share/orbit-tools/pi-metrics"
 ```
 
@@ -48,7 +71,7 @@ Run this from the repository root. It deliberately fails if the destination exis
 
 | Command or flag | Behavior |
 |---|---|
-| `/metrics` | Active-branch activity/request latency means, effective throughput, request coverage, and separate other-agent measurements/usage reports. |
+| `/metrics` | Active-branch activity/request latency means, effective throughput, request coverage, native whole-session usage, separate Translator reported usage, and other-agent observations/breakdowns. |
 | `/metrics details` | All current footer values and extension statuses, including hidden idle states, in Pi's native editor for inspection/copy. Edits are discarded even on submit; nothing is sent. RPC uses a notification instead. |
 | `/metrics footer on` | Enable/reclaim the Metrics footer in the TUI. |
 | `/metrics footer off` | Disable the footer; recording continues. |
@@ -96,12 +119,14 @@ No Nerd Font is required. Font family and size belong to the terminal, not Pi: a
 | `last` / `pending` / `so far` | EFF TPS retains the previous estimate until a new valid estimate arrives. `last` marks that retained value when current activity coverage is unavailable; `pending` is used only before any estimate exists. An eligible completed-request aggregate within a running activity is marked `so far`, not final. |
 | `OBS TPS ≈` | Shown only with a positive live rolling rate: approximate arrival rate of exposed text, thinking and tool-argument characters. Hidden while unavailable, at zero, or after the response ends. Not a rate for hidden reasoning. |
 | `AGENT …` / `Agents: … active requests` | Separate, opt-in child/other-agent request observations. Shows the most recently started recorded agent request's TTFT/EFF TPS/state as space allows. Active counts mean observed requests, not all processes or tasks. `/metrics details` retains each source/agent/request, model, coverage and usage-only tool reports. Never substitutes an agent's rate for the parent's. |
-| `IN` / `OUT` | Pi-native input/output totals for the **whole session file**, including abandoned branches. Output already includes normalized reasoning usage. |
+| `IN` / `OUT` | Pi-native input/output totals for the **whole session file**, including abandoned branches and child usage reported through top-level tool usage. Output already includes normalized reasoning usage. Translator custom receipts are not added. |
 | `CTX` | Pi's current estimate of context tokens/window and percentage; `?` when unknown, including after compaction. |
 | `CACHE` | Whole-session read/write tokens. `HIT` is the latest finalized request's `cacheRead / (input + cacheRead + cacheWrite)`. |
 | `COST` | Whole-session dollars from Pi's stored usage and configured prices, not an invoice or subscription balance. Missing cost does not prove a request was free. |
 
-Unavailable latency/rates use `—`, not invented zeroes, except that EFF TPS keeps a previous estimate labeled `last` when available and inactive OBS TPS is hidden; usage/cost retain Pi's normalized values, including its zero defaults. Failed, aborted and deferred responses are labeled. Resumed partial activities are marked incomplete and do not show a final effective rate. Save failures produce a warning/status and are reported through Pi's extension error handler at handler boundaries, without writing protocol-breaking text to JSON/RPC stdout.
+**Native totals are dynamic stored accounting, not live stream estimates.** They update as Pi records finalized assistant/tool usage and auxiliary usage. Current Workbench returns top-level tool usage for children, so that work is **already included** in native `IN`/`OUT`/`CACHE`/`COST`. Agent/detail records only provide observations or breakdowns; Metrics never adds them again. A tool that supplies details but omits native usage may leave native totals incomplete. `CTX` and cache `HIT` follow the current branch, not the whole-session accounting scope. `/metrics details` labels these scopes separately from current-activity performance.
+
+Unavailable latency/rates use `—`, not invented zeroes, except that EFF TPS keeps a previous estimate labeled `last` when available and inactive OBS TPS is hidden; native usage/cost retain Pi's normalized values, including its zero defaults. Failed, aborted and deferred responses are labeled. Resumed partial activities are marked incomplete and do not show a final effective rate. Save failures produce a warning/status and are reported through Pi's extension error handler at handler boundaries, without writing protocol-breaking text to JSON/RPC stdout.
 
 ## Measurement definitions
 
@@ -158,9 +183,9 @@ Sampling/redraw uses **250 ms** intervals, subject to event-loop delays. This is
 
 ### Available integration and limits
 
-Pi's parent `message_update` events describe the **parent**, not every child process. Inspection of Pi **1.3.0**'s shipped `examples/extensions/subagent/index.ts` shows that it consumes child JSON `message_end`/tool-result messages and exposes `details.results[].usage`; it does **not** forward child request-start or nonempty delta timestamps. Its single/parallel/chain aggregate usage is not enough to calculate TTFT or decode TPS. The tool's wall time includes startup, queues, tools and multiple requests and is **never used as child stream time**.
+Pi's parent `message_update` events describe the **parent**, not every child process. The compatible `subagent` single/parallel/chain details shape, also used by Pi **1.3.0**'s shipped `examples/extensions/subagent/index.ts`, exposes `details.results[].usage`, not child request-start or nonempty delta timestamps. This aggregate usage is not enough to calculate TTFT or decode TPS. The tool's wall time includes startup, queues, tools and multiple requests and is **never used as child stream time**.
 
-Metrics automatically copies allowlisted final usage from that `subagent` details shape at `turn_end`: agent/model, result slot, mode, exit code, turns, input/output/cache tokens and cost. It does not read task/message/stderr text, guess timing, or backfill old tool results. Only top-level finalized tool results have the durable entry IDs needed for this usage-only adapter; raw nested details without that boundary are not imported. The shipped example does not return top-level `result.usage`, so its details-only accounting is shown separately, **not silently added to Pi's native totals**. Modified/third-party tools may use a different shape.
+Metrics automatically copies allowlisted final usage from that `subagent` details shape at `turn_end`: agent/model, result slot, mode, exit code, turns, input/output/cache tokens and cost. It does not read task/message/stderr text, guess timing, or backfill old tool results. Only top-level finalized tool results have the durable entry IDs needed for this usage-only adapter; raw nested details without that boundary are not imported. These are **breakdown-only reports**, not amounts excluded from native totals. Current Workbench returns child usage through top-level `result.usage`; Pi already counts it, and Metrics never re-adds the details. Older/details-only tools may not report that native usage, and modified/third-party tools may use a different shape. Metrics does not infer missing native totals from details.
 
 For actual observed timing, explicitly instrument the child or dispatcher:
 
@@ -215,7 +240,34 @@ For example, a complete snapshot's measurement fields can be `elapsedMs: 30000`,
 
 Snapshots are validated and scalar-copied before saving. Exact duplicates and lower-sequence stale replays are ignored; conflicting revisions, changed attribution/basis/first observation, backwards elapsed time and post-terminal changes are rejected. The saved `(source, agentId, requestId)` identity deduplicates bus/details/reload delivery across the whole parent session file, including abandoned branches. Display and summaries use only active-branch entries. Pending history restores as interrupted and cannot be advanced by late callbacks after restore. Previously seen child invocations cannot attach new request IDs after restore either, even if their anchor is a shared ancestor; new work needs fresh invocation IDs. A replay does not copy a finalized record into a branch that lacks it. Producers must coordinate identities: two different IDs claiming the same physical request cannot be detected automatically.
 
-Only successfully saved snapshots advance dedup state; a failed save can be retried. A UI warning/status, when available, reports save failure without echoing the payload. The bus is fire-and-forget: it provides no delivery acknowledgment or automatic retry; the dispatcher owns transport reliability. Rejection counts appear in the footer/details and reset on session restore/navigation; rejected payloads are not saved. Ended runtimes unsubscribe from the bus. No external record contributes to parent activity/request coverage or native `IN`/`OUT`/`CACHE`/`COST`, even if a tool also reports the same usage natively. Details-only aggregate usage is never added to the instrumented request numerator either.
+Only successfully saved snapshots advance dedup state; a failed save can be retried. A UI warning/status, when available, reports save failure without echoing the payload. The bus is fire-and-forget: it provides no delivery acknowledgment or automatic retry; the dispatcher owns transport reliability. Rejection counts appear in the footer/details and reset on session restore/navigation; rejected payloads are not saved. Ended runtimes unsubscribe from the bus. Metrics never adds external records to parent activity/request coverage or native `IN`/`OUT`/`CACHE`/`COST`; the underlying child work may already be included through the tool's native usage. Details aggregate usage is never added to the instrumented request numerator either.
+
+## Translator reported usage
+
+`/metrics` and `/metrics details` have a separate **Translator reported usage** section. It reads only `custom` entries whose `customType` is **`orbit.translator.usage.v1`**, across the **whole session file**, including abandoned branches. It shows the recorded attempt count, reported/unreported counts, a **reported subtotal only**, and breakdowns by provider/model, direction and status. Failed or retried attempts with numeric usage still count; output already includes the reasoning subset.
+
+This is **not a combined session bill**. Native footer `IN`/`OUT`/`CACHE`/`COST` stay unchanged. A child Translator receipt may remain in the child's session and never reach the parent, so neither a parent receipt subtotal nor native-plus-Translator arithmetic establishes complete spend. No combined total is displayed. Receipts have no request clocks and never affect TTFT, EFF TPS, OBS TPS, prompt handling or performance coverage.
+
+- **No valid receipts:** `Unavailable`; reporting starts after a receipt-capable Translator upgrade. Earlier usage is not backfilled. This does not prove translation was unused or free.
+- **`usage: null`:** a recorded attempt with **unreported** usage, not a zero-cost attempt. Mixed reports show only the known subtotal, with unreported attempts counted separately. Pi-normalized numeric zero costs are displayed as reported, not proof of free requests or an invoice.
+- **Deduplication:** one immutable receipt per `requestId` across the whole session, not per branch, provider or direction. Exact duplicate receipts are ignored. Conflicting valid receipts with the same ID exclude that entire ID from amounts/counts rather than selecting an arbitrary amount; malformed and duplicate receipt counts and conflicting-ID counts are shown. Malformed receipts do not reserve an ID. Legacy Translator outcome aggregates are **never summed**, even if they contain usage.
+- **Read-only:** each command reads current session entries; no extra receipt copy, session migration, scan of other session history or personal configuration, model call or network request is made. Resume/navigation leaves records untouched. No receipt transport or automatic forwarding from children is installed.
+
+### Receipt contract v1
+
+The compatible Translator producer owns these custom entries; Metrics only reads them. `data` has exactly these fields (no prompt, answer, error text or raw provider payload):
+
+| Field | Contract |
+|---|---|
+| `version` | Exactly `1`. |
+| `requestId` | Unique string for **one actual attempt**, retained across replay/forwarding; distinct retries have distinct IDs. |
+| `provider`, `model` | Provider and model identifier strings. |
+| `usage` | Complete Pi `Usage` or explicit `null` when unreported. Required nonnegative safe-integer `input`, `output`, `cacheRead`, `cacheWrite`, `totalTokens`; optional `reasoning` and `cacheWrite1h` are subsets of `output` and `cacheWrite`. `cost` requires finite nonnegative `input`, `output`, `cacheRead`, `cacheWrite`, `total`, each at most `Number.MAX_SAFE_INTEGER`. No string coercion or missing-field zero defaults. |
+| `status` | Nonempty status string; numeric usage counts regardless of outcome. |
+| `direction` | `input`, `output` or `subagent`. |
+| `nativeAccounting` | Exactly `false`; these receipts are not native usage entries. |
+
+String fields must be nonblank, at most 256 UTF-16 code units, and contain no control/format characters or line/paragraph separators. Unknown fields, invalid versions/types/numbers and inconsistent subsets reject the receipt without echoing its payload. If a subtotal exceeds the safe numeric range it is shown as unavailable, not an unsafe number. No normalized provider data can establish usage that the provider never reported. Different IDs claiming the same physical attempt cannot be detected automatically.
 
 ## Session records and privacy
 
@@ -229,7 +281,8 @@ Parent schema 2 keeps its three entry types; separate agent contract 1 entries d
 | `orbit.pi-metrics.run.v2` | Activity start/progress/final summary. `state` distinguishes `running`, `settled`, `interrupted`. |
 | `orbit.pi-metrics.trace.v2` | `request_start`, `first_observation`, `samples`, provisional `response_checkpoint`, `request_interrupted`, and `tool_start`/`tool_end` events. |
 | `orbit.pi-metrics.agent.v1` | Validated scalar other-agent request snapshots, with source/agent/request and parent branch/tool attribution. Latest accepted snapshot per identity wins; do not sum successive snapshots. |
-| `orbit.pi-metrics.delegation.v1` | Final `subagent` details usage, linked to the durable `toolResultEntryId`, keeping separate parallel/chain result slots; no invented timing. |
+| `orbit.pi-metrics.delegation.v1` | Final `subagent` details usage, linked to the durable `toolResultEntryId`, keeping separate parallel/chain result slots; breakdown only, no invented timing or extra native accounting. |
+| `orbit.translator.usage.v1` | Written by a compatible Translator, **read only** by Metrics: per-attempt numeric usage or `null`, request ID, provider/model, direction/status and `nativeAccounting: false`. No duplicate copy is saved. |
 
 New request/activity records identify the EFF TPS formula with `throughputBasis: "reported_output_tokens/observed_stream_elapsed_seconds"`. Activity `coveredStreamMs` is the denominator's summed stream time. `measuredRequestMs` and `coveredRequestMs` retain full request durations for analysis, not throughput calculation. Older schema 2 records with the full-request basis are still readable.
 
@@ -251,7 +304,7 @@ No duplicate prompts, response/thinking text, tool arguments/results, credential
 
 ### History, branches and schema 1
 
-Latest performance and summaries follow the active branch; token/cost totals follow Pi's whole-session convention, including abandoned branches, compaction, branch summaries, cache warming and reported nested tool usage. Such auxiliary work does not receive parent conversational timing records and is not mixed into parent EFF TPS. Explicitly instrumented agents have separate branch-local records and coverage; usage-only subagent details remain separate from both accounting paths.
+Latest performance and summaries follow the active branch; token/cost totals follow Pi's whole-session convention, including abandoned branches, compaction, branch summaries, cache warming and reported nested tool usage. Such auxiliary work does not receive parent conversational timing records and is not mixed into parent EFF TPS. Explicitly instrumented agents have separate branch-local records and coverage; usage-only subagent details are informational breakdowns that can overlap native usage, never added again. Translator receipt subtotals follow the whole session, remain separate from native totals, and cover only receipts present there.
 
 Existing schema 1 and schema 2 entries are retained unchanged. Request rates are recomputed from stored **`streamMs`**, never an old cached `outputTps` or full `responseMs`. Older schema 2 activity rates are rebuilt from their linked requests' stream durations; missing or ineligible requests leave the activity rate unavailable, not a reused full-request rate. Schema 1 activity grouping/TTFT and samples discarded by the old downsampling cannot be reconstructed. Records from before installation are not backfilled. Resume/navigation never creates duplicate requests; selecting an assistant entry without its later metric entry excludes that finalized measurement.
 
@@ -263,7 +316,11 @@ From the repository root:
 npm --prefix Pi/pi-metrics test
 npm --prefix Pi/pi-metrics run typecheck
 npm --prefix Pi/pi-metrics run test:cli
+npm --prefix Pi/pi-metrics run test:package
+(cd Pi/pi-metrics && npm pack --dry-run --ignore-scripts)
 ```
+
+Run these from the repository checkout: tests and development scripts are intentionally absent from the npm tarball. `test:package` verifies the exact dry-run and actual tarball contents, public metadata, host-only peers and the copied MIT license, then extracts the tarball outside the checkout and loads its package manifest with the real SDK in a clean temporary profile. It exercises `/metrics` and `/metrics details` with a synthetic Translator receipt, without installation or any provider/network call. Packing uses offline npm with empty temporary npm configuration; no registry credentials or real provider settings are read. Tarball extraction requires `tar` (available on the supported macOS/Linux test hosts).
 
 Tests use synthetic clocks, isolated local HTTP providers, the real Pi SDK and the installed package's declared `bin.pi` executable. The full suite includes installation/removal **only in temporary profiles**. If installation commands are prohibited, run the non-installation subset with the Node option **before** the file list (appending it through `npm test --` does not filter this script):
 
@@ -276,7 +333,7 @@ This excludes four original install-dependent CLI cases, not a complete suite pa
 
 Terminal checks use their own tmux servers without user configuration, temporary HOME/agent/workspace/session directories, an environment allowlist and offline mode. No paid completions or personal prompts/configuration are used. Configuration isolation is not an OS sandbox.
 
-New agent regressions cover strict numeric validation, parallel/sequential attribution, unknown/failed timing, reasoning subsets, duplicate/conflicting/stale snapshots, failed-save retry, branch-correct resume/interruption, details usage without timing, native accounting without double counting, and payload privacy. Real SDK tests run isolated synthetic parent/parallel child sessions against localhost, including a child tool delay, final usage transformations, numeric bus delivery and disk resume. They do not run the shipped subprocess subagent tool or benchmark a real provider. Collapsed-footer regressions verify TTFT/TPS precedence, retained-rate qualifiers and width-dependent context/model/status visibility.
+New agent regressions cover strict numeric validation, parallel/sequential attribution, unknown/failed timing, reasoning subsets, duplicate/conflicting/stale snapshots, failed-save retry, branch-correct resume/interruption, details usage without timing, native accounting without double counting, and payload privacy. Real SDK tests run isolated synthetic parent/parallel child sessions against localhost, including a child tool delay, final usage transformations, numeric bus delivery and disk resume. They do not run the shipped subprocess subagent tool or benchmark a real provider. Collapsed-footer regressions verify TTFT/TPS precedence, retained-rate qualifiers and width-dependent context/model/status visibility. Translator regressions use synthetic receipts to cover strict validation, all three directions, failures/retries, null versus zero, malformed/duplicate/conflicting data, unsafe sums, ignored legacy aggregates, whole-session branch deduplication, read-only commands, RPC/footer-disabled display, and unchanged native usage/performance. A real-SDK fixture checks disk resume and command rendering without any provider calls and compares native child totals against Pi's own session statistics. CLI fixtures inspect the longer accounting report in a taller viewport, then restore the original 32-row footer/resize checks.
 
 Coverage also includes retained EFF TPS across tools/content/new activities, replacement by new estimates, branch-correct restoration without changing coverage, OBS TPS hiding/reappearing across silent windows, TTFT-independent EFF TPS, missing/zero stream durations, historical full-request rate conversion, hidden-reasoning arithmetic, UI-hidden thinking, fixed activity TTFT across tools/continuations, parallel/nested tools, lossless chunking, provisional/final usage, legacy history, errors, cancellation, SDK disposal, and session resume. Footer regressions also cover the three-/one-row height bounds, Unicode and long paths, known-idle filtering without altering other extensions' statuses, warning priority, high-context visibility, collapse ownership/disposal and details isolation. Real CLI checks cover stable-copy installation/removal, JSON, fullscreen/dark and regular/light terminals, mouse collapse/expand, regular-mode keyboard toggles, native details cancel/submit without sending edits, resize, footer coexistence/toggles, opt-out, nested-source reload and clean shutdown.
 
@@ -292,20 +349,28 @@ npm --prefix Pi/pi-metrics run typecheck
 
 `PI_SDK_PATH` points to a file, not a directory. `PI_TSC_PATH` points to the compiler's JavaScript entry, not a shell wrapper. Neither setting is required at runtime. Type checking emits no build output.
 
+**0.0.7 release-candidate verification (2026-10-28):** on macOS with the **unmodified official Pi 1.4.0** SDK, Node.js 26.12.0 and tmux 3.8, the final unfiltered `npm test` passed **95 tests, zero failures/skips**, including all four install/remove CLI cases and both no-install one-run terminal cases. Strict SDK type checking passed with the existing TypeScript **5.9.3** compiler. The earlier delegated run passed 91 selected tests while reserving four installation cases for the maintainer; the full parent run supersedes that partial result. Package checks passed **2/2**, including `npm pack --dry-run`, an actual **12-file** tarball with no bundled dependencies, and isolated manifest loading plus both commands with no provider/network calls. npm/GitHub publication and live activation are separate operations. Translator receipts in this suite are synthetic fixtures, not a live-provider or producer-to-parent forwarding test.
+
 **Local release verification:** version 0.0.6 passed the full suite, **84 tests with zero skips**, including the four install-dependent CLI cases in temporary profiles, real-SDK child instrumentation/tool-details accounting and isolated tmux fullscreen/regular checks, on macOS with the Pi 1.4.0 SDK, Node.js 26.12.0 and tmux 3.8. Strict SDK type checking passed using the documented `PI_TSC_PATH` override with an existing TypeScript 5.9.3 compiler. One earlier full run, made while other test suites shared the machine, timed out in the fullscreen terminal test waiting for the collapsed footer; the full rerun and two further `test:cli` runs passed. Version 0.0.5 passed **69 tests with zero skips** and strict TypeScript checking on macOS with Pi 1.3.0 and Node.js 26.12.0, including isolated tmux mouse/keyboard/details checks. Version 0.0.4 passed 62 tests with zero skips and strict TypeScript checking on Pi 1.2.0, Node.js 26.8.2 and tmux 3.7c. Releases up to 0.0.3 were checked on Pi 1.1.0.
 
 **Validation limits:** local checks are not CI or a live-provider benchmark. Desktop fonts/colors, arbitrary third-party footer combinations and other host versions/platforms require separate acceptance. Fixtures establish arithmetic/lifecycle behavior, not provider reporting accuracy or server decode speed.
 
 ## Uninstall
 
-For the example installation:
+For the pinned npm example:
+
+```sh
+pi remove npm:@orbit-labs-ai/pi-metrics@0.0.7
+```
+
+For the local-copy example:
 
 ```sh
 pi remove "$HOME/.local/share/orbit-tools/pi-metrics"
 ```
 
-Use your actual registered path if different, then reload when idle or restart Pi. For a one-run load, exit and omit `-e` next time. Removal unregisters the package but does not delete the copied directory; delete it only after no session uses it. **Session history and metrics are retained**: uninstall does not rewrite sessions or clear usage/cost data. Session deletion is a separate explicit action.
+Use your actual registered source/path if different, then reload when idle or restart Pi. For a one-run load, exit and omit `-e` next time. npm removal unregisters and removes the managed package; local removal unregisters the path but does not delete the copied directory. Delete that directory only after no session uses it. **Session history and metrics are retained**: uninstall does not rewrite sessions or clear usage/cost data. Session deletion is a separate explicit action.
 
 ## License
 
-[MIT](../../LICENSE) © 2026 Orbit Labs contributors. The stable-copy example includes the license alongside the tool.
+[MIT](LICENSE) © 2026 Orbit Labs contributors. The npm tarball and stable-copy example include the repository's MIT license alongside the tool.
