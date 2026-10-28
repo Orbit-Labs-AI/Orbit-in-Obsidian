@@ -5,15 +5,14 @@ import path from 'node:path';
 
 export const TOOLS = {
   translator: { directory: 'Hooks/translator', branch: 'translator', baseline: '0.6.1', manifests: ['package.json', 'claude-code/.claude-plugin/plugin.json'] },
-  'tweet-card': { directory: 'Obsidian/tweet-card', branch: 'tweet-card', baseline: '0.0.0', manifests: ['package.json', 'manifest.json'] },
   'pi-metrics': { directory: 'Pi/pi-metrics', branch: 'pi-metrics', baseline: '0.0.0', manifests: ['package.json'] },
   // Last documented local predecessor; only the 0.0.4 source snapshot is available.
   // See Pi/rich-markdown/docs/provenance.md; do not synthesize older release tags.
   'rich-markdown': { directory: 'Pi/rich-markdown', branch: 'rich-markdown', baseline: '0.0.3', manifests: ['package.json', 'package-lock.json'] },
   'pi-notify': { directory: 'Pi/pi-notify', branch: 'pi-notify', baseline: '0.0.0', manifests: ['package.json'] },
   'wechat-gateway': { directory: 'Gateways/wechat-gateway', branch: 'wechat-gateway', baseline: '0.2.0', manifests: ['package.json', 'package-lock.json'] },
-  // One suite, Orbit Collab: eight Obsidian plugins released together (six built from the shared
-  // core, plus Split Explorer and Diagrams, whose main.js is their source). The suite version lives in suite.json,
+  // One suite, Orbit Collab: nine Obsidian plugins released together (six built from the shared
+  // core, plus Split Explorer, Diagrams and Tweet Card, whose main.js is their source). The suite version lives in suite.json,
   // which also lists the version of each plugin in the release; the core package carries the same
   // version. Each plugin keeps its own version (baseline per plugin) and raises it only when its
   // shipped files change. Identity carries the suite version, and its BUILD constant is the suite's
@@ -22,7 +21,8 @@ export const TOOLS = {
   // split-explorer-v0.0.4; from suite 0.0.3 on it is released only through orbit-collab (the
   // split-explorer branch takes no new work), so its baseline is that last separate release. Diagrams
   // was its own tool until diagrams-v0.0.1 and joins the same way from suite 0.0.5 on (the diagrams
-  // branch takes no new work).
+  // branch takes no new work). Tweet Card was its own tool until tweet-card-v0.0.4 and joins the same
+  // way from suite 0.0.6 on (the tweet-card branch takes no new work).
   'orbit-collab': {
     directory: 'Obsidian/orbit-collab-core', branch: 'orbit-collab', baseline: '0.0.1', manifests: ['package.json', 'suite.json'],
     suite: {
@@ -33,7 +33,7 @@ export const TOOLS = {
     plugins: {
       'Obsidian/orbit-identity': '0.0.1', 'Obsidian/orbit-board': '0.0.1', 'Obsidian/orbit-decisions': '0.0.1',
       'Obsidian/orbit-comments': '0.0.0', 'Obsidian/orbit-notify': '0.0.0', 'Obsidian/orbit-sync': '0.0.0',
-      'Obsidian/split-explorer': '0.0.4', 'Obsidian/diagrams': '0.0.1',
+      'Obsidian/split-explorer': '0.0.4', 'Obsidian/diagrams': '0.0.1', 'Obsidian/tweet-card': '0.0.4',
     },
   },
 };
