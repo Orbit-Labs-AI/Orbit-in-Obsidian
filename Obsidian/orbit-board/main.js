@@ -4649,6 +4649,9 @@ module.exports = {
 
 // Orbit Collab 0.0.6: Board's list rows with drag ordering, drag-to-subtask, mention links and discussion states.
 module.exports = {
+  // Discussions: every topic kind resolves when each of its conversations is resolved.
+  "Resolve my comments": "解决我的评论",
+  "Resolve your comments; the others' comments stay open until their authors resolve them.": "解决你发起的评论；其他人发起的评论在他们解决之前保持未解决。",
 };
 
 },
@@ -9846,8 +9849,21 @@ function authorsOf(topic) {
   const ordered = topic.comments.filter(comment => comment.values.owner && !conflicted(comment) && !comment.values.deleted).sort((a, b) => newest(stamp(a), stamp(b)));
   return [...new Set(ordered.map(comment => comment.values.owner))];
 }
-// Only a document thread can be resolved; other topics count as open.
-const resolvedOf = topic => topic.topicKind === "document" && Boolean(topic.resolved ?? topic.record?.values?.resolved);
+// Every kind has a state (comments.js topicState): resolved when each live root comment of the topic is resolved; a
+// document thread has one root. Providers before 0.0.6 report no `roots`: there only a document thread resolves.
+const resolvedOf = topic => Array.isArray(topic.roots) ? Boolean(topic.resolved) : topic.topicKind === "document" && Boolean(topic.resolved ?? topic.record?.values?.resolved);
+// The roots a click changes and who may click: Resolve takes the actor's own unresolved roots (only a comment's owner
+// writes it), Reopen the actor's own resolved roots. A topic resolves at once only when the actor owns every open
+// root; otherwise the label says that the others' comments stay open.
+function resolveTargets(topic, actor) {
+  if (!actor) return null;
+  const resolved = resolvedOf(topic);
+  const roots = Array.isArray(topic.roots) ? topic.roots : topic.topicKind === "document" && topic.record?.values
+    ? [{ id: topic.id, owner: topic.record.values.owner, resolved: Boolean(topic.record.values.resolved), heads: topic.record.heads }] : [];
+  const changing = roots.filter(root => root.resolved === resolved), own = changing.filter(root => root.owner === actor);
+  if (!own.length) return null;
+  return { resolved, roots: own, partial: !resolved && own.length < changing.length };
+}
 // The document a topic belongs to: a thread's note, a mention's or task's source note, a journal task's linked note.
 function documentOf(topic) {
   if (topic.topicKind === "decision") return "";
@@ -10038,16 +10054,23 @@ const postsPanel = {
     const thread = this.postThread(card, record, kind, comments);
     const readOnly = topic.ghost || (kind === "decision" && Boolean(topic.record?.archived));
     if (typeof thread?.compose === "function" && !readOnly) iconButton(this.plugin, actions, "message-square-plus", kind === "document" ? "Reply" : "Write a comment", () => thread.compose()).dataset.focusKey = `${key}-reply`;
-    // The thread's starter resolves or reopens it here as well as in its hover actions.
-    const root = kind === "document" ? topic.record : null, actor = api?.getActor?.();
-    if (root?.values && !readOnly && root.values.owner && root.values.owner === actor && typeof api?.comments?.resolve === "function") {
-      const resolved = Boolean(root.values.resolved);
-      iconButton(this.plugin, actions, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : "Mark as resolved", async () => {
-        let revision = {};
-        try { revision = api.comments.revision?.("document", id) || {}; } catch { revision = {}; }
-        await api.comments.resolve(id, !resolved, { ...revision, expectedHeads: root.heads });
+    // Resolve and Reopen for every kind, as in the thread's hover actions: the owners of the roots that would change
+    // write them (a document thread's starter; in a task or decision topic each member their own conversations).
+    const targets = !readOnly && typeof api?.comments?.resolve === "function" ? resolveTargets(topic, api?.getActor?.()) : null;
+    if (targets) {
+      const { resolved, roots, partial } = targets;
+      const control = iconButton(this.plugin, actions, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : partial ? "Resolve my comments" : "Mark as resolved", async () => {
+        for (const root of roots) {
+          // The topic's revision is read before each write: a document thread's root is the topic itself.
+          let revision = {};
+          try { revision = api.comments.revision?.(kind, id) || {}; } catch { revision = {}; }
+          const current = kind === "document" ? null : api.get?.("comment", root.id);
+          await api.comments.resolve(root.id, !resolved, { ...revision, expectedHeads: kind === "document" ? root.heads : current?.heads || root.heads });
+        }
         this.plugin.notify();
-      }).dataset.focusKey = `${key}-resolve`;
+      });
+      control.dataset.focusKey = `${key}-resolve`;
+      if (partial) control.title = t("Resolve your comments; the others' comments stay open until their authors resolve them.");
     }
     const navigate = this.postTarget(topic, comments);
     if (navigate) {
