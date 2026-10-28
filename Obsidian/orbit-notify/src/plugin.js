@@ -1,7 +1,9 @@
 "use strict";
 const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, Modal, Component, MarkdownRenderer, Keymap, Platform, setIcon, parseYaml } = require("obsidian");
 const { createNotifier } = require("../../orbit-collab-core/native-notification");
-const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId, cluster } = require("../../orbit-collab-core/notifications");
+const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId, cluster, KINDS } = require("../../orbit-collab-core/notifications");
+const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, MENTION_REASONS, todoSection, activitySection } = require("../../orbit-collab-core/notify-sections");
+const { revealChange } = require("../../orbit-collab-core/changes");
 const { archivedPath, protectedPath, safePath, mentionSpans } = require("../../orbit-collab-core/markdown");
 const { ROOT, validLogin } = require("../../orbit-collab-core/core");
 const { digest, STORE } = require("../../orbit-collab-core/markdown");
@@ -11,6 +13,23 @@ const { isPersonalTaskPath, parsePersonalTasks } = require("../../orbit-collab-c
 const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
 const { ActivityFeed } = require("./feed");
 const VIEW = "orbit-notify-inbox", PAGE = 200, DEVICE = "orbit-notify-device", HOUR = 3600000, DAY = 86400000, NAME = "\u0001", ITEM = "\u0002";
+// Panes: a section's share of the height stays within these bounds, and an open pane is never dragged below PANE_MIN
+// pixels (the kit's min-height); first-seen times are kept for this many rows.
+const SHARE_MIN = 0.05, SHARE_MAX = 20, PANE_ID = /^[a-z]{1,16}$/, SEEN_MAX = 2000, PANE_MIN = 104, PANE_STEP = 24;
+// The section panes of each tab, the last one (Read, Archived) below them: label and chip tone.
+const PANES = {
+  todo: { sections: TODO_SECTIONS, last: "archived" }, activity: { sections: ACTIVITY_SECTIONS, last: "read" } };
+const PANE_LABELS = { tasks: ["Tasks", "blue"], decisions: ["Decisions", "purple"], reviews: ["Reviews", "accent"], system: ["Sync & updates", "orange"],
+  mentions: ["Mentions", "cyan"], comments: ["Comments", "pink"], edits: ["Edits", "yellow"], updates: ["Updates", "blue"], read: ["Read", ""], archived: ["Archived", ""] };
+// Activity cards: the kind chip of a row (its tone like To-do's), by reason first (mentions), then by kind.
+const ACTIVITY_CHIPS = { comment: ["Comment", "pink"], edit: ["Edited", "yellow"], summary: ["Edited", "yellow"], assignment: ["Assigned", "blue"], task: ["Completed", "green"],
+  decision: ["Decision", "purple"], agent: ["Agent", "accent"], release: ["Update", "accent"], notice: ["Notice", "gray"] };
+function activityChip(row) {
+  if (MENTION_CATEGORIES.includes(row.category) || MENTION_REASONS.includes(row.reason)) return row.reason === "decision-request" ? ["Request", "cyan"] : ["Mention", "cyan"];
+  return ACTIVITY_CHIPS[row.kind] || ["Notice", "gray"];
+}
+// A mention reminder (Identity's), also from an older Identity whose comment mentions carried only a sender and a comment.
+const isMention = row => MENTION_CATEGORIES.includes(row?.category) || (row?.category === undefined && Boolean(row?.sender && row?.commentId));
 // Rows fold away in LEAVE_MS when they change section; read marks of to-dos that are no longer listed fade after two weeks.
 const LEAVE_MS = 200;
 // Archived to-dos stay 30 days; the snapshots that keep a finished to-do listed until it is archived are capped too.
@@ -19,6 +38,7 @@ const PERMISSION = { granted: "System notifications: allowed", denied: "System n
   default: "System notifications: not enabled yet", unsupported: "System notifications are unavailable on this device." };
 const KIND_SETTINGS = [
   ["mention", "Mentions and assignments", "Someone mentions you or @all, asks for your decision, or assigns a page or task to you."],
+  ["task", "Task updates", "A task you created or assigned was completed."],
   ["comment", "Comments", "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined."],
   ["edit", "Edits", "Another member edits text you wrote or a page you own."],
   ["decision", "Decision results", "A decision you could vote on has an outcome."],
@@ -102,7 +122,6 @@ const memberList = api => { try { return api?.getMembers?.() || []; } catch { re
 const basename = path => path.split("/").at(-1).replace(/\.md$/i, "");
 const platform = () => (Platform?.isMacOS ? "mac" : Platform?.isWin ? "windows" : "other");
 const record = (api, kind, id) => { try { return id ? api?.get?.(kind, id) || null : null; } catch { return null; } };
-const records = (api, kind) => { try { return api?.list?.(kind) || []; } catch { return []; } };
 const reduced = element => Boolean(element.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 // The review UI shared with Board and Decisions (state and round chips, step buttons, the trajectory), loaded on first use.
 const reviewUi = () => require("../../orbit-collab-core/trajectory");
@@ -143,11 +162,6 @@ function relativeTime(at, now = Date.now()) {
   const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, span]) => size >= span) || ["minute", 60];
   try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); }
   catch { return new Date(at).toLocaleString(language()); }
-}
-function dayGroup(at, now = Date.now()) {
-  const today = new Date(now); today.setHours(0, 0, 0, 0);
-  const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
-  return at >= today.getTime() ? "Today" : at >= yesterday.getTime() ? "Yesterday" : "Earlier";
 }
 function dueText(value) {
   const date = /^\d{4}-\d\d-\d\d$/.test(value) ? new Date(`${value}T00:00:00`) : new Date(value);
@@ -227,13 +241,13 @@ class ReminderView extends ItemView {
     if (!this.alive || generation !== this.generation) return;
     this.actor = actor;
     const shell = this.shell?.list.isConnected ? this.shell : (this.shell = this.build()), plugin = this.plugin, now = Date.now();
-    // Activity folds a group's rows that came close together into one entry (the same on every device); an entry is
-    // read when all its rows are.
-    const state = plugin.delivery?.state || {}, rowsNow = error ? [] : plugin.activity(actor);
-    const activity = cluster(rowsNow, { foldMinutes: state.foldMinutes || 30, threadMinutes: state.threadFoldMinutes || 5 }).map(entry => ({ ...entry, read: entry.rows.every(row => row.read) }));
-    // Open to-dos (listed now, or finished elsewhere and not archived yet) by urgency; archived ones newest first.
+    // Activity: the feed's entries and the mention reminders it has no row for, newest first.
+    const activity = error ? [] : plugin.activityEntries(actor, api, rows);
+    // Open to-dos (listed now, or finished elsewhere and not archived yet) newest first, by when this device first showed
+    // them; archived ones by when they were archived.
     const lists = error ? { open: [], archived: [] } : plugin.todoList(rows, api, actor, now);
-    const todo = lists.open.sort((a, b) => Number(Boolean(a.ended)) - Number(Boolean(b.ended)) || urgency(a, b));
+    const seen = error ? new Map() : plugin.arrivals(actor, lists.open);
+    const todo = lists.open.map(row => ({ ...row, at: seen.get(row.id) })).sort((a, b) => b.at - a.at || urgency(a, b));
     const data = { actor, api, error, activity, todo, archived: lists.archived, tab: plugin.tab(), unread: activity.filter(row => !row.read).length,
       todoUnread: todo.filter(row => !plugin.todoRead(row.id)).length, roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
     this.renderHeader(shell, data); this.renderStatus(shell, data);
@@ -380,40 +394,38 @@ class ReminderView extends ItemView {
     const row = id && [...(this.shell?.list.querySelectorAll(".orbit-notify-row") || [])].find(item => item.dataset.id === id);
     return row?.querySelector(selector) || element;
   }
-  // Rows that leave their section (read, unread or done) fold away before the list is replaced, so the rows below close
-  // the gap instead of jumping; a day group that empties folds as one block. Nothing moves when reduced motion is preferred.
+  // Rows that leave their pane (read, archived, restored) fold away before the list is replaced, so the rows below close
+  // the gap instead of jumping. Nothing moves when reduced motion is preferred.
   async depart(list, data) {
     if (data.error || list.dataset.tab !== data.tab || reduced(list)) return this.leaving;
     const sections = this.sections(data), rows = [...list.querySelectorAll(".orbit-notify-row[data-section]")]
       .filter(row => !row.classList.contains("is-leaving") && row.getClientRects().length && sections.get(row.dataset.id) !== row.dataset.section);
     if (rows.length) {
-      const blocks = new Set(rows.map(row => {
-        const group = row.closest(".orbit-notify-group");
-        return group && [...group.querySelectorAll(".orbit-notify-row")].every(item => rows.includes(item)) ? group : row;
-      }));
-      for (const block of blocks) block.style.height = `${block.offsetHeight}px`;
+      for (const row of rows) row.style.height = `${row.offsetHeight}px`;
       void list.offsetHeight;
-      for (const block of blocks) block.classList.add("is-leaving");
+      for (const row of rows) row.classList.add("is-leaving");
       this.leaving = new Promise(resolve => setTimeout(resolve, LEAVE_MS));
     }
     return this.leaving;
   }
-  // The section each row belongs to in this render: unread or read.
+  // The pane each row belongs to in this render. A to-do keeps its place when it is read; only archiving and restoring
+  // move it. An activity row moves to Read when it is read or archived.
   sections(data) {
     const map = new Map();
-    // A to-do keeps its place when it is read; only archiving and restoring move it.
-    if (data.tab === "todo") { for (const row of data.todo) map.set(row.id, "open"); for (const row of data.archived) map.set(row.id, "archived"); }
-    else for (const row of data.activity) map.set(row.id, row.read ? "read" : "unread");
+    if (data.tab === "todo") { for (const row of data.todo) map.set(row.id, todoSection(row)); for (const row of data.archived) map.set(row.id, "archived"); }
+    else for (const row of data.activity) map.set(row.id, row.read ? "read" : activitySection(row));
     return map;
   }
   renderList(shell, data) {
     this.menus = new Map();
     const list = shell.list, doc = list.ownerDocument, active = doc.activeElement, focus = list.contains(active) ? this.focusPoint(list, active) : null;
     const fragment = doc.createDocumentFragment(), fills = [];
+    // Each pane scrolls by itself: its position survives the refresh while the tab stays the same.
+    const scrolls = new Map(list.dataset.tab === data.tab ? [...list.querySelectorAll(".orbit-ui-pane[data-pane]")].map(pane => [pane.dataset.pane, pane.querySelector(".orbit-ui-pane-body")?.scrollTop || 0]) : []);
     if (data.error) node(fragment, "div", t("Notifications appear here once Orbit Identity is ready."), "orbit-ui-empty");
-    else if (data.tab === "todo") this.renderTodo(fragment, data, fills);
-    else this.renderActivity(fragment, data, fills);
+    else this.renderPanes(fragment, data, fills);
     list.replaceChildren(fragment); list.dataset.tab = data.error ? "" : data.tab;
+    for (const pane of list.querySelectorAll(".orbit-ui-pane[data-pane]")) { const top = scrolls.get(pane.dataset.pane), body = pane.querySelector(".orbit-ui-pane-body"); if (top && body) body.scrollTop = top; }
     this.arrive(list, data.tab);
     if (focus) this.refocus(list, focus);
     // Excerpts of this render are kept; the rest unload once every excerpt of this render has settled.
@@ -428,20 +440,24 @@ class ReminderView extends ItemView {
     }
     this.shown = { tab, sections };
   }
-  // Where keyboard focus was: a row (or one of its controls) with its neighbors, or the read group's header.
+  // Where keyboard focus was: a row (or one of its controls) with its neighbors, a pane's header or a divider.
   focusPoint(list, active) {
     const row = active.closest?.(".orbit-notify-row");
-    if (!row) return active.dataset?.action === "read-group" ? { group: active.closest("details")?.dataset.group || "" } : null;
+    if (!row) return ["pane", "divider"].includes(active.dataset?.action) ? { pane: active.dataset.pane || "", action: active.dataset.action } : null;
     const rows = [...list.querySelectorAll(".orbit-notify-row")].filter(item => item.getClientRects().length), index = rows.indexOf(row);
-    return { id: row.dataset.id, action: active === row ? "" : active.dataset?.action || "", near: [rows[index + 1], rows[index - 1]].filter(Boolean).map(item => item.dataset.id) };
+    return { id: row.dataset.id, section: row.dataset.section, action: active === row ? "" : active.dataset?.action || "", near: [rows[index + 1], rows[index - 1]].filter(Boolean).map(item => item.dataset.id) };
   }
-  // Focus stays in the list: on the same row, else on a neighbor of a row that moved away, else on the read group.
+  // Focus stays in the list: on the same row, else on a neighbor of a row that moved away, else on its pane's header.
   refocus(list, focus) {
-    if (focus.group !== undefined) { list.querySelector(`details[data-group="${focus.group}"] > summary`)?.focus({ preventScroll: true }); return; }
+    const header = pane => [...list.querySelectorAll('[data-action="pane"]')].find(item => item.dataset.pane === pane && item.tabIndex >= 0);
+    if (focus.pane !== undefined) {
+      const same = [...list.querySelectorAll(`[data-action="${focus.action}"]`)].find(item => item.dataset.pane === focus.pane && item.tabIndex >= 0);
+      (same || header(focus.pane) || list.querySelector('[data-action="pane"][tabindex="0"]'))?.focus({ preventScroll: true }); return;
+    }
     const visible = id => [...list.querySelectorAll(".orbit-notify-row")].find(item => item.dataset.id === id && item.getClientRects().length);
     const row = visible(focus.id);
     if (row) { ((focus.action && row.querySelector(`[data-action="${focus.action}"]`)) || row).focus({ preventScroll: true }); return; }
-    (focus.near.map(visible).find(Boolean) || list.querySelector("details.orbit-notify-read > summary"))?.focus({ preventScroll: true });
+    (focus.near.map(visible).find(Boolean) || header(focus.section) || list.querySelector('[data-action="pane"][tabindex="0"]'))?.focus({ preventScroll: true });
   }
   empty(parent, icon, text) { const box = node(parent, "div", undefined, "orbit-ui-empty orbit-notify-empty"); glyph(box, icon, ""); node(box, "p", t(text)); }
   limit(key) { return this.limits[key] ?? PAGE; }
@@ -450,49 +466,100 @@ class ReminderView extends ItemView {
     const footer = node(parent, "div", undefined, "orbit-notify-footer");
     textButton(footer, "Show {count} older", () => { this.limits[key] = this.limit(key) + PAGE; void this.render(); }, "mod-quiet").textContent = t("Show {count} older", { count: hidden });
   }
-  renderActivity(parent, data, fills) {
-    if (!data.activity.length) return this.empty(parent, "bell", "No new activity: mentions, replies and edits to your text appear here.");
-    const unread = data.activity.filter(row => !row.read), read = data.activity.filter(row => row.read);
-    if (!unread.length) node(parent, "p", t("No unread activity."), "orbit-notify-caught-up");
-    const shown = unread.slice(0, this.limit("activity")), counts = new Map();
-    for (const row of shown) counts.set(dayGroup(row.at), (counts.get(dayGroup(row.at)) || 0) + 1);
-    let rows = null, current = "";
-    for (const row of shown) {
-      const group = dayGroup(row.at);
-      if (group !== current) { current = group; rows = this.group(parent, group, counts.get(group)); }
-      this.activityRow(rows, row, data, fills);
-    }
-    this.more(parent, unread.length - shown.length, "activity");
-    if (read.length) this.readGroup(parent, "activity", read, (list, row) => this.activityRow(list, row, data, fills));
-  }
-  group(parent, label, count) {
-    const section = node(parent, "section", undefined, "orbit-notify-group"), header = node(section, "h3", undefined, "orbit-notify-group-header");
-    header.id = `${this.uid}-day-${label}`; node(header, "span", t(label)); node(header, "span", String(count), "orbit-ui-count");
-    const rows = node(section, "div", undefined, "orbit-notify-rows"); rows.setAttribute("role", "list"); rows.setAttribute("aria-labelledby", header.id);
-    return rows;
-  }
-  // Read activity (and archived to-dos) fold into one group below the others, collapsed by default; its open state is
-  // remembered per device, like the tab. Its rows render when it opens.
-  readGroup(parent, tab, rows, draw, label = "Read") {
-    const plugin = this.plugin, group = node(parent, "details", undefined, "orbit-ui-section orbit-notify-read"); group.dataset.group = tab;
-    const summary = node(group, "summary", undefined, "orbit-ui-section-header orbit-notify-read-header"); summary.dataset.action = "read-group"; summary.id = `${this.uid}-read-${tab}`;
-    node(summary, "span", t(label), "orbit-ui-section-title"); node(summary, "span", String(rows.length), "orbit-ui-count");
-    const list = node(group, "div", undefined, "orbit-notify-rows"); list.setAttribute("role", "list"); list.setAttribute("aria-labelledby", summary.id);
-    const key = `${tab}-read`;
-    const fill = lazy => {
-      if (list.childElementCount) return;
-      const shown = rows.slice(0, this.limit(key));
+  // Both tabs are a stack of section panes (notify-sections.js) above their last pane, Read in Activity and Archived in
+  // To-do. A pane is a header (chip, count, chevron) and a body that scrolls by itself, newest first. Empty panes fold to
+  // their header; open panes share the height by the member's shares (equal by default); the last pane starts folded.
+  // Folds and shares are this device's (Notify's device settings). Rows of a folded pane are drawn when it opens.
+  renderPanes(parent, data, fills) {
+    const tab = data.tab, todo = tab === "todo", plugin = this.plugin, { sections, last } = PANES[tab];
+    const groups = new Map([...sections, last].map(id => [id, []]));
+    if (todo) { for (const row of data.todo) groups.get(todoSection(row) || "tasks").push(row); groups.get(last).push(...data.archived); }
+    else for (const entry of data.activity) groups.get(entry.read ? last : activitySection(entry))?.push(entry);
+    const box = node(parent, "div", undefined, "orbit-ui-panes orbit-notify-panes");
+    const draw = (list, row) => (todo ? this.todoRow(list, row, data, fills) : this.activityRow(list, row, data, fills));
+    let opened = 0;
+    for (const [id, rows] of groups) {
+      if (box.childElementCount) this.divider(box, id);
+      const open = rows.length > 0 && plugin.paneOpen(tab, id, id === last);
+      const pane = node(box, "section", undefined, `orbit-ui-pane orbit-notify-pane${open ? "" : " is-folded"}${rows.length ? "" : " is-empty"}`);
+      pane.dataset.pane = id; if (open) { pane.style.flexGrow = String(plugin.paneShare(tab, id)); opened++; }
+      const header = this.paneHeader(pane, tab, id, rows.length, open), body = node(pane, "div", undefined, "orbit-ui-pane-body orbit-notify-pane-body");
+      body.id = `${this.uid}-pane-${id}`; header.setAttribute("aria-controls", body.id);
+      if (!open) continue;
+      const list = node(body, "div", undefined, "orbit-notify-rows"); list.setAttribute("role", "list"); list.setAttribute("aria-labelledby", `${this.uid}-pane-title-${id}`);
+      const key = `${tab}-${id}`, shown = rows.slice(0, this.limit(key));
       for (const row of shown) draw(list, row);
-      this.more(group, rows.length - shown.length, key);
-      // Rows drawn on opening join the sections of this render, so the next render does not fade them in again.
-      if (lazy) for (const item of list.querySelectorAll(".orbit-notify-row[data-section]")) this.shown?.sections.set(item.dataset.id, item.dataset.section);
-    };
-    group.open = plugin.groupOpen(tab);
-    if (group.open) fill(false);
-    group.addEventListener("toggle", () => {
-      if (group.open) fill(true);
-      plugin.setGroupOpen(tab, group.open);
-    });
+      this.more(body, rows.length - shown.length, key);
+    }
+    // With every pane folded, the free space says why.
+    box.classList.toggle("is-collapsed", !opened);
+    if (!opened) {
+      const box$ = node(parent, "div", undefined, "orbit-notify-panes-empty");
+      const any = [...groups.values()].some(rows => rows.length);
+      if (todo) this.empty(box$, "circle-check", any ? "Nothing to do. Archived to-dos stay below for 30 days." : "Nothing to do: tasks assigned to you, votes and pages to review appear here.");
+      else this.empty(box$, "bell", any ? "No unread activity." : "No new activity: mentions, replies and edits to your text appear here.");
+    }
+    this.resizable(box, tab);
+  }
+  // A pane's header folds or opens it (click, Enter or Space); an empty pane stays folded and is skipped by Tab.
+  paneHeader(pane, tab, id, count, open) {
+    const [label, tone] = PANE_LABELS[id] || [id, ""], header = node(pane, "div", undefined, "orbit-ui-pane-header orbit-notify-pane-header");
+    header.dataset.action = "pane"; header.dataset.pane = id; header.setAttribute("role", "button"); header.setAttribute("aria-expanded", String(open));
+    const title = node(header, "span", t(label), tone ? "orbit-ui-chip orbit-notify-pane-chip" : "orbit-ui-pane-title"); title.id = `${this.uid}-pane-title-${id}`;
+    if (tone) title.dataset.tone = tone;
+    node(header, "span", String(count), "orbit-ui-count");
+    if (!count) { header.setAttribute("aria-disabled", "true"); header.tabIndex = -1; return header; }
+    header.tabIndex = 0;
+    const toggle = () => { this.plugin.setPaneOpen(tab, id, !open); void this.render(); };
+    header.addEventListener("click", toggle);
+    header.addEventListener("keydown", event => { if ((event.key === "Enter" || event.key === " ") && event.target === header) { event.preventDefault(); toggle(); } });
+    return header;
+  }
+  divider(box, id) {
+    const line = node(box, "div", undefined, "orbit-ui-pane-divider"); line.dataset.action = "divider"; line.dataset.pane = id;
+    line.setAttribute("role", "separator"); line.setAttribute("aria-orientation", "horizontal"); line.setAttribute("aria-label", t("Drag to resize the sections"));
+    return line;
+  }
+  // A divider resizes the nearest open panes above and below it: drag it (Escape cancels), use the arrow keys, or
+  // double-click it to share their height equally again. The new shares are saved when the drag ends.
+  resizable(box, tab) {
+    const panes = [...box.querySelectorAll(":scope > .orbit-ui-pane")], open = pane => !pane.classList.contains("is-folded");
+    for (const line of box.querySelectorAll(":scope > .orbit-ui-pane-divider")) {
+      const index = panes.indexOf(line.nextElementSibling), above = panes.slice(0, index).reverse().find(open), below = panes.slice(index).find(open);
+      if (!above || !below) { line.classList.add("is-inert"); line.setAttribute("aria-hidden", "true"); continue; }
+      line.tabIndex = 0; line.setAttribute("aria-valuemin", "0"); line.setAttribute("aria-valuemax", "100");
+      const share = pane => Number(pane.style.flexGrow) || 1;
+      const value = () => line.setAttribute("aria-valuenow", String(Math.round((100 * share(above)) / (share(above) + share(below)))));
+      value();
+      // Heights follow the shares (flex-basis 0), so a new height for the upper pane gives its new share of the pair.
+      const resize = (start, delta) => {
+        const total = start.a + start.b, sum = start.sa + start.sb, height = Math.min(Math.max(start.a + delta, PANE_MIN), Math.max(PANE_MIN, total - PANE_MIN));
+        const next = Math.min(Math.max((sum * height) / total, SHARE_MIN), sum - SHARE_MIN);
+        above.style.flexGrow = String(next); below.style.flexGrow = String(sum - next); value();
+      };
+      const measure = () => ({ a: above.getBoundingClientRect().height, b: below.getBoundingClientRect().height, sa: share(above), sb: share(below) });
+      const save = () => this.plugin.setPaneShares(tab, { [above.dataset.pane]: share(above), [below.dataset.pane]: share(below) });
+      line.addEventListener("pointerdown", event => {
+        if (event.button !== 0) return;
+        event.preventDefault(); const start = measure(), y = event.clientY;
+        try { line.setPointerCapture(event.pointerId); } catch { /* Moves still arrive while the pointer is over the line. */ }
+        line.classList.add("is-dragging"); box.classList.add("is-resizing");
+        const move = next => resize(start, next.clientY - y);
+        const stop = commit => {
+          line.removeEventListener("pointermove", move); line.removeEventListener("pointerup", up); line.removeEventListener("pointercancel", cancel); line.ownerDocument.removeEventListener("keydown", escape, true);
+          line.classList.remove("is-dragging"); box.classList.remove("is-resizing");
+          if (commit) save(); else { above.style.flexGrow = String(start.sa); below.style.flexGrow = String(start.sb); value(); }
+        };
+        const up = () => stop(true), cancel = () => stop(false);
+        const escape = key => { if (key.key === "Escape") { key.preventDefault(); key.stopPropagation(); stop(false); } };
+        line.addEventListener("pointermove", move); line.addEventListener("pointerup", up); line.addEventListener("pointercancel", cancel); line.ownerDocument.addEventListener("keydown", escape, true);
+      });
+      line.addEventListener("keydown", event => {
+        if (!["ArrowUp", "ArrowDown"].includes(event.key)) return;
+        event.preventDefault(); resize(measure(), event.key === "ArrowUp" ? -PANE_STEP : PANE_STEP); save();
+      });
+      line.addEventListener("dblclick", () => { const sum = share(above) + share(below); above.style.flexGrow = below.style.flexGrow = String(sum / 2); value(); save(); });
+    }
   }
   row(parent, id, className, section) {
     const item = node(parent, "div", undefined, `orbit-notify-row ${className}`.trim()); item.dataset.id = id; item.dataset.section = section; item.tabIndex = 0; item.setAttribute("role", "listitem");
@@ -509,10 +576,6 @@ class ReminderView extends ItemView {
     });
     item.addEventListener("keydown", event => { if (event.key === "Enter" && event.target === item) { event.preventDefault(); open({ currentTarget: item }); } });
   }
-  avatar(lead, login, api, icon) {
-    if (login && typeof api?.renderPerson === "function") { try { api.renderPerson(lead, login); return; } catch { /* Falls back to the icon. */ } }
-    glyph(lead, icon || "user");
-  }
   // Context after the action: chips for priority, due dates and states; plain text for section, round and size.
   context(meta, parts = []) {
     for (const part of parts) {
@@ -524,45 +587,63 @@ class ReminderView extends ItemView {
       if (part.tone) element.dataset.tone = part.tone;
     }
   }
-  // An activity row: line 1 says who did what and when; line 2 names the item (《note》 › heading, a task or a decision)
-  // with its context; an optional rendered excerpt (two lines, changed words highlighted) follows. Quiet actions appear
-  // on hover. A folded entry stands for its rows: opening or marking it covers them all.
+  // An activity card, in To-do's anatomy: the kind chip and the item (《note》 › heading, a task or a decision) as its
+  // title; one meta line with who did what and when, and context (size, due date); a live excerpt (two lines, changed
+  // words highlighted); Archive as the one action (it marks the row read and moves it to Read); the overflow menu. A
+  // click opens the row's place and marks it read. A folded entry stands for its rows: opening or archiving covers them
+  // all. A mention reminder (one the Git feed has no row for) reads and opens like its to-do did.
   activityRow(parent, row, data, fills) {
-    const { actor, api } = data, plugin = this.plugin, facts = plugin.facts(row, true, api), target = facts.target, ids = (row.rows || [row]).map(item => item.id);
-    const { item, lead, main } = this.row(parent, row.id, `${row.read ? "is-read" : "is-unread"}${target.gone ? " is-gone" : ""}`, row.read ? "read" : "unread");
+    const { actor, api } = data, plugin = this.plugin, reminder = row.reminder || null, ids = (row.rows || [row]).map(item => item.id);
+    const facts = reminder ? plugin.facts(reminder, false, api) : plugin.facts(row, true, api), target = facts.target || { kind: reminder?.kind || "none" }, gone = Boolean(target.gone);
+    const { item, lead, main } = this.row(parent, row.id, `is-card ${row.read ? "is-read" : "is-unread"}${gone ? " is-gone" : ""}`, row.read ? "read" : activitySection(row));
     if (!row.read) { const dot = node(lead, "span", undefined, "orbit-ui-dot orbit-notify-dot"); dot.setAttribute("aria-label", t("Unread")); dot.setAttribute("role", "img"); }
-    if (row.kind === "notice") glyph(lead, KIND_ICONS.notice); else this.avatar(lead, row.sender, api, KIND_ICONS[target.kind]);
-    const head = node(main, "div", undefined, "orbit-notify-headline"), actions = node(head, "div", undefined, "orbit-notify-actions"), line = node(head, "span", undefined, "orbit-notify-phrase");
-    const time = node(head, "span", relativeTime(row.at), "orbit-notify-time"); time.title = new Date(row.at).toLocaleString(language());
+    lead.classList.add("is-slim");
     const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
     // The row and its item go to the same place (the navigation matrix); a notice has nothing to open.
-    const openTopic = this.rowAction(actor, api, error, async () => { const result = await plugin.openActivity(actor, row.id, api); plugin.markActivity(ids, true); return result; });
-    const name = displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent");
-    headline(line, row.kind === "notice" ? activityText(row, "") : activityText(row, NAME, "", facts), name, "");
-    this.label(item, line);
-    const where = node(main, "div", undefined, "orbit-ui-meta orbit-notify-where"); main.insertBefore(where, error);
-    if (facts.note && !target.unavailable && !target.gone) this.itemButton(where, facts, target, openTopic);
-    else if (target.unavailable) this.topic(where, target, openTopic);
-    this.context(where, facts.context);
-    if (row.count > 1 && row.kind !== "summary") node(where, "span", t("+{count} more", { count: row.count - 1 }), "orbit-notify-more");
-    if (target.gone) node(where, "span", t("Content deleted"), "orbit-notify-gone");
-    if (row.delivery === "failed") node(where, "span", t("Banner not delivered"), "orbit-notify-warning");
-    if (!where.childElementCount) where.remove();
+    const open = this.rowAction(actor, api, error, async () => {
+      if (reminder) return plugin.openMention(actor, row, api);
+      const result = await plugin.openActivity(actor, row.id, api); plugin.markActivity(ids, true); return result;
+    });
+    const archive = this.rowAction(actor, api, error, () => plugin.markActivity(ids, true)), unread = this.rowAction(actor, api, error, () => plugin.markActivity(ids, false));
+    // Line 1: the kind chip and the item; the overflow button at the end.
+    const top = node(main, "div", undefined, "orbit-notify-card-top"); main.insertBefore(top, error);
+    const [chip, tone] = activityChip(row), pill = node(top, "span", t(chip), "orbit-ui-chip orbit-notify-kind"); pill.dataset.tone = tone;
+    const title = node(top, "span", this.activityTitle(row, facts, target), "orbit-notify-card-title"); this.label(item, title);
+    if (target.path) title.title = target.path;
+    // Line 2: who did what, when, then context.
+    const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
+    if (row.kind !== "notice") {
+      const phrase = node(meta, "span", undefined, "orbit-notify-phrase");
+      if (reminder) headline(phrase, reminderText(reminder, NAME, "", facts), displayName(reminder.sender || facts.sender, data.roster), "");
+      else headline(phrase, activityText(row, NAME, "", facts), displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent"), "");
+    }
+    const time = node(meta, "span", relativeTime(row.at), "orbit-notify-time"); time.title = new Date(row.at).toLocaleString(language());
+    if (!reminder) this.context(meta, facts.context);
+    if (row.count > 1 && row.kind !== "summary") node(meta, "span", t("+{count} more", { count: row.count - 1 }), "orbit-notify-more");
+    if (gone) node(meta, "span", t("Content deleted"), "orbit-notify-gone");
+    if (row.delivery === "failed") node(meta, "span", t("Banner not delivered"), "orbit-notify-warning");
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
-    const toggle = iconButton(actions, "check", row.read ? "Mark as unread" : "Mark as read", this.rowAction(actor, api, error, () => plugin.markActivity(ids, !row.read)), "mod-small");
-    toggle.dataset.action = "read"; toggle.setAttribute("aria-pressed", String(row.read));
-    this.clickable(item, openTopic);
-    if (!target.gone) fills.push(this.fill(slot, row, data));
+    const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
+    if (!row.read) textButton(bar, "Archive", archive, "mod-primary").dataset.action = "archive";
+    else bar.remove();
+    const menu = [];
+    if (row.kind !== "notice") menu.push([reminder?.category === "comment-mention" || row.kind === "comment" ? "Reply" : "Open", reminder?.category === "comment-mention" || row.kind === "comment" ? "reply" : "arrow-up-right", () => open({}), "open"]);
+    if (row.read) menu.push(["Mark as unread", "circle-dot", () => unread({}), "unread"]);
+    else menu.push(["Archive", "archive", () => archive({}), "archive"]);
+    this.overflow(main, menu, error);
+    item.classList.add("has-overflow");
+    if (row.kind !== "notice") this.clickable(item, open); else item.classList.add("is-static");
+    if (reminder) fills.push(this.fill(slot, reminder, data, true));
+    else if (!gone) fills.push(this.fill(slot, row, data));
   }
-  // The item of a row as one quiet link: 《note》 › heading for a page, 「title」 for a task or decision.
-  itemButton(parent, facts, target, open) {
-    const link = node(parent, "button", undefined, "orbit-notify-item"); link.type = "button";
-    glyph(link, KIND_ICONS[target.kind] || "file-text", "orbit-notify-item-icon");
-    node(link, "span", target.kind === "page" ? t("“{note}”", { note: plainTitle(facts.note, 60) }) : quote(facts.note), "orbit-notify-item-name");
-    if (facts.section) { node(link, "span", "›", "orbit-notify-crumb-sep"); node(link, "span", facts.section, "orbit-notify-item-section"); }
-    if (target.path) link.title = target.path;
-    link.addEventListener("click", event => { event.stopPropagation(); open(event); });
-    return link;
+  // The card title of an activity row: the note (with the heading of the row's line), the task's or decision's title, a
+  // release's title, or the notice itself.
+  activityTitle(row, facts, target) {
+    if (row.reminder) return plainTitle(facts.item || row.reminder.title || "", 120) || t("Untitled");
+    if (row.kind === "notice") return activityText(row, "");
+    if (target.unavailable && !target.gone) return t(target.kind === "task" ? "Task no longer available" : target.kind === "decision" ? "Decision no longer available" : "Page no longer available");
+    const name = plainTitle(facts.note || facts.item || facts.title || "", 120);
+    return (facts.section ? `${name} › ${facts.section}` : name) || t("Untitled");
   }
   // The meta line's page as a folder breadcrumb, or a note that the target is gone. It opens that target.
   topic(meta, target, open) {
@@ -580,25 +661,13 @@ class ReminderView extends ItemView {
     } else { node(link, "span", plainTitle(target.title, 120), "orbit-notify-crumb-page"); link.title = plainTitle(target.title, 300); }
     link.addEventListener("click", event => { event.stopPropagation(); open(event); });
   }
-  // To-dos stay where they are when read (their dot clears); finished ones show their state until archived. Archiving is
-  // manual, or part of the action that completes the work; archived to-dos fold below for 30 days.
-  renderTodo(parent, data, fills) {
-    if (!data.todo.length && !data.archived.length) return this.empty(parent, "circle-check", "Nothing to do: tasks assigned to you, votes and pages to review appear here.");
-    if (!data.todo.length) node(parent, "p", t("Nothing to do. Archived to-dos stay below for 30 days."), "orbit-notify-caught-up");
-    else {
-      const shown = data.todo.slice(0, this.limit("todo")), rows = node(parent, "div", undefined, "orbit-notify-rows orbit-notify-todo"); rows.setAttribute("role", "list");
-      for (const row of shown) this.todoRow(rows, row, data, fills);
-      this.more(parent, data.todo.length - shown.length, "todo");
-    }
-    if (data.archived.length) this.readGroup(parent, "archived", data.archived, (list, row) => this.todoRow(list, row, data, fills), "Archived");
-  }
   // A to-do card: a kind chip (one tone per kind) and the item as its title, one meta line (who asked, due date, state),
   // one primary action, and an overflow menu for everything else. A sync conflict shows Orbit Sync's own conflict card.
   todoRow(parent, row, data, fills) {
     const { actor, api } = data, plugin = this.plugin, archived = Boolean(row.archivedAt), ended = row.ended || "", read = archived || plugin.todoRead(row.id);
     const facts = plugin.facts(row, false, api), person = row.sender || facts.sender;
     const [chip, tone] = todoKind(row), late = !ended && overdue(row), receipt = plugin.delivery?.receipt(actor, row.id), snoozed = !ended && !archived && receipt?.status === "snoozed" && receipt.until > Date.now();
-    const { item, lead, main } = this.row(parent, row.id, `is-todo ${read ? "is-read" : "is-unread"}${snoozed ? " is-snoozed" : ""}${ended || archived ? " is-ended" : ""}`, archived ? "archived" : "open");
+    const { item, lead, main } = this.row(parent, row.id, `is-card is-todo ${read ? "is-read" : "is-unread"}${snoozed ? " is-snoozed" : ""}${ended || archived ? " is-ended" : ""}`, archived ? "archived" : todoSection(row) || "tasks");
     if (!read) { const dot = node(lead, "span", undefined, "orbit-ui-dot orbit-notify-dot"); dot.setAttribute("aria-label", t("Unread")); dot.setAttribute("role", "img"); }
     lead.classList.add("is-slim");
     const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
@@ -639,7 +708,7 @@ class ReminderView extends ItemView {
     if (snoozed) node(meta, "span", t("Snoozed until {time}", { time: dueText(new Date(receipt.until).toISOString()) }));
     if (archived) { const time = node(meta, "span", t("Archived {time}", { time: relativeTime(row.archivedAt) })); time.title = new Date(row.archivedAt).toLocaleString(language()); }
     // A task written in a note shows that note; other items already name their page.
-    const path = row.kind === "task" && !CANDIDATES.has(row.category) && row.sourcePath && !isPersonalTaskPath(row.sourcePath) && !row.sourcePath.startsWith("Agent/") ? row.sourcePath : "";
+    const path = row.kind === "task" && row.sourcePath && !isPersonalTaskPath(row.sourcePath) && !row.sourcePath.startsWith("Agent/") ? row.sourcePath : "";
     if (path) this.topic(meta, { kind: "page", path, line: 0, unavailable: !plugin.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path) },
       this.rowAction(actor, api, error, () => plugin.openTopic(actor, null, { kind: "page", path, line: 0 }, api)));
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
@@ -656,7 +725,7 @@ class ReminderView extends ItemView {
     item.classList.add("has-overflow");
     // One click goes to the to-do's place (the navigation matrix) and clears its dot after it got there; the row stays.
     this.clickable(item, this.rowAction(actor, api, error, async () => { const result = await plugin.openReminder(actor, row.id, api, row); plugin.markTodos([row.id], true, { quiet: true }); return result; }));
-    if (row.category === "comment-mention" || CANDIDATES.has(row.category) || row.kind === "sync" || (row.sender && row.commentId)) fills.push(this.fill(slot, row, data, true));
+    if (row.kind === "sync" || (row.sender && row.commentId)) fills.push(this.fill(slot, row, data, true));
   }
   // The overflow button: a menu of [label, icon, run] entries.
   // The overflow button: a menu of [label, icon, run, action] entries. Each menu item carries `data-orbit-action`, and
@@ -674,8 +743,8 @@ class ReminderView extends ItemView {
     button.dataset.action = "more"; button.setAttribute("aria-haspopup", "menu");
   }
   // Each to-do offers the action that completes it, with its linked effect: a review verdict or "revised" (Identity updates
-  // the review decision, the page's status and its "Agent 撰写" banner), a task set to done or given a due date, a mention
-  // converted into a task, a vote, a reply, a sync conflict resolved, an update installed. The completing action is the
+  // the review decision, the page's status and its "Agent 撰写" banner), a task set to done or given a due date, a vote,
+  // a reply, a sync conflict resolved, an update installed. Mentions are news, not work: they live in Activity. The completing action is the
   // card's one button; secondary steps go to the overflow menu. Progress shows on the button and errors on the row; an
   // action that finishes the work archives the to-do in the same click.
   todoActions(bar, row, data, facts, error, menu) {
@@ -708,8 +777,7 @@ class ReminderView extends ItemView {
           })({}));
         } catch (failure) { error.textContent = t(failure?.message || "Orbit notifications are unavailable."); }
       }, "due"]);
-    } else if (CANDIDATES.has(category)) add("convert", "Convert to task", async () => Boolean(await plugin.convert(actor, api, row.targetId)), { primary: true, archive: true });
-    else if (category === "vote") add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { primary: true, archive: true });
+    } else if (category === "vote") add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { primary: true, archive: true });
     else if (category === "draft") add("start", "Start voting", () => plugin.openDecision(row.targetId), { primary: true });
     else if (category === "expired" && !facts.archived) add("close", "End voting", () => plugin.openDecision(row.targetId), { primary: true, archive: true });
     else if (category === "sync-conflict") add("resolve", "Resolve", () => plugin.openConflict(row.targetId), { primary: true });
@@ -836,7 +904,7 @@ class NotifySettings extends PluginSettingTab {
     if (permission === "default") access.addButton(control => control.setButtonText(t("Enable system notifications")).onClick(() => this.run(async () => { await plugin.permission(); this.display(); })));
     toggle("Show previews in banners", "Off by default. Banners always name the item and who acted; this adds the start of the text (a comment, the line that mentions you) as plain text. Previews can appear on the lock screen.", state.previews, value => save({ previews: value }));
     new Setting(container).setName(t("Notify me about")).setHeading();
-    for (const [kind, name, description] of KIND_SETTINGS) toggle(name, description, state.kinds[kind], value => save({ kinds: { [kind]: value } }));
+    for (const [kind, name, description] of KIND_SETTINGS.filter(([kind]) => KINDS.includes(kind))) toggle(name, description, state.kinds[kind], value => save({ kinds: { [kind]: value } }));
     new Setting(container).setName(t("Grouping")).setHeading();
     new Setting(container).setName(t("Fold window (minutes)")).setDesc(t("Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes."))
       .addSlider(slider => slider.setLimits(5, 240, 5).setValue(state.foldMinutes).setDynamicTooltip().setDisabled(locked).onChange(value => { clearTimeout(this.foldTimer); this.foldTimer = setTimeout(() => save({ foldMinutes: value }), 400); }));
@@ -1093,16 +1161,25 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     catch (error) { if (this.active) { this.lastError = error?.message || "Orbit notifications are unavailable."; if (showError) new Notice(t(this.lastError)); this.changed(); } }
   }
   // Device-local storage (`orbit-notify-device`) keeps only what belongs to this device: the banner test answer, which
-  // accounts it migrated, and the titles of shown to-dos (titles are the member's view of shared records and never enter
-  // account state). Values from earlier builds load; their marks move to account state once (migrate).
+  // accounts it migrated, the titles of shown to-dos (titles are the member's view of shared records and never enter
+  // account state), the inbox's panes (folds and shares per tab) and when this device first showed each to-do. Values from earlier builds load; their marks move to account state once (migrate).
   loadDevice() {
     let value = null;
     try { value = typeof this.app.loadLocalStorage === "function" ? this.app.loadLocalStorage(DEVICE) : JSON.parse(globalThis.localStorage?.getItem(`${this.app.appId}-${DEVICE}`) || "null"); }
     catch { value = null; }
     const map = field => (value?.[field] && typeof value[field] === "object" && !Array.isArray(value[field]) ? value[field] : {});
     const titles = Object.entries(map("titles")).filter(([id, title]) => HASH.test(id) && typeof title === "string").slice(-SNAPSHOT_MAX).map(([id, title]) => [id, title.slice(0, 300)]);
+    // Panes: per tab, which sections the member folded or opened and their shares of the height.
+    const panes = {};
+    for (const tab of Object.keys(PANES)) {
+      const item = value?.panes?.[tab], open = {}, shares = {}, fields = name => (item?.[name] && typeof item[name] === "object" && !Array.isArray(item[name]) ? item[name] : {});
+      for (const [id, flag] of Object.entries(fields("open"))) if (PANE_ID.test(id) && typeof flag === "boolean") open[id] = flag;
+      for (const [id, share] of Object.entries(fields("shares"))) if (PANE_ID.test(id) && Number.isFinite(share) && share >= SHARE_MIN && share <= SHARE_MAX) shares[id] = share;
+      panes[tab] = { open, shares };
+    }
+    const seen = Object.entries(map("seen")).filter(([id, at]) => HASH.test(id) && Number.isSafeInteger(at) && at > 0).slice(-SEEN_MAX);
     return { check: ["untested", "pending", "seen", "missed"].includes(value?.check) ? value.check : "untested", at: Number.isSafeInteger(value?.at) ? value.at : 0,
-      migrated: Object.fromEntries(Object.entries(map("migrated")).filter(([login, done]) => validLogin(login) && done === true)), titles: Object.fromEntries(titles),
+      migrated: Object.fromEntries(Object.entries(map("migrated")).filter(([login, done]) => validLogin(login) && done === true)), titles: Object.fromEntries(titles), panes, seen: Object.fromEntries(seen),
       // What earlier builds kept here, read once by migrate().
       legacy: { tab: value?.tab, readOpen: map("readOpen"), todoRead: map("todoRead"), archived: map("archived"), snapshots: map("snapshots") } };
   }
@@ -1118,7 +1195,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // The member's account state (namespace `notify`): what every device of one GitHub account must agree on. Keys:
   // `r:<row>` activity read (1) or unread (0) · `feed:readBefore` rows up to this time count as read · `t:<id>` to-do read ·
   // `a:<id>` and `as:<subject>` to-do archived at (ms) · `s:<id>` content-free snapshot of a shown to-do · `z:<id>` snoozed
-  // until (ms) · `b:<id>` banner delivered · `ui:tab`, `ui:open:<group>` the inbox's tab and folded groups.
+  // until (ms) · `b:<id>` banner delivered · `ui:tab` the inbox's tab. (`ui:open:<group>`, the folded Read groups of
+  // earlier builds, is no longer read: panes are per device.) A mention reminder shown in Activity uses `r:<id>` too.
   // The loaded account (ensureAccount follows the current actor on every snapshot and refresh), else memory.
   store(actor = this.account?.login) {
     if (this.account && this.account.login === actor && this.account.store) return this.account.store;
@@ -1180,11 +1258,34 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     for (const [key, value, time] of writes) { try { store.set(key, value, time); } catch { /* A malformed legacy value is skipped. */ } }
     this.saveDevice({ migrated: { ...this.device.migrated, [actor]: true } }, { quiet: true });
   }
-  // The inbox's tab and folded groups follow the account.
+  // The inbox's tab follows the account; its panes are this device's (a phone and a desktop differ in height).
   tab() { return this.store().get("ui:tab") === "todo" ? "todo" : "activity"; }
   setTab(id) { this.store().set("ui:tab", id === "todo" ? "todo" : "activity"); this.changed(); }
-  groupOpen(group) { return this.store().get(`ui:open:${group}`) === true; }
-  setGroupOpen(group, open) { if (this.groupOpen(group) !== open) this.store().set(`ui:open:${group}`, open); }
+  // A pane is open unless the member folded it; the last pane (Read, Archived) is folded unless the member opened it.
+  paneOpen(tab, id, last = false) { const value = this.device.panes?.[tab]?.open?.[id]; return typeof value === "boolean" ? value : !last; }
+  setPaneOpen(tab, id, open) { this.savePanes(tab, item => ({ ...item, open: { ...item.open, [id]: Boolean(open) } })); }
+  paneShare(tab, id) { const value = this.device.panes?.[tab]?.shares?.[id]; return Number.isFinite(value) ? value : 1; }
+  setPaneShares(tab, shares) {
+    const clean = Object.fromEntries(Object.entries(shares).filter(([id, value]) => PANE_ID.test(id) && Number.isFinite(value)).map(([id, value]) => [id, Math.min(Math.max(value, SHARE_MIN), SHARE_MAX)]));
+    this.savePanes(tab, item => ({ ...item, shares: { ...item.shares, ...clean } }));
+  }
+  savePanes(tab, change) {
+    if (!Object.hasOwn(PANES, tab)) return;
+    const panes = this.device.panes || {}, item = panes[tab] || { open: {}, shares: {} };
+    this.saveDevice({ panes: { ...panes, [tab]: change(item) } }, { quiet: true });
+  }
+  // When this device first showed each row (to-dos and mention reminders carry no time of their own): the delivery
+  // receipt's time when there is one (it says when the reminder arrived), else now. Kept for the newest SEEN_MAX rows.
+  arrivals(actor, rows, { record: keep = true } = {}) {
+    const seen = this.device.seen || {}, added = {}, times = new Map(), now = Date.now();
+    for (const row of rows) {
+      let at = seen[row.id];
+      if (!Number.isSafeInteger(at)) { const receipt = this.delivery?.receipt(actor, row.id)?.at; at = Number.isSafeInteger(receipt) && receipt <= now ? receipt : now; added[row.id] = at; }
+      times.set(row.id, at);
+    }
+    if (keep && Object.keys(added).length) this.saveDevice({ seen: Object.fromEntries(Object.entries({ ...seen, ...added }).sort((a, b) => a[1] - b[1]).slice(-SEEN_MAX)) }, { quiet: true });
+    return times;
+  }
   // An activity row is read when a device of the account marked it, or when it is older than the account's feed start.
   activityRead(row, store = this.store()) {
     const mark = store.get(`r:${row.id}`);
@@ -1193,6 +1294,59 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return (Number.isSafeInteger(before) && row.at <= before) || row.read === true;
   }
   activity(actor) { const store = this.store(actor), api = this.provider(); return (this.delivery?.inbox(actor) || []).map(row => ({ ...this.liveRow(row, api), read: this.activityRead(row, store) })); }
+  // The Activity tab's entries, newest first: the feed's rows, folded into entries the same way on every device (an entry
+  // is read when all its rows are), and each mention reminder the feed has no row for (mentionEntries).
+  activityEntries(actor, api, reminders, { record: keep = true } = {}) {
+    const state = this.delivery?.state || {}, rows = this.activity(actor);
+    const entries = cluster(rows, { foldMinutes: state.foldMinutes || 30, threadMinutes: state.threadFoldMinutes || 5 }).map(entry => ({ ...entry, read: entry.rows.every(row => row.read) }));
+    return [...entries, ...this.mentionEntries(actor, api, reminders, rows, { record: keep })].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id)));
+  }
+  // Each mention is listed once: by the Git feed's row (a mention line, or a comment that mentions the member), else by
+  // Identity's mention reminder, for pages the feed does not read (member task pages, boards) and while the feed is
+  // behind or down. A reminder entry is read when a device of the account marked it (read or archived in Activity, or
+  // read or archived while earlier builds listed it as a to-do), when this device recorded it before it started
+  // delivering (baseline), or when it is older than the account's feed start.
+  mentionEntries(actor, api, reminders, rows, { record: keep = true } = {}) {
+    const list = (reminders || []).filter(row => isMention(row) && !row.acknowledged);
+    if (!list.length) return [];
+    const comments = new Set(), lines = new Set(), ids = new Set(), store = this.store(actor);
+    for (const row of rows) {
+      if (row.kind === "comment" && row.commentId) comments.add(row.commentId);
+      if (row.kind !== "mention") continue;
+      ids.add(row.id);
+      for (const path of new Set([row.path, row.origin])) if (path && row.line > 0) lines.add(`${path}\u0000${row.line}`);
+    }
+    let lineKey = null;
+    try { ({ lineKey } = require("../../orbit-collab-core/activity")); } catch { lineKey = null; }
+    const covered = row => {
+      if (row.commentId) return comments.has(row.commentId);
+      const source = record(api, "task", row.targetId)?.source;
+      if (!source?.path) return false;
+      const first = Number.isSafeInteger(source.line) ? source.line : -1, end = Number.isSafeInteger(source.endLine) ? Math.min(source.endLine, first + 50) : first;
+      for (let line = first; line >= 0 && line <= end; line++) if (lines.has(`${source.path}\u0000${line + 1}`)) return true;
+      // The feed keys a mention by its line's text, so a candidate whose line moved is still found.
+      if (typeof lineKey === "function" && typeof source.text === "string") {
+        for (const text of source.text.split("\n").slice(0, 50)) {
+          if (!text.includes("@")) continue;
+          const key = lineKey(text);
+          for (let occurrence = 0; occurrence < 5; occurrence++) if (ids.has(rowId(actor, "mention", source.path, key, occurrence))) return true;
+        }
+      }
+      return false;
+    };
+    const shown = list.filter(row => !covered(row)), times = this.arrivals(actor, shown, { record: keep }), before = store.get("feed:readBefore");
+    return shown.map(row => {
+      const comment = row.commentId ? record(api, "comment", row.commentId) : null, written = Date.parse(comment?.history?.[0]?.at || "");
+      const at = Number.isFinite(written) ? written : times.get(row.id), mark = store.get(`r:${row.id}`);
+      const read = mark === 1 || mark === 0 ? mark === 1
+        : this.todoRead(row.id) || this.archivedAt(row, store) !== undefined || this.delivery?.receipt(actor, row.id)?.status === "baseline" || (Number.isSafeInteger(before) && at <= before);
+      const comment$ = row.category === "comment-mention" || Boolean(row.commentId);
+      const entry = { id: row.id, group: `reminder:${row.id}`, kind: comment$ ? "comment" : "mention", reason: comment$ ? "comment-mention" : row.category === "decision-request-candidate" ? "decision-request" : "mention",
+        category: row.category || "comment-mention", at, count: 1, read, reminder: row, ...(row.sender ? { sender: row.sender, senders: [row.sender] } : { senders: [] }) };
+      entry.rows = [entry];
+      return entry;
+    });
+  }
   // Where a page that a row names lives now: the path itself while it exists, else where Identity's moves say the document
   // went (renames and folder moves, from Git and this session), else the stored path ("no longer available").
   livePath(path, api) {
@@ -1270,7 +1424,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // `record: false` computes the same lists without any write (no snapshots, touches, prunes or titles): the status bar
   // count reads it, so counting never adds account-state writes or Git commits. Only the tab's own render records.
   todoList(rows, api, actor, now = Date.now(), { record: keep = true } = {}) {
-    const store = this.store(actor), listed = this.todos(rows, api), acknowledged = rows.filter(row => row.acknowledged);
+    const store = this.store(actor), listed = this.todos(rows), acknowledged = rows.filter(row => row.acknowledged && !isMention(row));
     const subject = row => `${row.kind}:${row.targetId}`, subjects = new Set([...listed, ...acknowledged].map(subject)), ids = new Set([...listed, ...acknowledged].map(row => row.id));
     const titles = { ...this.device.titles }, writes = {};
     let titlesDirty = false;
@@ -1304,21 +1458,39 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       const item = this.snapshotRow(id, store);
       if (!item) continue;
       const archivedAt = this.archivedAt(item, store), seen = store.stamp(key), stale = now - (archivedAt ?? seen) >= ARCHIVE_KEEP;
-      if (stale || subjects.has(subject(item)) || item.kind === "release") {
+      const drop = () => {
         writes[key] = null; if (store.get(`a:${id}`) !== undefined) writes[`a:${id}`] = null;
         if (titles[id]) { delete titles[id]; titlesDirty = true; }
-        continue;
-      }
+      };
+      if (stale || subjects.has(subject(item)) || item.kind === "release") { drop(); continue; }
+      // A mention shown as a to-do by an earlier build is not a to-do any more. Its snapshot stays until it expires (a
+      // device on an earlier build would only write it again), and its archive mark keeps it read in Activity.
+      if (isMention(item)) continue;
+      // A to-do whose subject is gone (a deleted task, decision, comment or page) leaves at once, archived or not. Its
+      // snapshot and archive mark go when the deletion is certain (deleteConfirmed); a record that is only missing for
+      // a moment (a rescan) keeps them, and its to-do comes back with it.
+      const ended = this.endState(item, api, actor);
+      if (ended === "removed") { if (this.deleteConfirmed(item, api)) drop(); continue; }
       kept.push(item);
       // A reminder acknowledged through Identity is archived there (no Restore here) and keeps its snapshot's time.
-      if (item.acknowledged) done.push({ ...item, archivedAt: archivedAt ?? seen, ended: this.endState(item, api, actor) });
-      else if (archivedAt !== undefined) done.push({ ...item, archivedAt, ended: this.endState(item, api, actor) });
-      else open.push({ ...item, ended: this.endState(item, api, actor) });
+      if (item.acknowledged) done.push({ ...item, archivedAt: archivedAt ?? seen, ended });
+      else if (archivedAt !== undefined) done.push({ ...item, archivedAt, ended });
+      else open.push({ ...item, ended });
     }
     if (kept.length > SNAPSHOT_MAX) for (const item of kept.sort((a, b) => b.at - a.at).slice(SNAPSHOT_MAX)) writes[`s:${item.id}`] = null;
     if (keep && Object.keys(writes).length) { try { store.setMany(writes); } catch (error) { console.error("Orbit Notify", error); } }
     if (keep && titlesDirty) this.saveDevice({ titles: Object.fromEntries(Object.entries(titles).slice(-SNAPSHOT_MAX)) }, { quiet: true });
     return { open, archived: done.sort((a, b) => b.archivedAt - a.archivedAt) };
+  }
+  // Whether a removed subject is certainly gone, not just unread for a moment: a page or task note that no longer exists
+  // in the vault, or a decision or comment thread hidden by its deletion receipt.
+  deleteConfirmed(item, api) {
+    const missing = path => typeof path === "string" && Boolean(path) && !this.app.vault.getAbstractFileByPath(path);
+    if (item.kind === "page") return missing(item.targetId);
+    if (item.kind === "task") return missing(item.sourcePath) || this.gone(api, "task", item.targetId, false, "");
+    if (item.kind === "decision") return this.gone(api, "decision", item.targetId, false, "");
+    if (item.kind === "document") return this.gone(api, "comment", item.targetId, false, "") || Boolean(item.commentId && (this.gone(api, "comment", item.commentId, false, "") || record(api, "comment", item.commentId)?.values?.deleted === true));
+    return false;
   }
   // Why a to-do that is no longer listed went away, from the live records.
   endState(item, api, actor) {
@@ -1350,17 +1522,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     return "ended";
   }
-  // Pending to-dos: acknowledged ones (an earlier build's "Remove from To-do") stay hidden, and a mention converted into a
-  // task gives way to that task's own to-do.
-  todos(rows, api) {
-    let converted = null;
-    return rows.filter(row => {
-      if (row.acknowledged) return false;
-      if (!CANDIDATES.has(row.category)) return true;
-      converted ||= new Set(records(api, "task").filter(item => item.source?.managed && item.values?.sourceId).map(item => item.values.sourceId));
-      return !converted.has(row.targetId);
-    });
-  }
+  // Pending to-dos: acknowledged ones (an earlier build's "Remove from To-do") stay hidden, and mentions are not to-dos
+  // (Activity shows them).
+  todos(rows) { return rows.filter(row => !row.acknowledged && !isMention(row)); }
   // The status bar's to-do count: the To-do tab's open list (same rows, filters, archive and read marks), computed without
   // writes. Hidden while nothing is open or the identity is not ready; Identity's reminder count stands in without Notify.
   startCount() {
@@ -1467,7 +1631,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async markAllRead() {
     if (!this.delivery) throw new Error("Notification receipts are unavailable.");
-    const { actor } = await this.snapshot(); this.markActivity(this.activity(actor).filter(row => !row.read).map(row => row.id), true);
+    const { actor, api, rows } = await this.snapshot();
+    this.markActivity(this.activityEntries(actor, api, rows).flatMap(entry => entry.rows).filter(row => !row.read).map(row => row.id), true);
   }
   async snooze(id, milliseconds, expectedActor) {
     if (!this.delivery) throw new Error("Notification receipts are unavailable.");
@@ -1741,8 +1906,15 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!this.current(actor, api)) throw new Error("Identity changed. Open the current reminder inbox instead.");
     if (!id) return this.openInbox();
     if (this.delivery?.inbox(actor).some(row => row.id === id)) return this.openActivity(actor, id, api);
-    const result = await this.openReminder(actor, id, api);
-    this.markTodos([id], true, { quiet: true });
+    const { rows } = await this.snapshot(), result = await this.openReminder(actor, id, api);
+    if (isMention(rows.find(row => row.id === id))) this.markActivity([id], true); else this.markTodos([id], true, { quiet: true });
+    return result;
+  }
+  // A mention reminder in Activity opens like its to-do did (the mentioned line, the comment thread), then reads.
+  async openMention(actor, entry, api) {
+    const result = await this.openReminder(actor, entry.id, api, entry.reminder);
+    if (!this.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
+    this.markActivity([entry.id], true);
     return result;
   }
   // One click on an activity row (or its headline item) goes to its place by the navigation matrix, then marks it read.
@@ -1785,6 +1957,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (row.kind === "assignment") return nav.revealPage(this.app, page(row.path));
     const path = page(row.path);
     if (row.kind === "summary") return revealInNote(this.app, { path });
+    // An edit that carries its change opens the note with the changed passages flashed; changes.js falls back to the
+    // row's line itself. Only an error there falls back to the plain open below.
+    if (row.kind === "edit" && row.change && typeof row.change === "object") {
+      try { await revealChange(this.app, row.change, { line }); return null; } catch { /* The plain open below. */ }
+    }
     const file = this.app.vault.getAbstractFileByPath(path), text = await this.app.vault.cachedRead(file), at = await this.lineTarget(row, text, api);
     // A mention that is no longer on the page still opens the page where it was.
     if (!at) return this.noted(await revealInNote(this.app, { path, line }), this.nearNote(path));
@@ -1835,14 +2012,6 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   completeTask(actor, api, id) { return this.updateTask(actor, api, id, { status: "done" }); }
   setDue(actor, api, id, due) { return this.updateTask(actor, api, id, { due }); }
   pickDue(anchor, row, onPick) { require("../../orbit-collab-core/date-picker").openDatePicker(anchor, { value: row.due || "", onPick }); }
-  // Converting opens the Board's conversion dialog; it resolves with the new task, or null when cancelled.
-  async convert(actor, api, id) {
-    if (!this.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
-    const board = this.app.plugins?.plugins?.["orbit-board"], source = record(api, "task", id);
-    if (typeof board?.promote !== "function" || !this.boardApi()) throw new Error("Enable Orbit Board to convert this mention.");
-    if (!source) throw new Error("This mention is no longer available.");
-    return board.promote(source);
-  }
   // A to-do opens by the navigation matrix: a listed reminder as it is now, a finished one (shown) from its snapshot, so a
   // completed task or a closed vote still opens its details. A page is opened only while it is in scope.
   async openReminder(actor, id, api, shown = null) {
@@ -1890,23 +2059,28 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async markReadIds(ids, read = true) {
     const list = this.checkIds(ids);
     if (typeof read !== "boolean") throw new Error("read must be true or false.");
-    const { actor } = await this.snapshot(), activity = new Map(this.activity(actor).map(row => [row.id, row]));
+    const { actor, api, rows: reminders } = await this.snapshot(), activity = this.activityMap(actor, api, reminders);
     const rows = list.filter(id => activity.has(id) && activity.get(id).read !== read), todos = list.filter(id => !activity.has(id) && this.todoRead(id) !== read);
     if (rows.length) this.markActivity(rows, read);
     if (todos.length) this.markTodos(todos, read);
     return { updated: rows.length + todos.length };
   }
+  // Every activity row (feed rows and mention reminders) by ID, as Activity shows it now.
+  activityMap(actor, api, reminders) { return new Map(this.activityEntries(actor, api, reminders, { record: false }).flatMap(entry => entry.rows).map(row => [row.id, row])); }
+  // Archiving an activity row marks it read (it moves to Read); restoring marks it unread again.
   async archiveIds(ids) {
-    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot(), lists = this.todoList(rows, api, actor);
-    const open = new Map(lists.open.map(row => [row.id, row])), wanted = list.filter(id => open.has(id));
+    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot(), lists = this.todoList(rows, api, actor), activity = this.activityMap(actor, api, rows);
+    const open = new Map(lists.open.map(row => [row.id, row])), wanted = list.filter(id => open.has(id)), news = list.filter(id => activity.has(id) && !activity.get(id).read);
     if (wanted.length) this.archiveTodos(wanted, [...open.values()]);
-    return { updated: wanted.length };
+    if (news.length) this.markActivity(news, true);
+    return { updated: wanted.length + news.length };
   }
   async restoreIds(ids) {
-    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot(), lists = this.todoList(rows, api, actor);
-    const archived = new Set(lists.archived.filter(row => !row.acknowledged).map(row => row.id)), wanted = list.filter(id => archived.has(id));
+    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot(), lists = this.todoList(rows, api, actor), activity = this.activityMap(actor, api, rows);
+    const archived = new Set(lists.archived.filter(row => !row.acknowledged).map(row => row.id)), wanted = list.filter(id => archived.has(id)), news = list.filter(id => activity.get(id)?.read === true);
     for (const id of wanted) this.restoreTodo(id);
-    return { updated: wanted.length };
+    if (news.length) this.markActivity(news, false);
+    return { updated: wanted.length + news.length };
   }
   menuView() { return this.app.workspace.getLeavesOfType?.(VIEW)?.[0]?.view || null; }
   menuActions(id) { return (this.menuView()?.menus?.get(id) || []).map(({ action, label }) => ({ action, label })); }
@@ -1952,13 +2126,19 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const status = this.delivery.receipt(actor, id)?.status;
     return { id, status: ["submitted", "folded", "failed"].includes(status) ? status : this.delivery.state.enabled ? "pending" : "disabled" };
   }
-  // Rows without text: no titles, no summaries. To-do rows carry this device's read mark.
+  // Rows without text: no titles, no summaries. Every row names its section (notify-sections.js). Activity lists the
+  // feed's rows and the mention reminders it shows (with `category` and the reminder's `targetId`); to-do rows carry the
+  // account's read and archive marks.
   async listRequest() {
     const { actor, api, rows } = await this.snapshot(), receipts = this.delivery?.state.actors[actor]?.receipts || {};
-    const strip = ({ title, summary, ...row }) => row;
+    const strip = ({ title, summary, reminder, rows: _rows, ...row }) => row;
     const status = this.feed?.status || {};
+    const activity = [...this.activityMap(actor, api, rows).values()].map(row => {
+      const extra = row.reminder ? { targetId: row.reminder.targetId, sourcePath: row.reminder.sourcePath || "", ...(row.reminder.commentId ? { commentId: row.reminder.commentId } : {}) } : {};
+      return { ...strip(row), ...extra, section: activitySection(row) };
+    });
     return { actor, feed: { state: status.state || "idle", reason: status.reason || "", at: status.at || 0, cursor: this.delivery?.cursor(actor)?.head || "" },
-      activity: this.activity(actor).map(strip), todo: this.todos(rows, api).map(row => ({ ...strip(row), delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: this.archivedAt(row) !== undefined })) };
+      activity, todo: this.todos(rows).map(row => ({ ...strip(row), section: todoSection(row) || "tasks", delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: this.archivedAt(row) !== undefined })) };
   }
   onunload() {
     this.active = false; clearTimeout(this.timer); clearTimeout(this.moreTimer); clearTimeout(this.countTimer); this.countEl = null; this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null;

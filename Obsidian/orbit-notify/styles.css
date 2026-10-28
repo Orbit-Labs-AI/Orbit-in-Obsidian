@@ -1,6 +1,6 @@
 /* Orbit Notify inbox. The shared Orbit UI kit (Identity's stylesheet) supplies buttons, chips, counts, the segmented
-   control, meta lines, Markdown, clamps, banners and empty states; these rules only lay them out. The header and the
-   status stay fixed while the list scrolls on its own. */
+   control, meta lines, Markdown, clamps, banners, empty states and the panes; these rules only lay them out. The header
+   and the status stay fixed while each section pane scrolls on its own. */
 
 /* Status bar: the open to-do count, second in the Orbit group (Identity 101, this 102, Orbit Sync 103; Identity's fallback
    reminder count shares 102 and shows only without Notify). Accent while some are unread. */
@@ -41,28 +41,25 @@ body .orbit-notify-tabs > button { flex: 1 1 0; justify-content: center; min-wid
 .orbit-notify-banner-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
 body .orbit-notify-banner button.orbit-notify-dismiss { margin: -3px -6px -3px 0; }
 
-/* The list scrolls by itself; day headers stick to its top. */
-.orbit-notify-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 12px 24px; }
-.orbit-notify-group-header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; margin: 0; padding: 12px var(--orbit-ui-inset, 12px) 6px; background: var(--orbit-notify-bg); color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }
-.orbit-notify-group-header .orbit-ui-count { height: 16px; min-width: 18px; padding: 0 5px; font-size: 10.5px; }
-.orbit-notify-todo { padding-top: 6px; }
+/* The tab is a stack of the kit's section panes filling the view; each pane's body scrolls by itself. When the view is
+   too short for the open panes' minimum heights, the stack itself scrolls. */
+.orbit-notify-list { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 12px 32px; }
+/* The panes take the free height (a definite height, so each body can scroll); with every pane folded only their headers. */
+.orbit-notify-panes { flex: 1 1 0px; }
+.orbit-notify-panes.is-collapsed { flex: none; }
+.orbit-notify-list > .orbit-ui-empty:only-child { flex: 1 1 auto; }
+.orbit-notify-panes-empty { display: flex; flex: 1000 1 auto; flex-direction: column; justify-content: center; min-height: 120px; }
+.orbit-notify-pane-body { padding-bottom: 8px; }
+.orbit-notify-pane-header .orbit-ui-count { height: 16px; min-width: 18px; padding: 0 5px; font-size: 10.5px; }
 .orbit-notify-rows { display: flex; flex-direction: column; gap: 2px; }
-/* Read rows fold into one group below the unread ones; its header sticks like the day headers. */
-.orbit-notify-read { margin: 8px 0 0; border-top: 1px solid var(--background-modifier-border); }
-/* The kit's group header: its chevron on the rows' edge, its title on the inset like the day headers above. */
-body .orbit-notify-read > summary.orbit-notify-read-header { position: sticky; top: 0; z-index: 2; min-height: 0; margin: 0; padding: 12px 8px 6px 0; border-radius: 0; background: var(--orbit-notify-bg); }
-.orbit-notify-read-header .orbit-ui-section-title { color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }
-.orbit-notify-read-header:hover .orbit-ui-section-title { color: var(--text-normal); }
-.orbit-notify-read-header .orbit-ui-count { height: 16px; min-width: 18px; padding: 0 5px; font-size: 10.5px; }
-.orbit-notify-caught-up { margin: 0; padding: 16px 12px 8px; color: var(--text-muted); font-size: 13px; text-align: center; }
-/* Rows that change section fold away (the rows below close the gap); rows new to a section fade in. */
-.orbit-notify-row.is-leaving, .orbit-notify-group.is-leaving { height: 0 !important; min-height: 0; padding-block: 0; margin-block: 0; opacity: 0; overflow: hidden; pointer-events: none;
+/* Rows that change pane fold away (the rows below close the gap); rows new to a pane fade in. */
+.orbit-notify-row.is-leaving { height: 0 !important; min-height: 0; padding-block: 0; margin-block: 0; opacity: 0; overflow: hidden; pointer-events: none;
   transition: height 200ms ease, padding 200ms ease, margin 200ms ease, opacity 140ms ease; }
 .orbit-notify-row.is-arriving { animation: orbit-notify-arrive 240ms ease-out; }
 @keyframes orbit-notify-arrive { from { opacity: 0; transform: translateY(-4px); } }
 
-/* Rows: avatar and unread dot; line 1 who did what and when, line 2 the item, then a short excerpt; actions appear on hover or focus.
-   The unread dot sits in the row's 12px inset, left of the avatar. */
+/* Rows are cards: the unread dot in the row's 12px inset, then the kind chip and title, the meta line, a short excerpt
+   and the actions. */
 .orbit-notify-row { position: relative; display: flex; gap: 10px; min-width: 0; padding: 10px var(--orbit-ui-inset, 12px) 12px; border-radius: 8px; cursor: pointer; transition: background-color 120ms ease; }
 .orbit-notify-row:hover { background: var(--background-modifier-hover); }
 .orbit-notify-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
@@ -73,37 +70,18 @@ body .orbit-notify-read > summary.orbit-notify-read-header { position: sticky; t
 .orbit-notify-glyph { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; background: var(--background-modifier-hover); color: var(--text-muted); }
 .orbit-notify-glyph svg { width: 14px; height: 14px; }
 .orbit-notify-main { display: flex; flex: 1 1 auto; flex-direction: column; gap: 4px; min-width: 0; }
-.orbit-notify-headline { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--text-muted); font-size: 13.5px; line-height: 1.45; }
 .orbit-notify-phrase { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.orbit-notify-time { flex: none; color: var(--text-faint); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-/* Line 2: the item (《note》 › heading, a task or a decision) and its context, muted, on one line. */
-.orbit-notify-where { flex-wrap: nowrap; gap: 8px; min-width: 0; white-space: nowrap; }
-.orbit-notify-where > * { flex: 0 0 auto; }
-.orbit-notify-where > .orbit-notify-fluid { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-body .orbit-notify-where > button.orbit-notify-item { flex: 0 1000 auto; min-width: 3em; }
-.orbit-notify-item-icon { display: inline-flex; flex: none; color: var(--text-faint); }
-.orbit-notify-item-icon svg { width: 12px; height: 12px; }
-.orbit-notify-item-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.orbit-notify-item-section { flex: 0 10 auto; min-width: 1em; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); font-weight: 400; }
+.orbit-notify-time { flex: none; color: var(--text-faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .orbit-notify-more { color: var(--text-faint); }
-.orbit-notify-row.is-unread .orbit-notify-headline { color: var(--text-normal); }
-.orbit-notify-row.is-todo .orbit-notify-headline { color: var(--text-normal); }
-.orbit-notify-row.is-todo.is-read .orbit-notify-headline { color: var(--text-muted); }
-/* Unread to-dos read stronger; finished (completed, ended) and archived ones step back. */
-.orbit-notify-row.is-todo.is-unread .orbit-notify-item { font-weight: 650; }
+/* Finished (completed, ended) and archived to-dos step back. */
 .orbit-notify-row.is-ended { opacity: .78; }
 .orbit-notify-row.is-ended:hover, .orbit-notify-row.is-ended:focus-within { opacity: 1; }
 /* An edit that only removed words: the words, struck through, under the block. */
 .orbit-notify-removed { margin: 4px 0 0; color: var(--text-muted); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
 .orbit-notify-removed del { text-decoration-color: var(--color-red); }
 .orbit-notify-actor { color: var(--text-normal); font-weight: 650; }
-/* The item a sentence names (a quoted title); in activity rows it opens its page, task or decision. */
+/* The item a sentence names (a quoted title). */
 .orbit-notify-item { color: var(--text-normal); font-weight: 600; overflow-wrap: anywhere; }
-body button.orbit-notify-item { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; height: auto; padding: 0; margin: 0; border: 0; border-radius: 3px; background: none; box-shadow: none;
-  color: var(--text-normal); font: inherit; font-weight: 550; line-height: inherit; text-align: start; white-space: nowrap; overflow: hidden; cursor: pointer; }
-body button.orbit-notify-item:hover .orbit-notify-item-name { text-decoration: underline; text-decoration-color: var(--text-faint); text-underline-offset: 3px; }
-.orbit-notify-row.is-read button.orbit-notify-item { color: var(--text-muted); }
-body button.orbit-notify-item:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
 .orbit-notify-excerpt-slot:empty { display: none; }
 /* Two lines of the live excerpt, rendered as in the note, in a quiet inset. */
 .orbit-notify-excerpt { --orbit-ui-clamp-height: 3.2em; margin-top: 2px; padding-inline-start: 10px; border-inline-start: 2px solid var(--background-modifier-border); color: var(--text-muted); font-size: 13px; line-height: 1.6; }
@@ -147,14 +125,16 @@ body .orbit-notify-todo-actions button.orbit-ui-btn.mod-quiet { padding-inline: 
     background: transparent; border-color: hsla(var(--interactive-accent-hsl), .45); color: var(--text-accent);
   }
 }
-.orbit-notify-row.is-todo .orbit-notify-meta { flex-wrap: wrap; row-gap: 4px; }
-/* To-do cards: the kind chip and the title on line 1 (the overflow button at its end), one meta line, one action. */
+.orbit-notify-row.is-card .orbit-notify-meta { flex-wrap: wrap; row-gap: 4px; }
+/* Cards (To-do and Activity): the kind chip and the title on line 1 (the overflow button at its end), one meta line, one
+   action. Read activity cards step back like read to-dos. */
 .orbit-notify-lead.is-slim { flex-basis: 0; }
 .orbit-notify-card-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .orbit-notify-kind { flex: none; }
 .orbit-notify-card-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-normal); font-size: 13.5px; font-weight: 600; }
-.orbit-notify-row.is-todo.is-read .orbit-notify-card-title { font-weight: 500; }
-.orbit-notify-row.is-todo .orbit-notify-phrase { flex: 0 1 auto; color: var(--text-muted); }
+.orbit-notify-row.is-card.is-read .orbit-notify-card-title { font-weight: 500; }
+.orbit-notify-row.is-card:not(.is-todo).is-read .orbit-notify-card-title { color: var(--text-muted); }
+.orbit-notify-row.is-card .orbit-notify-phrase { flex: 0 1 auto; color: var(--text-muted); }
 .orbit-notify-row.has-overflow > .orbit-notify-main { position: relative; }
 .orbit-notify-row.has-overflow .orbit-notify-card-top { padding-inline-end: 26px; }
 body .orbit-notify-row button.orbit-notify-overflow { position: absolute; top: -3px; inset-inline-end: -6px; flex: none; opacity: .55; }
@@ -163,17 +143,6 @@ body .orbit-notify-row button.orbit-notify-overflow { position: absolute; top: -
 .orbit-notify-row.is-conflict { cursor: default; }
 .orbit-notify-conflict { min-width: 0; }
 .orbit-notify-row.is-conflict > .orbit-notify-main { position: relative; }
-/* Row actions float over the row's top end only while it is hovered or holds focus, so hidden icons never take room
-   from the headline; touch screens keep them in the text flow, always shown. */
-.orbit-notify-actions {
-  position: absolute; z-index: 1; top: 6px; inset-inline-end: 6px; display: flex; gap: 2px; padding: 1px; border-radius: 7px;
-  background: var(--orbit-notify-bg); box-shadow: 0 0 0 1px var(--background-modifier-border), 0 2px 6px rgba(0, 0, 0, .08);
-  opacity: 0; pointer-events: none; transition: opacity 120ms ease;
-}
-.orbit-notify-row:hover .orbit-notify-actions, .orbit-notify-row:focus-within .orbit-notify-actions { opacity: 1; pointer-events: auto; }
-@media (hover: none) { .orbit-notify-actions { position: static; float: right; margin: -2px -4px 0 6px; padding: 0; background: none; box-shadow: none; opacity: 1; pointer-events: auto; } }
-body .orbit-notify-actions button.orbit-ui-icon-btn[aria-pressed="true"] { color: var(--text-accent); background: transparent; }
-body .orbit-notify-actions button.orbit-ui-icon-btn[aria-pressed="true"]:hover { background: var(--orbit-ui-hover); }
 .orbit-notify-empty p { max-width: 280px; margin: 0; }
 .orbit-notify-footer { display: flex; justify-content: center; padding: 10px 0 0; }
 .orbit-notify-refresh.is-busy svg { animation: orbit-notify-spin 900ms linear infinite; }
@@ -189,8 +158,8 @@ body .orbit-notify-actions button.orbit-ui-icon-btn[aria-pressed="true"]:hover {
 .orbit-notify-team svg { width: 14px; height: 14px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .orbit-notify-row, .orbit-notify-actions, .orbit-notify-row.is-leaving, .orbit-notify-group.is-leaving { transition: none; }
+  .orbit-notify-row, .orbit-notify-row.is-leaving { transition: none; }
   .orbit-notify-refresh.is-busy svg, .orbit-notify-row.is-arriving { animation: none; }
 }
-/* While the row's actions float over its first line, its time steps aside for them. */
-@media (hover: hover) { .orbit-notify-row:not(.is-todo):is(:hover, :focus-within) .orbit-notify-time { visibility: hidden; } }
+/* A notice has nothing to open. */
+.orbit-notify-row.is-static { cursor: default; }
