@@ -59,9 +59,9 @@ workspace. The folder holds:
   is the HOME of its Git and Obsidian processes, and its own `userdata/`, the Obsidian profile. Git never reads the
   user's configuration: `GIT_CONFIG_GLOBAL` points into the environment and `GIT_CONFIG_NOSYSTEM=1` is set.
 - The default devices: `maint` (login `maint`, the maintainer), and `bob1` and `bob2`, two devices of the member `bob`.
-- `build/`: the six bundled plugins from `build.mjs --out`, plus Split Explorer's and Diagrams' `main.js`,
-  `manifest.json` and `styles.css` from their source. The repository bundles are never rewritten. The builds are
-  committed into the fixture, as TeamHub shares them, and `community-plugins.json` lists all eight plugins.
+- `build/`: the six bundled plugins from `build.mjs --out`, plus the `main.js`, `manifest.json` and `styles.css` of
+  Split Explorer, Diagrams and Tweet Card from their source. The repository bundles are never rewritten. The builds are
+  committed into the fixture, as TeamHub shares them, and `community-plugins.json` lists all nine plugins.
 
 The fixture vault is synthetic and follows TeamHub's layout:
 
@@ -69,7 +69,8 @@ The fixture vault is synthetic and follows TeamHub's layout:
 - A hidden `.agents/` folder and `.split-explorer` rules.
 - `Agent/collaboration/settings.json`.
 - `tools/obsidian/sync.json`, with `maint` as maintainer and the round-5 policies: every plugin `shared` except
-  `orbit-sync`, Notify with `local: ["schema", "actors"]`, and Split Explorer with `local: ["author", "history"]`.
+  `orbit-sync`, Notify with `local: ["schema", "actors"]`, Split Explorer with `local: ["author", "history"]`, and
+  Tweet Card with `local: ["cache"]` (its post cache stays on each device).
 - A `.gitignore` that shares only the plugin build files, and `.gitattributes`.
 
 Orbit Sync trusts a vault's first `sync.json` only when one of its built-in default maintainers committed it. The
@@ -108,7 +109,7 @@ The teardown result of each device is in `results.json`.
 
 | Scenario | Devices | What it proves |
 | --- | --- | --- |
-| `smoke` | maint, bob1 | Two isolated hosts start and load all eight plugins. Identity resolves `maint` and `bob` from Git. One Orbit Sync cycle on maint pushes a note, and bob1's cycle pulls it with maint's noreply identity and the `docs(sync):` title. Banners are stubbed. |
+| `smoke` | maint, bob1 | Two isolated hosts start and load all nine plugins. Identity resolves `maint` and `bob` from Git. One Orbit Sync cycle on maint pushes a note, and bob1's cycle pulls it with maint's noreply identity and the `docs(sync):` title. Banners are stubbed. |
 | `concurrent-edit` | maint, bob1 | Both devices pause and edit the same note: different paragraphs, and one paragraph both changed. After the cycles, both have the same text, the different paragraphs are merged, and there are no conflict markers. Exactly one conflict is recorded, and the receiving side keeps its own words. Notify lists the conflict as a to-do. `api.renderConflict` renders the full and the compact card in Chinese (title `同步冲突`, `@maint`, the three actions) without JSON, hashes or store paths. Resolving with `both` keeps both versions on every device. |
 | `same-account` | maint, bob1, bob2 | maint mentions `@bob` and writes a page for bob's review. It commits them through Git while Orbit Sync is paused, dated older than `STALE_MS`, so they are a finished change on arrival and need no `GROUP_GAP_MS` hold. Both of bob's devices show the same activity row IDs and the review to-do. Reading the row and archiving the to-do on bob1 (`api.markRead`, `api.archive`) writes `Agent/collaboration/accounts/bob/notify--<device>.json`. After one sync, bob2 shows the same read and archive state, and the whole activity list (IDs and read flags) is identical on both devices. |
 | `editing-hold` | maint, bob1 | maint types in one section over four sync cycles, including a mention that it deletes again. Every cycle reaches bob1, but bob1 shows no row and no banner while the session is open. maint's commits carry one `Orbit-Editing:` session for the note. After the session ends and `HOLD_MS` passes, bob1's inbox shows exactly one entry (rows are folded into clusters as the inbox shows them, so an edit and a mention of one change count once) and exactly one banner, sent after the session. The deleted mention never notifies. |
