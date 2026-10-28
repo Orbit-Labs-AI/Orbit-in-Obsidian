@@ -14279,6 +14279,8 @@ module.exports = { canvasData, MAX_CANVAS_ITEMS };
 // both and is reported. Both are idempotent: run again, they continue where they stopped.
 const { LEGACY_ROOT, ROOT, MARKER, PLACES, storePath, placeOf, migratedPath, monthOf, MONTHLY } = __orbitUse("orbit-collab-core/store-layout.js");
 const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+const fs = require("node:fs");
+const nodePath = require("node:path");
 
 // Files every device writes when missing (README pages and the task Bases file): layout 2 has its own, so legacy copies go.
 const SEED = new Set(["readme", "tasksBase"]);
@@ -14364,16 +14366,23 @@ async function removeFile(app, path) {
   else await adapter.remove(path);
 }
 
-// Removes legacy folders left empty (deepest first), then Agent/ when nothing is left in it. Ignored system files go.
+// Removes legacy folders left empty (deepest first), then Agent/ when nothing is left in it. Ignored system files go. The
+// folders are listed again here, because pulls and the tidy pass change them after the caller listed them, and removed
+// with Node's rmdir, which refuses a folder that is not empty (so a file that arrived meanwhile is never lost); the
+// adapter's own removal refused empty folders when it was not asked to remove recursively.
 async function removeEmpty(app, folders) {
-  const adapter = app.vault.adapter;
-  for (const folder of [...folders, ...(await adapter.exists("Agent") ? ["Agent"] : [])]) {
+  const adapter = app.vault.adapter, base = adapter.getBasePath?.();
+  let current = [];
+  try { current = (await walk(adapter, LEGACY_ROOT)).folders; } catch { current = []; }
+  const all = [...new Set([...folders, ...current])].sort((a, b) => b.length - a.length);
+  for (const folder of [...all, ...(await adapter.exists("Agent") ? ["Agent"] : [])]) {
     try {
       if (!await adapter.exists(folder)) continue;
       const listing = await adapter.list(folder);
-      if (listing.folders.length || listing.files.some(path => !IGNORED.has(nameOf(path)))) continue;
+      if (listing.folders.some(path => !path.split("/").pop().startsWith(".")) || listing.files.some(path => !IGNORED.has(nameOf(path)))) continue;
       for (const path of listing.files) await adapter.remove(path);
-      await adapter.rmdir(folder, false);
+      if (base) await fs.promises.rmdir(nodePath.join(base, ...folder.split("/")));
+      else await adapter.rmdir(folder, false);
     } catch { /* A folder that is not empty stays. */ }
   }
 }
