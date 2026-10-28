@@ -18,8 +18,11 @@ const SESSION = /^[0-9a-f]{12}$/;
 const LINE = /^Orbit-Editing: ([0-9a-f]{12}) ([^\s#]+)(?:#(\S*))?$/;
 // Sender: a pause this long without typing in the section ends the session.
 const SESSION_IDLE_MS = 2 * 60000;
-// Receivers: a session whose last commit arrived this long ago has ended; its held notifications go out as one.
-const HOLD_MS = 4 * 60000;
+// Receivers: a session whose last commit arrived this long ago has ended; its held notifications go out as one. A
+// minute without new commits is enough: Orbit Sync commits every few seconds while the member types, so a pause this
+// long means the text is no longer half-typed. When the member resumes in the same session, the commits join the
+// announced change and update its row in place, without a second banner (Notify's edit rows, changes.js).
+const HOLD_MS = 60000;
 // Receivers: a session whose last commit is older than this (commit time), e.g. pulled after a long time offline, has
 // ended already.
 const STALE_MS = 15 * 60000;

@@ -11,6 +11,8 @@ const { OPTIONS: REVIEW_OPTIONS } = require("./review-state");
 // Content keys (short digests, never text) let navigation and excerpts find a row's lines again after later edits.
 const { contentKeys } = require("./reveal");
 const { parseTrailers, HOLD_MS, STALE_MS, GROUP_GAP_MS } = require("./editing");
+// The line diff (Myers) lives in diff.js, shared with Notify's excerpts and the diff view of document changes.
+const { diffKeys } = require("./diff");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -23,7 +25,7 @@ const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![
 const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g;
 const FRONTMATTER = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const REGULAR = /^100(?:644|755)$/;
-const MAX_EVENT = 65536, CHUNK = 100, MAX_EDITS = 1000, SIMILAR = 0.8;
+const MAX_EVENT = 65536, CHUNK = 100, SIMILAR = 0.8;
 const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
 const plain = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const byTime = (a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id));
@@ -81,48 +83,6 @@ function dice(a, b) {
   for (let i = 0; i < b.length - 1; i++) { const gram = b.slice(i, i + 2), left = grams.get(gram); if (left) { hits++; grams.set(gram, left - 1); } }
   return (2 * hits) / (a.length + b.length - 2);
 }
-// Myers O(ND) diff over normalized line keys: hunks of half-open ranges { a0, a1, b0, b1 }. Past MAX_EDITS edits,
-// the region between the common prefix and suffix becomes one hunk.
-function diffKeys(a, b) {
-  const ids = new Map(), intern = key => { let id = ids.get(key); if (id === undefined) { id = ids.size; ids.set(key, id); } return id; };
-  const A = Int32Array.from(a, intern), B = Int32Array.from(b, intern);
-  let start = 0, endA = A.length, endB = B.length;
-  while (start < endA && start < endB && A[start] === B[start]) start++;
-  while (endA > start && endB > start && A[endA - 1] === B[endB - 1]) { endA--; endB--; }
-  const n = endA - start, m = endB - start, whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
-  if (!n && !m) return [];
-  if (!n || !m) return whole;
-  const max = Math.min(n + m, MAX_EDITS), offset = max + 1, v = new Int32Array(2 * max + 3), trace = [];
-  for (let d = 0; d <= max; d++) {
-    trace.push(v.slice(offset - d - 1, offset + d + 2));
-    for (let k = -d; k <= d; k += 2) {
-      let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1, y = x - k;
-      while (x < n && y < m && A[start + x] === B[start + y]) { x++; y++; }
-      v[offset + k] = x;
-      if (x >= n && y >= m) return hunks(trace, d, n, m, start);
-    }
-  }
-  return whole;
-}
-function hunks(trace, edits, n, m, start) {
-  const matches = []; let x = n, y = m;
-  for (let d = edits; d > 0; d--) {
-    const window = trace[d], at = k => window[k + d + 1], k = x - y;
-    const previous = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1, px = at(previous), py = px - previous;
-    const sx = previous === k - 1 ? px + 1 : px, sy = sx - k;
-    while (x > sx && y > sy) { x--; y--; matches.push([x, y]); }
-    x = px; y = py;
-  }
-  while (x > 0 && y > 0) { x--; y--; matches.push([x, y]); }
-  const result = []; let pa = 0, pb = 0;
-  for (const [i, j] of matches.reverse()) {
-    if (i > pa || j > pb) result.push({ a0: start + pa, a1: start + i, b0: start + pb, b1: start + j });
-    pa = i + 1; pb = j + 1;
-  }
-  if (pa < n || pb < m) result.push({ a0: start + pa, a1: start + n, b0: start + pb, b1: start + m });
-  return result;
-}
-
 async function planBatch({ git, cursor }) {
   const head = await git.head();
   if (!head) return { action: "none", head: null };
@@ -418,11 +378,23 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     if (Array.isArray(eligible) && eligible.length && !eligible.includes(actor)) return;
     row("decision-edited", rowId(actor, "decision-edited", id, event.id));
   };
+  // Another member set a task the reader created to done: one row per completion (a reopened task that is done again
+  // announces again). Task permissions let editors and assignees write a task, so the owner is the record's creator.
+  const taskEvent = async event => {
+    const id = event.entityId, patch = event.patch;
+    if (!has(patch, "status") || patch.status !== "done" || !event.parents.length || hiddenOf("task", id)) return;
+    const values = valuesOf("task", id) || {};
+    if (values.owner !== actor || values.archived === true || priorOf(event, "task", id).status === "done") return;
+    add({ id: rowId(actor, "task-completed", id, event.id), group: `task-done:${id}`, kind: "task", reason: "completed-your-task", sender: event.actor, senders: [event.actor],
+      path: typeof values.sourcePath === "string" ? values.sourcePath : "", line: 0, eventId: event.id, commentId: "", topicKind: "task", topicId: id, decisionId: "",
+      agent: false, request: false, at: Date.parse(event.at), count: 1, head });
+  };
   for (const event of loaded.sort(byTime)) {
     if (event.actor === actor) continue;
     try {
       if (event.entity === "comment") await commentEvent(event);
       else if (event.entity === "decision") await decisionEvent(event);
+      else if (event.entity === "task") await taskEvent(event);
     } catch (error) { if (fatal(error)) throw error; notice("git-failed", `${ROOT}/${event.id}.json`, head); }
   }
 
@@ -488,10 +460,12 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const keysAt = (line, endLine = line) => { try { return texts.next !== null && line > 0 ? contentKeys(texts.next, line - 1, Math.max(line, endLine) - 1) : {}; } catch { return {}; } };
     const docRow = (kind, reason, author, { id, line = 0, endLine = 0, request = false, added = 0, removed = 0, keys = {}, since = "" }) => {
       if (!fromChange(author)) return;
-      const sender = author?.login || "";
+      const sender = author?.login || "", at = only?.at || latestAt(who, author);
+      // An edit row carries its change (changes.js): the net diff base..head that the diff view shows and the note flashes.
+      const change = kind === "edit" && sender && since ? { change: { path, base: since, head, editor: sender, at: new Date(at).toISOString() } } : {};
       add({ id, group: `doc:${path}:${sender}`, kind, reason, sender, senders: sender ? [sender] : [], path, line, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "",
-        agent, request, at: only?.at || latestAt(who, author), count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
-        ...(endLine > line ? { endLine } : {}), ...keys, ...(since ? { base: since } : {}) });
+        agent, request, at, count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
+        ...(endLine > line ? { endLine } : {}), ...keys, ...(since ? { base: since } : {}), ...change });
     };
 
     // Mentions: the reader's count must rise; the new occurrences come from lines whose text is not in the old line multiset.
@@ -513,7 +487,8 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       }
     }
     // Edits need the authors of replacement lines when a hunk removes text, or on the reader's own page.
-    const edits = before ? significant : [], pageOwner = Boolean(before) && ownsPage((after || before).properties);
+    // The page's owner and authors before or after the change: an editor who removes them from Author still tells them.
+    const edits = before ? significant : [], pageOwner = Boolean(before) && (ownsPage(before.properties) || Boolean(after && ownsPage(after.properties)));
     const removing = edits.some(h => range(h.a0, h.a1).some(i => before.keys[i]));
     const addedLines = after && (removing || pageOwner) ? edits.flatMap(h => range(h.b0, h.b1).filter(j => after.keys[j])) : [];
     const gained = Boolean(after) && resolveAssignments(after.properties.orbit_assignees, roster).includes(actor)
@@ -624,23 +599,34 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   // task's lines (blamed at head). A task keeps its ID when it moves between member files, so every old block in the
   // batch counts as the task's earlier state; an unreadable block never guesses.
   const blocks = text => { if (text === null) return []; try { return parsePersonalTasks(text)?.tasks || []; } catch { return null; } };
-  const tasked = taskTexts.map(item => ({ ...item, before: blocks(item.old), after: blocks(item.next) })), earlier = new Map();
-  for (const { before } of tasked) for (const task of before || []) earlier.set(task.data.id, task.data.assignees);
+  // A task block of the reader's that another member set to done gives a completed-your-task row the same way.
+  const tasked = taskTexts.map(item => ({ ...item, before: blocks(item.old), after: blocks(item.next) })), earlier = new Map(), earlierStatus = new Map();
+  for (const { before } of tasked) for (const task of before || []) { earlier.set(task.data.id, task.data.assignees); earlierStatus.set(task.data.id, task.data.status); }
   for (const { change, who, next, before, after } of tasked) {
     if (!before || !after) continue;
-    const fresh = after.filter(({ data }) => data.assignees.includes(actor) && !data.archived && !["done", "canceled"].includes(data.status) && !(earlier.get(data.id) || []).includes(actor));
+    const assigned = after.filter(({ data }) => data.assignees.includes(actor) && !data.archived && !["done", "canceled"].includes(data.status) && !(earlier.get(data.id) || []).includes(actor));
+    const completed = after.filter(({ data }) => data.owner === actor && !data.archived && data.status === "done" && earlierStatus.has(data.id) && earlierStatus.get(data.id) !== "done");
+    const fresh = [...assigned.map(task => ({ task, done: false })), ...completed.map(task => ({ task, done: true }))];
     if (!fresh.length) continue;
     try {
       const starts = lineStarts(next), lineOf = offset => lineAt(starts, offset) + 1;
       const authors = new Set(who.map(entry => entry.login || `email:${entry.email}`));
       const sole = authors.size === 1 && !who.some(entry => entry.login === actor) ? { login: who[0].login, email: who[0].email } : null;
       // The metadata line holds the assignees, the readable meta line names them, the checkbox line holds the title.
-      const picks = fresh.map(task => { const meta = /^[^\r\n]*<!-- orbit-meta -->/m.exec(task.text); return { task, lines: [lineOf(task.start), ...(meta ? [lineOf(task.start + meta.index)] : []), lineOf(task.primaryStart)] }; });
+      const picks = fresh.map(({ task, done }) => { const meta = /^[^\r\n]*<!-- orbit-meta -->/m.exec(task.text); return { task, done, lines: [lineOf(task.start), ...(meta ? [lineOf(task.start + meta.index)] : []), lineOf(task.primaryStart)] }; });
       const blamed = sole ? new Map() : await git.blame(head, change.path, picks.flatMap(pick => pick.lines));
-      for (const { task, lines } of picks) {
-        const author = sole || lines.map(line => blamed.get(line) || { login: null, email: "" }).find(item => item.login !== actor);
+      for (const { task, done, lines } of picks) {
+        // The checkbox line holds the done state: its author completed the task.
+        const order = done ? [lines.at(-1), ...lines.slice(0, -1)] : lines;
+        const author = sole || order.map(line => blamed.get(line) || { login: null, email: "" }).find(item => item.login !== actor);
         if (!author || !fromChange(author)) continue;
         const sender = author.login || "";
+        if (done) {
+          add({ id: rowId(actor, "task-completed", task.data.id, only ? only.key : head), group: `task-done:${task.data.id}`, kind: "task", reason: "completed-your-task", sender, senders: sender ? [sender] : [],
+            path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: false, request: false,
+            at: only?.at || latestAt(who, author), count: 1, head });
+          continue;
+        }
         add({ id: rowId(actor, "assigned-task", task.data.id), group: `task:${task.data.id}`, kind: "assignment", reason: "assigned-task", sender, senders: sender ? [sender] : [],
           path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: false, request: false,
           at: only?.at || latestAt(who, author), count: 1, head });
