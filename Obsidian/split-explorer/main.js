@@ -47,6 +47,8 @@ const HUMAN = 'human';
 const SECTIONS = [AGENT, HUMAN];
 const BIT = { [AGENT]: 1, [HUMAN]: 2 };
 const ICONS = { [AGENT]: 'bot', [HUMAN]: 'user' };
+// The Orbit collaboration store's roots (before and after Orbit Collab 0.0.6 moved it): always listed in Agent.
+const STORE_ROOTS = Object.freeze(['Agent/collaboration', 'collaboration']);
 
 const CORE_VIEW = 'file-explorer';
 const AGENT_VIEW = 'split-explorer-agent';
@@ -264,6 +266,8 @@ const STRINGS = {
       hiddenFolder: (section, folder) => `${section}, like its hidden folder ${folder}: hidden items shown by default go to ${section} when no property or rule places them.`,
       listed: (section, item) => `${section}: a line under Hidden items lists ${item}, so it follows its folder instead of the default section of hidden items, and no property or rule places it.`,
       default: 'Human: no property or rule places it or a folder above it.',
+      store: (section) => `${section}: the Orbit collaboration suite keeps its shared records in this folder, so it is always listed in ${section}, whatever the rules say.`,
+      storeFolder: (section, folder) => `${section}, like its folder ${folder}: the Orbit collaboration suite keeps its shared records there, and that folder is always listed in ${section}.`,
     },
     where: { vault: 'this vault’s rules', device: 'this device’s rules' },
     groupHidden: 'Hidden items',
@@ -486,6 +490,8 @@ const STRINGS = {
       hiddenFolder: (section, folder) => `${section}，跟随所在的隐藏文件夹 ${folder}：没有属性或规则指定时，默认显示的隐藏项列在${section}区。`,
       listed: (section, item) => `${section}：“隐藏项”中的一行列出了 ${item}，所以它跟随所在文件夹，而不使用隐藏项的默认分区；也没有属性或规则指定它。`,
       default: '人工：没有属性或规则指定它或它上层的文件夹。',
+      store: (section) => `${section}：Orbit 协作套件在这个文件夹中保存共享记录，所以无论规则如何，它总是列在${section}区。`,
+      storeFolder: (section, folder) => `${section}，跟随所在文件夹 ${folder}：Orbit 协作套件在那里保存共享记录，该文件夹总是列在${section}区。`,
     },
     where: { vault: '本仓库规则', device: '本设备规则' },
     groupHidden: '隐藏项',
@@ -1613,6 +1619,7 @@ class Classifier {
 
   // The section an item names for itself: a pending move, its property, then the rules.
   ownSection(item, { property = true, skipPath = null } = {}) {
+    if (STORE_ROOTS.includes(item.path)) return AGENT;
     if (property) {
       const pending = this.pending.get(item);
       if (pending) return pending.section;
@@ -1662,6 +1669,7 @@ class Classifier {
     }
     for (let level = item; level && !isRoot(level); level = level.parent) {
       const folder = level === item ? null : level.path;
+      if (STORE_ROOTS.includes(level.path)) return { section, by: 'store', folder };
       const rule = ruleMatch(this.rules, describe(level));
       if (rule) return { section, by: level === item ? 'rule' : 'folder', rule, folder };
       if (this.hiddenDefault(level)) return { section, by: 'hidden', folder };
@@ -4151,6 +4159,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
       case 'rule': return T.explain.rule(section, reason.rule.text, where(reason.rule), reason.rule.line);
       case 'folder': return T.explain.folder(section, reason.folder, reason.rule.text, where(reason.rule), reason.rule.line);
       case 'hidden': return reason.folder ? T.explain.hiddenFolder(section, reason.folder) : T.explain.hidden(section);
+      case 'store': return reason.folder ? T.explain.storeFolder(section, reason.folder) : T.explain.store(section);
       default: {
         const listed = plugin.listedHidden(item.path);
         return listed ? T.explain.listed(section, listed) : T.explain.default;
