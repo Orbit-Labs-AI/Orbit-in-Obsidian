@@ -742,4 +742,13 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
 
 // lineKey lets the inbox find a mention row's line again by its ID after edits above it.
 // diffKeys serves Notify's edit excerpts, which diff a block's old and new lines and words with the same algorithm.
-module.exports = { planBatch, analyzeBatch, groupChanges, rowId, lineKey, diffKeys };
+// Whether two versions of a page say the same, by the rules edits are judged by: the body after front matter, with Orbit
+// markers, white space and link destinations left out. The feed withdraws an edit row only when its episode's base and
+// newest version say the same (the editor restored the text), never merely because a re-analysis found no row.
+function sameText(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const body = text => { const raw = String(text).replace(/\r\n?/g, "\n").replace(/^\uFEFF/, ""), match = FRONTMATTER.exec(raw); return match ? raw.slice(match[0].length) : raw; };
+  const plainText = text => squash(body(text).split("\n").map(lineKey).map(linkless));
+  return plainText(a) === plainText(b);
+}
+module.exports = { planBatch, analyzeBatch, groupChanges, rowId, lineKey, diffKeys, sameText };
