@@ -7,7 +7,7 @@ module.exports = {
   "Updates": "通知",
   "Drag to resize the sections": "拖动调整分区高度",
   // Activity cards: kind chips and the open action.
-  "Edited": "修改",
+  "Changed": "修改",
   "Assigned": "分配",
   "Agent": "Agent",
   "Notice": "提示",

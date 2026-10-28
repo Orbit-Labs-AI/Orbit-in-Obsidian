@@ -23,7 +23,7 @@ const PANES = {
 const PANE_LABELS = { tasks: ["Tasks", "blue"], decisions: ["Decisions", "purple"], reviews: ["Reviews", "accent"], system: ["Sync & updates", "orange"],
   mentions: ["Mentions", "cyan"], comments: ["Comments", "pink"], edits: ["Edits", "yellow"], updates: ["Updates", "blue"], read: ["Read", ""], archived: ["Archived", ""] };
 // Activity cards: the kind chip of a row (its tone like To-do's), by reason first (mentions), then by kind.
-const ACTIVITY_CHIPS = { comment: ["Comment", "pink"], edit: ["Edited", "yellow"], summary: ["Edited", "yellow"], assignment: ["Assigned", "blue"], task: ["Completed", "green"],
+const ACTIVITY_CHIPS = { comment: ["Comment", "pink"], edit: ["Changed", "yellow"], summary: ["Changed", "yellow"], assignment: ["Assigned", "blue"], task: ["Completed", "green"],
   decision: ["Decision", "purple"], agent: ["Agent", "accent"], release: ["Update", "accent"], notice: ["Notice", "gray"] };
 function activityChip(row) {
   if (MENTION_CATEGORIES.includes(row.category) || MENTION_REASONS.includes(row.reason)) return row.reason === "decision-request" ? ["Request", "cyan"] : ["Mention", "cyan"];
