@@ -4929,6 +4929,7 @@ module.exports = {
   "Open": "打开",
   // Settings: finished tasks.
   "Task updates": "任务动态",
+  "You can turn this off once every member runs Orbit Collab 0.0.6 or later (waiting: {members}).": "所有成员都运行 Orbit Collab 0.0.6 或更高版本后才能关闭（等待：{members}）。",
   "A task you created or assigned was completed.": "你创建或分配的任务已完成。",
 };
 

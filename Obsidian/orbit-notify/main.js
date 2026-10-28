@@ -924,7 +924,13 @@ class NotifySettings extends PluginSettingTab {
       const note = node(container, "div", undefined, "orbit-notify-team"); glyph(note, locked ? "lock" : "users", "");
       node(note, "span", locked ? t("Team settings · managed by {maintainers}", { maintainers: names || t("the maintainers") }) : t("Team settings: your changes here apply to every member."));
     }
-    const toggle = (name, description, value, onChange) => new Setting(container).setName(t(name)).setDesc(t(description)).addToggle(control => control.setValue(value).setDisabled(locked).onChange(onChange));
+    const toggle = (name, description, value, onChange, held = false) => new Setting(container).setName(t(name)).setDesc(t(description)).addToggle(control => control.setValue(value).setDisabled(locked || held).onChange(onChange));
+    // Builds before Orbit Collab 0.0.6 refuse a Notify state that names the `task` kind, which is left out while it is on,
+    // and the preferences reach every member through Orbit Sync: Task updates stays on until every member runs 0.0.6
+    // (Identity's store readiness, the same check that holds the store's move).
+    let waiting = [];
+    try { waiting = this.app.plugins?.plugins?.["orbit-identity"]?.storeReadiness?.()?.waiting || []; } catch { waiting = []; }
+    const held = kind => kind === "task" && state.kinds.task !== false && waiting.length > 0;
     new Setting(container).setName(t("System banners")).setHeading();
     toggle("Show system banners", "On by default. Banners appear in the system notification center. When off, notifications still arrive here; new ones raise one banner when you turn this on again.", state.enabled, value => save({ enabled: value }));
     this.check = new Setting(container).setName(t("Banner test")); this.renderCheck();
@@ -932,7 +938,10 @@ class NotifySettings extends PluginSettingTab {
     if (permission === "default") access.addButton(control => control.setButtonText(t("Enable system notifications")).onClick(() => this.run(async () => { await plugin.permission(); this.display(); })));
     toggle("Show previews in banners", "Off by default. Banners always name the item and who acted; this adds the start of the text (a comment, the line that mentions you) as plain text. Previews can appear on the lock screen.", state.previews, value => save({ previews: value }));
     new Setting(container).setName(t("Notify me about")).setHeading();
-    for (const [kind, name, description] of KIND_SETTINGS.filter(([kind]) => KINDS.includes(kind))) toggle(name, description, state.kinds[kind], value => save({ kinds: { [kind]: value } }));
+    for (const [kind, name, description] of KIND_SETTINGS.filter(([kind]) => KINDS.includes(kind))) {
+      const setting = toggle(name, description, state.kinds[kind] !== false, value => save({ kinds: { [kind]: value } }), held(kind));
+      if (held(kind)) setting.descEl.createDiv({ text: t("You can turn this off once every member runs Orbit Collab 0.0.6 or later (waiting: {members}).", { members: waiting.map(login => `@${login}`).join("、") }) });
+    }
     new Setting(container).setName(t("Grouping")).setHeading();
     new Setting(container).setName(t("Fold window (minutes)")).setDesc(t("Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes."))
       .addSlider(slider => slider.setLimits(5, 240, 5).setValue(state.foldMinutes).setDynamicTooltip().setDisabled(locked).onChange(value => { clearTimeout(this.foldTimer); this.foldTimer = setTimeout(() => save({ foldMinutes: value }), 400); }));
@@ -2651,6 +2660,7 @@ module.exports = {
   "Open": "打开",
   // Settings: finished tasks.
   "Task updates": "任务动态",
+  "You can turn this off once every member runs Orbit Collab 0.0.6 or later (waiting: {members}).": "所有成员都运行 Orbit Collab 0.0.6 或更高版本后才能关闭（等待：{members}）。",
   "A task you created or assigned was completed.": "你创建或分配的任务已完成。",
 };
 
