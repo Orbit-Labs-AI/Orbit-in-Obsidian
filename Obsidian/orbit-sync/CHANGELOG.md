@@ -3,8 +3,10 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
+Round "Feature 2": front matter merges keep real changes when a contribution is taken back.
 
 - **Author.** The plugin's author is Orbit Labs; Obsidian's plugin list no longer says "Orbit Labs contributors".
+- **Front matter merges keep real changes.** When one device takes a contribution back (Identity's net-change rule) while another device changed the same note, `updated` now merges to the later date, and a contributor who was taken back stays gone, also when the Author key went with them.
 
 ## 0.0.4 — 2026-10-27
 Round "Feature 1": plugin updates that arrive through sync load while notes are open.

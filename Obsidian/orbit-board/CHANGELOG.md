@@ -3,8 +3,13 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
+Round "Feature 2": resolved discussions move to Resolved, tasks nest by drag, related items become sortable lists, and mentions link to existing tasks.
 
 - **Author.** The plugin's author is Orbit Labs; Obsidian's plugin list no longer says "Orbit Labs contributors".
+- **Resolved discussions.** In Discussions, marking a task, mention or decision discussion as resolved now moves it to Resolved, as document threads already did. A topic is resolved when every conversation started in it is resolved; while other members' conversations stay open, the card offers **Resolve my comments**.
+- **Drag to make a subtask.** Drop a task card on the middle of another card to make it that task's subtask (the target says where it lands); drop near a card's edge to reorder as before; drop a subtask in a group's free space to make it a top-level task again. Cycles, mentions, inline to-do lines and tasks you may not edit are refused with the reason. For the keyboard, the card menu has **Make subtask of…** and **Make top-level task**.
+- **Sortable lists.** Task details show subtasks, related documents, prerequisites (Blocked by and Blocking) and linked mentions as one kind of list row: a grip on hover, a checkbox or icon, the title, its state and people. Drag a row by its grip, or use Move up and Move down (Alt+Arrow), to set the order; it is stored (the subtasks' rank, `links`, `blockedBy`, `mentions`). The task editor shows related documents and prerequisites the same way.
+- **Link a mention to a task.** In the Mentions tab, **Link to task** links a mention to an existing task instead of creating a new one; the card then shows the linked task. Task details list their linked mentions, with × to unlink.
 
 ## 0.0.5 — 2026-10-27
 Released with Orbit Collab 0.0.5. The build includes the shared translation that Orbit Sync's new status line uses; Board itself did not change.

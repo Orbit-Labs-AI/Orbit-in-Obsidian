@@ -4,6 +4,13 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Tweet Card, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## Unreleased
+Tweet Card joins the Orbit collaboration suite.
+
+- **Part of Orbit Collab.** Tweet Card is part of the Orbit collaboration suite, Orbit Collab, from suite 0.0.6 on, and is installed and updated with it; it still works on its own.
+- **Suite language.** While Orbit Identity runs, cards and settings use the suite's language and change live; the language setting here then says so and is disabled.
+- **Team settings.** Where Orbit Sync shares this plugin's settings with the team, the settings page says who manages them and marks each team setting with **Team**. On a member's device those settings cannot be changed there, and new team values apply at once without reloading the plugin. The post cache always stays on each device.
+
 ## 0.0.4 — 2026-10-22
 
 Cards stay out of archived notes, and new installs use Simplified Chinese.

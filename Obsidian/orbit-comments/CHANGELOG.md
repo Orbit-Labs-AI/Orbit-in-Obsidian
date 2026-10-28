@@ -3,8 +3,10 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
+Round "Feature 2": a changes button beside the comment chip opens a diff view of the note.
 
 - **Author.** The plugin's author is Orbit Labs; Obsidian's plugin list no longer says "Orbit Labs contributors".
+- **Changes button and diff view.** A round button left of the comment chip in a note's right margin (also on notes without comments, and among the header tools while the comments rail is open) shows when other members changed the note, with a dot while a change is unseen. It opens a diff view of the note's changes, newest first, each with its editor, time and size; the selected change shows the lines and words it added in green and those it removed in red, struck through. **Changes since you last looked** comes first when there are unseen changes, and **Highlight in the note** flashes the change in the note.
 
 ## 0.0.4 — 2026-10-27
 Released with Orbit Collab 0.0.5. The build includes the shared translation that Orbit Sync's new status line uses; Comments itself did not change.

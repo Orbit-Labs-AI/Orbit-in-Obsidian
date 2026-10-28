@@ -2,6 +2,14 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+Round "Feature 2": contributions follow the net change, every note keeps its dates, and the UI kit gains sortable lists and section panes.
+
+- **Contributions follow the net change.** When you edit a note, you join `Author` and `updated` becomes today only while the text differs from how it was before your first change; undoing or deleting what you typed takes both back (the front matter returns byte for byte when nobody touched it meanwhile). An editing episode ends when the note closes, after 30 quiet minutes, or when its text changes from outside, such as a pull.
+- **Every note keeps its dates.** Agent-section notes with front matter, and notes outside the shared scope, get `updated` when you change them (and a missing `added` from the file's creation date), never `Author`. Templates, the collaboration store, Archive, hidden, private and excluded paths, member task files, drawings and Agent notes without front matter stay untouched.
+- **UI kit.** List rows with drag ordering (`orbit-ui-list`, `orbit-ui-drop-line`, `is-drop-into`) and section panes (`orbit-ui-panes`, `orbit-ui-pane`, `orbit-ui-pane-divider`), used by Board and Notify.
+- **Requests.** `task.link` and `task.unlink` link a mention to an existing member task.
+
 ## 0.0.5 — 2026-10-27
 Carries Orbit Collab 0.0.5: device records name the suite build `0.0.5+2026.10.27`. The build also includes the shared translation that Orbit Sync's new status line uses.
 

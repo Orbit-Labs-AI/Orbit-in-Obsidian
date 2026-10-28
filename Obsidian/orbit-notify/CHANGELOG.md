@@ -3,8 +3,15 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
+Round "Feature 2": To-do keeps only work, mentions move to Activity, both tabs are divided into section panes, and an edit notice arrives once per editor.
 
 - **Author.** The plugin's author is Orbit Labs; Obsidian's plugin list no longer says "Orbit Labs contributors".
+- **To-do keeps only work.** To-do lists tasks, decisions, reviews, and sync conflicts and updates. Mentions no longer appear there and nothing offers Convert to task (Board's Mentions tab converts a mention or links it to a task). A to-do whose task, decision, comment thread or page was deleted leaves at once, without a manual archive.
+- **Mentions in Activity.** Activity lists each mention once, under Mentions. Every Activity entry is a card like a to-do (kind chip, title, who and when, an excerpt) with **Archive**, which marks it read and moves it to Read.
+- **Section panes.** Both tabs are divided by message type (To-do: Tasks, Decisions, Reviews, Sync & updates; Activity: Mentions, Comments, Edits, Updates), newest first. Empty panes fold to their header, open panes share the height equally, and Read and Archived start folded. Each pane scrolls on its own; drag the line between two panes (or press ↑ or ↓ on it) to change their heights. Folds and heights are remembered on this device.
+- **Edit notices.** An edit notice arrives once per page and editor while it is unread: later changes by the same editor update it in place without a second banner, and it disappears when the editor restores the text. The page's owner and authors get it, as well as the authors of the changed text. Opening it shows the note with the changed passages highlighted for a few seconds. A change is announced after one quiet minute instead of four.
+- **Task updates.** When someone else completes a task you created, Activity says so under Updates. The new setting **Task updates** turns these notices off.
+- **Agent interface.** `notify.list` rows carry their `section`; `notify.archive` and `notify.restore` also accept Activity IDs.
 
 ## 0.0.4 — 2026-10-27
 Released with Orbit Collab 0.0.5. The build includes the shared translation that Orbit Sync's new status line uses.
