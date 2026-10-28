@@ -1,7 +1,9 @@
 "use strict";
 
 const { Plugin, PluginSettingTab, Setting, Modal, Notice, TFolder, AbstractInputSuggest, setIcon, parseYaml } = require("obsidian");
-const { Journal, readIdentity, validLogin, safeNotePath, newId, validateTeam, validateDevice, TEAM_PATH, DEVICES_ROOT, TEAM_DEFAULTS, DECISION_FORMAT } = require("./core");
+const { Journal, readIdentity, validLogin, safeNotePath, newId, validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT } = require("./core");
+const { LEGACY_ROOT, ROOT: STORE_ROOT, MARKER, place, currentLayout, setLayout, layoutOf, watchLayout, inLayout } = require("../../orbit-collab-core/store-layout");
+const { moveStore, tidyLegacy, walk } = require("../../orbit-collab-core/store-move");
 const { WorkspaceService, localDate } = require("../../orbit-collab-core/workspace");
 const { IdentityExtension } = require("../../orbit-collab-core/identity-extension");
 const { ReminderService } = require("../../orbit-collab-core/reminders");
@@ -41,6 +43,15 @@ function topicSpec(args) {
   const spec = {};
   for (const key of ["keys", "kind", "path", "review", "hidden"]) if (args[key] !== undefined) spec[key] = args[key];
   return spec;
+}
+// The folders above a store path, outermost first ("Agent", "Agent/collaboration" for a layout 1 file).
+function parentFolders(path) { const parts = path.split("/").slice(0, -1); return parts.map((_, index) => parts.slice(0, index + 1).join("/")); }
+// Suite builds from 0.0.6 read store layout 2; a device record's `build` is "<suite version>+<date>".
+const STORE_BUILD = [0, 0, 6];
+function readsLayout2(build) {
+  const parts = String(build || "").split("+")[0].split(".").map(Number);
+  for (let index = 0; index < 3; index++) { if (!Number.isInteger(parts[index])) return false; if (parts[index] !== STORE_BUILD[index]) return parts[index] > STORE_BUILD[index]; }
+  return true;
 }
 // Orbit Sync's view of a plugin's team settings ({managed, editable, maintainers, local}), or null without Orbit Sync.
 function teamSettings(app, id) {
@@ -203,6 +214,11 @@ class OrbitIdentityPlugin extends Plugin {
     }
     if (this.disposed) return;
 
+    // Every store path resolves by the vault's layout; collaboration/store.json switches it (the move here, or a pull).
+    // Obsidian's index gives it now without touching the disk; the watcher confirms it from the disk at layout-ready
+    // (nothing is written before then) and switches if the two differ.
+    this.storeMoving = false; this.storeState = { phase: "", done: 0, total: 0, result: null, error: "" };
+    setLayout(layoutOf(this.app));
     this.workspaceService = new WorkspaceService(this);
     this.commentsService = null;
     this.extension = new IdentityExtension(this);
@@ -336,11 +352,15 @@ class OrbitIdentityPlugin extends Plugin {
       this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => this.settingTab?.settingsChanged?.()));
       this.startDocumentUi();
       this.watchTeamFiles();
+      // Vault hooks wait for layout readiness; the first check reads the layout from the disk (a switch that happened
+      // meanwhile included) before anything writes to the store.
+      const layoutChecked = watchLayout(this, layout => this.layoutSwitched(layout))();
+      this.watchLegacyStore();
       void this.bootstrapSync();
-      void this.announceDevice();
+      void layoutChecked.then(() => this.announceDevice());
       void this.moves.start().catch(() => { /* Relations keep their recorded paths until Git can be read. */ });
       // Startup failures stay in the status bar and overview; background work never pops up.
-      void this.extension.start().then(async () => {
+      void layoutChecked.then(() => this.extension.start()).then(async () => {
         if (this.disposed) return;
         this.setIssue("startup", null);
         await this.reminderService.start();
@@ -528,6 +548,8 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   async backgroundRefresh(identity) {
+    // While the store moves its files come and go; the switch refreshes everything afterwards.
+    if (this.storeMoving) return;
     this.backgroundDepth = (this.backgroundDepth || 0) + 1;
     try {
       await this.refresh({ identity });
@@ -617,15 +639,15 @@ class OrbitIdentityPlugin extends Plugin {
   // until the file is back. A failed read keeps the last settings and is tried again on the next refresh.
   async readTeam() {
     if (this.disposed) return;
-    const file = this.app.vault.getAbstractFileByPath?.(TEAM_PATH) || null, stat = file ? file.stat ? `${file.stat.size}:${file.stat.mtime}` : null : "";
+    const file = this.app.vault.getAbstractFileByPath?.(place("team")) || null, stat = file ? file.stat ? `${file.stat.size}:${file.stat.mtime}` : null : "";
     if (stat !== null && stat === this.teamState.stat) return;
     let settings = { ...TEAM_DEFAULTS }, problem = "";
     if (file) {
       try {
         if (Array.isArray(file.children) || file.stat?.size > TEAM_BYTES) throw new Error(t("Team settings must be one small JSON file."));
-        assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), TEAM_PATH);
+        assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), place("team"));
         let text;
-        try { text = await this.app.vault.adapter.read(TEAM_PATH); } catch { return; }
+        try { text = await this.app.vault.adapter.read(place("team")); } catch { return; }
         settings = validateTeam(JSON.parse(text));
       } catch (error) { problem = messageOf(error); }
     }
@@ -637,9 +659,9 @@ class OrbitIdentityPlugin extends Plugin {
     const before = JSON.stringify([this.teamState.settings, this.teamState.problem]);
     this.teamState = { settings, stat, problem };
     this.setIssue("team", problem ? new Error(settings.tieBreaker
-      ? t("The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}", { path: TEAM_PATH, login: settings.tieBreaker, error: problem })
-      : t("The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}", { path: TEAM_PATH, error: problem }))
-      : !file && kept ? new Error(t("The team settings file {path} is missing, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is restored.", { path: TEAM_PATH, login: kept }))
+      ? t("The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}", { path: place("team"), login: settings.tieBreaker, error: problem })
+      : t("The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}", { path: place("team"), error: problem }))
+      : !file && kept ? new Error(t("The team settings file {path} is missing, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is restored.", { path: place("team"), login: kept }))
         : null);
     if (JSON.stringify([settings, problem]) !== before) this.teamChanged();
   }
@@ -652,10 +674,10 @@ class OrbitIdentityPlugin extends Plugin {
   // Reads the devices' readiness records whose stat changed; an invalid one is ignored and becomes a status issue.
   async readDevices() {
     if (this.disposed) return;
-    const folder = this.app.vault.getAbstractFileByPath?.(DEVICES_ROOT), seen = new Set(), problems = [];
+    const folder = this.app.vault.getAbstractFileByPath?.(place("devices")), seen = new Set(), problems = [];
     let changed = false;
     for (const child of Array.isArray(folder?.children) ? folder.children : []) {
-      const path = child.path, name = path.slice(DEVICES_ROOT.length + 1);
+      const path = child.path, name = path.slice(place("devices").length + 1);
       if (name === "README.md" || name === ".DS_Store") continue;
       seen.add(path);
       const stat = child.stat ? `${child.stat.size}:${child.stat.mtime}` : null, cached = this.devices.get(path);
@@ -711,12 +733,12 @@ class OrbitIdentityPlugin extends Plugin {
     try {
       const actor = this.getActor(), adapter = this.app.vault.adapter, at = new Date().toISOString();
       if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
-      assertPhysicalPath(adapter.getBasePath?.(), TEAM_PATH);
-      const exists = await adapter.exists(TEAM_PATH);
+      assertPhysicalPath(adapter.getBasePath?.(), place("team"));
+      const exists = await adapter.exists(place("team"));
       let current = { ...TEAM_DEFAULTS, tieBreaker: exists ? "" : this.keptTieBreaker() };
       if (exists) {
-        try { current = validateTeam(JSON.parse(await adapter.read(TEAM_PATH))); }
-        catch (error) { throw new Error(t("The team settings in {path} are invalid. Repair or remove the file before changing them: {error}", { path: TEAM_PATH, error: messageOf(error) })); }
+        try { current = validateTeam(JSON.parse(await adapter.read(place("team")))); }
+        catch (error) { throw new Error(t("The team settings in {path} are invalid. Repair or remove the file before changing them: {error}", { path: place("team"), error: messageOf(error) })); }
       }
       if (current.tieBreaker && actor !== current.tieBreaker) throw new Error(t("Only the tie-breaker @{login} can change the team settings.", { login: current.tieBreaker }));
       const next = { ...current };
@@ -735,10 +757,10 @@ class OrbitIdentityPlugin extends Plugin {
       const value = { schema: 1, tieBreaker: next.tieBreaker, decisionFormat: next.decisionFormat,
         ...(next.decisionFormatBy ? { decisionFormatBy: next.decisionFormatBy, decisionFormatAt: next.decisionFormatAt } : {}), changedBy: actor, changedAt: at };
       const settings = validateTeam(value);
-      await this.ensureFolders(["Agent", "Agent/collaboration"]);
-      assertPhysicalPath(adapter.getBasePath?.(), TEAM_PATH);
+      await this.ensureFolders(parentFolders(place("team")));
+      assertPhysicalPath(adapter.getBasePath?.(), place("team"));
       if (this.disposed || this.getActor() !== actor) throw new Error(t("Your Git identity changed. Review it and try again."));
-      await adapter.write(TEAM_PATH, `${JSON.stringify(value, null, 2)}\n`);
+      await adapter.write(place("team"), `${JSON.stringify(value, null, 2)}\n`);
       const before = JSON.stringify([this.teamState.settings, this.teamState.problem]);
       this.teamState = { settings, stat: null, problem: "" };
       this.saveLocalValue(TEAM_KEY, { tieBreaker: settings.tieBreaker });
@@ -750,6 +772,153 @@ class OrbitIdentityPlugin extends Plugin {
     } finally {
       this.teamSaving = false;
       if (!this.disposed) this.changed();
+    }
+  }
+
+  // ---- Store layout (store-layout.js, store-move.js) ----
+
+  // Members with a device on a suite build that reads layout 2 (0.0.6 or later, from the device records' `build`), and
+  // those still waiting.
+  storeReadiness() {
+    const devices = [...this.devices.values()].map(entry => entry.record).filter(Boolean);
+    const members = this.getMembers().map(member => member.id), ready = new Set(devices.filter(item => readsLayout2(item.build)).map(item => item.login));
+    return { ready: members.filter(login => ready.has(login)), waiting: members.filter(login => !ready.has(login)),
+      members: members.map(login => ({ login, ready: ready.has(login), builds: [...new Set(devices.filter(item => item.login === login).map(item => item.build))] })) };
+  }
+
+  // { layout, ready, waiting, legacy, tieBreaker, moving, progress, movedBy, movedAt, last }: `legacy` counts the files
+  // left under Agent/collaboration/ (all of the store in layout 1; late files of older builds in layout 2).
+  async storeStatus() {
+    this.assertActive();
+    if (!this.storeMoving) { await this.readTeam(); await this.readDevices(); }
+    const adapter = this.app.vault.adapter, layout = currentLayout(), { ready, waiting, members } = this.storeReadiness();
+    let legacy = 0, marker = null;
+    // While moving, the progress counts instead of listing the folder again.
+    if (this.storeMoving) legacy = Math.max(0, this.storeState.total - this.storeState.done);
+    else { try { legacy = (await walk(adapter, LEGACY_ROOT)).files.filter(path => !/(?:^|\/)(?:\.DS_Store|Thumbs\.db)$/.test(path)).length; } catch { legacy = 0; } }
+    if (layout === 2) { try { marker = JSON.parse(await adapter.read(MARKER)); } catch { marker = null; } }
+    const state = this.storeState;
+    // Layout 1 with store files already in collaboration/: a move that stopped half way (Orbit Sync stays paused).
+    let unfinished = false;
+    if (layout === 1 && !this.storeMoving) { try { unfinished = (await walk(adapter, STORE_ROOT)).files.length > 0; } catch { unfinished = false; } }
+    return { layout, ready, waiting, legacy, members, unfinished, tieBreaker: this.team().tieBreaker, moving: this.storeMoving,
+      progress: this.storeMoving ? { done: state.done, total: state.total } : null, movedBy: marker?.movedBy || "", movedAt: marker?.movedAt || "",
+      last: state.result ? { ...state.result, kept: state.result.kept.slice(0, 50), failed: (state.result.failed || []).slice(0, 50) } : null, error: state.error };
+  }
+
+  storeChanged() {
+    if (this.disposed) return;
+    this.app.workspace.trigger("orbit-store:changed");
+    this.changed();
+  }
+
+  // Moves the store to layout 2 on the tie-breaker's device, once. Orbit Sync pauses first and resumes after the marker
+  // is written, so the team receives the move as one commit; journal writes wait in the journal queue meanwhile, and
+  // scans and workspace writes wait for the switch. A move that stopped half way keeps Sync paused and continues on the
+  // next run.
+  async migrateStore(args = {}) {
+    this.assertActive();
+    if (!args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).some(key => key !== "force") || (Object.hasOwn(args, "force") && typeof args.force !== "boolean")) {
+      throw new Error(t("store.migrate takes only force (true or false)."));
+    }
+    if (this.storeMoving) throw new Error(t("The store is already moving. Please wait."));
+    if (currentLayout() === 2) throw new Error(t("The shared records are already in {path}.", { path: `${STORE_ROOT}/` }));
+    await this.refresh();
+    this.assertActive();
+    const actor = this.getActor(), team = this.team();
+    if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    if (!team.tieBreaker) throw new Error(t("Choose the team's tie-breaker first: only the tie-breaker moves the store."));
+    if (actor !== team.tieBreaker) throw new Error(t("Only the tie-breaker @{login} can move the store.", { login: team.tieBreaker }));
+    if (this.journal.errors().length) throw new Error(t("Fix the collaboration journal's diagnostics before moving the store."));
+    if (!this.getMembers().length) throw new Error(t("Orbit knows no team members yet, so it cannot check that everyone is ready. The store stays where it is."));
+    const { waiting } = this.storeReadiness();
+    if (waiting.length && args.force !== true) throw new Error(t("Not every member runs Orbit Collab 0.0.6 or later yet: {members}. Wait until they update Orbit, or pass force: true.", { members: waiting.map(login => `@${login}`).join(", ") }));
+    const sync = this.app.plugins?.plugins?.["orbit-sync"]?.api;
+    if (typeof sync?.pause !== "function" || typeof sync?.resume !== "function") throw new Error(t("Orbit Sync must sync this device to move the store, so the team receives the move as one commit."));
+    this.storeMoving = true;
+    this.storeState = { phase: "pausing", done: 0, total: 0, result: null, error: "" };
+    this.storeChanged();
+    let resume = false, started = false;
+    try {
+      // Paused until resumed by hand or below; pause() returns once a running cycle has finished.
+      await sync.pause(0);
+      for (let tries = 0; !sync.status()?.paused; tries++) {
+        if (tries >= 60) throw new Error(t("Orbit Sync did not pause, so the store did not move."));
+        await new Promise(resolve => window.setTimeout(resolve, 500));
+      }
+      this.storeState.phase = "moving"; this.storeChanged();
+      const notice = new Notice(t("Moving Orbit's shared records to {path}…", { path: `${STORE_ROOT}/` }), 0);
+      let last = 0;
+      started = true;
+      const result = await this.withJournal(() => moveStore(this.app, { actor, progress: ({ done, total }) => {
+        Object.assign(this.storeState, { done, total });
+        if (Date.now() - last > 500 || done === total) { last = Date.now(); notice.setMessage?.(t("Moving Orbit's shared records: {done} of {total} files…", { done, total })); this.storeChanged(); }
+      } }));
+      notice.hide();
+      this.storeState.result = result;
+      if (!result.marker) {
+        const failed = result.failed.slice(0, 3).map(item => item.path).join(", ");
+        throw new Error(t("{count} file(s) could not be moved, so the store keeps its old layout and Orbit Sync stays paused: {files}. Fix them, then move the store again.", { count: result.failed.length, files: failed }));
+      }
+      resume = true;
+      // The marker is in place: switch this device now instead of waiting for the vault event.
+      await this.layoutCheck?.();
+      new Notice(result.kept.length
+        ? t("Orbit moved its shared records to {path}. {count} file(s) kept both copies because of a name clash; see Identity's settings.", { path: `${STORE_ROOT}/`, count: result.kept.length })
+        : t("Orbit moved its shared records to {path}.", { path: `${STORE_ROOT}/` }), 10000);
+      return this.storeStatus();
+    } catch (error) {
+      this.storeState.error = messageOf(error);
+      // Nothing moved yet (Sync did not pause, or a file could not be filed and nothing moved): the sync may continue. A
+      // move that stopped half way keeps the pause, so the team never receives half of it.
+      if (!started || (this.storeState.result && !this.storeState.result.moved && !this.storeState.result.removed)) resume = true;
+      new Notice(this.storeState.error, 15000);
+      throw error;
+    } finally {
+      this.storeMoving = false; this.storeState.phase = "";
+      if (resume) { try { await sync.resume(); } catch (error) { this.setIssue("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: messageOf(error) }))); } }
+      this.storeChanged();
+    }
+  }
+
+  // The vault switched layouts (collaboration/store.json appeared or went): every cached store read starts again from the
+  // new places, the workspace scans them, and legacy files left by older builds are tidied.
+  async layoutSwitched(layout) {
+    if (this.disposed || !this.workspaceService) return;
+    this.teamState = { ...this.teamState, stat: undefined };
+    this.devices.clear();
+    this.workspaceService.persisted = null;
+    try { await this.workspaceService.loadScope(); } catch { /* The scope problem shows as a diagnostic. */ }
+    this.workspaceService.schedule();
+    try { await this.refresh(); } catch { /* Problems stay in the status bar. */ }
+    this.app.workspace.trigger("orbit-workspace:changed");
+    this.storeChanged();
+    if (layout === 2) this.scheduleTidy(2000);
+  }
+
+  // In layout 2, legacy files that a build before 0.0.6 wrote late move into place (or go, when layout 2 has them).
+  watchLegacyStore() {
+    const legacy = path => typeof path === "string" && inLayout(path, 1);
+    for (const name of ["create", "modify", "rename"]) this.registerEvent(this.app.vault.on(name, (file, old) => {
+      if (currentLayout() === 2 && (legacy(file?.path) || legacy(old))) this.scheduleTidy(10000);
+    }));
+    if (currentLayout() === 2) this.scheduleTidy(30000);
+  }
+  scheduleTidy(delay) {
+    if (this.disposed) return;
+    window.clearTimeout(this.tidyTimer);
+    this.tidyTimer = window.setTimeout(() => { void this.tidyStore(); }, delay);
+  }
+  async tidyStore() {
+    if (this.disposed || this.storeMoving || currentLayout() !== 2 || !this.getActor()) return;
+    try {
+      const result = await this.withJournal(() => tidyLegacy(this.app));
+      const kept = result.kept.filter(item => item.reason === "clash" || item.reason === "time");
+      this.setIssue("store", kept.length ? new Error(t("{count} file(s) in {legacy} differ from their copy in {path} and stay where they are for review: {files}", {
+        count: kept.length, legacy: `${LEGACY_ROOT}/`, path: `${STORE_ROOT}/`, files: kept.slice(0, 3).map(item => item.path).join(", ") })) : null);
+      if (result.moved || result.removed) { try { await this.refresh(); } catch { /* Shown in the status bar. */ } this.storeChanged(); }
+    } catch (error) {
+      this.setIssue("store", new Error(t("Orbit could not tidy the old store folder: {error}", { error: messageOf(error) })));
     }
   }
 
@@ -794,7 +963,7 @@ class OrbitIdentityPlugin extends Plugin {
     const device = this.deviceId(), build = `${this.manifest?.version || "0.0.0"}+${BUILD}`;
     if (!device || this.deviceAnnounced === `${actor}:${device}:${build}`) return;
     this.deviceAnnounced = `${actor}:${device}:${build}`;
-    const file = `${actor}--${device}.json`, path = `${DEVICES_ROOT}/${file}`, adapter = this.app.vault.adapter;
+    const file = `${actor}--${device}.json`, path = `${place("devices")}/${file}`, adapter = this.app.vault.adapter;
     try {
       assertPhysicalPath(adapter.getBasePath?.(), path);
       if (await adapter.exists(path)) {
@@ -803,7 +972,7 @@ class OrbitIdentityPlugin extends Plugin {
         if (current?.build === build && current.decisionFormat === DECISION_FORMAT) { this.setIssue("device", null); return; }
       }
       const record = validateDevice({ schema: 1, login: actor, device, build, decisionFormat: DECISION_FORMAT, at: new Date().toISOString() }, file);
-      await this.ensureFolders(["Agent", "Agent/collaboration", DEVICES_ROOT]);
+      await this.ensureFolders([...parentFolders(place("devices")), place("devices")]);
       assertPhysicalPath(adapter.getBasePath?.(), path);
       if (this.disposed || this.getActor() !== actor) { this.deviceAnnounced = null; return; }
       await adapter.write(path, `${JSON.stringify(record, null, 2)}\n`);
@@ -815,7 +984,7 @@ class OrbitIdentityPlugin extends Plugin {
 
   // Team settings and readiness records that Git or another device changed are read at once, not only at the next poll.
   watchTeamFiles() {
-    const relevant = path => typeof path === "string" && (path === TEAM_PATH || path === DEVICES_ROOT || path.startsWith(`${DEVICES_ROOT}/`));
+    const relevant = path => typeof path === "string" && (path === place("team") || path === place("devices") || path.startsWith(`${place("devices")}/`));
     const changed = (file, oldPath) => {
       if (!relevant(file?.path) && !relevant(oldPath)) return;
       window.clearTimeout(this.teamTimer);
@@ -989,8 +1158,8 @@ class OrbitIdentityPlugin extends Plugin {
       }
       for (const record of records.filter(record => record.kind === "decision")) {
         // The same generated reference note that Orbit Decisions writes for a new decision.
-        const path = `Agent/collaboration/decisions/${record.id}.md`;
-        if (this.app.vault.getAbstractFileByPath(path) || !await this.app.vault.adapter.exists("Agent/collaboration/decisions")) continue;
+        const path = `${place("decisions")}/${record.id}.md`;
+        if (this.app.vault.getAbstractFileByPath(path) || !await this.app.vault.adapter.exists(place("decisions"))) continue;
         try { await this.workspaceService.createDocument(path, `---\nworkspace: agent\n---\n\n# Decision proposal\n\n\`\`\`orbit-decision\n${JSON.stringify({ id: record.id })}\n\`\`\`\n`); }
         catch (error) { new Notice(t("The decision was restored, but its note could not be recreated: {error}", { error: messageOf(error) })); }
       }
@@ -1073,6 +1242,10 @@ class OrbitIdentityPlugin extends Plugin {
         await this.readTeam(); await this.readDevices();
         return { ...this.team(), problem: this.teamState.problem, readiness: this.readiness() };
       case "team.set": return this.setTeam(args);
+      // The store layout ({ layout, ready, waiting, legacy, … }); store.migrate moves the store to layout 2 (the
+      // tie-breaker only; waits for every member's 0.0.6 build unless force: true).
+      case "store.status": return this.storeStatus();
+      case "store.migrate": return this.migrateStore(args);
       case "reminders.ack": return this.reminderService.acknowledge(args.id);
       case "reminders.open": {
         const row = this.reminderService.list().find(item => item.id === args.id);
@@ -1303,6 +1476,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.identityRequested = false;
     if (this.pollInterval !== undefined) window.clearInterval(this.pollInterval);
     if (this.teamTimer !== undefined) window.clearTimeout(this.teamTimer);
+    if (this.tidyTimer !== undefined) window.clearTimeout(this.tidyTimer);
     for (const dialog of [...(this.dialogs || [])]) dialog.close();
     this.listeners?.clear();
     this.statusEl?.remove();
@@ -2059,15 +2233,22 @@ class IdentitySettingsTab extends PluginSettingTab {
     this.saveStatusEl = statusEl;
     if (this.saved) { statusEl.setText(t("Settings saved.")); statusEl.dataset.state = "saved"; this.saved = false; }
 
-    // The team's decision settings are shared by every member (Agent/collaboration/team.json), not this device's: they
+    // The team's decision settings are shared by every member (the store's team.json), not this device's: they
     // save at once. ("Team settings" is Orbit Sync's shared Obsidian configuration.)
     heading(t("Team decisions")).setDesc(t(this.plugin.getActor() ? "Shared with every member through {path}, and saved at once."
-      : "Shared with every member through {path}. Refresh your GitHub identity to change them.", { path: TEAM_PATH }));
+      : "Shared with every member through {path}. Refresh your GitHub identity to change them.", { path: place("team") }));
     this.teamEl = container.createDiv({ cls: "orbit-identity-team" });
     this.teamRevision = null;
     this.teamConfirm = 0;
     this.teamRef = this.app.workspace.on("orbit-team:changed", () => this.renderTeam());
     this.renderTeam();
+    // Where the shared records live (store layout 1 or 2), who is ready for layout 2, and the tie-breaker's move.
+    heading(t("Store layout")).setDesc(t("Where Orbit keeps the team's shared records. Shared with every member through the vault."));
+    this.storeEl = container.createDiv({ cls: "orbit-identity-store" });
+    this.storeRevision = null; this.storeConfirm = false;
+    this.storeRef = this.app.workspace.on("orbit-store:changed", () => this.renderStore());
+    this.storeTeamRef = this.app.workspace.on("orbit-team:changed", () => this.renderStore());
+    this.renderStore();
     container.createEl("p", { cls: "orbit-identity-settings-footnote", text: t("The journal is checked every 5 seconds and when the window gets focus. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.") });
   }
 
@@ -2110,8 +2291,8 @@ class IdentitySettingsTab extends PluginSettingTab {
     const locked = !actor || Boolean(problem) || Boolean(this.teamBusy) || Boolean(guard);
     if (problem) {
       banner(box, "warning", team.tieBreaker
-        ? t("The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}", { path: TEAM_PATH, login: team.tieBreaker, error: problem })
-        : t("The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}", { path: TEAM_PATH, error: problem }), t("Repair or remove the file, then change the settings here."));
+        ? t("The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}", { path: place("team"), login: team.tieBreaker, error: problem })
+        : t("The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}", { path: place("team"), error: problem }), t("Repair or remove the file, then change the settings here."));
     } else if (guard) box.createDiv({ cls: "orbit-identity-team-guard", text: t("Only the tie-breaker @{login} can change the team settings.", { login: guard }) });
     // Each member with their recorded devices (Identity's readiness records), ready members first.
     const roster = Array.isArray(readiness.members) ? readiness.members : [...readiness.ready, ...readiness.waiting].map(login => ({ login, ready: readiness.ready.includes(login),
@@ -2205,6 +2386,68 @@ class IdentitySettingsTab extends PluginSettingTab {
   }
 
   // Writes the team settings; the outcome shows under the section (and a refusal also in the member picker).
+  // The store layout: layout 1 (Agent/collaboration/) or layout 2 (collaboration/), each member's readiness for layout 2,
+  // and for the tie-breaker the move, confirmed once more when members still wait for 0.0.6.
+  renderStore() {
+    const plugin = this.plugin, box = this.storeEl;
+    if (!box || plugin.disposed) return;
+    void plugin.storeStatus().then(status => {
+      const members = plugin.getMembers(), actor = plugin.getActor(), locale = plugin.settings.language === "en" ? "en-US" : "zh-CN";
+      const revision = JSON.stringify([status, actor, this.storeConfirm, this.storeBusy, locale]);
+      if (!box.isConnected || this.storeRevision === revision) return;
+      this.storeRevision = revision;
+      box.empty();
+      const when = iso => { const date = new Date(iso || ""); return Number.isFinite(date.getTime()) ? date.toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""; };
+      const label = login => members.find(member => member.id === login)?.label || login;
+      const current = new Setting(box).setName(t("Store layout"));
+      if (status.layout === 2) {
+        current.setDesc(status.movedBy ? t("The shared records are in {path} at the vault root, grouped into team, records, log, state and reports. Moved by {name} on {date}.", { path: `${STORE_ROOT}/`, name: label(status.movedBy), date: when(status.movedAt) })
+          : t("The shared records are in {path} at the vault root, grouped into team, records, log, state and reports.", { path: `${STORE_ROOT}/` }));
+        chip(current.controlEl, t("Layout 2"), "green", "check");
+        if (status.legacy) banner(box, "info", t("{count} file(s) that older Orbit builds wrote are still in {path}.", { count: status.legacy, path: `${LEGACY_ROOT}/` }),
+          t("Orbit moves them into place on its own; a file that differs from its copy stays for review."));
+      } else {
+        current.setDesc(t("The shared records are in {path}. Orbit Collab 0.0.6 can move them to {target} at the vault root, grouped by kind, once every member runs 0.0.6 or later. Older builds read only {path}.", { path: `${LEGACY_ROOT}/`, target: `${STORE_ROOT}/` }));
+        chip(current.controlEl, t("Layout 1"), "gray");
+      }
+      if (status.moving) banner(box, "info", status.progress?.total ? t("Moving Orbit's shared records: {done} of {total} files…", status.progress) : t("Pausing Orbit Sync before the move…"));
+      if (status.unfinished && !status.moving) banner(box, "warning", t("A store move stopped before it finished, so Orbit Sync stays paused on the tie-breaker's device."), t("The tie-breaker moves the store again to finish it."));
+      if (status.error && !status.moving) banner(box, "error", status.error);
+      if (status.last?.kept?.length) {
+        const body = banner(box, "warning", t("{count} file(s) kept both copies because of a name clash:", { count: status.last.kept.length }));
+        for (const item of status.last.kept.slice(0, 10)) body.createDiv({ cls: "orbit-identity-banner-fix", text: `${item.path} → ${item.target}` });
+      }
+      if (status.layout === 1) {
+        const list = box.createDiv({ cls: "orbit-identity-readiness" });
+        list.createDiv({ cls: "orbit-identity-readiness-title", text: t("Members ready for layout 2") });
+        for (const member of [...status.members.filter(item => item.ready), ...status.members.filter(item => !item.ready)]) {
+          const row = list.createDiv({ cls: "orbit-identity-readiness-row", attr: { "data-ready": String(member.ready) } });
+          const head = row.createDiv({ cls: "orbit-identity-readiness-head" });
+          personTag(head, member.login, members);
+          chip(head, t(member.ready ? "Ready" : "Needs an update"), member.ready ? "green" : "orange");
+          row.createDiv({ cls: "orbit-identity-readiness-meta", text: member.builds.length ? member.builds.join(" · ") : t("No device has recorded its build yet.") });
+        }
+        if (!status.members.length) list.createDiv({ cls: "orbit-identity-readiness-meta", text: t("No members yet. Teammates appear here after they join and sync.") });
+        const breaker = status.tieBreaker, allowed = actor && breaker && actor === breaker;
+        const move = new Setting(box).setName(t("Move the store")).setDesc(!breaker ? t("Choose the team's tie-breaker first: only the tie-breaker moves the store.")
+          : allowed ? t("Pauses Orbit Sync, moves every file into {target} as one commit, then resumes the sync. Every member's Orbit switches after their next sync.", { target: `${STORE_ROOT}/` })
+            : t("Only the tie-breaker @{login} can move the store.", { login: breaker }));
+        const run = force => { this.storeBusy = true; this.storeConfirm = false; this.renderStore();
+          void plugin.migrateStore(force ? { force: true } : {}).catch(() => {}).finally(() => { this.storeBusy = false; this.storeRevision = null; this.renderStore(); }); };
+        if (this.storeConfirm && status.waiting.length) {
+          banner(box, "warning", t("{members} still run an older Orbit build, which reads only {path}. Until they update, their Orbit shows none of the moved records and writes new ones into the old folder.", {
+            members: status.waiting.map(label).join(", "), path: `${LEGACY_ROOT}/` }), t("Ask them to update Orbit first; each name turns ready once its device runs 0.0.6."));
+          move.addButton(control => control.setButtonText(t("Cancel")).onClick(() => { this.storeConfirm = false; this.renderStore(); }));
+          move.addButton(control => control.setButtonText(t("Move anyway")).setWarning().setDisabled(Boolean(this.storeBusy)).onClick(() => run(true)));
+        } else {
+          move.addButton(control => control.setButtonText(t(status.unfinished ? "Finish the move" : "Move the store")).setCta()
+            .setDisabled(!allowed || status.moving || Boolean(this.storeBusy))
+            .onClick(() => { if (status.waiting.length) { this.storeConfirm = true; this.renderStore(); } else run(false); }));
+        }
+      }
+    }).catch(() => { /* Identity is unloading. */ });
+  }
+
   async saveTeam(patch) {
     this.teamBusy = true; this.teamError = ""; this.teamNotice = "";
     this.renderTeam();
@@ -2234,6 +2477,8 @@ class IdentitySettingsTab extends PluginSettingTab {
     this.unsubscribe = null;
     if (this.teamRef) this.app.workspace.offref(this.teamRef);
     this.teamRef = null;
+    for (const ref of [this.storeRef, this.storeTeamRef]) if (ref) this.app.workspace.offref(ref);
+    this.storeRef = this.storeTeamRef = null;
   }
 }
 
