@@ -2425,6 +2425,29 @@ module.exports = {
 
 // Orbit Collab 0.0.6: document changes, the changes button, the diff view and edit highlights.
 module.exports = {
+  // Notify: a task you created was completed (Activity, kind task).
+  "{name} completed your task {item}": "{name} 完成了你的任务{item}",
+  "{name} completed your task": "{name} 完成了你的任务",
+  // Comments: the changes button beside the comment chip and in the open rail's header.
+  "Show changes by other members": "查看其他成员的修改",
+  "Show changes by other members (new changes)": "查看其他成员的修改（有新修改）",
+  // The diff view.
+  "Changes to {name}": "「{name}」的修改",
+  "Changes": "修改",
+  "Loading changes…": "正在读取修改…",
+  "No other member has changed this note yet.": "还没有其他成员修改过这篇笔记。",
+  "Git could not read this note's history.": "Git 无法读取这篇笔记的历史。",
+  "Changes need a desktop vault that is a Git repository.": "查看修改需要桌面端的库，且库是一个 Git 仓库。",
+  "This change is unavailable.": "这次修改已无法读取。",
+  "This note is over 1 MiB, so its changes are not shown.": "这篇笔记超过 1 MiB，不显示修改。",
+  "Since you last looked": "自上次查看以来",
+  "Changes since you last looked": "自上次查看以来的修改",
+  "{count} changes": "{count} 次修改",
+  "New": "新",
+  "{name} · {time}": "{name} · {time}",
+  "Highlight in the note": "在笔记中高亮",
+  "{count} unchanged lines": "{count} 行未改动",
+  "No difference: the text is as it was before this change.": "没有差异：内容已与修改前相同。",
 };
 
 },
@@ -4885,6 +4908,8 @@ const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-collab-core/review-state.j
 // Content keys (short digests, never text) let navigation and excerpts find a row's lines again after later edits.
 const { contentKeys } = __orbitUse("orbit-collab-core/reveal.js");
 const { parseTrailers, HOLD_MS, STALE_MS, GROUP_GAP_MS } = __orbitUse("orbit-collab-core/editing.js");
+// The line diff (Myers) lives in diff.js, shared with Notify's excerpts and the diff view of document changes.
+const { diffKeys } = __orbitUse("orbit-collab-core/diff.js");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -4897,7 +4922,7 @@ const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![
 const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g;
 const FRONTMATTER = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const REGULAR = /^100(?:644|755)$/;
-const MAX_EVENT = 65536, CHUNK = 100, MAX_EDITS = 1000, SIMILAR = 0.8;
+const MAX_EVENT = 65536, CHUNK = 100, SIMILAR = 0.8;
 const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
 const plain = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const byTime = (a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id));
@@ -4955,48 +4980,6 @@ function dice(a, b) {
   for (let i = 0; i < b.length - 1; i++) { const gram = b.slice(i, i + 2), left = grams.get(gram); if (left) { hits++; grams.set(gram, left - 1); } }
   return (2 * hits) / (a.length + b.length - 2);
 }
-// Myers O(ND) diff over normalized line keys: hunks of half-open ranges { a0, a1, b0, b1 }. Past MAX_EDITS edits,
-// the region between the common prefix and suffix becomes one hunk.
-function diffKeys(a, b) {
-  const ids = new Map(), intern = key => { let id = ids.get(key); if (id === undefined) { id = ids.size; ids.set(key, id); } return id; };
-  const A = Int32Array.from(a, intern), B = Int32Array.from(b, intern);
-  let start = 0, endA = A.length, endB = B.length;
-  while (start < endA && start < endB && A[start] === B[start]) start++;
-  while (endA > start && endB > start && A[endA - 1] === B[endB - 1]) { endA--; endB--; }
-  const n = endA - start, m = endB - start, whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
-  if (!n && !m) return [];
-  if (!n || !m) return whole;
-  const max = Math.min(n + m, MAX_EDITS), offset = max + 1, v = new Int32Array(2 * max + 3), trace = [];
-  for (let d = 0; d <= max; d++) {
-    trace.push(v.slice(offset - d - 1, offset + d + 2));
-    for (let k = -d; k <= d; k += 2) {
-      let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1, y = x - k;
-      while (x < n && y < m && A[start + x] === B[start + y]) { x++; y++; }
-      v[offset + k] = x;
-      if (x >= n && y >= m) return hunks(trace, d, n, m, start);
-    }
-  }
-  return whole;
-}
-function hunks(trace, edits, n, m, start) {
-  const matches = []; let x = n, y = m;
-  for (let d = edits; d > 0; d--) {
-    const window = trace[d], at = k => window[k + d + 1], k = x - y;
-    const previous = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1, px = at(previous), py = px - previous;
-    const sx = previous === k - 1 ? px + 1 : px, sy = sx - k;
-    while (x > sx && y > sy) { x--; y--; matches.push([x, y]); }
-    x = px; y = py;
-  }
-  while (x > 0 && y > 0) { x--; y--; matches.push([x, y]); }
-  const result = []; let pa = 0, pb = 0;
-  for (const [i, j] of matches.reverse()) {
-    if (i > pa || j > pb) result.push({ a0: start + pa, a1: start + i, b0: start + pb, b1: start + j });
-    pa = i + 1; pb = j + 1;
-  }
-  if (pa < n || pb < m) result.push({ a0: start + pa, a1: start + n, b0: start + pb, b1: start + m });
-  return result;
-}
-
 async function planBatch({ git, cursor }) {
   const head = await git.head();
   if (!head) return { action: "none", head: null };
@@ -5292,11 +5275,23 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     if (Array.isArray(eligible) && eligible.length && !eligible.includes(actor)) return;
     row("decision-edited", rowId(actor, "decision-edited", id, event.id));
   };
+  // Another member set a task the reader created to done: one row per completion (a reopened task that is done again
+  // announces again). Task permissions let editors and assignees write a task, so the owner is the record's creator.
+  const taskEvent = async event => {
+    const id = event.entityId, patch = event.patch;
+    if (!has(patch, "status") || patch.status !== "done" || !event.parents.length || hiddenOf("task", id)) return;
+    const values = valuesOf("task", id) || {};
+    if (values.owner !== actor || values.archived === true || priorOf(event, "task", id).status === "done") return;
+    add({ id: rowId(actor, "task-completed", id, event.id), group: `task-done:${id}`, kind: "task", reason: "completed-your-task", sender: event.actor, senders: [event.actor],
+      path: typeof values.sourcePath === "string" ? values.sourcePath : "", line: 0, eventId: event.id, commentId: "", topicKind: "task", topicId: id, decisionId: "",
+      agent: false, request: false, at: Date.parse(event.at), count: 1, head });
+  };
   for (const event of loaded.sort(byTime)) {
     if (event.actor === actor) continue;
     try {
       if (event.entity === "comment") await commentEvent(event);
       else if (event.entity === "decision") await decisionEvent(event);
+      else if (event.entity === "task") await taskEvent(event);
     } catch (error) { if (fatal(error)) throw error; notice("git-failed", `${ROOT}/${event.id}.json`, head); }
   }
 
@@ -5362,10 +5357,12 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const keysAt = (line, endLine = line) => { try { return texts.next !== null && line > 0 ? contentKeys(texts.next, line - 1, Math.max(line, endLine) - 1) : {}; } catch { return {}; } };
     const docRow = (kind, reason, author, { id, line = 0, endLine = 0, request = false, added = 0, removed = 0, keys = {}, since = "" }) => {
       if (!fromChange(author)) return;
-      const sender = author?.login || "";
+      const sender = author?.login || "", at = only?.at || latestAt(who, author);
+      // An edit row carries its change (changes.js): the net diff base..head that the diff view shows and the note flashes.
+      const change = kind === "edit" && sender && since ? { change: { path, base: since, head, editor: sender, at: new Date(at).toISOString() } } : {};
       add({ id, group: `doc:${path}:${sender}`, kind, reason, sender, senders: sender ? [sender] : [], path, line, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "",
-        agent, request, at: only?.at || latestAt(who, author), count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
-        ...(endLine > line ? { endLine } : {}), ...keys, ...(since ? { base: since } : {}) });
+        agent, request, at, count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
+        ...(endLine > line ? { endLine } : {}), ...keys, ...(since ? { base: since } : {}), ...change });
     };
 
     // Mentions: the reader's count must rise; the new occurrences come from lines whose text is not in the old line multiset.
@@ -5387,7 +5384,8 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       }
     }
     // Edits need the authors of replacement lines when a hunk removes text, or on the reader's own page.
-    const edits = before ? significant : [], pageOwner = Boolean(before) && ownsPage((after || before).properties);
+    // The page's owner and authors before or after the change: an editor who removes them from Author still tells them.
+    const edits = before ? significant : [], pageOwner = Boolean(before) && (ownsPage(before.properties) || Boolean(after && ownsPage(after.properties)));
     const removing = edits.some(h => range(h.a0, h.a1).some(i => before.keys[i]));
     const addedLines = after && (removing || pageOwner) ? edits.flatMap(h => range(h.b0, h.b1).filter(j => after.keys[j])) : [];
     const gained = Boolean(after) && resolveAssignments(after.properties.orbit_assignees, roster).includes(actor)
@@ -5498,23 +5496,34 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   // task's lines (blamed at head). A task keeps its ID when it moves between member files, so every old block in the
   // batch counts as the task's earlier state; an unreadable block never guesses.
   const blocks = text => { if (text === null) return []; try { return parsePersonalTasks(text)?.tasks || []; } catch { return null; } };
-  const tasked = taskTexts.map(item => ({ ...item, before: blocks(item.old), after: blocks(item.next) })), earlier = new Map();
-  for (const { before } of tasked) for (const task of before || []) earlier.set(task.data.id, task.data.assignees);
+  // A task block of the reader's that another member set to done gives a completed-your-task row the same way.
+  const tasked = taskTexts.map(item => ({ ...item, before: blocks(item.old), after: blocks(item.next) })), earlier = new Map(), earlierStatus = new Map();
+  for (const { before } of tasked) for (const task of before || []) { earlier.set(task.data.id, task.data.assignees); earlierStatus.set(task.data.id, task.data.status); }
   for (const { change, who, next, before, after } of tasked) {
     if (!before || !after) continue;
-    const fresh = after.filter(({ data }) => data.assignees.includes(actor) && !data.archived && !["done", "canceled"].includes(data.status) && !(earlier.get(data.id) || []).includes(actor));
+    const assigned = after.filter(({ data }) => data.assignees.includes(actor) && !data.archived && !["done", "canceled"].includes(data.status) && !(earlier.get(data.id) || []).includes(actor));
+    const completed = after.filter(({ data }) => data.owner === actor && !data.archived && data.status === "done" && earlierStatus.has(data.id) && earlierStatus.get(data.id) !== "done");
+    const fresh = [...assigned.map(task => ({ task, done: false })), ...completed.map(task => ({ task, done: true }))];
     if (!fresh.length) continue;
     try {
       const starts = lineStarts(next), lineOf = offset => lineAt(starts, offset) + 1;
       const authors = new Set(who.map(entry => entry.login || `email:${entry.email}`));
       const sole = authors.size === 1 && !who.some(entry => entry.login === actor) ? { login: who[0].login, email: who[0].email } : null;
       // The metadata line holds the assignees, the readable meta line names them, the checkbox line holds the title.
-      const picks = fresh.map(task => { const meta = /^[^\r\n]*<!-- orbit-meta -->/m.exec(task.text); return { task, lines: [lineOf(task.start), ...(meta ? [lineOf(task.start + meta.index)] : []), lineOf(task.primaryStart)] }; });
+      const picks = fresh.map(({ task, done }) => { const meta = /^[^\r\n]*<!-- orbit-meta -->/m.exec(task.text); return { task, done, lines: [lineOf(task.start), ...(meta ? [lineOf(task.start + meta.index)] : []), lineOf(task.primaryStart)] }; });
       const blamed = sole ? new Map() : await git.blame(head, change.path, picks.flatMap(pick => pick.lines));
-      for (const { task, lines } of picks) {
-        const author = sole || lines.map(line => blamed.get(line) || { login: null, email: "" }).find(item => item.login !== actor);
+      for (const { task, done, lines } of picks) {
+        // The checkbox line holds the done state: its author completed the task.
+        const order = done ? [lines.at(-1), ...lines.slice(0, -1)] : lines;
+        const author = sole || order.map(line => blamed.get(line) || { login: null, email: "" }).find(item => item.login !== actor);
         if (!author || !fromChange(author)) continue;
         const sender = author.login || "";
+        if (done) {
+          add({ id: rowId(actor, "task-completed", task.data.id, only ? only.key : head), group: `task-done:${task.data.id}`, kind: "task", reason: "completed-your-task", sender, senders: sender ? [sender] : [],
+            path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: false, request: false,
+            at: only?.at || latestAt(who, author), count: 1, head });
+          continue;
+        }
         add({ id: rowId(actor, "assigned-task", task.data.id), group: `task:${task.data.id}`, kind: "assignment", reason: "assigned-task", sender, senders: sender ? [sender] : [],
           path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: false, request: false,
           at: only?.at || latestAt(who, author), count: 1, head });
@@ -5626,6 +5635,94 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
 module.exports = { planBatch, analyzeBatch, groupChanges, rowId, lineKey, diffKeys };
 
 },
+"orbit-collab-core/diff.js": (module, exports) => {
+"use strict";
+
+// Myers O(ND) diff, shared by the activity classifier (activity.js), Notify's edit excerpts and document changes
+// (changes.js). Inputs are arrays of keys (normalized lines, words); the result is hunks of half-open ranges
+// { a0, a1, b0, b1 } where a[a0..a1) became b[b0..b1). Past MAX_EDITS edits, the region between the common prefix and
+// suffix becomes one hunk, so a huge rewrite never costs more than a bounded amount of work.
+const MAX_EDITS = 1000;
+
+function diffKeys(a, b, maxEdits = MAX_EDITS) {
+  const ids = new Map(), intern = key => { let id = ids.get(key); if (id === undefined) { id = ids.size; ids.set(key, id); } return id; };
+  const A = Int32Array.from(a, intern), B = Int32Array.from(b, intern);
+  let start = 0, endA = A.length, endB = B.length;
+  while (start < endA && start < endB && A[start] === B[start]) start++;
+  while (endA > start && endB > start && A[endA - 1] === B[endB - 1]) { endA--; endB--; }
+  const n = endA - start, m = endB - start, whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
+  if (!n && !m) return [];
+  if (!n || !m) return whole;
+  const max = Math.min(n + m, maxEdits), offset = max + 1, v = new Int32Array(2 * max + 3), trace = [];
+  for (let d = 0; d <= max; d++) {
+    trace.push(v.slice(offset - d - 1, offset + d + 2));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1, y = x - k;
+      while (x < n && y < m && A[start + x] === B[start + y]) { x++; y++; }
+      v[offset + k] = x;
+      if (x >= n && y >= m) return hunks(trace, d, n, m, start);
+    }
+  }
+  return whole;
+}
+function hunks(trace, edits, n, m, start) {
+  const matches = []; let x = n, y = m;
+  for (let d = edits; d > 0; d--) {
+    const window = trace[d], at = k => window[k + d + 1], k = x - y;
+    const previous = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1, px = at(previous), py = px - previous;
+    const sx = previous === k - 1 ? px + 1 : px, sy = sx - k;
+    while (x > sx && y > sy) { x--; y--; matches.push([x, y]); }
+    x = px; y = py;
+  }
+  while (x > 0 && y > 0) { x--; y--; matches.push([x, y]); }
+  const result = []; let pa = 0, pb = 0;
+  for (const [i, j] of matches.reverse()) {
+    if (i > pa || j > pb) result.push({ a0: start + pa, a1: start + i, b0: start + pb, b1: start + j });
+    pa = i + 1; pb = j + 1;
+  }
+  if (pa < n || pb < m) result.push({ a0: start + pa, a1: start + n, b0: start + pb, b1: start + m });
+  return result;
+}
+
+// Words for word-level highlights: runs of letters or digits, single CJK characters (Chinese has no spaces), runs of
+// white space and single other characters. Joined again they give the text back exactly.
+const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}_]+|\s+|[^\s\p{L}\p{N}_]/gu;
+function words(text) { return String(text ?? "").match(WORD) || []; }
+// The changed character ranges of two lines (or blocks): { removed: [[from, to]] in a, added: [[from, to]] in b }.
+// White space never counts as a change on its own.
+function wordRanges(a, b, maxEdits = 400) {
+  const left = words(a), right = words(b), removed = [], added = [];
+  const offsets = list => { const starts = [0]; for (const word of list) starts.push(starts.at(-1) + word.length); return starts; };
+  const sa = offsets(left), sb = offsets(right);
+  const push = (list, starts, tokens, from, to) => {
+    while (from < to && !tokens[from].trim()) from++;
+    while (to > from && !tokens[to - 1].trim()) to--;
+    if (to > from) list.push([starts[from], starts[to]]);
+  };
+  for (const h of diffKeys(left, right, maxEdits)) { push(removed, sa, left, h.a0, h.a1); push(added, sb, right, h.b0, h.b1); }
+  return { removed, added };
+}
+// A line diff for display: hunks over the raw lines with their word ranges where a hunk replaced lines one for one or
+// a few for a few. Lines compare with trailing white space and CR removed.
+function lineDiff(before, after) {
+  const a = String(before ?? "").replace(/\r\n?/g, "\n").split("\n"), b = String(after ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const key = line => line.replace(/\s+$/, "");
+  const list = diffKeys(a.map(key), b.map(key));
+  for (const h of list) {
+    const gone = h.a1 - h.a0, fresh = h.b1 - h.b0;
+    h.words = null;
+    // Pair the replaced lines in order; a long block keeps whole-line highlights (cheap, and clearer).
+    if (gone && fresh && gone <= 40 && fresh <= 40) {
+      h.words = [];
+      for (let i = 0; i < Math.min(gone, fresh); i++) h.words.push({ a: h.a0 + i, b: h.b0 + i, ...wordRanges(a[h.a0 + i], b[h.b0 + i]) });
+    }
+  }
+  return { a, b, hunks: list };
+}
+
+module.exports = { diffKeys, words, wordRanges, lineDiff, MAX_EDITS };
+
+},
 "orbit-collab-core/editing.js": (module, exports) => {
 "use strict";
 
@@ -5647,8 +5744,11 @@ const SESSION = /^[0-9a-f]{12}$/;
 const LINE = /^Orbit-Editing: ([0-9a-f]{12}) ([^\s#]+)(?:#(\S*))?$/;
 // Sender: a pause this long without typing in the section ends the session.
 const SESSION_IDLE_MS = 2 * 60000;
-// Receivers: a session whose last commit arrived this long ago has ended; its held notifications go out as one.
-const HOLD_MS = 4 * 60000;
+// Receivers: a session whose last commit arrived this long ago has ended; its held notifications go out as one. A
+// minute without new commits is enough: Orbit Sync commits every few seconds while the member types, so a pause this
+// long means the text is no longer half-typed. When the member resumes in the same session, the commits join the
+// announced change and update its row in place, without a second banner (Notify's edit rows, changes.js).
+const HOLD_MS = 60000;
 // Receivers: a session whose last commit is older than this (commit time), e.g. pulled after a long time offline, has
 // ended already.
 const STALE_MS = 15 * 60000;
@@ -5716,6 +5816,8 @@ const { normalize, blocks, widenLines } = __orbitUse("orbit-collab-core/excerpt.
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 
 const FLASH_MS = 1800, STYLE_ID = "orbit-reveal-style", FLASH = "orbit-reveal-flash";
+// The highlight of a document change: longer, in green, lines and words (changes.js).
+const CHANGE_MS = 6000, CHANGE = "orbit-change-flash";
 const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-[\s\S]*?-->/g;
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 const KEY = /^[0-9a-f]{16}$/;
@@ -5840,7 +5942,10 @@ function resolveTarget(text, target = {}) {
 
 // The flash style, once per document (popout windows have their own).
 function ensureStyle(doc) {
-  if (!doc || doc.getElementById?.(STYLE_ID)) return;
+  // A bundle from before the change highlight may have added the style first: its copy lacks the change rules.
+  const existing = doc?.getElementById?.(STYLE_ID);
+  if (!doc || (existing && existing.textContent.includes(CHANGE))) return;
+  existing?.remove?.();
   const style = doc.createElement("style");
   style.id = STYLE_ID;
   style.textContent = `@keyframes orbit-reveal-fade {
@@ -5849,7 +5954,20 @@ function ensureStyle(doc) {
 }
 .${FLASH} { animation: orbit-reveal-fade var(--orbit-reveal-ms, ${FLASH_MS}ms) ease-out forwards; border-radius: var(--radius-s, 4px); }
 .cm-line.${FLASH} { border-radius: 0; }
+/* Document changes (changes.js): what another member added or changed, in green, for a few seconds. */
+@keyframes orbit-change-fade {
+  0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }
+  100% { background-color: transparent; }
+}
+.${CHANGE} { animation: orbit-change-fade var(--orbit-reveal-ms, ${CHANGE_MS}ms) ease-out forwards; border-radius: 3px; }
+.cm-line.${CHANGE} { border-radius: 0; box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }
+.${CHANGE}.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }
+@keyframes orbit-change-word {
+  0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }
+  100% { background-color: transparent; }
+}
 @media (prefers-reduced-motion: reduce) {
+  .${CHANGE}, .${CHANGE}.is-word { animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22); }
   .${FLASH} { animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent); outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
   .cm-line.${FLASH} { outline: none; }
 }`;
@@ -5857,16 +5975,16 @@ function ensureStyle(doc) {
 }
 
 // Flashes an element (row, card, comment): scrolls it into view and adds the shared flash class for flashMs.
-function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center" } = {}) {
+function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center", className = FLASH } = {}) {
   if (!element?.classList) return false;
   ensureStyle(element.ownerDocument);
   try { if (scroll) element.scrollIntoView?.({ block, behavior: "auto" }); } catch { /* Detached element. */ }
-  element.classList.remove(FLASH);
+  element.classList.remove(className);
   void element.offsetWidth; // Restart the animation when the same element flashes twice.
   element.style?.setProperty?.("--orbit-reveal-ms", `${flashMs}ms`);
-  element.classList.add(FLASH);
+  element.classList.add(className);
   clearTimeout(element.__orbitRevealTimer);
-  element.__orbitRevealTimer = setTimeout(() => { element.classList.remove(FLASH); element.style?.removeProperty?.("--orbit-reveal-ms"); }, flashMs);
+  element.__orbitRevealTimer = setTimeout(() => { element.classList.remove(className); element.style?.removeProperty?.("--orbit-reveal-ms"); }, flashMs);
   return true;
 }
 
@@ -5918,6 +6036,59 @@ function flashEditor(cm, { from, to, line, endLine, range }, flashMs, center = t
   cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
 }
 
+// Change highlights in Source and Live Preview: whole lines ({ lines: [0-based] }) and word ranges ({ marks: [{ line,
+// from, to }] with columns in that line), fading over flashMs; the first one is scrolled into the middle. Returns how many
+// decorations were placed.
+function flashChanges(cm, { lines = [], marks = [] } = {}, flashMs = CHANGE_MS, center = true) {
+  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
+  ensureStyle(cm.dom?.ownerDocument);
+  if (!kit.installed.has(cm)) {
+    if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
+    kit.installed.add(cm);
+  }
+  const style = { attributes: { style: `--orbit-reveal-ms: ${flashMs}ms` } }, decorations = [], starts = [];
+  for (const line of new Set(lines)) {
+    if (!Number.isInteger(line) || line < 0 || line >= doc.lines) continue;
+    const from = doc.line(line + 1).from;
+    decorations.push(kit.Decoration.line({ class: CHANGE, ...style }).range(from)); starts.push(from);
+  }
+  for (const mark of marks) {
+    if (!Number.isInteger(mark?.line) || mark.line < 0 || mark.line >= doc.lines) continue;
+    const info = doc.line(mark.line + 1), lead = mark.line === 0 ? shift : 0;
+    const from = Math.min(info.to, info.from + lead + mark.from), to = Math.min(info.to, info.from + lead + mark.to);
+    if (to > from) { decorations.push(kit.Decoration.mark({ class: `${CHANGE} is-word`, ...style }).range(from, to)); starts.push(from); }
+  }
+  if (!decorations.length) return 0;
+  const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
+  if (center) effects.push(kit.EditorView.scrollIntoView(Math.min(...starts), { y: "center" }));
+  cm.dispatch({ effects });
+  clearTimeout(cm.__orbitRevealTimer);
+  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
+  return decorations.length;
+}
+// Change highlights in Reading view: the rendered sections that hold any of the lines (0-based), the first one scrolled
+// into view. Sections render lazily, so the first line is scrolled to first and the rest are found as they appear.
+async function flashSections(view, lines, flashMs = CHANGE_MS) {
+  const wanted = [...new Set(lines)].filter(Number.isInteger).sort((a, b) => a - b);
+  if (!wanted.length) return 0;
+  const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
+  const frame = () => new Promise(resolve => (win.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
+  try { view.previewMode?.applyScroll?.(wanted[0]); } catch { /* Older hosts scroll through eState only. */ }
+  ensureStyle(view.containerEl?.ownerDocument);
+  const started = Date.now(), done = new Set();
+  let first = true;
+  while (Date.now() - started < 1000) {
+    await frame();
+    for (const section of view.previewMode?.renderer?.sections || []) {
+      const span = sectionLines(section), el = section?.el;
+      if (!span || !el || done.has(el) || !el.isConnected || !el.offsetHeight || !wanted.some(line => line >= span.start && line <= span.end)) continue;
+      done.add(el);
+      flashElement(el, { flashMs, scroll: first, block: "center", className: CHANGE }); first = false;
+    }
+    if (done.size && Date.now() - started > 300) break;
+  }
+  return done.size;
+}
 // A rendered section's lines: hosts expose lineStart/lineEnd or start/end positions ({ line }), depending on the version.
 const sectionLines = section => {
   const start = Number.isInteger(section?.lineStart) ? section.lineStart : section?.start?.line, end = Number.isInteger(section?.lineEnd) ? section.lineEnd : section?.end?.line;
@@ -5996,7 +6167,7 @@ async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey
   return { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
 }
 
-module.exports = { revealInNote, flashElement, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH };
+module.exports = { revealInNote, flashElement, flashChanges, flashSections, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH, CHANGE, CHANGE_MS };
 
 },
 "orbit-collab-core/excerpt.js": (module, exports) => {
@@ -9586,6 +9757,15 @@ class GitHistory {
     for (const commit of commits) Object.assign(commit, counts.get(commit.sha) || { added: 0, removed: 0 });
     return commits;
   }
+  // One note's commits, oldest first, following renames, in git.log's details shape ({ sha, email, login, at, parents,
+  // message, paths }; paths holds the note's entry, its earlier name in oldPath): the changes of the diff view. At most
+  // `limit` of the newest commits (up to 500).
+  async noteLog(path, limit = 200) {
+    const file = repoPath(path), count = Number.isSafeInteger(limit) ? Math.min(500, Math.max(1, limit)) : 200;
+    const { stdout } = await this.run(["log", "--follow", "--no-merges", `-n${count}`, "-M", "--name-status", "-z", "--no-color", "--no-show-signature",
+      `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B`, "HEAD", "--", file], { maxBuffer: LARGE });
+    return parseLog(stdout.toString("utf8"), true).reverse();
+  }
   // paths (optional) limits the diff to those repository paths; give both names of a rename to keep it paired.
   async diff(base, head, paths = []) {
     const only = [...new Set(Array.from(paths || [], repoPath))];
@@ -9909,9 +10089,11 @@ const CAP = 15000, RECENT = 300;
 // Banner previews stay short: the native adapter caps the body at 500 characters, and a lock screen shows less. Items
 // (the titles that notifications name) are cut to about 40 characters.
 const ITEM_CHARS = 40, EXCERPT_CHARS = 120;
-const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent"]);
+// `task` (task updates: a task you created was completed) came with Orbit Collab 0.0.6. Builds before it refuse a
+// `kinds` object that names it, so a saved state leaves `task` out while it is on (the default); see persist().
+const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent", "task"]), LEGACY_KINDS = KINDS.slice(0, 6);
 const STATUSES = ["baseline", "pending", "submitted", "folded", "snoozed", "failed"];
-const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent", "release"];
+const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent", "release", "task"];
 // The activity feed's format: rows of feed 2 are keyed by editing change, so every device of a reader derives the same
 // rows. A bucket of an older feed is rebuilt once (FEED below).
 const FEED = 2;
@@ -9927,7 +10109,7 @@ const DECISION_REASONS = new Set(["expired", "decision-tie", "decision-unanswere
 const TASK_REMINDERS = new Set(["assignment", "deadline"]);
 // While the Git feed is healthy it announces these events with a sender, so their reminders stay quiet.
 const QUIET = new Set(["mention-candidate", "decision-request-candidate", "comment-mention"]);
-const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release" };
+const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release", task: "task" };
 const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review" };
 // The words of every notification name who did what to which item. Each pair is the inbox headline, with the quoted
 // item as {item}, and the banner body, whose banner title is the item itself. Activity reasons: comment relations accept
@@ -9953,6 +10135,7 @@ const REASONS = [
   ["decision-result", ["Decision {item} closed: {outcome}", "Decision closed: {outcome}"]],
   ["agent-finished", ["Your agent asks you to review {item}", "Your agent finished a task: please review"]],
   ["release-published", ["{name} released {item}", "{name} released {title}"]],
+  ["completed-your-task", ["{name} completed your task {item}", "{name} completed your task"]],
 ];
 const TEMPLATES = Object.fromEntries(REASONS.flatMap(([code, pair, alias]) => [[code, pair], ...(alias ? [[alias, pair]] : [])]));
 const UPDATED = ["{name} updated {item}", "{name} updated something that concerns you"], CLOSED = ["Decision {item} closed", "Decision closed"];
@@ -10021,10 +10204,20 @@ const FIELDS = {
   // never text); rows stored before these fields existed load as they are.
   endLine: value => Number.isSafeInteger(value) && value >= 0, lineKey: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
   blockKey: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
+  // An edit row's change (changes.js): the note, the net diff's base and head commits, the editor and the head's time.
+  change: value => validChange(value),
 };
+function validChange(value) {
+  return object(value) && Object.keys(value).sort().join(",") === "at,base,editor,head,path" && typeof value.path === "string" && value.path.length > 0 && value.path.length <= 1024
+    && (value.base === "" || SHA_TEXT(value.base)) && SHA_TEXT(value.head) && validLogin(value.editor) && typeof value.at === "string" && Number.isFinite(Date.parse(value.at)) && value.at.length <= 40;
+}
 const REQUIRED = ["id", "group", "kind", "reason", "at", "count", "read"];
 const SETTINGS = { enabled: value => typeof value === "boolean", previews: value => typeof value === "boolean", foldMinutes: minutes(5), threadFoldMinutes: minutes(1),
   kinds: value => object(value) && Object.entries(value).every(([kind, on]) => KINDS.includes(kind) && typeof on === "boolean") };
+// The kinds as stored: `task` stays out while it is on, so builds before 0.0.6 still read a file (or the team settings
+// Orbit Sync shares) that this build wrote; a missing `task` reads as on.
+const storedKinds = kinds => { const copy = { ...kinds }; if (copy.task !== false) delete copy.task; return copy; };
+const withKinds = kinds => ({ ...Object.fromEntries(KINDS.map(kind => [kind, true])), ...kinds });
 function initialState() {
   return { schema: 3, enabled: true, previews: false, foldMinutes: 30, threadFoldMinutes: 5, kinds: Object.fromEntries(KINDS.map(kind => [kind, true])), actors: {} };
 }
@@ -10037,7 +10230,7 @@ function validCursor(value) {
 function validateState(value) {
   if (!object(value) || Object.keys(value).sort().join(",") !== "actors,enabled,foldMinutes,kinds,previews,schema,threadFoldMinutes" || value.schema !== 3
     || !SETTINGS.enabled(value.enabled) || !SETTINGS.previews(value.previews) || !SETTINGS.foldMinutes(value.foldMinutes) || !SETTINGS.threadFoldMinutes(value.threadFoldMinutes)
-    || !SETTINGS.kinds(value.kinds) || Object.keys(value.kinds).length !== KINDS.length || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
+    || !SETTINGS.kinds(value.kinds) || !LEGACY_KINDS.every(kind => Object.hasOwn(value.kinds, kind)) || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
   for (const [actor, bucket] of Object.entries(value.actors)) {
     if (!validLogin(actor) || !object(bucket) || Object.keys(bucket).sort().join(",") !== "cursor,feed,folds,inbox,rebaseline,receipts,recent" || typeof bucket.rebaseline !== "boolean"
       || !Number.isSafeInteger(bucket.feed) || bucket.feed < 1 || !Array.isArray(bucket.recent) || bucket.recent.length > RECENT || !bucket.recent.every(validRecent)
@@ -10049,7 +10242,8 @@ function validateState(value) {
       if (!HASH.test(id) || !object(entry) || Object.keys(entry).sort().join(",") !== "at,status,until" || !STATUSES.includes(entry.status) || !stamp(entry.at) || !stamp(entry.until)) throw new Error("Invalid notification receipt.");
     }
   }
-  return clone(value);
+  const result = clone(value); result.kinds = withKinds(result.kinds);
+  return result;
 }
 // Schema 1 kept receipts only. Its receipts stay; current reminders are rebaselined quietly at the next refresh,
 // because reminder IDs became stable per subject in schema 2. Schema 2 buckets gain `feed: 1`, so the activity feed
@@ -10094,7 +10288,7 @@ function inboxRow(input, now) {
     let value = input[key];
     if (key === "senders" && Array.isArray(value)) value = [...new Set(value.filter(validLogin))].slice(0, 50);
     if (value === undefined || value === null || value === "" || value === false || value === 0 || (Array.isArray(value) && !value.length) || !FIELDS[key](value)) continue;
-    row[key] = Array.isArray(value) ? [...value] : value;
+    row[key] = Array.isArray(value) ? [...value] : object(value) ? clone(value) : value;
   }
   return row;
 }
@@ -10234,7 +10428,7 @@ class NotificationDelivery {
     this.queue = Promise.resolve(); this.disposed = false;
   }
   serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
-  async persist(next) { validateState(next); await this.save(clone(next)); this.state = next; }
+  async persist(next) { validateState(next); const saved = clone(next); saved.kinds = storedKinds(saved.kinds); await this.save(saved); this.state = next; }
   cursor(actor) { return this.state.actors[actor]?.cursor || null; }
   receipt(actor, id) { return this.state.actors[actor]?.receipts[id] || null; }
   inbox(actor) { const bucket = this.state.actors[actor]; return bucket ? bucket.inbox.map(row => ({ ...clone(row), delivery: bucket.receipts[row.id]?.status || "" })) : []; }
@@ -10252,7 +10446,7 @@ class NotificationDelivery {
     return this.serial(async () => {
       if (!object(patch) || !Object.keys(patch).length || Object.entries(patch).some(([key, value]) => !Object.hasOwn(SETTINGS, key) || !SETTINGS[key](value))) throw new Error("Invalid notification preferences.");
       const next = { ...clone(this.state), ...clone(patch) };
-      if (patch.kinds) next.kinds = { ...this.state.kinds, ...patch.kinds };
+      if (patch.kinds) next.kinds = withKinds({ ...this.state.kinds, ...patch.kinds });
       await this.persist(next);
     });
   }
@@ -10264,12 +10458,23 @@ class NotificationDelivery {
     return this.serial(async () => {
       if (!validLogin(actor) || !this.current(actor, context)) return { status: "unavailable", added: 0, folded: 0, duplicates: 0 };
       const rows = batch?.rows ?? [], notices = batch?.notices ?? [];
-      if (!object(batch) || !Array.isArray(rows) || !Array.isArray(notices) || (batch.cursor !== undefined && !validCursor(batch.cursor))) throw new Error("Invalid activity batch.");
+      if (!object(batch) || !Array.isArray(rows) || !Array.isArray(notices) || (batch.cursor !== undefined && !validCursor(batch.cursor))
+        || (batch.remove !== undefined && !Array.isArray(batch.remove))) throw new Error("Invalid activity batch.");
       const now = this.clock(), next = clone(this.state), fresh = !Object.hasOwn(next.actors, actor), bucket = next.actors[actor] || (next.actors[actor] = emptyActor()), created = new Map();
       const was = { cursor: JSON.stringify(bucket.cursor), feed: bucket.feed, size: bucket.inbox.length };
       // A rebuild starts from an empty inbox; receipts stay, so rows whose IDs did not change stay silent.
       if (batch.reset === true) bucket.inbox = [];
       let added = 0, folded = 0, duplicates = 0, updated = 0;
+      // Rows whose subject went away again (an edit the editor undid: its net diff is empty) leave with their receipts,
+      // so the same change growing again later brings its row back. A replayed batch removes it again.
+      if (Array.isArray(batch.remove) && batch.remove.length) {
+        const gone = new Set(batch.remove.filter(id => FIELDS.id(id)));
+        const kept = bucket.inbox.filter(row => !gone.has(row.id));
+        if (kept.length !== bucket.inbox.length) {
+          for (const row of bucket.inbox) if (gone.has(row.id)) delete bucket.receipts[row.id];
+          bucket.inbox = kept; updated++;
+        }
+      }
       if (Array.isArray(batch.recent)) {
         const recent = batch.recent.filter(validRecent).slice(-RECENT);
         if (JSON.stringify(recent) !== JSON.stringify(bucket.recent)) { bucket.recent = recent; updated++; }
@@ -10449,7 +10654,7 @@ class NotificationDelivery {
   markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
-module.exports = { NotificationDelivery, initialState, validateState, migrateState, validRecent, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };
+module.exports = { NotificationDelivery, initialState, validateState, migrateState, validRecent, validChange, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };
 
 },
 "orbit-collab-core/reminders.js": (module, exports) => {
@@ -12165,6 +12370,12 @@ module.exports = { openTrajectory, renderTrajectory, decisionTimeline, openDecis
 // being edited are held: they are neither shown nor announced until they end. Journal events (comments, decisions) keep
 // their event IDs and are analyzed as they arrive. The cursor is the newest commit before which every change has ended
 // and been analyzed; a device without one (a new device, or the first run of feed 2) backfills the last 30 days quietly.
+//
+// Edit rows (Orbit Collab 0.0.6): one row per page and editor while the reader has not read it. A later change by the same
+// editor joins that row's episode: it is analyzed as one net diff from the episode's base (the version before the
+// editor's first change) to the newest commit and updates the row in place (same ID: no second banner). When that net
+// diff is empty, because the editor restored the text, the row leaves the inbox. A read row ends its episode; the next
+// change starts a new row.
 const { archivedPath, STORE, within, safePath } = __orbitUse("orbit-collab-core/markdown.js");
 const { rowId, FEED } = __orbitUse("orbit-collab-core/notifications.js");
 const BACKOFF = [5000, 30000, 120000, 300000], PART = 200, GRACE = 120000, DAY = 86400000, BACKFILL_DAYS = 30;
@@ -12176,6 +12387,8 @@ const RUN_BUDGET = 15000, POOL = 4, BULK = 20, INGEST_EVERY = 40, ARRIVALS = 500
 // Analyzed changes are remembered (data.json `recent`) for RECENT_MS by commit time, at most RECENT_MAX: later commits that
 // belong to one of them join it and update its row in place.
 const RECENT_MS = 6 * 3600000, RECENT_MAX = 300;
+// An unread edit row takes later changes of its page and editor for at most a day (the inbox's unread fold).
+const EPISODE_MS = DAY;
 const FATAL = ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"];
 const idle = actor => ({ state: "idle", reason: "", actor, at: 0, failures: 0, since: 0, freshUntil: 0, catchingUp: false });
 class ActivityFeed {
@@ -12306,9 +12519,11 @@ class ActivityFeed {
     const doneKey = unit => `${unit.key}\0${unit.type === "bulk" ? unit.commit.sha : `${unit.paths[0]}\0${unit.last}`}`;
     const waiting = units.filter(unit => unit.finished && unit.sender !== actor && !memory.done.has(doneKey(unit)));
     memory.held = new Set(units.filter(unit => unit.type === "change" && !unit.finished && unit.sender !== actor).flatMap(unit => unit.paths));
-    let rows = [], notices = [], next = 0, more = false;
+    let rows = [], notices = [], remove = [], next = 0, more = false;
     let memoryDirty = false;
-    const flush = async () => { if (rows.length || notices.length || memoryDirty) { const batch = { rows, notices, quiet, recent: memoryList() }; rows = []; notices = []; memoryDirty = false; await this.ingest(actor, api, batch); } };
+    const flush = async () => {
+      if (rows.length || notices.length || remove.length || memoryDirty) { const batch = { rows, notices, remove, quiet, recent: memoryList() }; rows = []; notices = []; remove = []; memoryDirty = false; await this.ingest(actor, api, batch); }
+    };
     const one = async unit => {
       if (!unit.base) return;
       if (unit.type === "bulk") {
@@ -12319,7 +12534,23 @@ class ActivityFeed {
       const from = index.get(unit.first) ?? 0, to = index.get(unit.last) ?? commits.length - 1, names = new Set(unit.paths);
       const span = commits.slice(from, to + 1).filter(commit => (commit.paths || []).some(entry => names.has(entry.path) || names.has(entry.oldPath)));
       const part = await analyze(unit.base, unit.last, { scope: { paths: unit.paths, sender: unit.sender, key: unit.key, at: unit.at, events: false }, commits: span, limits: UNLIMITED });
-      rows.push(...part.rows); notices.push(...part.notices);
+      const episode = this.episode(actor, unit, rows);
+      let edits = part.rows.filter(row => row.kind === "edit");
+      if (episode) {
+        // The episode's net diff, from the version before the editor's first change: every commit since then counts, so
+        // Git reads the whole range (blame still tells other members' lines apart).
+        const names = [...new Set([...unit.paths, episode.path, episode.change.path])];
+        const net = await analyze(episode.change.base, unit.last, { scope: { paths: names, sender: unit.sender, key: unit.key, at: unit.at, events: false }, limits: UNLIMITED });
+        edits = net.rows.filter(row => row.kind === "edit").slice(0, 1).map(row => ({ ...row, id: episode.id }));
+        notices.push(...net.notices);
+      }
+      // Nothing left of the editor's change (undone): the row it made goes, and with it any banner still to come. A change
+      // that joined an episode drops the row it made on its own before (it grew into the episode's row). Rows of this run
+      // that are not ingested yet are replaced or dropped here too.
+      const own = unit.paths.map(path => rowId(actor, "edit", path, unit.sender, unit.key)), kept = new Set(edits.map(row => row.id));
+      const gone = [...own, ...(episode ? [episode.id] : [])].filter(id => !kept.has(id)), drop = new Set([...gone, ...kept]);
+      rows = rows.filter(row => !drop.has(row.id));
+      rows.push(...part.rows.filter(row => row.kind !== "edit"), ...edits); notices.push(...part.notices); remove.push(...gone);
     };
     const failed = (unit, error) => {
       if (FATAL.includes(error?.code)) throw error;
@@ -12328,7 +12559,14 @@ class ActivityFeed {
     while (next < waiting.length) {
       if (this.disposed || !this.current(actor, api)) throw new Error("Identity changed during Git analysis; the cursor was kept.");
       if (this.clock() - started > RUN_BUDGET) { more = true; break; }
-      const slice = waiting.slice(next, next + POOL); next += slice.length;
+      // Changes of one page and editor run one after the other, so a later one finds the row of the earlier one (its episode).
+      const slice = [], busy = new Set();
+      while (next < waiting.length && slice.length < POOL) {
+        const unit = waiting[next], keys = unit.type === "change" ? unit.paths.map(path => `${unit.sender}\0${path}`) : [];
+        if (slice.length && keys.some(key => busy.has(key))) break;
+        for (const key of keys) busy.add(key);
+        slice.push(unit); next++;
+      }
       const outcomes = await Promise.allSettled(slice.map(unit => one(unit)));
       outcomes.forEach((outcome, at) => { if (outcome.status === "rejected") failed(slice[at], outcome.reason); memory.done.add(doneKey(slice[at])); remember(slice[at]); memoryDirty = true; });
       if (rows.length + notices.length >= INGEST_EVERY) await flush();
@@ -12343,6 +12581,22 @@ class ActivityFeed {
     else if (!settled && !cursor) await this.ingest(actor, api, { cursor: { head: base, at: this.clock() } });
     if (quiet) memory.backfill = null;
     return { more };
+  }
+  // The unread edit row of the change's page and editor that the change joins, or null: same sender (a login), one of the
+  // change's paths, a base to diff from, not the change's own row, at most EPISODE_MS older than the change, and unread on
+  // every device of the account (the read marks). Read timing can differ between devices for a moment; once the marks
+  // arrive every device agrees again for later changes.
+  episode(actor, unit, pending = []) {
+    if (!unit.sender || unit.sender.startsWith("email:")) return null;
+    const bucket = this.delivery.state.actors[actor];
+    // Rows of this run that are not ingested yet count first (they are unread).
+    const listed = new Set(pending.map(row => row.id)), inbox = [...pending, ...(bucket?.inbox || []).filter(row => !listed.has(row.id))];
+    const names = new Set(unit.paths), own = new Set(unit.paths.map(path => rowId(actor, "edit", path, unit.sender, unit.key)));
+    const read = row => { if (listed.has(row.id)) return false; try { return Boolean(this.delivery.shared?.read?.(row)); } catch { return row.read === true; } };
+    const first = unit.firstAt || unit.at;
+    const found = inbox.filter(row => row.kind === "edit" && row.sender === unit.sender && (names.has(row.path) || names.has(row.change?.path)) && row.change?.base
+      && !own.has(row.id) && row.at <= unit.at && first - row.at < EPISODE_MS && !read(row)).sort((a, b) => b.at - a.at)[0];
+    return found || null;
   }
   // The newest commit of the chain base -> head that has none of the open changes' first commits among its ancestors
   // (that only grows towards base, so a binary search finds it); head when nothing is open, null when none qualifies.
