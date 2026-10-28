@@ -25,12 +25,10 @@ const yamlOf = object => { const text = stringifyYaml(object); return text.endsW
 const CONTRIBUTION_DELAY = 3000;
 // An editing episode ends after this much quiet time: the next typed change starts a new one from the text it finds.
 const EPISODE_QUIET = 30 * 60 * 1000;
-const dayOf = time => { const d = new Date(time); return Number.isNaN(d.getTime()) ? "" : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 // The front matter an edit by `actor` on `today` leads to, in canonical order, or null when nothing changes (already a
 // contributor, already updated today) or when a person must look first (malformed or legacy-only contributor keys,
 // Orbit-managed member files, drawings). `people: false` keeps the dates only (Agent-section files carry no people).
-// `created` (the file's local creation date) fills a missing `added` when the note's kind requires one.
-function contributedProperties(fm, actor, today, { people = true, created = "", section = null } = {}) {
+function contributedProperties(fm, actor, today, { people = true } = {}) {
   if (!fm || typeof fm !== "object" || Array.isArray(fm) || managedKind(fm) || drawing("", fm)) return null;
   const next = { ...fm }; let changed = false;
   if (people) {
@@ -45,8 +43,6 @@ function contributedProperties(fm, actor, today, { people = true, created = "", 
     }
   }
   if (dateText(fm.updated) !== today) { next.updated = today; changed = true; }
-  const kind = props.kindOf(fm, { section: people ? section : "agent" });
-  if (created && !has(fm, "added") && props.KINDS[kind]?.required.includes("added")) { next.added = created; changed = true; }
   return changed ? props.ordered(next) : null;
 }
 // Front matter values as text, so a reparsed date compares equal to the string Orbit wrote.
@@ -591,8 +587,10 @@ class IdentityExtension {
     if (!mode || (episode.applied && episode.applied.actor !== actor)) { this.episodes.delete(file); return; }
     // Keyboard focus in this note's Properties panel (its inputs and their suggestions): try again later.
     if (this.editingProperties(file)) { if (attempt < 60) this.queueContribution(file, 2000, attempt + 1); else finish(); return; }
-    const today = localDate(), created = dayOf(file.stat?.ctime), view = this.editorFor(file), cm = view?.editor?.cm;
-    const options = { people: mode === "people", created, section: mode === "people" ? "human" : "agent" };
+    // A missing `added` is never guessed here: on a synced note the file's creation time is when this device received it,
+    // and two members would write different dates. `document.normalize` fills it from evidence.
+    const today = localDate(), view = this.editorFor(file), cm = view?.editor?.cm;
+    const options = { people: mode === "people" };
     // What the member's text says now: a net change, or the baseline again.
     const plan = (text, end, fm) => {
       const changed = episode.ended ? episode.changed : bodyOf(text, end) !== episode.baseline;
