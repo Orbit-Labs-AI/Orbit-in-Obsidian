@@ -1102,6 +1102,9 @@ class OrbitIdentityPlugin extends Plugin {
       case "task.toggle": return this.workspaceService.toggleTask(args.id, args.expectedHeads);
       // Converts without a dialog; optional values (title, assignees, priority, due, …) override the defaults.
       case "task.accept": return this.workspaceService.promote(args.id, args.values);
+      // Links a mention (id) to an existing member task (taskId, guarded by the task's expectedHeads), or unlinks it.
+      case "task.link": case "task.unlink":
+        return this.workspaceService.linkMention(args.id, args.taskId, args.expectedHeads, operation === "task.link");
       case "history.query": return this.workspaceService.history(args.id, args.limit || 50);
       default: throw new Error(t("Unknown Identity request operation."));
     }

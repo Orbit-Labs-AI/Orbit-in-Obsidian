@@ -20,7 +20,7 @@ const { decisionsPanel, DecisionSummaryModal, decisionState } = require("./decis
 const { postsPanel } = require("./posts-panel");
 const { reviewsPanel } = require("./reviews-panel");
 const { reviewState } = require("../../orbit-collab-core/review-state");
-const { formatFrequency } = require("../../orbit-collab-core/pickers");
+const { formatFrequency, pickTasks, taskItem } = require("../../orbit-collab-core/pickers");
 
 const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Posts"]];
 // Mentions and Posts start on the current member; Tasks, Reviews and Decisions start on All.
@@ -994,6 +994,23 @@ class OrbitBoardPlugin extends Plugin {
     const api = await this.readyProvider(true), current = api.get("task", record.id);
     if (!current || conflicted(current) || !same(current.heads, record.heads)) throw new Error("This source changed. Refresh and review it before creating a personal task.");
     return openConvertTask(this, current);
+  }
+
+  // "Link to task": a mention joins an existing task (in a member task note) instead of becoming a new one. The task
+  // picker lists formal tasks; tasks outside member task notes, or that the member may not edit, show why they cannot
+  // take it. A refusal shows in the picker.
+  async linkMention(record) {
+    const api = await this.readyProvider(true), current = api.get("task", record.id);
+    if (!current || conflicted(current) || !same(current.heads, record.heads)) throw new Error("This mention changed. Refresh and review it before linking it.");
+    const actor = api.getActor(), tasks = this.snapshot().tasks.filter(task => !MENTION_KINDS.includes(task.nativeKind) && !conflicted(task));
+    const describe = task => !task.source?.personal ? { ...taskItem(task), disabled: true, hint: t("Only tasks in member task notes can link mentions.") }
+      : !canEdit(task, actor) ? { ...taskItem(task), disabled: true, hint: t("You do not have permission to edit this item.") } : taskItem(task);
+    pickTasks(this.app, { tasks, title: t("Link to task"), applyLabel: t("Link"), describe, onApply: async id => {
+      const live = await this.readyProvider(true), task = live.get("task", id);
+      if (!task) throw new Error("Native task not found; refresh the watched folders.");
+      await live.workspace.linkMention(record.id, id, task.heads);
+      this.notify();
+    } });
   }
 
   async openDecision(id, options = {}) {
