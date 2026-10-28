@@ -13,6 +13,7 @@ Round "Feature 2": To-do keeps only work, mentions move to Activity, both tabs a
 - **Task updates.** When someone else completes a task you created, Activity says so under Updates. The new setting **Task updates** turns these notices off.
 - **Agent interface.** `notify.list` rows carry their `section`; `notify.archive` and `notify.restore` also accept Activity IDs.
 - **Store layout.** Follows the collaboration store's layout: from `Agent/collaboration/` to `collaboration/` at the vault root once the team moves the store (release records, event files and conflict records).
+- **Account state across the switch.** Read marks, archived to-dos and other account state from your other devices stay after the store layout switches.
 
 ## 0.0.4 — 2026-10-27
 Released with Orbit Collab 0.0.5. The build includes the shared translation that Orbit Sync's new status line uses.

@@ -10,6 +10,7 @@ Round "Feature 2": contributions follow the net change, every note keeps its dat
 - **UI kit.** List rows with drag ordering (`orbit-ui-list`, `orbit-ui-drop-line`, `is-drop-into`) and section panes (`orbit-ui-panes`, `orbit-ui-pane`, `orbit-ui-pane-divider`), used by Board and Notify.
 - **Requests.** `task.link` and `task.unlink` link a mention to an existing member task.
 - **Store layout and the move.** Team settings show the store layout, which members are ready for the new one (a device on Orbit Collab 0.0.6 or later) and, for the tie-breaker, **Move the store**: `Agent/collaboration/` moves to `collaboration/` at the vault root in one commit while Orbit Sync is paused; links in notes follow, and nothing is overwritten. Every 0.0.6 device then switches at once and tidies files that older builds still write to the old folder. New requests `store.status` and `store.migrate`.
+- **A safe store move.** Moving the store waits until every recently active device of each member runs Orbit Collab 0.0.6, and names the devices still waiting; a move that stopped half way can always be finished; when an older device still writes the old folder, the newer copy of its own state is kept. Read marks and other account state from your other devices stay after the layout switches.
 
 ## 0.0.5 — 2026-10-27
 Carries Orbit Collab 0.0.5: device records name the suite build `0.0.5+2026.10.27`. The build also includes the shared translation that Orbit Sync's new status line uses.

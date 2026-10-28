@@ -5,7 +5,7 @@
 ## 未发布
 「Feature 2」轮：存储可以迁到仓库根目录，Tweet Card 加入套件，贡献者随净改动更新，看板和通知重新整理，成员可以看清他人改了什么。
 
-- **存储结构 2（由团队开关启用）。** 协作存储可以从 `Agent/collaboration/` 迁移到仓库根目录的 `collaboration/`，按 `team/`、`records/`、`log/`、`state/`、`reports/` 分组，日志事件和历史观察记录按月份存放（`store-layout.js`、`store-move.js`）。所有存储路径都按仓库当前结构解析，`collaboration/store.json` 出现后立即切换；每位成员都运行 0.0.6 后，拍板成员在 Identity 的团队设置中迁移存储（`store.migrate`），一次提交完成；0.0.6 设备会整理旧版本仍写入旧文件夹的文件。结构 1 保持不变。
+- **存储结构 2（由团队开关启用）。** 协作存储可以从 `Agent/collaboration/` 迁移到仓库根目录的 `collaboration/`，按 `team/`、`records/`、`log/`、`state/`、`reports/` 分组，日志事件和历史观察记录按月份存放（`store-layout.js`、`store-move.js`）。所有存储路径都按仓库当前结构解析，`collaboration/store.json` 出现后立即切换；每位成员最近活跃的每台设备都运行 0.0.6 后（中途停止的迁移总能完成），拍板成员在 Identity 的团队设置中迁移存储（`store.migrate`），一次提交完成；0.0.6 设备会整理旧版本仍写入旧文件夹的文件。结构 1 保持不变。
 - **Tweet Card 加入套件**，成为第九个插件，以其最后一次单独发布的 0.0.4 为基线。它跟随 Orbit Identity 的语言和 Orbit Sync 的团队设置，团队设置立即生效。`tweet-card` 分支不再接收新工作。
 - **贡献者随净改动更新**（`identity-extension.js`）：编辑过程与 `revertedFrontmatter` 在成员恢复原文时撤回 Author 条目和 `updated`；`contributionTarget` 返回 `people`、`dates` 或 `null`，智能体分区的笔记和范围之外的笔记只更新日期、不写 Author。Orbit Sync 的属性合并保留较晚的 `updated`，并把一方删除的列表字段按集合合并。
 - **讨论与任务。** `discussionTopics` 为每种主题返回 `resolved` 和 `roots`（`topicState`），任务、提及和决策的讨论在看板上可以解决。成员任务在可选列表 `mentions` 中保存关联的提及（`workspace.linkMention`，请求 `task.link` 和 `task.unlink`）；Identity 的提醒把已关联的提及视为已处理。
