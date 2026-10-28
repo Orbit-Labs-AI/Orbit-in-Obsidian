@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## 未发布
+
+- **作者。** 插件作者统一为 Orbit Labs，Obsidian 插件列表中不再显示“Orbit Labs contributors”。
+
 ## 0.0.4 — 2026-10-27
 「Feature 1」轮：通过同步收到的插件更新，在笔记打开时也能加载。
 

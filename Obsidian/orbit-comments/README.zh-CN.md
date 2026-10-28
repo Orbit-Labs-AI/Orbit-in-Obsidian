@@ -131,4 +131,4 @@ Orbit Comments 0.0.3 随 Orbit 协作套件 0.0.4 发布（[发布流程（英�
 
 保存需要的草稿，禁用 Comments 并关闭 Obsidian，然后只移除 `<config>/plugins/orbit-comments/`；链接安装只移除链接。其中的 `data.json` 只保存页边设置。按需保留 Identity／其他使用方、全部源 Markdown、`Agent/collaboration/` 及旧事件。未启用 Comments 时，Identity 的 `api.comments` 为 `null`，Board 和 Decisions 不显示评论控件。移除插件不会擦除评论／历史或改变 Git 配置。清理共享历史须另行协调授权。
 
-[MIT](../../LICENSE) © 2026 Orbit Labs contributors。参见[更新日志](CHANGELOG.zh-CN.md)。
+[MIT](../../LICENSE) © 2026 Orbit Labs。参见[更新日志](CHANGELOG.zh-CN.md)。

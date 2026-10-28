@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## 未发布
+
+- **作者。** 插件作者统一为 Orbit Labs，Obsidian 插件列表中不再显示“Orbit Labs contributors”。
+
 ## 0.0.5 — 2026-10-27
 随 Orbit Collab 0.0.5 发布。构建中包含 Orbit Sync 新状态文字所用的共享翻译；Board 本身没有变化。
 

@@ -2,6 +2,10 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+- **Author.** The plugin's author is Orbit Labs; Obsidian's plugin list no longer says "Orbit Labs contributors".
+
 ## 0.0.4 — 2026-10-27
 Round "Feature 1": plugin updates that arrive through sync load while notes are open.
 

@@ -141,4 +141,4 @@ Disable Orbit Notify, close Obsidian and remove only `<config>/plugins/orbit-not
 
 ## License
 
-[MIT](../../LICENSE) © 2026 Orbit Labs contributors. See [CHANGELOG.md](CHANGELOG.md).
+[MIT](../../LICENSE) © 2026 Orbit Labs. See [CHANGELOG.md](CHANGELOG.md).

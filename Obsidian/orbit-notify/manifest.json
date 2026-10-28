@@ -4,7 +4,7 @@
   "version": "0.0.4",
   "minAppVersion": "1.5.0",
   "description": "System notifications and a local reminder inbox for Orbit Identity, Board, Decisions and Comments.",
-  "author": "Orbit Labs contributors",
+  "author": "Orbit Labs",
   "authorUrl": "https://github.com/Orbit-Labs-AI",
   "isDesktopOnly": true
 }

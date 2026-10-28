@@ -276,4 +276,4 @@ Identity 不为例行或后台事件弹出通知。五秒刷新、文件夹重�
 
 ## 许可证
 
-[MIT](../../LICENSE) © Orbit Labs contributors。变更见[更新日志](CHANGELOG.zh-CN.md)。
+[MIT](../../LICENSE) © Orbit Labs。变更见[更新日志](CHANGELOG.zh-CN.md)。

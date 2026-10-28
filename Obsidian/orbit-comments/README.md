@@ -131,4 +131,4 @@ Orbit Comments 0.0.3 is released with the Orbit collaboration suite 0.0.4 ([rele
 
 Save needed drafts, disable Comments and close Obsidian, then remove only `<config>/plugins/orbit-comments/` (only the link for a linked installation); its `data.json` holds only the margin settings. Keep Identity/other consumers if needed, all source Markdown, `Agent/collaboration/` and legacy events. Without Comments, Identity's `api.comments` is `null` and Board and Decisions show no comment controls. Removing the plugin does not erase comments/history or change Git configuration. Shared-history cleanup requires separate coordinated authorization.
 
-[MIT](../../LICENSE) © 2026 Orbit Labs contributors. See [CHANGELOG.md](CHANGELOG.md).
+[MIT](../../LICENSE) © 2026 Orbit Labs. See [CHANGELOG.md](CHANGELOG.md).

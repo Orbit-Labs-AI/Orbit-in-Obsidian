@@ -276,4 +276,4 @@ Identity shows no popups for routine or background events. Five-second refreshes
 
 ## License
 
-[MIT](../../LICENSE) © Orbit Labs contributors. See the [changelog](CHANGELOG.md).
+[MIT](../../LICENSE) © Orbit Labs. See the [changelog](CHANGELOG.md).

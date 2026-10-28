@@ -241,4 +241,4 @@ node --test scripts/release-policy.test.mjs
 
 ## 许可证
 
-[MIT](../../LICENSE) © 2026 Orbit Labs contributors。
+[MIT](../../LICENSE) © 2026 Orbit Labs。

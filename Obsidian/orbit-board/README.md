@@ -241,4 +241,4 @@ Background refreshes never show popups: periodic Identity failures stay in its s
 
 ## License
 
-[MIT](../../LICENSE) © 2026 Orbit Labs contributors.
+[MIT](../../LICENSE) © 2026 Orbit Labs.

@@ -141,4 +141,4 @@ Orbit Notify 0.0.3 随 Orbit 协作套件 0.0.4 发布（[发布流程（英文�
 
 ## 许可
 
-[MIT](../../LICENSE) © 2026 Orbit Labs contributors。见 [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md)。
+[MIT](../../LICENSE) © 2026 Orbit Labs。见 [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md)。
