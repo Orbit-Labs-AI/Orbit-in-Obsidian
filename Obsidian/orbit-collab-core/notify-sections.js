@@ -15,6 +15,9 @@ const TODO_CATEGORIES = Object.freeze({
 });
 // Reminder categories that are mentions: they leave To-do and show in Activity's Mentions section.
 const MENTION_CATEGORIES = Object.freeze(["mention-candidate", "decision-request-candidate", "comment-mention"]);
+// Activity reasons that are mentions, whatever the row's kind: a mention in a comment is a comment row of the Git feed,
+// and it belongs to Mentions, not Comments.
+const MENTION_REASONS = Object.freeze(["mention", "mention-all", "decision-request", "comment-mention", "comment-mention-all"]);
 // Activity row kinds (notifications.js ROW_KINDS) by Activity section. `task` rows announce a finished task.
 const ACTIVITY_KINDS = Object.freeze({
   mentions: ["mention"],
@@ -24,11 +27,15 @@ const ACTIVITY_KINDS = Object.freeze({
 });
 const find = (table, value) => Object.keys(table).find(section => table[section].includes(value)) || "";
 // The To-do section of a reminder row, or "" for a row that is not a to-do (a mention).
-function todoSection(row) { return MENTION_CATEGORIES.includes(row?.category) ? "" : find(TODO_CATEGORIES, row?.category) || "tasks"; }
+// Rows without a category fall back by kind (an older Identity's comment mentions carried only a sender and a comment).
+function todoSection(row) {
+  if (MENTION_CATEGORIES.includes(row?.category) || (row?.category === undefined && row?.sender && row?.commentId)) return "";
+  return find(TODO_CATEGORIES, row?.category) || { decision: "decisions", page: "reviews", sync: "system", release: "system" }[row?.kind] || "tasks";
+}
 // The Activity section of an activity row, or of a mention reminder shown in Activity.
 function activitySection(row) {
-  if (MENTION_CATEGORIES.includes(row?.category)) return "mentions";
+  if (MENTION_CATEGORIES.includes(row?.category) || MENTION_REASONS.includes(row?.reason)) return "mentions";
   return find(ACTIVITY_KINDS, row?.kind) || "updates";
 }
 
-module.exports = { TODO_SECTIONS, ACTIVITY_SECTIONS, TODO_CATEGORIES, MENTION_CATEGORIES, ACTIVITY_KINDS, todoSection, activitySection };
+module.exports = { TODO_SECTIONS, ACTIVITY_SECTIONS, TODO_CATEGORIES, MENTION_CATEGORIES, MENTION_REASONS, ACTIVITY_KINDS, todoSection, activitySection };
