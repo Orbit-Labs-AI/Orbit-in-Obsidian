@@ -14,8 +14,11 @@ const nodePath = require("node:path");
 
 // Files every device writes when missing (README pages and the task Bases file): layout 2 has its own, so legacy copies go.
 const SEED = new Set(["readme", "tasksBase"]);
-// Per-device state and derived files: the layout 2 copy wins, a legacy copy goes (or moves when layout 2 has none yet).
-const DERIVED = new Set(["accounts", "devices", "anchors", "index", "members", "memberFolders"]);
+// Per-device state: one device writes each file, so the newer copy (by modification time) wins; an older device that
+// still writes the legacy folder keeps its marks. Derived files: the layout 2 copy wins, a later scan rewrites it. Either
+// moves when layout 2 has no copy yet.
+const PER_DEVICE = new Set(["accounts", "devices", "anchors"]);
+const DERIVED = new Set(["index", "members", "memberFolders"]);
 const IGNORED = new Set([".DS_Store", "Thumbs.db"]);
 const FOLLOW_LINKS = /\.(?:md|canvas|base)$/i;
 const MAX_JSON = 8 * 1048576;
@@ -66,6 +69,11 @@ async function same(adapter, a, b) {
     }
     return await adapter.read(a) === await adapter.read(b);
   } catch { return false; }
+}
+
+// Whether file `a` was modified after file `b` (false when either has no time).
+async function newerThan(adapter, a, b) {
+  try { const [x, y] = await Promise.all([adapter.stat(a), adapter.stat(b)]); return Number(x?.mtime) > Number(y?.mtime); } catch { return false; }
 }
 
 async function ensureFolder(adapter, folder) {
@@ -190,7 +198,8 @@ async function tidyLegacy(app) {
       const found = await targetOf(adapter, path);
       if (found.problem) { result.kept.push({ path, target: "", reason: found.problem }); continue; }
       if (await adapter.exists(found.target)) {
-        if (DERIVED.has(key) || await same(adapter, path, found.target)) { await removeFile(app, path); result.removed++; }
+        if (await same(adapter, path, found.target) || DERIVED.has(key) || (PER_DEVICE.has(key) && !await newerThan(adapter, path, found.target))) { await removeFile(app, path); result.removed++; }
+        else if (PER_DEVICE.has(key)) { await removeFile(app, found.target); await moveFile(app, path, found.target); result.moved++; }
         else result.kept.push({ path, target: found.target, reason: "clash" });
         continue;
       }

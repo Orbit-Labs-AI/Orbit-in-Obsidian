@@ -4996,6 +4996,7 @@ module.exports = {
   "The tie-breaker moves the store again to finish it.": "拍板成员再次迁移存储即可完成。",
   "{count} file(s) kept both copies because of a name clash:": "{count} 个文件因重名而保留了两份副本：",
   "Members ready for layout 2": "可使用结构 2 的成员",
+  "Device {device} still runs {build}.": "设备 {device} 仍在运行 {build}。",
   "No device has recorded its build yet.": "还没有设备记录它的版本。",
   "Move the store": "迁移存储",
   "Finish the move": "完成迁移",

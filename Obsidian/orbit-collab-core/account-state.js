@@ -75,6 +75,21 @@ class AccountState {
     this.merged = new Map();   // key -> { value, at, device }
     this.generations = new Map();
     this.loading = null; this.timer = null; this.writing = Promise.resolve(); this.dirty = false; this.disposed = false; this.refs = [];
+    LIVE.add(this);
+  }
+  // The store layout switched: Git deleted the legacy files (so `others` lost them) and wrote the new ones before the
+  // marker, while name() still matched layout 1. Every file of the account is read again from the current folder, and
+  // keys whose merged value changed are reported like remote changes.
+  async reload() {
+    if (this.disposed) return;
+    for (const name of this.others.keys()) this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    const before = this.merged;
+    this.others.clear(); this.loading = null;
+    await this.load();
+    if (this.disposed) return;
+    const changed = new Set();
+    for (const key of new Set([...before.keys(), ...this.merged.keys()])) if (JSON.stringify(before.get(key)?.value ?? null) !== JSON.stringify(this.merged.get(key)?.value ?? null)) changed.add(key);
+    if (changed.size) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
   }
   get adapter() { return this.app.vault.adapter; }
   get folder() { return accountFolder(this.login); }
@@ -265,7 +280,7 @@ class AccountState {
   async dispose() {
     if (this.disposed) return;
     try { if (this.dirty) await this.flush(); else await this.writing; } catch { /* Reported by flush. */ }
-    this.disposed = true;
+    this.disposed = true; LIVE.delete(this);
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     for (const ref of this.refs) { try { this.app.vault.offref(ref); } catch { /* Already gone. */ } }
     this.refs = []; this.others.clear(); this.merged.clear();
@@ -281,6 +296,9 @@ function deviceIdOf(app) {
   } catch { return null; }
 }
 
-module.exports = { AccountState, accountFolder, accountPath, validateFile, deviceIdOf };
+// Every live account state of this bundle, so a store layout switch reloads them all (reloadAccountStates).
+const LIVE = new Set();
+function reloadAccountStates() { return Promise.all([...LIVE].map(state => state.reload().catch(() => {}))); }
+module.exports = { AccountState, reloadAccountStates, accountFolder, accountPath, validateFile, deviceIdOf };
 // Read at access time: the place follows the vault's store layout.
 Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, enumerable: true });

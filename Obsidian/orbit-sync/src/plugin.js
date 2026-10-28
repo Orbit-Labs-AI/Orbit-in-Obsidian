@@ -13,6 +13,7 @@ const configSyncModule = require("./config-sync");
 const ConfigSync = configSyncModule.ConfigSync || configSyncModule;
 
 const { place, storePath, followLayout } = require("../../orbit-collab-core/store-layout");
+const { reloadAccountStates } = require("../../orbit-collab-core/account-state");
 // Conflict records go to the active store layout's conflicts folder; the resolver lists both while legacy ones remain.
 const CONFLICT_FOLDERS = () => [storePath(1, "conflicts"), storePath(2, "conflicts")], HOUR = 3600000;
 const inConflicts = path => CONFLICT_FOLDERS().some(folder => String(path).startsWith(`${folder}/`));
@@ -141,7 +142,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
     this.local = { ...DEFAULTS, ...(await this.readLocal()) };
     // The engine reads the layout at every merge; the conflict list follows a switch.
-    await followLayout(this, () => this.queueConflicts(0));
+    await followLayout(this, async () => { this.queueConflicts(0); await reloadAccountStates(); });
     this.store = new ConflictStore(this);
     try { this.configSync = new ConfigSync(this); } catch (error) { this.configSync = null; this.lastError = error?.message || String(error); }
     this.statusEl = this.addStatusBarItem();
