@@ -3,8 +3,9 @@ const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, Modal, Compon
 const { createNotifier } = require("../../orbit-collab-core/native-notification");
 const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId, cluster } = require("../../orbit-collab-core/notifications");
 const { archivedPath, protectedPath, safePath, mentionSpans } = require("../../orbit-collab-core/markdown");
-const { ROOT, validLogin } = require("../../orbit-collab-core/core");
-const { digest, STORE } = require("../../orbit-collab-core/markdown");
+const { validLogin } = require("../../orbit-collab-core/core");
+const { digest } = require("../../orbit-collab-core/markdown");
+const { place, inStore, recordFile, followLayout } = require("../../orbit-collab-core/store-layout");
 const { AccountState, deviceIdOf } = require("../../orbit-collab-core/account-state");
 const { revealInNote } = require("../../orbit-collab-core/reveal");
 const { isPersonalTaskPath, parsePersonalTasks } = require("../../orbit-collab-core/personal-tasks");
@@ -639,7 +640,7 @@ class ReminderView extends ItemView {
     if (snoozed) node(meta, "span", t("Snoozed until {time}", { time: dueText(new Date(receipt.until).toISOString()) }));
     if (archived) { const time = node(meta, "span", t("Archived {time}", { time: relativeTime(row.archivedAt) })); time.title = new Date(row.archivedAt).toLocaleString(language()); }
     // A task written in a note shows that note; other items already name their page.
-    const path = row.kind === "task" && !CANDIDATES.has(row.category) && row.sourcePath && !isPersonalTaskPath(row.sourcePath) && !row.sourcePath.startsWith("Agent/") ? row.sourcePath : "";
+    const path = row.kind === "task" && !CANDIDATES.has(row.category) && row.sourcePath && !isPersonalTaskPath(row.sourcePath) && !row.sourcePath.startsWith("Agent/") && !inStore(row.sourcePath) ? row.sourcePath : "";
     if (path) this.topic(meta, { kind: "page", path, line: 0, unavailable: !plugin.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path) },
       this.rowAction(actor, api, error, () => plugin.openTopic(actor, null, { kind: "page", path, line: 0 }, api)));
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
@@ -863,6 +864,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async onload() {
     this.active = true; this.lastError = ""; this.device = this.loadDevice();
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
+    // Account state, release records and event files follow the vault's store layout; a switch redraws the views.
+    await followLayout(this, () => { this.releaseCache?.clear(); this.changed(); });
     this.notifier = createNotifier({ Notification: globalThis.Notification, onError: result => { if (this.active) { this.lastError = result.message; this.changed(); } } });
     try {
       const saved = await this.loadData();
@@ -977,11 +980,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     else if (!reveal) throw new Error(item ? "Update Orbit Sync to resolve this conflict." : "This sync conflict was resolved.");
     return result;
   }
-  // Release records (`Agent/collaboration/releases/<tool>-v<version>.json`), written by a maintainer when a suite release is
+  // Release records (`<store>/releases/<tool>-v<version>.json`, records/releases/ in layout 2), written by a maintainer when a suite release is
   // installed. A record counts only when its `by` is a maintainer in tools/obsidian/sync.json and the Git author of the
   // commit that added the file is that maintainer. Parsed records are cached by file stamp; Git is only read.
   async releases() {
-    const adapter = this.app?.vault?.adapter, folder = `${STORE}/releases`, cache = (this.releaseCache ||= new Map());
+    const adapter = this.app?.vault?.adapter, folder = place("releases"), cache = (this.releaseCache ||= new Map());
     try { if (!adapter?.getBasePath?.() || !await adapter.exists(folder)) return []; } catch { return []; }
     let maintainers = [];
     try { const config = JSON.parse(await adapter.read("tools/obsidian/sync.json")); maintainers = Array.isArray(config?.maintainers) ? config.maintainers.filter(validLogin) : []; } catch { maintainers = []; }
@@ -1487,7 +1490,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   // The Git feed never reads Orbit store files or member task pages for mentions, so mention candidates there keep their banners.
   analyzed(path) {
-    if (!path || path.startsWith("Agent/collaboration/") || isPersonalTaskPath(path)) return false;
+    if (!path || inStore(path) || isPersonalTaskPath(path)) return false;
     try { const file = this.app.vault.getAbstractFileByPath(path); return !["personal-tasks", "personal-board"].includes(file && this.app.metadataCache.getFileCache(file)?.frontmatter?.orbit_kind); }
     catch { return false; }
   }
@@ -1503,7 +1506,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return Boolean(missing && eventId && this.deleted(eventId));
   }
   deleted(eventId) {
-    try { return !(typeof eventId === "string" && eventId && this.app.vault.getAbstractFileByPath(`${ROOT}/${eventId}.json`)); }
+    try { return !(typeof eventId === "string" && eventId && recordFile(this.app, "events", eventId)); }
     catch { return true; }
   }
   // What a row points at, live from the vault and records. gone: its comment or decision was deleted.
@@ -1707,7 +1710,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // The event file a feed row came from: the Git feed can run ahead of Identity's journal, so a banner preview or a
   // fresh inbox row reads the event's own patch until the journal has loaded the record.
   async eventPatch(row, entity, entityId) {
-    const file = typeof row.eventId === "string" && row.eventId ? this.app.vault.getAbstractFileByPath(`${ROOT}/${row.eventId}.json`) : null;
+    const file = typeof row.eventId === "string" && row.eventId ? recordFile(this.app, "events", row.eventId) : null;
     if (!file || file.extension !== "json") return null;
     try {
       const event = JSON.parse(await this.app.vault.cachedRead(file));

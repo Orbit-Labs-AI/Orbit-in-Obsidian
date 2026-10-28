@@ -11,10 +11,11 @@
 // typing), which outranks "confirmed" (the thread owner's device saw the same content match twice). Builds before
 // 0.0.3 of Orbit Comments reject "selected" files and simply keep showing the earlier range. `anchorHash` binds the hint to one revision of the
 // thread's anchor, so a reattach retires every older hint whatever the writers' clocks say.
-const { STORE, safePath, digest, assertPhysicalPath } = require("./markdown");
+const { safePath, digest, assertPhysicalPath } = require("./markdown");
+const { place } = require("./store-layout");
 const { normalized, anchorHash } = require("./comment-anchor");
 
-const HINTS_ROOT = `${STORE}/anchors`;
+const HINTS_ROOT_OF = () => place("anchors");
 const HASH = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/, DEVICE = /^[0-9a-f]{8}$/;
@@ -23,7 +24,7 @@ const KEYS = "anchorHash,at,device,documentHash,documentKey,from,path,prefix,quo
 const SOURCES = new Set(["selected", "mapped", "confirmed"]);
 const MAX_OFFSET = 1048576, MAX_QUOTE = 4000, CONTEXT = 64, MAX_BYTES = 16384, DAY = 864e5, READ_BATCH = 16;
 
-const hintPath = (topicId, writer, device) => `${HINTS_ROOT}/${topicId}--${writer}--${device}.json`;
+const hintPath = (topicId, writer, device) => `${HINTS_ROOT_OF()}/${topicId}--${writer}--${device}.json`;
 // Canonical ISO time (the journal's rule), never more than a day ahead of this device's clock.
 function canonicalTime(value, now = Date.now()) {
   try { return typeof value === "string" && new Date(value).toISOString() === value && Date.parse(value) <= now + DAY; } catch { return false; }
@@ -50,7 +51,7 @@ function makeHint({ topicId, writer, device, source = "mapped", anchor, path, do
       quote: text.slice(from, to), prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT) });
   } catch { return null; }
 }
-const fileName = path => typeof path === "string" && path.startsWith(`${HINTS_ROOT}/`) ? path.slice(HINTS_ROOT.length + 1) : "";
+const fileName = path => typeof path === "string" && path.startsWith(`${HINTS_ROOT_OF()}/`) ? path.slice(HINTS_ROOT_OF().length + 1) : "";
 
 // The hints of the vault, kept in memory and updated from vault events. `onChange` runs after any change.
 class AnchorHints {
@@ -77,8 +78,8 @@ class AnchorHints {
   // Reads every hint once, a few files at a time; later changes arrive through `changed`.
   load() {
     if (!this.loading) this.loading = (async () => {
-      if (this.disposed || !await this.adapter.exists(HINTS_ROOT)) return;
-      const files = ((await this.adapter.list(HINTS_ROOT)).files || []).filter(path => FILE.test(fileName(path)));
+      if (this.disposed || !await this.adapter.exists(HINTS_ROOT_OF())) return;
+      const files = ((await this.adapter.list(HINTS_ROOT_OF())).files || []).filter(path => FILE.test(fileName(path)));
       for (let index = 0; index < files.length && !this.disposed; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
       if (!this.disposed) this.onChange();
     })().catch(() => { this.loading = null; });
@@ -117,7 +118,7 @@ class AnchorHints {
     const adapter = this.adapter, path = hintPath(hint.topicId, hint.writer, hint.device), text = `${JSON.stringify(hint, null, 2)}\n`;
     const base = adapter.getBasePath?.();
     assertPhysicalPath(base, path);
-    if (!await adapter.exists(HINTS_ROOT)) { try { await adapter.mkdir(HINTS_ROOT); } catch { /* Created meanwhile. */ } }
+    if (!await adapter.exists(HINTS_ROOT_OF())) { try { await adapter.mkdir(HINTS_ROOT_OF()); } catch { /* Created meanwhile. */ } }
     let written = false;
     if (base) {
       // Obsidian's adapter.rename refuses an existing target; the file system replaces it atomically (also on Windows).
@@ -144,4 +145,6 @@ class AnchorHints {
   }
   dispose() { this.disposed = true; this.byTopic.clear(); }
 }
-module.exports = { AnchorHints, HINTS_ROOT, hintPath, validateHint, makeHint, canonicalTime };
+module.exports = { AnchorHints, hintPath, validateHint, makeHint, canonicalTime };
+// Read at access time: the place follows the vault's store layout.
+Object.defineProperty(module.exports, "HINTS_ROOT", { get: HINTS_ROOT_OF, enumerable: true });

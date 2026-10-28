@@ -1,13 +1,14 @@
 "use strict";
 const { parseYaml, stringifyYaml, TFile } = require("obsidian");
-const { newId, validLogin, safeNotePath, STATUSES, PRIORITIES, ROOT, LEGACY_ROOT } = require("./core");
-const { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, splitFrontmatter, scanMarkdown, patchBlock, linkChildren } = require("./markdown");
+const { newId, validLogin, safeNotePath, STATUSES, PRIORITIES, LEGACY_ROOT, eventPath } = require("./core");
+const { place, storeRoot, currentLayout, recordAt, GROUPS } = require("./store-layout");
+const { DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, splitFrontmatter, scanMarkdown, patchBlock, linkChildren } = require("./markdown");
 const { canvasData, MAX_CANVAS_ITEMS } = require("./canvas");
 const { assertCanEdit, canEdit } = require("./permissions");
 const { appendTask, updatePersonalTask, parsePersonalTasks, staleParentLabel, syncComments, emptyRegion, MANAGED_NOTICE } = require("./personal-tasks");
 const { t } = require("./i18n");
 const { canonicalAuthors, documentAuthors, documentOwner } = require("./document-metadata");
-const { HistoryStore, observedItem, involved, stable, HISTORY_ROOT, PACK_ROOT } = require("./history-store");
+const { HistoryStore, observedItem, involved, stable } = require("./history-store");
 const { ordered, ORDER } = require("./properties");
 // A key's place in the canonical property order (properties.js); keys it does not list come after the listed ones.
 const propertyRank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
@@ -21,7 +22,24 @@ const REPAIR_DELAY_MS = 2500;
 const OBSERVED = "Observed source state, not proof that the observing member authored external changes.";
 const primaryText = record => record.source.text.split("\n")[(record.source.primaryLine ?? record.source.line) - record.source.line] || "";
 const MAP = { note: "orbit_related_note", title: "orbit_title", description: "orbit_description", status: "orbit_status", priority: "orbit_priority", labels: "orbit_labels", project: "orbit_project", cycle: "orbit_cycle", due: "orbit_due", decisionId: "orbit_decision", blockedBy: "orbit_blocked_by", rank: "orbit_rank", archived: "orbit_archived", parentId: "orbit_parent_id", permission: "orbit_permission", editors: "orbit_editors" };
-const BASE = `filters:\n  and:\n    - 'file.inFolder("${STORE}/tasks")'\n    - 'orbit_kind == "task"'\nproperties:\n  note.orbit_title:\n    displayName: Task\n  note.orbit_assignees:\n    displayName: Assigned to\n  note.orbit_status:\n    displayName: Status\nviews:\n  - type: table\n    name: Tasks\n    order:\n      - orbit_title\n      - orbit_assignees\n      - orbit_status\n      - orbit_priority\n      - orbit_due\n      - orbit_project\n      - orbit_decision\n      - file.name\n  - type: orbit-board\n    name: Board\n`;
+// The task Bases file; its filter names the active layout's task folder.
+const BASE = () => `filters:\n  and:\n    - 'file.inFolder("${place("tasks")}")'\n    - 'orbit_kind == "task"'\nproperties:\n  note.orbit_title:\n    displayName: Task\n  note.orbit_assignees:\n    displayName: Assigned to\n  note.orbit_status:\n    displayName: Status\nviews:\n  - type: table\n    name: Tasks\n    order:\n      - orbit_title\n      - orbit_assignees\n      - orbit_status\n      - orbit_priority\n      - orbit_due\n      - orbit_project\n      - orbit_decision\n      - file.name\n  - type: orbit-board\n    name: Board\n`;
+// README pages of the store's folders. Layout 1 keeps the pages it always wrote; layout 2 describes its groups.
+const GROUP_TEXT = {
+  team: "Team settings and people: team.json, the scan scope (scope.json), members.json and the member folder maps (folders/).",
+  records: "What people open: task notes (tasks/) and their Bases view (tasks.base), decision drafts (decisions/), Canvas snapshots (canvases/) and suite release records (releases/).",
+  log: "The append-only log: journal events (events/) and history observations (history/) in one folder per month, their packs (packs/), deletion receipts (purged/) and flags (flags/).",
+  state: "What devices and accounts know: account state (accounts/), device records (devices/), comment anchor hints (anchors/), index snapshots (index/) and sync conflict records (conflicts/).",
+  reports: "Agent run reports.",
+};
+function storeReadme(layout, root, folder) {
+  if (layout !== 2) return folder === root ? "# Collaboration records\n\n[Tasks](tasks/README.md) · [Decision drafts](decisions/README.md) · [Indexes](index/README.md) · [History](history/README.md) · [Events](events/README.md) · [Canvas snapshots](canvases/README.md)\n\nMarkdown task notes are editable. Index snapshots are derived. History and journal events are append-only.\n"
+    : `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[Collaboration index](../README.md)\n`;
+  if (folder === root) return `# Collaboration records\n\nThe Orbit collaboration suite keeps its shared records here, grouped by what they are. Markdown task notes are editable. Index snapshots are derived. History and journal events are append-only. Keep originals and both sides of conflicts.\n\n${GROUPS.map(group => `- [${group}](${group}/README.md): ${GROUP_TEXT[group]}`).join("\n")}\n- \`store.json\`: the layout marker. Its presence tells every Orbit build to read this layout.\n`;
+  const relative = folder.slice(root.length + 1), depth = relative.split("/").length;
+  if (depth === 1) return `# ${relative}\n\n${GROUP_TEXT[relative] || "Managed collaboration records."}\n\n[Collaboration index](../README.md)\n`;
+  return `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[${relative.split("/")[0]}](../README.md) · [Collaboration index](${"../".repeat(depth)}README.md)\n`;
+}
 function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 // Fields a conversion (promote) may set; source tracking and the stable task ID stay with the workspace.
 const PROMOTE_FIELDS = ["title", "description", "assignees", "priority", "due", "labels", "project", "cycle", "status"];
@@ -185,20 +203,20 @@ class WorkspaceService {
   }
   async start() {
     this.plugin.registerEvent(this.app.vault.on("create", file => {
-      if (file.path === `${STORE}/settings.json`) { void this.loadScope().then(() => this.schedule()).catch(e => this.fail(e)); return; }
+      if (file.path === place("scope")) { void this.loadScope().then(() => this.schedule()).catch(e => this.fail(e)); return; }
       if (this.allowedSource(file.path)) this.schedule();
     }));
     this.plugin.registerEvent(this.app.vault.on("modify", file => {
-      if (file.path === `${STORE}/settings.json`) { void this.loadScope().then(() => this.schedule()).catch(e => this.fail(e)); return; }
+      if (file.path === place("scope")) { void this.loadScope().then(() => this.schedule()).catch(e => this.fail(e)); return; }
       if (this.allowedSource(file.path) || file.path === this.scope.rosterSource) this.schedule();
     }));
     this.plugin.registerEvent(this.app.vault.on("delete", file => {
-      if (file.path === `${STORE}/settings.json`) { this.scopeError = "Shared scope settings were removed. Restore and review them before scanning."; this.fail(new Error(this.scopeError)); return; }
+      if (file.path === place("scope")) { this.scopeError = "Shared scope settings were removed. Restore and review them before scanning."; this.fail(new Error(this.scopeError)); return; }
       // A deleted source, or the first half of a synced move, leaves the live index at once.
       if (this.dropSource(file.path) || this.allowedSource(file.path)) this.schedule();
     }));
     this.plugin.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
-      if (oldPath === `${STORE}/settings.json` || file.path === `${STORE}/settings.json`) { void this.loadScope().then(() => this.schedule()).catch(e => this.fail(e)); return; }
+      if (oldPath === place("scope") || file.path === place("scope")) { void this.loadScope().then(() => this.schedule()).catch(e => this.fail(e)); return; }
       if (hiddenPath(oldPath) && hiddenPath(file.path)) return; // Dot folders are tool data, never sources.
       if (validLogin(this.actor)) this.scheduleRepair(); // This device moved it: repair this member's task file at once.
       // A move into Archive, Excluded files, a hidden or an excluded folder drops the old records immediately.
@@ -253,7 +271,7 @@ class WorkspaceService {
   async loadArchived() {
     if (!validLogin(this.actor)) return;
     try {
-      const path = `${STORE}/index/${this.actor}.json`; assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
+      const path = `${place("index")}/${this.actor}.json`; assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
       if (!await this.app.vault.adapter.exists(path)) return;
       const previous = JSON.parse(await this.app.vault.adapter.read(path));
       for (const id of Array.isArray(previous?.archived) ? previous.archived : []) if (typeof id === "string") this.archivedIds.add(id);
@@ -268,7 +286,7 @@ class WorkspaceService {
     const generation = this.scopeLoad = (this.scopeLoad || 0) + 1;
     this.scopeError = "Shared scope is being validated; wait before scanning or writing.";
     try {
-      const path = `${STORE}/settings.json`; assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
+      const path = place("scope"); assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
       const exists = await this.app.vault.adapter.exists(path);
       if (!exists && this.scopeConfigured) throw new Error("Settings disappeared. Restore the reviewed scope.");
       const next = exists ? validateScope(JSON.parse(await this.app.vault.adapter.read(path))) : clone(DEFAULT_SCOPE);
@@ -281,7 +299,7 @@ class WorkspaceService {
   }
   async configure(scope) {
     const next = validateScope({ ...this.scope, ...scope }); await this.ensureStore();
-    const p = `${STORE}/settings.json`; assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), p);
+    const p = place("scope"); assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), p);
     if (await this.app.vault.adapter.exists(p)) JSON.parse(await this.app.vault.adapter.read(p));
     await this.app.vault.adapter.write(p, `${JSON.stringify(next, null, 2)}\n`); await this.loadScope(); await this.scan(); return clone(this.scope);
   }
@@ -297,16 +315,19 @@ class WorkspaceService {
   }
   async ensureStore() {
     this.assertWrite();
-    for (const folder of [STORE, `${STORE}/tasks`, `${STORE}/index`, `${STORE}/history`, `${STORE}/decisions`, `${STORE}/events`, `${STORE}/canvases`, `${STORE}/member-folders`]) {
+    const layout = currentLayout(), root = storeRoot();
+    // Layout 1 keeps today's folders; layout 2 adds its group folders, each with a README, before the places in them.
+    const folders = layout === 2 ? [root, ...GROUPS.map(group => `${root}/${group}`), ...["tasks", "index", "history", "decisions", "events", "canvases", "memberFolders"].map(place)]
+      : [root, ...["tasks", "index", "history", "decisions", "events", "canvases", "memberFolders"].map(place)];
+    for (const folder of folders) {
       await this.ensureFolder(folder);
       const path = `${folder}/README.md`;
       if (!await this.app.vault.adapter.exists(path)) {
-        const body = folder === STORE ? "# Collaboration records\n\n[Tasks](tasks/README.md) · [Decision drafts](decisions/README.md) · [Indexes](index/README.md) · [History](history/README.md) · [Events](events/README.md) · [Canvas snapshots](canvases/README.md)\n\nMarkdown task notes are editable. Index snapshots are derived. History and journal events are append-only.\n" : `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[Collaboration index](../README.md)\n`;
-        await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\n---\n\n${body}`);
+        await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\n---\n\n${storeReadme(layout, root, folder)}`);
       }
     }
-    const base = `${STORE}/tasks.base`;
-    if (!await this.app.vault.adapter.exists(base)) await this.app.vault.create(base, BASE);
+    const base = place("tasksBase");
+    if (!await this.app.vault.adapter.exists(base)) await this.app.vault.create(base, BASE());
   }
   async mirrorLegacy() {
     // Copy validated immutable events byte-for-byte. Never delete or rewrite the old journal.
@@ -316,21 +337,24 @@ class WorkspaceService {
     const listing = await adapter.list(LEGACY_ROOT);
     for (const oldPath of listing.files.filter(p => /\/[0-9a-f-]{36}\.json$/.test(p))) {
       assertPhysicalPath(adapter.getBasePath?.(), oldPath, { allowHiddenRoots: [".orbit-collab"] });
-      const raw = await adapter.read(oldPath); const target = `${ROOT}/${oldPath.split("/").at(-1)}`;
+      const raw = await adapter.read(oldPath); let at = ""; try { at = JSON.parse(raw).at; } catch { /* Filed by name below. */ }
+      const name = oldPath.split("/").at(-1), target = currentLayout() === 2 ? eventPath({ id: name.slice(0, -".json".length), at }) : `${place("events")}/${name}`;
       if (await adapter.exists(target)) {
         if (await adapter.read(target) !== raw) throw new Error("Agent and legacy event copies differ; keep both and review.");
-      } else await adapter.write(target, raw);
+      } else { await this.ensureFolder(target.slice(0, target.lastIndexOf("/"))); await adapter.write(target, raw); }
     }
     await this.plugin.journal.load();
   }
   assertWrite() {
+    if (this.plugin.storeMoving) throw new Error("Orbit is moving its shared records to the new store layout. Try again in a moment.");
     if (this.plugin.settingsTrusted === false) throw new Error("Local exclusions are unavailable; repair settings before writing.");
     if (this.scopeError) throw new Error(this.scopeError);
     if (this.disposed || this.plugin.disposed || !validLogin(this.actor)) throw new Error("Refresh your Git identity before writing collaboration data.");
     if (this.plugin.journal.errors().length) throw new Error("Resolve journal diagnostics before writing.");
   }
   scan() {
-    if (this.disposed) return Promise.resolve();
+    // While Identity moves the store nothing is scanned: sources and the index move; the switch scans again.
+    if (this.disposed || this.plugin.storeMoving) return Promise.resolve();
     if (this.running) { this.pending = true; return this.running; }
     this.running = (async () => {
       do { this.pending = false; await this.scanOnce(); } while (this.pending && !this.disposed);
@@ -353,7 +377,7 @@ class WorkspaceService {
     if (!members.size) throw new Error("Roster contains no table rows with a backtick-quoted GitHub login in the first column.");
     this.roster = [...members.values()].sort((a, b) => a.id.localeCompare(b.id));
     if (this.actor) {
-      await this.ensureStore(); const target = `${STORE}/members.json`;
+      await this.ensureStore(); const target = place("members");
       assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), target);
       const next = `${JSON.stringify({ schema: 1, source: path, sourceHash: digest(raw), members: this.roster }, null, 2)}\n`;
       const previous = await this.app.vault.adapter.exists(target) ? await this.app.vault.adapter.read(target) : null;
@@ -460,7 +484,7 @@ class WorkspaceService {
     this.scheduleFlush(actor, generation, plan.signature);
   }
   async storedIndex(actor) {
-    const path = `${STORE}/index/${actor}.json`; assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
+    const path = `${place("index")}/${actor}.json`; assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
     if (!await this.app.vault.adapter.exists(path)) return null;
     const stored = JSON.parse(await this.app.vault.adapter.read(path));
     if (stored?.schema !== 1 || !Array.isArray(stored.items)) throw new Error("Invalid prior index; preserve it and repair before replacement.");
@@ -494,8 +518,8 @@ class WorkspaceService {
       else if (this.plugin.settingsTrusted === false || this.scopeError || !validLogin(actor) || this.plugin.journal.errors().length) throw new Error("Collaboration data is not writable; the history flush stopped.");
       if (generation !== (this.scopeLoad || 0)) throw new Error("Scope changed before index persistence.");
     };
-    check(); if (unloading()) await this.ensureFolder(`${STORE}/index`); else await this.ensureStore();
-    const path = `${STORE}/index/${actor}.json`, stored = await this.storedIndex(actor); check();
+    check(); if (unloading()) await this.ensureFolder(place("index")); else await this.ensureStore();
+    const path = `${place("index")}/${actor}.json`, stored = await this.storedIndex(actor); check();
     // A plugin reload on this device may have written a newer snapshot than the one in memory.
     const memory = this.persisted?.observer === actor ? this.persisted : null;
     const baseline = !memory || (stored && String(stored.observedAt) > String(memory.observedAt)) ? stored : memory;
@@ -551,10 +575,11 @@ class WorkspaceService {
   // A record is written under a temporary name that no reader lists, then renamed, so a crash never leaves a record
   // cut short (older builds would fail to read it). Packing removes temporary files left for more than a day.
   async appendHistory(observer, data, check) {
-    await this.ensureFolder(HISTORY_ROOT);
     const adapter = this.app.vault.adapter, id = newId(), record = { schema: 1, id, observedBy: observer, at: new Date().toISOString(), ...data };
-    const path = `${HISTORY_ROOT}/${id}.json`, temporary = `${path}.tmp`, text = `${JSON.stringify(record, null, 2)}\n`;
+    // Layout 2 files the record in the month folder of its own time.
+    const path = recordAt("history", id, record.at), temporary = `${path}.tmp`, text = `${JSON.stringify(record, null, 2)}\n`;
     if (await adapter.exists(path) || await adapter.exists(temporary)) throw new Error("History UUID collision; nothing was overwritten.");
+    await this.ensureFolder(path.slice(0, path.lastIndexOf("/")));
     check();
     if (typeof adapter.rename !== "function") { await adapter.write(path, text); return id; } // In-memory test adapters only.
     await adapter.write(temporary, text);
@@ -581,7 +606,7 @@ class WorkspaceService {
     return this.packResult;
   }
   async ensurePackFolder() {
-    await this.ensureFolder(PACK_ROOT); const path = `${PACK_ROOT}/README.md`;
+    await this.ensureFolder(place("historyPacks")); const path = `${place("historyPacks")}/README.md`;
     if (!await this.app.vault.adapter.exists(path)) await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\n---\n\n# packs\n\nImmutable packs of settled history records: a body \`<uuid>.json\` with its index \`<uuid>.index.json\`. Orbit reads them together with the loose records. Never edit or remove them.\n\n[History](../README.md)\n`);
   }
   validateRelations(id, values) {
@@ -1086,8 +1111,8 @@ class WorkspaceService {
     };
     check(); const data = canvasData(records, { title, actor });
     await this.ensureStore();
-    const path = `${STORE}/canvases/${newId()}.canvas`;
-    this.plugin.validateNotePath(`${STORE}/canvases/probe.md`);
+    const path = `${place("canvases")}/${newId()}.canvas`;
+    this.plugin.validateNotePath(`${place("canvases")}/probe.md`);
     assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path); check();
     const file = await this.app.vault.create(path, `${JSON.stringify(data, null, 2)}\n`);
     try { await this.audit({ action: "canvas-created", actor, path, taskIds: ids }); }

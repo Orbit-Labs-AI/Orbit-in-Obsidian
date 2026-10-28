@@ -261,7 +261,7 @@ module.exports = {
   // Status lines and errors
   "Read-only: {message} Use More > Refresh after repairing the journal.": "只读：{message} 修复协作日志后，请在“更多”中点击“刷新”。",
   "Read-only: enable Orbit Identity with API v1 and refresh its Git identity, then use Refresh here. Any displayed results are a previous snapshot.": "只读：请启用 Orbit Identity（API v1）并刷新 Git 身份，然后点击刷新。当前显示的是之前的快照。",
-  "Decision not found. Sync the shared Agent/collaboration/events/ files with your usual Git workflow, then use Refresh. No replacement is created automatically.": "未找到这项决策。请用平时的 Git 流程同步共享的 Agent/collaboration/events/ 文件，然后刷新。不会自动创建替代记录。",
+  "Decision not found. Sync the shared {path} files with your usual Git workflow, then use Refresh. No replacement is created automatically.": "未找到这项决策。请用平时的 Git 流程同步共享的 {path} 文件，然后刷新。不会自动创建替代记录。",
   "Read-only: the identity journal reports {count} diagnostic(s). Repair the original event files and refresh Orbit Identity. Do not delete history to silence errors.": "只读：协作日志中有 {count} 个问题。请修复原始事件文件后刷新 Orbit Identity，不要靠删除历史记录来消除错误。",
   "Read-only: this decision has unresolved conflicts. Resolve them in the journal before voting; definitions cannot be edited here.": "只读：这项决策有未解决的冲突。请先在协作日志中解决冲突再投票；这里不能修改问题和选项。",
   "Enable Orbit Identity with API v1, then refresh this decision.": "请启用 Orbit Identity（API v1），然后刷新这项决策。",

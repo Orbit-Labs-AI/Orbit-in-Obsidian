@@ -2,8 +2,9 @@
 
 // Activity rows for Orbit Notify (Orbit-Tools/docs/orbit-notifications-design.md, sections 3 and 4): the net change from
 // base to head made by other members, classified for one reader. Rows hold kinds, logins, paths, lines, IDs and times, never text.
-const { validLogin, validateFields, ROOT, LEGACY_ROOT, RECHECK_FIELDS } = require("./core");
-const { STORE, digest, safePath, protectedPath, within, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
+const { validLogin, validateFields, LEGACY_ROOT, RECHECK_FIELDS } = require("./core");
+const { storePath, recordPath, recordAt, inStore } = require("./store-layout");
+const { digest, safePath, protectedPath, within, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
 const { documentAuthors, documentOwner } = require("./document-metadata");
 const { resolveAnchor, commentTopic, normalized } = require("./comment-anchor");
 const { isPersonalTaskPath, parsePersonalTasks } = require("./personal-tasks");
@@ -14,7 +15,11 @@ const { parseTrailers, HOLD_MS, STALE_MS, GROUP_GAP_MS } = require("./editing");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const EVENT = new RegExp(`^${ROOT}/[0-9a-f-]{36}\\.json$`);
+// Journal event files in either store layout: events/<id>.json (layout 1) or log/events/<YYYY-MM>/<id>.json (layout 2).
+const EVENT = { test: path => typeof path === "string" && (new RegExp(`^${storePath(1, "events")}/[0-9a-f-]{36}\\.json$`).test(path)
+  || new RegExp(`^${storePath(2, "events")}/\\d{4}-(?:0[1-9]|1[0-2])/[0-9a-f-]{36}\\.json$`).test(path)) };
+// Where an event's file belongs in the layout of `path`.
+const eventHome = (path, event) => path.startsWith(`${storePath(2, "events")}/`) ? recordPath(2, "events", event.id, event.at) : `${storePath(1, "events")}/${event.id}.json`;
 const BOARD = /^团队\/成员与分工\/[^/]+\/个人看板\.md$/;
 const MANAGED = new Set(["personal-tasks", "personal-board"]);
 // The scanner's decision tags (markdown.js); a tag inside inline code never marks a request.
@@ -64,7 +69,7 @@ function parseEvent(path, blob) {
     if (typeof blob?.text !== "string" || Buffer.byteLength(blob.text, "utf8") > MAX_EVENT) return null;
     const event = JSON.parse(blob.text);
     if (!plain(event) || Object.keys(event).sort().join(",") !== "actor,at,entity,entityId,id,parents,patch,schema" || event.schema !== 1 || !UUID.test(event.id)
-      || path !== `${ROOT}/${event.id}.json` || !validLogin(event.actor) || !iso(event.at) || !entityId(event.entity, event.entityId) || !plain(event.patch)
+      || path !== eventHome(path, event) || !validLogin(event.actor) || !iso(event.at) || !entityId(event.entity, event.entityId) || !plain(event.patch)
       || !Array.isArray(event.parents) || event.parents.length > 1000 || new Set(event.parents).size !== event.parents.length
       || event.parents.some(id => typeof id !== "string" || !UUID.test(id) || id === event.id)) return null;
     const creation = !event.parents.length;
@@ -169,7 +174,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   // The observing reader is never the sender of a row.
   const add = row => { if (row.sender !== actor && !rows.has(row.id)) rows.set(row.id, row); };
   const permitted = path => { try { return allowed(path) === true; } catch { return false; } };
-  const visible = path => typeof path === "string" && safePath(path) && !protectedPath(path) && !within(path, STORE) && permitted(path);
+  const visible = path => typeof path === "string" && safePath(path) && !protectedPath(path) && !inStore(path) && permitted(path);
   const managed = path => isPersonalTaskPath(path) || BOARD.test(path);
 
   // Git pairs a rename only above its similarity threshold. An edited move into or out of a place the reader cannot see
@@ -269,10 +274,12 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
 
   const loaded = [];
   if (eventFiles.length) {
-    const legacy = `${base}:${LEGACY_ROOT}/`, legacySpec = change => legacy + change.path.slice(ROOT.length + 1);
-    // A mirror of a legacy event that the repository already held at base is not new. Existence only: nothing is read.
-    const mirrors = await git.blobs(eventFiles.map(({ change }) => legacySpec(change)), { check: true });
-    const fresh = eventFiles.filter(({ change }) => { const found = mirrors.get(legacySpec(change)); return !found || found.missing; });
+    // A mirror of a legacy event that the repository already held at base is not new, nor is an event that the store
+    // move (or a later tidy) carried from Agent/collaboration/events/ into layout 2. Existence only: nothing is read.
+    const name = change => change.path.slice(change.path.lastIndexOf("/") + 1);
+    const specs = change => [`${base}:${LEGACY_ROOT}/${name(change)}`, ...(change.path.startsWith(`${storePath(2, "events")}/`) ? [`${base}:${storePath(1, "events")}/${name(change)}`] : [])];
+    const mirrors = await git.blobs(eventFiles.flatMap(({ change }) => specs(change)), { check: true });
+    const fresh = eventFiles.filter(({ change }) => specs(change).every(spec => { const found = mirrors.get(spec); return !found || found.missing; }));
     const bodies = fresh.length ? await git.blobs(fresh.map(({ change }) => `${head}:${change.path}`)) : new Map();
     // An event equal to its copy in a history pack was written back (a restore, a repair or a write to a packed topic):
     // it is old, not new. It still serves as an ancestor of the batch's new events; a late event no pack holds is new.
@@ -423,7 +430,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     try {
       if (event.entity === "comment") await commentEvent(event);
       else if (event.entity === "decision") await decisionEvent(event);
-    } catch (error) { if (fatal(error)) throw error; notice("git-failed", `${ROOT}/${event.id}.json`, head); }
+    } catch (error) { if (fatal(error)) throw error; notice("git-failed", recordAt("events", event.id, event.at), head); }
   }
 
   const self = roster.find(member => String(member?.id || member?.login || "").toLowerCase() === actor) || {};

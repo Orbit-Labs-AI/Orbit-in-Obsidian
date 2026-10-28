@@ -2,7 +2,8 @@
 const { MarkdownView, parseYaml, stringifyYaml } = require("obsidian");
 const { execFile } = require("node:child_process");
 const { validLogin } = require("./core");
-const { STORE, safePath, within, hiddenPath, archivedPath, splitFrontmatter, mentionSpans } = require("./markdown");
+const { inStore } = require("./store-layout");
+const { safePath, within, hiddenPath, archivedPath, splitFrontmatter, mentionSpans } = require("./markdown");
 const { documentAuthors, documentOwner, canonicalAuthors, documentPolicy } = require("./document-metadata");
 const { renderPerson, pickMembers, MentionSuggest, personColor, personTitle } = require("./people");
 const props = require("./properties");
@@ -172,7 +173,7 @@ class IdentityExtension {
   constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.known = new Set(); this.localCreates = new Map(); this.timers = new Map(); this.contributions = new Map(); this.disposed = false; this.ready = false; this.memberFolders = new MemberFolders(plugin); }
   ensureMemberFolders(login) { return this.memberFolders.ensure(login); }
   get baselinePath() { return `${this.app.vault.configDir}/plugins/orbit-identity/creation-baseline.json`; }
-  allowed(path) { try { this.plugin.validateNotePath(path); return !within(path, STORE); } catch { return false; } }
+  allowed(path) { try { this.plugin.validateNotePath(path); return !inStore(path); } catch { return false; } }
   // Mention pills are display only: a render without a source path (decision threads) or a note in the collaboration
   // store (decision references) still gets them. Hidden, private, archived and excluded paths never do.
   pillPath(path) { if (!path) return true; try { this.plugin.validateNotePath(path); return true; } catch { return false; } }

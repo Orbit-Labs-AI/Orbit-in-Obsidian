@@ -8,7 +8,8 @@
 // being edited are held: they are neither shown nor announced until they end. Journal events (comments, decisions) keep
 // their event IDs and are analyzed as they arrive. The cursor is the newest commit before which every change has ended
 // and been analyzed; a device without one (a new device, or the first run of feed 2) backfills the last 30 days quietly.
-const { archivedPath, STORE, within, safePath } = require("../../orbit-collab-core/markdown");
+const { archivedPath, within, safePath } = require("../../orbit-collab-core/markdown");
+const { inStore } = require("../../orbit-collab-core/store-layout");
 const { rowId, FEED } = require("../../orbit-collab-core/notifications");
 const BACKOFF = [5000, 30000, 120000, 300000], PART = 200, GRACE = 120000, DAY = 86400000, BACKFILL_DAYS = 30;
 // A batch over 2,000 paths or 30 seconds is split; a single commit is analyzed whatever its size.
@@ -55,7 +56,7 @@ class ActivityFeed {
   }
   allowed(path, api) { try { return Boolean(api.workspace?.allowedSource?.(path)) && !archivedPath(path, this.app); } catch { return false; } }
   // Paths that can carry document activity: visible, in scope, outside the Orbit store.
-  relevant(path, api) { return typeof path === "string" && safePath(path) && !within(path, STORE) && this.allowed(path, api); }
+  relevant(path, api) { return typeof path === "string" && safePath(path) && !inStore(path) && this.allowed(path, api); }
   async once(actor, api, { force = false } = {}) {
     if (this.disposed) return {};
     if (this.status.actor !== actor) { this.status = idle(actor); this.retryAt = 0; }

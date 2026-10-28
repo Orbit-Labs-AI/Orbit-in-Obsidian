@@ -14,6 +14,7 @@ const { readingRail } = require("./margin");
 const { CommentPopover } = require("./popover");
 const { settingsFrom, addSettingsTab } = require("./settings");
 const { t, configureI18n } = require("../../orbit-collab-core/i18n");
+const { followLayout } = require("../../orbit-collab-core/store-layout");
 // The retired comments sidebar's view type: leaves a saved layout still holds are closed on start (R5).
 const RETIRED_VIEW = "orbit-comments";
 const CHANGED = "Source or identity changed. Capture the passage again.";
@@ -49,6 +50,8 @@ class OrbitCommentsPlugin extends Plugin {
     this.popover = new CommentPopover(this); this.reattaching = null;
     this.settings = settingsFrom(null);
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
+    // Anchor hints live in the store layout's anchors folder: after a switch they are read again from there.
+    await followLayout(this, () => { const hints = this.service?.hints; if (hints && !hints.disposed) { hints.loading = null; void hints.load(); } });
     try { if (typeof this.loadData === "function") this.settings = settingsFrom(await this.loadData()); } catch { /* Unreadable local data keeps the defaults. */ }
     if (!this.active) return;
     this.registerEditorExtension(createCommentsExtension(this));

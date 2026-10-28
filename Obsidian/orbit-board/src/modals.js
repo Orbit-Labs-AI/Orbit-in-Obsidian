@@ -4,6 +4,7 @@
 const { Modal, Component, setIcon } = require("obsidian");
 const { t } = require("../../orbit-collab-core/i18n");
 const { newId } = require("./core");
+const { place } = require("../../orbit-collab-core/store-layout");
 const { element, input, conflicted, copy, changedFields, assertUnchanged, errorText } = require("./ui");
 
 // Kit text button with an optional lucide icon; mods: primary, quiet, danger, small.
@@ -200,7 +201,7 @@ class ScopeModal extends BoardModal {
   onOpen() {
     this.mount("Scan scope", "narrow");
     const service = this.plugin.provider()?.workspace;
-    element(this.hero, "p", "orbit-board-dialog-lead", "The Board and notifications read only these folders. Agent/collaboration/tasks is always included; hidden, private and archive folders are always skipped.");
+    element(this.hero, "p", "orbit-board-dialog-lead", t("The Board and notifications read only these folders. {path} is always included; hidden, private and archive folders are always skipped.", { path: place("tasks") }));
     this.banner = this.statusLine();
     if (!service) { this.setStatus(this.banner, "Update and enable Orbit Identity first.", "error"); return; }
     const form = element(this.contentEl, "form", "orbit-board-dialog-form");

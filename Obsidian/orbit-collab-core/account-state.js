@@ -8,9 +8,10 @@
 // tombstone stays until it expires, so an older value elsewhere cannot come back). Values are content-free by contract:
 // IDs, logins, paths, times and small flags, never note or comment text. Other members can read these files; they are
 // collaboration records, not secrets.
-const { STORE, assertPhysicalPath } = require("./markdown");
+const { assertPhysicalPath } = require("./markdown");
+const { place } = require("./store-layout");
 
-const ACCOUNTS_ROOT = `${STORE}/accounts`;
+const ACCOUNTS_ROOT_OF = () => place("accounts");
 const SCHEMA = 1;
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -21,7 +22,7 @@ const FILE = /^([a-z][a-z0-9-]{0,31})--([0-9a-f-]{36})\.json$/;
 // account never reaches MAX_BYTES, where readers would ignore the file.
 const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
 
-const accountFolder = login => `${ACCOUNTS_ROOT}/${login}`;
+const accountFolder = login => `${ACCOUNTS_ROOT_OF()}/${login}`;
 const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
 const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 // JSON values only (no undefined, functions, NaN or Infinity), small enough to keep the files small.
@@ -245,7 +246,7 @@ class AccountState {
   async writeText(text) {
     const adapter = this.adapter, path = this.path, base = adapter.getBasePath?.();
     assertPhysicalPath(base, path);
-    for (const folder of [ACCOUNTS_ROOT, this.folder]) if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
+    for (const folder of [ACCOUNTS_ROOT_OF(), this.folder]) if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
     try { if (await adapter.exists(path) && await adapter.read(path) === text) return; } catch { /* Rewritten below. */ }
     let written = false;
     if (base) {
@@ -280,4 +281,6 @@ function deviceIdOf(app) {
   } catch { return null; }
 }
 
-module.exports = { AccountState, ACCOUNTS_ROOT, accountFolder, accountPath, validateFile, deviceIdOf };
+module.exports = { AccountState, accountFolder, accountPath, validateFile, deviceIdOf };
+// Read at access time: the place follows the vault's store layout.
+Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, enumerable: true });
