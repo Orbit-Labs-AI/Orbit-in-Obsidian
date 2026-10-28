@@ -286,4 +286,4 @@ node scripts/release-policy.mjs --base origin/main --head HEAD --branch orbit-co
 
 保存所需草稿，禁用／移除目标插件目录；链接安装只移除链接。保留原生笔记、`Agent/collaboration/` 与旧 `.orbit-collab/events/`。移除 Identity 会使使用方只读／不可用；删除插件不擦除署名、任务笔记、历史或 Git 副本。所有者在界面中删除自己的评论或决策时，会连带隐藏其他成员在其下的回复、回应和选票，直到该所有者恢复它们；删除共享历史须另行协调授权。
 
-[MIT](../../LICENSE) © 2026 Orbit Labs contributors。见[更新日志](CHANGELOG.zh-CN.md)。
+[MIT](../../LICENSE) © 2026 Orbit Labs。见[更新日志](CHANGELOG.zh-CN.md)。

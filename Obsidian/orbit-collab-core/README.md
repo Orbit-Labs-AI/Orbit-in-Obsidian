@@ -286,4 +286,4 @@ Record actual check results, skips and remaining host work in the release PR. Th
 
 Save needed drafts, disable/remove only the intended plugin directories (only links for linked installations), and keep native notes, `Agent/collaboration/` and legacy `.orbit-collab/events/`. Removing Identity makes consumers read-only/unavailable; removing a plugin does not erase attribution, task notes, history or Git copies. An owner who deletes their own comment or decision in the UI also hides, in its cascade, other members' replies, reactions and ballots on it, until that owner restores them; any shared-history removal requires separate coordinated authorization.
 
-[MIT](../../LICENSE) © 2026 Orbit Labs contributors. See [CHANGELOG.md](CHANGELOG.md).
+[MIT](../../LICENSE) © 2026 Orbit Labs. See [CHANGELOG.md](CHANGELOG.md).
