@@ -7,6 +7,8 @@ const nodePath = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { classify } = require("./git");
 const { mergeFile, copyPath, extension } = require("./merge");
+const { storePath, place, inLayout, currentLayout, MARKER } = require("../../orbit-collab-core/store-layout");
+const within = (path, folder) => typeof path === "string" && path.startsWith(`${folder}/`);
 
 const PAUSE = "orbit-sync.pause", INDEX = "orbit-sync-index-", STALE_LOCK = 10 * 60000, MIN_GIT = [2, 38];
 // One cycle per vault at a time, across engine instances and plugin reloads in this window.
@@ -20,9 +22,12 @@ const HOT_MS = 3000;
 // Index snapshots and the members file always; the store's seed files (its README pages and tasks.base, written by
 // every device at startup) only when both sides created them independently (no common version), so a later edit by a
 // person still gets a record. `base` is the merge base's content, or null.
-const SEED = /^Agent\/collaboration\/(?:(?:[^/]+\/)?README\.md|tasks\.base)$/;
-const DERIVED = (path, base = undefined) => /^Agent\/collaboration\/index\/.+\.json$/.test(path) || path === "Agent/collaboration/members.json"
-  || (base === null && SEED.test(path));
+// Layout 2 (collaboration/) nests its README pages one level deeper and keeps tasks.base in records/. Once the store moved
+// (the marker on either side of a merge, or in the active layout), paths under the legacy root merge like derived files
+// too: older builds may still write there, and the tidy pass moves or drops what they wrote (store-move.js).
+const SEED = [/^Agent\/collaboration\/(?:(?:[^/]+\/)?README\.md|tasks\.base)$/, /^collaboration\/(?:(?:[^/]+\/){0,2}README\.md|records\/tasks\.base)$/];
+const DERIVED = (path, base = undefined) => [1, 2].some(layout => within(path, storePath(layout, "index")) && path.endsWith(".json") || path === storePath(layout, "members"))
+  || (base === null && SEED.some(pattern => pattern.test(path))) || (currentLayout() === 2 && inLayout(path, 1));
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 // Executable binaries (and macOS .app bundles) are never committed when new: they are tool output, not team content.
 const EXECUTABLE = /\.(exe|dll|msi|dmg|pkg|so|dylib)$/i, APP_BUNDLE = /(^|\/)[^/]+\.app\/Contents\//i;
@@ -100,7 +105,8 @@ class SyncEngine {
   constructor({ git, fs, root, clock = {}, hooks = {}, settings = {} }) {
     this.git = git; this.fs = fs; this.root = root; this.hooks = hooks;
     this.clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id), random: Math.random, ...clock };
-    this.settings = { fetchMs: 10000, conflictFolder: "Agent/collaboration/conflicts", maxBytes: MAX_BYTES, derived: DERIVED, ...settings };
+    // conflictFolder may be a function: the folder of the store layout active when a record is written.
+    this.settings = { fetchMs: 10000, conflictFolder: () => place("conflicts"), maxBytes: MAX_BYTES, derived: DERIVED, ...settings };
     this.state = { state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], paused: null, next: 0, branch: "", upstream: "", staleLock: false };
     this.held = new Set();
     this.failures = 0; this.running = null; this.again = false; this.stopped = true; this.timer = null; this.touchTimer = null; this.firstTouch = 0;
@@ -458,7 +464,7 @@ class SyncEngine {
     const changed = await this.git.fields(["diff", "--name-only", "-z", before, "HEAD"]);
     if (changed.length) {
       await this.hooks.afterIntegrate?.({ changed, before, git: this.git });
-      if (changed.some(path => path.startsWith(`${this.settings.conflictFolder}/`))) this.hooks.onConflicts?.();
+      if (changed.some(path => [1, 2].some(layout => path.startsWith(`${storePath(layout, "conflicts")}/`)))) this.hooks.onConflicts?.();
     }
     return changed;
   }
@@ -534,7 +540,10 @@ class SyncEngine {
       const time = async rev => Number((await this.git.text(["log", "-1", "--format=%ct", rev, "--", path], { ok: [0, 128] })).trim()) || 0;
       return (await time(theirs)) > (await time(ours)) ? "theirs" : "ours";
     };
-    const derived = (path, base) => { try { return Boolean(this.settings.derived?.(path, base)); } catch { return false; } };
+    // A merge where either side has moved the store treats the legacy root as derived, also on a device whose own layout
+    // switches only after this merge.
+    const moved = await this.present(ours, MARKER) || await this.present(theirs, MARKER);
+    const derived = (path, base) => { try { return (moved && inLayout(path, 1)) || Boolean(this.settings.derived?.(path, base)); } catch { return false; } };
     const merge = async (path, base, mine, other, mode) => {
       const theirsLogin = await author(theirs, path);
       const result = mergeFile({ path, base, ours: mine, theirs: other, theirsLogin, now: new Date(at) });
@@ -595,7 +604,8 @@ class SyncEngine {
       // Drawings that Git merged line by line are a guess at best: ours stays and theirs becomes a copy.
       await merge(path, await this.blobAt(`${mergeBase}:${path}`), await this.blobAt(`${ours}:${path}`), await this.blobAt(`${theirs}:${path}`), "100644");
     }
-    for (const item of records) await put(`${this.settings.conflictFolder}/${item.id}.json`, Buffer.from(JSON.stringify(item, null, 2) + "\n", "utf8"), "100644");
+    const folder = typeof this.settings.conflictFolder === "function" ? this.settings.conflictFolder() : this.settings.conflictFolder;
+    for (const item of records) await put(`${folder}/${item.id}.json`, Buffer.from(JSON.stringify(item, null, 2) + "\n", "utf8"), "100644");
     if (records.length) this.hooks.onConflicts?.(records);
     return records;
   }
