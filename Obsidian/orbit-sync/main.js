@@ -5319,8 +5319,17 @@ function mergeFrontMatter(base, ours, theirs) {
   const pick = key => {
     const bv = b.get(key), ov = om.get(key), tv = tm.get(key);
     if (ov === tv) return ov;
+    // A date that merges to the later one (`updated`) takes the later side even when the other side kept the base: a
+    // contribution taken back on one device never undoes a change that another device made that day or later.
+    if (latestKey(key) && ov !== undefined && tv !== undefined) return later(ov, tv);
     if (ov === bv) return tv;
     if (tv === bv) return ov;
+    // A list that one side deleted and the other changed merges as sets: the deleting side removed every value it had,
+    // so a contributor taken back (the whole Author key, when it came with them) stays gone. Nothing left: the key goes.
+    if (bv !== undefined && (ov === undefined) !== (tv === undefined) && LIST_KEYS.has(key.toLowerCase())) {
+      const empty = `${(ov ?? tv).slice(0, (ov ?? tv).indexOf(":"))}: []\n`, merged = mergeList(key, bv, ov ?? empty, tv ?? empty);
+      if (merged !== null) return listItems(merged)?.items.length ? merged : undefined;
+    }
     // Deleted on one side and changed on the other: keep the changed value.
     if (ov === undefined) return tv;
     if (tv === undefined) return ov;
