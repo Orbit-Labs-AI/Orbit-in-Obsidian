@@ -197,7 +197,7 @@ test("default language is Simplified Chinese and saving English notifies consume
 });
 
 test("Identity catalogs cover all literal t calls and preserve interpolation variables", () => {
-  const catalogs = Object.assign({}, require("../../orbit-collab-core/locales/common"), require("../../orbit-collab-core/locales/identity"));
+  const catalogs = Object.assign({}, require("../../orbit-collab-core/locales/common"), require("../../orbit-collab-core/locales/identity"), require("../../orbit-collab-core/locales/storage"));
   for (const name of ["people.js", "identity-extension.js", "member-folders.js", "../orbit-identity/src/plugin.js"]) {
     const source = fs.readFileSync(path.join(root, name), "utf8");
     for (const match of source.matchAll(/\bt\(("(?:[^"\\]|\\.)*")/g)) assert.ok(Object.hasOwn(catalogs, JSON.parse(match[1])), `${name}: ${match[1]}`);

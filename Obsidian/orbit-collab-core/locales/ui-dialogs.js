@@ -66,7 +66,7 @@ module.exports = {
   "For example: Open tasks this week": "例如：本周未完成的任务",
   "You can't update this view, so a copy will be saved.": "你不能更新这个视图，将另存为副本。",
   "Scan scope": "扫描范围",
-  "The Board and notifications read only these folders. Agent/collaboration/tasks is always included; hidden, private and archive folders are always skipped.": "看板和通知只读取这些文件夹。Agent/collaboration/tasks 始终包含；隐藏、私有和归档文件夹始终跳过。",
+  "The Board and notifications read only these folders. {path} is always included; hidden, private and archive folders are always skipped.": "看板和通知只读取这些文件夹。{path} 始终包含；隐藏、私有和归档文件夹始终跳过。",
   "One folder per line, for example Projects/Launch": "每行一个文件夹，例如 Projects/Launch",
   "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.": "每行一个文件夹（相对于仓库根目录），不支持通配符。留空表示扫描整个仓库。",
   "Whole vault. Or one folder per line, for example Projects/Launch": "整个仓库。也可以每行填一个文件夹，例如 Projects/Launch",

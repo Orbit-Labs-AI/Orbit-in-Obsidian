@@ -4,7 +4,8 @@ const { newId, validateFields, validLogin } = require("./core");
 const { digest, mentions, archivedPath } = require("./markdown");
 const { canEdit, assertCanEdit } = require("./permissions");
 const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash } = require("./comment-anchor");
-const { AnchorHints, HINTS_ROOT, makeHint } = require("./anchor-hints");
+const anchorHints = require("./anchor-hints");
+const { AnchorHints, makeHint } = anchorHints;
 const { quoteMarkdown } = require("./excerpt");
 const clone = value => JSON.parse(JSON.stringify(value));
 const conflict = record => Object.keys(record?.conflicts || {}).length > 0;
@@ -646,4 +647,5 @@ function discussionTopics({ tasks = [], decisions = [], comments = [], actor, me
     && (!member || (who && (member === "@unassigned" ? !group.participants.length : group.people.includes(who))))
     && (!query || [group.title, group.source.path, group.originalPath, ...group.comments.filter(r => !r.values.deleted && !conflict(r)).map(r => r.values.text)].some(value => (value || "").toLocaleLowerCase().includes(query))));
 }
-module.exports = { CommentsService, discussionTopics, topicState, recentDeletion, UNDO_MS, HINTS_ROOT };
+module.exports = { CommentsService, discussionTopics, topicState, recentDeletion, UNDO_MS };
+Object.defineProperty(module.exports, "HINTS_ROOT", { get: () => anchorHints.HINTS_ROOT, enumerable: true });

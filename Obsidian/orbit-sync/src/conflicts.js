@@ -1,6 +1,6 @@
 "use strict";
 
-// Conflict records and the resolver. A record is a small JSON file in Agent/collaboration/conflicts/ that the merge commit
+// Conflict records and the resolver. A record is a small JSON file in the store's conflicts folder that the merge commit
 // carries to everyone; the file keeps the local text, the record holds the other side's text. Resolving changes the note
 // (or not) and deletes the record, which is an ordinary synced change. Old Orbit builds ignore the folder.
 const { Modal } = require("obsidian");
@@ -51,20 +51,23 @@ function setAt(root, pointer, value) {
 }
 
 class ConflictStore {
-  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.records = new Map(); this.loaded = false; }
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.records = new Map(); this.files = new Map(); this.loaded = false; }
   get folder() { return this.plugin.conflictFolder(); }
+  // Records from the active layout's folder and, while legacy ones remain after the store moved, the other layout's.
   async load() {
-    const adapter = this.app.vault.adapter, next = new Map();
-    try {
-      if (await adapter.exists(this.folder)) {
-        for (const file of (await adapter.list(this.folder)).files) {
+    const adapter = this.app.vault.adapter, next = new Map(), files = new Map();
+    const folders = this.plugin.conflictFolders?.() || [this.folder];
+    for (const folder of [this.folder, ...folders.filter(item => item !== this.folder)]) {
+      try {
+        if (!await adapter.exists(folder)) continue;
+        for (const file of (await adapter.list(folder)).files) {
           if (!file.endsWith(".json")) continue;
-          try { const record = validRecord(JSON.parse(await adapter.read(file))); if (record) next.set(record.id, record); } catch { /* A half-synced record is read next time. */ }
+          try { const record = validRecord(JSON.parse(await adapter.read(file))); if (record && !next.has(record.id)) { next.set(record.id, record); files.set(record.id, file); } } catch { /* A half-synced record is read next time. */ }
         }
-      }
-    } catch { /* No folder: no conflicts. */ }
+      } catch { /* No folder: no conflicts. */ }
+    }
     const changed = next.size !== this.records.size || [...next.keys()].some(id => !this.records.has(id));
-    this.records = next; this.loaded = true;
+    this.records = next; this.files = files; this.loaded = true;
     return changed;
   }
   list() { return [...this.records.values()].sort((a, b) => b.at - a.at); }
@@ -74,7 +77,7 @@ class ConflictStore {
       logins: [...new Set([record.oursLogin, record.theirsLogin].filter(Boolean))], at: record.at, kind: record.kind, copyPath: record.copyPath };
   }
   async remove(record) {
-    const path = `${this.folder}/${record.id}.json`, file = this.app.vault.getAbstractFileByPath(path);
+    const path = this.files.get(record.id) || `${this.folder}/${record.id}.json`, file = this.app.vault.getAbstractFileByPath(path);
     if (file) await this.app.vault.delete(file); else if (await this.app.vault.adapter.exists(path)) await this.app.vault.adapter.remove(path);
     this.records.delete(record.id);
   }

@@ -1,6 +1,7 @@
 "use strict";
 const { BasesView, Notice, setIcon } = require("obsidian");
-const { STORE, safePath, within } = require("./markdown");
+const { safePath, within } = require("./markdown");
+const { place } = require("./store-layout");
 const { t } = require("./i18n");
 // Feature-detected: older supported Obsidian versions keep the ordinary board.
 function registerBoardBase(plugin) {
@@ -20,7 +21,7 @@ function registerBoardBase(plugin) {
         for (const entry of group.entries) {
           // Only copy immutable paths. Bases entries are recreated after every query.
           const path = entry.file.path;
-          if (!safePath(path) || !within(path, `${STORE}/tasks`)) continue;
+          if (!safePath(path) || !within(path, place("tasks"))) continue;
           const task = indexed.get(path);
           if (!task || ++count > 500) continue;
           const row = this.root.ownerDocument.createElement("div"); row.className = "orbit-bases-row";

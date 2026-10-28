@@ -7,7 +7,9 @@ const { documentAuthors, documentOwner } = require("./document-metadata");
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const STATES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
-const STORE = "Agent/collaboration";
+const { LEGACY_ROOT, inStore, place, currentLayout } = require("./store-layout");
+// The layout 1 store root, kept for callers that predate layouts. Resolve places through store-layout.js (place, inStore).
+const STORE = LEGACY_ROOT;
 // Applies only while no settings.json exists; a configured scope is never changed automatically.
 const DEFAULT_SCOPE = Object.freeze({ version: 1, rosterSource: "", watchedFolders: [""],
   excludedFolders: ["templates", "attachments", "tools", "memory", "guides", "materials", "collaboration", "Agent/templates", "Agent/attachments"], maxFiles: 5000, maxFileBytes: 1048576 });
@@ -48,9 +50,12 @@ function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
 function within(path, folder) { return folder === "" || path === folder || path.startsWith(`${folder}/`); }
 function inScope(path, scope, managed = true) {
   if (!safePath(path)) return false;
+  const storeTask = managed && within(path, place("tasks")) && !path.endsWith("/README.md");
+  // Layout 2's root, collaboration/, is a default exclusion; the store's task folder is scanned whatever the scope says.
+  if (storeTask && currentLayout() === 2) return true;
   if ((scope.excludedFolders || []).some(folder => within(path, folder))) return false;
-  if (managed && ((within(path, `${STORE}/tasks`) && !path.endsWith("/README.md")) || isPersonalTaskPath(path))) return true;
-  if (within(path, STORE)) return false;
+  if (managed && (storeTask || isPersonalTaskPath(path))) return true;
+  if (inStore(path)) return false;
   return (scope.watchedFolders || []).some(folder => within(path, folder));
 }
 function validateScope(value) {

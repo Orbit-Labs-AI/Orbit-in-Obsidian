@@ -2,7 +2,8 @@
 
 const { Plugin, Modal, Component, MarkdownView, MarkdownRenderer, MarkdownRenderChild, Notice, EditorSuggest, TFile, Scope, Menu, setIcon } = require("obsidian");
 const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
-const { STORE, safePath, archivedPath } = require("../../orbit-collab-core/markdown");
+const { safePath, archivedPath } = require("../../orbit-collab-core/markdown");
+const { place, inStore, followLayout } = require("../../orbit-collab-core/store-layout");
 // decisionState: the vote as every device computes it from its records (phase, effective deadline, counts, result).
 const { newId, validLogin, parseDecisionBlock, tallyDecision, decisionState, safeNotePath } = require("./core");
 // The two-step red delete of the comment threads, so deleting a decision looks and behaves the same.
@@ -1002,7 +1003,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     } else if (!liveDecision) {
       if (cold && !warmError) this.bannerEl.dataset.tone = "info";
       this.bannerEl.textContent = deleted ? t("This decision was deleted.") : warmError ? t("This decision's older history could not be loaded: {message}", { message: warmError })
-        : t(cold ? "Loading this decision from older history…" : "Decision not found. Sync the shared Agent/collaboration/events/ files with your usual Git workflow, then use Refresh. No replacement is created automatically.");
+        : cold ? t("Loading this decision from older history…") : t("Decision not found. Sync the shared {path} files with your usual Git workflow, then use Refresh. No replacement is created automatically.", { path: `${place("events")}/` });
     } else if (diagnostics.length) {
       this.bannerEl.textContent = t("Read-only: the identity journal reports {count} diagnostic(s). Repair the original event files and refresh Orbit Identity. Do not delete history to silence errors.", { count: diagnostics.length });
     } else if (hasConflicts(decision) && repairable(decision)) {
@@ -3504,6 +3505,8 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
   onload() {
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
     this.active = true;
+    // Decision reference notes live in the store layout's decisions folder.
+    void followLayout(this);
     this.renderers = new Set();
     this.modals = new Set();
     this.api = {
@@ -3744,7 +3747,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
 
   async saveReference(id) {
     const api = requireIdentity(this.app); await api.workspace.ensureStore();
-    const path = `${STORE}/decisions/${id}.md`;
+    const path = `${place("decisions")}/${id}.md`;
     if (await this.app.vault.adapter.exists(path)) return path;
     await api.workspace.createDocument(path, `---\nworkspace: agent\n---\n\n${REFERENCE_HEADING}\n\n${decisionBlock(id)}\n`);
     return path;
@@ -3760,7 +3763,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
   async locate(id) {
     const review = reviewsByDecision(this.app).get(id);
     if (review && this.app.vault.getAbstractFileByPath(review.path) instanceof TFile) return { path: review.path, line: 0 };
-    const reference = `${STORE}/decisions/${id}.md`;
+    const reference = `${place("decisions")}/${id}.md`;
     if (this.app.vault.getAbstractFileByPath(reference) instanceof TFile) return { path: reference, line: 0 };
     const needle = JSON.stringify({ id });
     for (const file of this.app.vault.getMarkdownFiles()) {
@@ -3797,7 +3800,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     const api = requireIdentity(this.app);
     if (typeof api.purge !== "function") throw new Error("Update Orbit Identity to delete decisions.");
     const keys = await api.purge("decision", id, { expectedHeads });
-    const file = this.app.vault.getAbstractFileByPath(`${STORE}/decisions/${id}.md`);
+    const file = this.app.vault.getAbstractFileByPath(`${place("decisions")}/${id}.md`);
     if (file instanceof TFile) {
       try { if (generatedReference(await this.app.vault.read(file), id)) await this.app.fileManager.trashFile(file); }
       catch (error) { if (notice) new Notice(t("The decision was deleted, but its note could not be moved to the trash: {message}", { message: errorMessage(error) })); }
@@ -4023,8 +4026,8 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
         if (!api.get("task", link.target)) throw coded("not-found", "No task matches {id}.", { id: link.target });
       } else {
         const file = this.app.vault.getAbstractFileByPath(link.target);
-        if (!safeNotePath(link.target) || !safePath(link.target) || archivedPath(link.target, this.app) || link.target.startsWith(`${STORE}/`) || !(file instanceof TFile) || file.extension !== "md") {
-          throw coded("path", "A page link needs an existing Markdown page outside archive, private and hidden folders and outside Agent/collaboration/.");
+        if (!safeNotePath(link.target) || !safePath(link.target) || archivedPath(link.target, this.app) || inStore(link.target) || !(file instanceof TFile) || file.extension !== "md") {
+          throw coded("path", "A page link needs an existing Markdown page outside archive, private and hidden folders and outside the Orbit store.");
         }
       }
     }
@@ -4131,14 +4134,14 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
   }
 
   // The page an agent's vote goes into: an existing Markdown note where collaboration blocks may go (not archived,
-  // private, hidden, excluded or inside Agent/collaboration/).
+  // private, hidden, excluded or inside the Orbit store, in either layout).
   insertTarget(insert) {
     if (!insert || typeof insert !== "object" || Array.isArray(insert)) throw coded("invalid", "insert must be {path} with at most one of line, after or heading.");
     const unknown = Object.keys(insert).filter(key => !["path", "line", "after", "heading"].includes(key));
     if (unknown.length) throw coded("invalid", "Unknown insert fields: {keys}.", { keys: unknown.join(", ") });
     const path = insert.path;
-    if (typeof path !== "string" || !safePath(path) || archivedPath(path, this.app) || path.startsWith(`${STORE}/`)) {
-      throw coded("path", "insert.path must be a Markdown page outside archive, private and hidden folders and outside Agent/collaboration/.");
+    if (typeof path !== "string" || !safePath(path) || archivedPath(path, this.app) || inStore(path)) {
+      throw coded("path", "insert.path must be a Markdown page outside archive, private and hidden folders and outside the Orbit store.");
     }
     try { this.app.plugins?.plugins?.["orbit-identity"]?.validateNotePath?.(path); } catch (error) { throw coded("path", error.message); }
     const file = this.app.vault.getAbstractFileByPath(path);

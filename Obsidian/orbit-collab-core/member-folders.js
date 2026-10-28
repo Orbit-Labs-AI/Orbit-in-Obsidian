@@ -5,7 +5,8 @@ const paths = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { parseYaml } = require("obsidian");
 const { validLogin } = require("./core");
-const { STORE, assertPhysicalPath, splitFrontmatter, hiddenPath } = require("./markdown");
+const { assertPhysicalPath, splitFrontmatter, hiddenPath } = require("./markdown");
+const { place } = require("./store-layout");
 const { MANAGED_NOTICE } = require("./personal-tasks");
 const { documentPolicy } = require("./document-metadata");
 const { validateAlias } = require("./people");
@@ -14,7 +15,7 @@ const { t } = require("./i18n");
 
 // These paths are data-format defaults, independent of the UI language.
 const ROOTS = Object.freeze({ member: "团队/成员与分工", weekly: "团队/进展汇报/周报" });
-const MAP_ROOT = `${STORE}/member-folders`;
+const MAP_ROOT_OF = () => place("memberFolders");
 const MARKER = "orbit-member-folder.json";
 const TASK_NAME = "任务与待办.md";
 const BOARD_NAME = "个人看板.md";
@@ -113,7 +114,7 @@ class MemberFolders {
     return map;
   }
   async readMap(actor, login) {
-    const path = `${MAP_ROOT}/${login}.json`; this.checkFile(actor, path);
+    const path = `${MAP_ROOT_OF()}/${login}.json`; this.checkFile(actor, path);
     const file = await this.lookup(path);
     if (!file) return { path, file: null, raw: "", map: null };
     if (Array.isArray(file.children)) throw new Error(t("Invalid member-folder ownership map. Preserve it and review before retrying."));
@@ -125,7 +126,7 @@ class MemberFolders {
     const raw = `${JSON.stringify(state.map, null, 2)}\n`;
     this.checkFile(actor, state.path);
     if (!state.file) {
-      await this.ensureParents(actor, MAP_ROOT);
+      await this.ensureParents(actor, MAP_ROOT_OF());
       if (await this.lookup(state.path)) throw new Error(t("Member-folder ownership changed. Refresh before retrying."));
       this.checkFile(actor, state.path); state.file = await this.app.vault.create(state.path, raw);
     } else {
@@ -320,4 +321,6 @@ class MemberFolders {
     return desired;
   }
 }
-module.exports = { MemberFolders, folderPaths, documentPermission, ROOTS, MAP_ROOT, MARKER };
+module.exports = { MemberFolders, folderPaths, documentPermission, ROOTS, MARKER };
+// Read at access time: the place follows the vault's store layout.
+Object.defineProperty(module.exports, "MAP_ROOT", { get: MAP_ROOT_OF, enumerable: true });

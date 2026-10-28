@@ -12,7 +12,10 @@ const { takeOver, restoreObsidianGit, restoreValues, fileStore } = require("./ta
 const configSyncModule = require("./config-sync");
 const ConfigSync = configSyncModule.ConfigSync || configSyncModule;
 
-const CONFLICTS = "Agent/collaboration/conflicts", HOUR = 3600000;
+const { place, storePath, followLayout } = require("../../orbit-collab-core/store-layout");
+// Conflict records go to the active store layout's conflicts folder; the resolver lists both while legacy ones remain.
+const CONFLICT_FOLDERS = () => [storePath(1, "conflicts"), storePath(2, "conflicts")], HOUR = 3600000;
+const inConflicts = path => CONFLICT_FOLDERS().some(folder => String(path).startsWith(`${folder}/`));
 const DEFAULTS = { enabled: true, gitBinary: "", fetchSeconds: 10, letObsidianGit: false, obsidianGit: null, branch: "" };
 const STATE = {
   idle: ["refresh-cw", "Sync starting"], syncing: ["refresh-cw", "Syncing…"], synced: ["check", "Synced {time}"], offline: ["wifi-off", "Offline"],
@@ -137,6 +140,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.active = true; this.lastError = "";
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
     this.local = { ...DEFAULTS, ...(await this.readLocal()) };
+    // The engine reads the layout at every merge; the conflict list follows a switch.
+    await followLayout(this, () => this.queueConflicts(0));
     this.store = new ConflictStore(this);
     try { this.configSync = new ConfigSync(this); } catch (error) { this.configSync = null; this.lastError = error?.message || String(error); }
     this.statusEl = this.addStatusBarItem();
@@ -167,9 +172,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       renderConflict: (container, id, options = {}) => { const record = this.store.get(id); return record && container ? this.renderConflictInto(container, record, options) : null; },
       // Whether a plugin's settings are managed by the team and may be changed on this device.
       teamSettings: id => (this.configSync?.teamSettings ? this.configSync.teamSettings(String(id || "")) : { managed: false, editable: true, maintainers: [], local: [] }) });
-    const touch = file => { if (typeof file?.path === "string" && file.path.startsWith(`${CONFLICTS}/`)) this.queueConflicts(); this.engine?.touch(); };
+    const touch = file => { if (typeof file?.path === "string" && inConflicts(file.path)) this.queueConflicts(); this.engine?.touch(); };
     for (const name of ["modify", "create", "delete"]) this.registerEvent(this.app.vault.on(name, touch));
-    this.registerEvent(this.app.vault.on("rename", (file, old) => { if (String(old).startsWith(`${CONFLICTS}/`)) this.queueConflicts(); touch(file); }));
+    this.registerEvent(this.app.vault.on("rename", (file, old) => { if (inConflicts(old)) this.queueConflicts(); touch(file); }));
     this.registerDomEvent(window, "focus", () => { if (this.engine && !this.engine.stopped && Date.now() - (this.engine.status().at || 0) > 5000) void this.engine.sync("focus"); });
     this.render();
     this.app.workspace.onLayoutReady(() => { void this.run(() => this.boot()); });
@@ -208,7 +213,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     else if ("gitBinary" in patch || "fetchSeconds" in patch || "branch" in patch || patch.enabled === true || patch.letObsidianGit === false) { await this.stopEngine(); await this.boot(); }
     this.render();
   }
-  conflictFolder() { return CONFLICTS; }
+  conflictFolder() { return place("conflicts"); }
+  conflictFolders() { return CONFLICT_FOLDERS(); }
   identity() { const api = this.app.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; }
   async run(action) {
     try { return await action(); }
@@ -266,7 +272,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   createEngine(root, binary) {
     const { execFile } = require("node:child_process"), fs = require("node:fs").promises;
     const git = createGit({ execFile, cwd: root, binary, env: process.env });
-    return new SyncEngine({ git, fs, root, settings: { fetchMs: Math.max(5, Number(this.local.fetchSeconds) || 10) * 1000, conflictFolder: CONFLICTS, branch: this.local.branch || "" },
+    return new SyncEngine({ git, fs, root, settings: { fetchMs: Math.max(5, Number(this.local.fetchSeconds) || 10) * 1000, conflictFolder: () => place("conflicts"), branch: this.local.branch || "" },
       hooks: {
         onStatus: status => { this.render(); this.claim(status); },
         saveEditors: () => this.saveEditors(),

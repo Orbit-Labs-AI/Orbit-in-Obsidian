@@ -14,7 +14,8 @@
 // editor's first change) to the newest commit and updates the row in place (same ID: no second banner). When that net
 // diff is empty, because the editor restored the text, the row leaves the inbox. A read row ends its episode; the next
 // change starts a new row.
-const { archivedPath, STORE, within, safePath } = require("../../orbit-collab-core/markdown");
+const { archivedPath, within, safePath } = require("../../orbit-collab-core/markdown");
+const { inStore } = require("../../orbit-collab-core/store-layout");
 const { rowId, FEED } = require("../../orbit-collab-core/notifications");
 const BACKOFF = [5000, 30000, 120000, 300000], PART = 200, GRACE = 120000, DAY = 86400000, BACKFILL_DAYS = 30;
 // A batch over 2,000 paths or 30 seconds is split; a single commit is analyzed whatever its size.
@@ -63,7 +64,7 @@ class ActivityFeed {
   }
   allowed(path, api) { try { return Boolean(api.workspace?.allowedSource?.(path)) && !archivedPath(path, this.app); } catch { return false; } }
   // Paths that can carry document activity: visible, in scope, outside the Orbit store.
-  relevant(path, api) { return typeof path === "string" && safePath(path) && !within(path, STORE) && this.allowed(path, api); }
+  relevant(path, api) { return typeof path === "string" && safePath(path) && !inStore(path) && this.allowed(path, api); }
   async once(actor, api, { force = false } = {}) {
     if (this.disposed) return {};
     if (this.status.actor !== actor) { this.status = idle(actor); this.retryAt = 0; }

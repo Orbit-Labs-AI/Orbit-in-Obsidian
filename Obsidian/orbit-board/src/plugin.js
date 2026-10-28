@@ -21,6 +21,7 @@ const { postsPanel } = require("./posts-panel");
 const { reviewsPanel } = require("./reviews-panel");
 const { reviewState } = require("../../orbit-collab-core/review-state");
 const { formatFrequency, pickTasks, taskItem } = require("../../orbit-collab-core/pickers");
+const { place, followLayout } = require("../../orbit-collab-core/store-layout");
 
 const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Posts"]];
 // Mentions and Posts start on the current member; Tasks, Reviews and Decisions start on All.
@@ -342,7 +343,7 @@ class OrbitBoardView extends ItemView {
     const snapshot = this.plugin.snapshot(), exportable = ["tasks", "mentions"].includes(this.mode);
     openMenu(this.plugin, [
       { title: "Refresh", icon: "refresh-cw", action: async () => { const api = await this.plugin.readyProvider(); await api.workspace?.scan(); this.plugin.notify(); } },
-      { title: "Open task Bases", icon: "table-2", action: async () => { const api = this.plugin.provider(); await api.workspace.ensureStore(); await this.app.workspace.openLinkText("Agent/collaboration/tasks.base", "", false); } },
+      { title: "Open task Bases", icon: "table-2", action: async () => { const api = this.plugin.provider(); await api.workspace.ensureStore(); await this.app.workspace.openLinkText(place("tasksBase"), "", false); } },
       { title: "Export visible items to Canvas", icon: "layout-dashboard", disabled: !exportable, action: () => this.exportCanvas() },
       { title: "Scan scope…", icon: "folder-search", action: () => new ScopeModal(this.plugin).open() },
       "separator",
@@ -723,6 +724,8 @@ class OrbitBoardPlugin extends Plugin {
     this.prefs = prefsFrom(null);
     try { if (typeof this.loadData === "function") this.prefs = prefsFrom(await this.loadData()); } catch { /* Unreadable local data keeps the defaults. */ }
     this.teamPrefs = this.prefs;
+    // Store paths (the task Bases file, decision notes) follow the vault's store layout; a switch redraws the views.
+    await followLayout(this, () => this.notify());
     // The role or the policy changed: the View options hint follows.
     this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => {
       for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) leaf.view?.renderTeamHint?.();
