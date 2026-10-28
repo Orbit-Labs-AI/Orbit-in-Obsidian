@@ -33,7 +33,7 @@ const { t, language } = require("./i18n");
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 // The diff view groups one editor's consecutive commits to the note less than VIEW_GAP apart into one change, so a
 // morning's editing reads as one entry even when it spanned several sessions.
-const VIEW_GAP = 30 * 60000, LIMIT = 200, SHOWN = 40, CONTEXT = 3, SEEN_KEY = "orbit-changes-seen", SEEN_MAX = 1000;
+const VIEW_GAP = 30 * 60000, LIMIT = 100, SHOWN = 40, CONTEXT = 3, SEEN_KEY = "orbit-changes-seen", SEEN_MAX = 1000;
 const STYLE_ID = "orbit-changes-style";
 
 function validChange(change) {
@@ -48,6 +48,18 @@ async function withGit(app, work) {
 }
 const blobText = (blobs, spec) => { const blob = spec ? blobs.get(spec) : null; return typeof blob?.text === "string" ? normalize(blob.text) : null; };
 
+// Where HEAD is now and which paths changed since `from` (both names of a rename): { head, paths } with paths null when
+// that cannot be told (no `from`, rewritten history). Read only: rev-parse and diff --raw.
+async function movedPaths(app, from) {
+  return withGit(app, async git => {
+    const head = await git.head();
+    if (!head || !SHA.test(from || "") || from === head) return { head, paths: from === head ? new Set() : null };
+    if (!(await git.exists(from))) return { head, paths: null };
+    const paths = new Set();
+    for (const entry of await git.diff(from, head)) { paths.add(entry.path); if (entry.oldPath) paths.add(entry.oldPath); }
+    return { head, paths };
+  });
+}
 // A note's changes, newest first: [{ path, oldPath, base, head, editor, at, firstAt, commits }]. path is the note's name
 // at head, oldPath its name at base ("" when the change created it). Commits by authors without a GitHub noreply address
 // count with editor "".
@@ -58,7 +70,9 @@ async function listChanges(app, path, { limit = LIMIT } = {}) {
     for (const commit of commits) {
       const entry = commit.paths[0] || { status: "M", path, oldPath: path }, editor = commit.login || "";
       const session = parseTrailers(commit.message).find(item => item.path === entry.path)?.session || "";
-      const joins = open && open.editor === editor && editor && (commit.at - open.last < VIEW_GAP || (session && session === open.session));
+      // A change holds only its editor's work: it ends where another commit (a merge, another member's commit to any
+      // file) came in between, so base..head never carries someone else's merged text.
+      const joins = open && open.editor === editor && editor && commit.parents[0] === open.head && (commit.at - open.last < VIEW_GAP || (session && session === open.session));
       if (!joins) {
         open = { path: entry.path, oldPath: entry.status === "A" ? "" : entry.oldPath || entry.path, base: entry.status === "A" ? "" : commit.parents[0] || "",
           head: commit.sha, editor, at: commit.at, firstAt: commit.at, last: commit.at, session, commits: 0 };
@@ -436,4 +450,4 @@ async function openChanges(app, path, options = {}) {
   new ChangesModal(app).open();
 }
 
-module.exports = { revealChange, openChanges, listChanges, readChange, changeSizes, lastSeen, markSeen, headMarks, lineMap, sizes, validChange };
+module.exports = { revealChange, openChanges, listChanges, movedPaths, readChange, changeSizes, lastSeen, markSeen, headMarks, lineMap, sizes, validChange };
