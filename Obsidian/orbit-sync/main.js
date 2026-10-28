@@ -2571,7 +2571,7 @@ module.exports = {
   "Drawings keep their own properties; nothing was changed.": "绘图文件保留自己的属性，未做任何修改。",
   "Split Explorer is still loading. Try again in a moment.": "分区资源管理器仍在加载，请稍后再试。",
   "Automatically record document authors": "自动记录文档作者",
-  "Notes you create on this device in the Human section record you as author at once. When you edit a note's text in the Human section, you join its authors and its update date becomes today, without interrupting your typing. Notes from Git and imports are never relabeled.": "在本机人类分区新建的笔记会立即记录你为作者。你在人类分区编辑笔记正文时，会自动加入作者并把更新日期设为今天，不会打断输入。从 Git 拉取或导入的笔记不会被改动。",
+  "Notes you create on this device in the Human section record you as author at once. When you change a note's text in the Human section, you join its authors and its update date becomes today, without interrupting your typing; if you undo the change, both go back. In the Agent section only the dates follow your edits. Notes from Git and imports are never relabeled.": "在本机人类分区新建的笔记会立即记录你为作者。你修改人类分区笔记的正文后，会自动加入作者并把更新日期设为今天，不会打断输入；如果你把改动撤销或删回原样，这两项也会一并还原。智能体分区的笔记只更新日期。从 Git 拉取或导入的笔记不会被改动。",
   "Enable local reminders": "启用本机提醒",
   "Enable the matching collaboration plugin to open this reminder.": "请启用对应的协作插件，再打开这条提醒。",
   "Local reminders are not ready.": "本机提醒尚未就绪。",
