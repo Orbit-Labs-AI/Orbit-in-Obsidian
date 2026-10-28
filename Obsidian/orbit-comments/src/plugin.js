@@ -11,6 +11,8 @@ const { SelectionToolbar } = require("../../orbit-collab-core/comment-selection"
 const { createCommentsExtension } = require("./editor-extension");
 const { trackReadingSelection, sectionTop } = require("./reading-selection");
 const { readingRail } = require("./margin");
+const { listChanges, openChanges, lastSeen, markSeen } = require("../../orbit-collab-core/changes");
+const { watchHead } = require("../../orbit-collab-core/git-history");
 const { CommentPopover } = require("./popover");
 const { settingsFrom, addSettingsTab } = require("./settings");
 const { t, configureI18n } = require("../../orbit-collab-core/i18n");
@@ -18,6 +20,8 @@ const { t, configureI18n } = require("../../orbit-collab-core/i18n");
 const RETIRED_VIEW = "orbit-comments";
 const CHANGED = "Source or identity changed. Capture the passage again.";
 const FLASH_MS = 1700, SETTLE_MS = 1500;
+// A note's changes are read from Git again this long after HEAD moved (a pull or Orbit Sync's own commit).
+const CHANGES_DELAY = 3000;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag); el.className = className;
@@ -107,7 +111,63 @@ class OrbitCommentsPlugin extends Plugin {
       react: (id, value, options) => comments().react(id, value, options),
       reactions: id => comments().reactions(id) });
     this.ensureProvider();
-    this.app.workspace.onLayoutReady(() => { if (!this.active) return; this.layoutReady = true; this.retireSidebar(); this.ensureProvider(); this.announce(); this.updateBubbles(); });
+    this.app.workspace.onLayoutReady(() => {
+      if (!this.active) return; this.layoutReady = true; this.retireSidebar(); this.ensureProvider(); this.announce(); this.updateBubbles();
+      // HEAD moved: the notes on screen may have new changes by other members.
+      const root = this.app.vault.adapter?.getBasePath?.();
+      if (root) { try { this.stopHead = watchHead({ root, onChange: () => this.changesMoved() }); } catch { this.stopHead = null; } }
+    });
+    // A note no longer shown on any leaf ends its visit: the next open compares against this look.
+    this.registerEvent(this.app.workspace.on("layout-change", () => this.endVisits()));
+  }
+  // ----- Changes by other members (changes.js): the margin's changes button and the diff view -----
+  // The cached changes of a note ({ others, all }), or null until Git was read; reading starts here when needed. A stale
+  // entry (HEAD moved) keeps answering while it is read again, so the button does not flicker.
+  changesOf(path) {
+    if (!this.active || typeof path !== "string" || !/\.md$/i.test(path) || archivedPath(path, this.app)) return null;
+    const cache = (this.changeCache ||= new Map()), entry = cache.get(path) || {}, actor = this.provider()?.getActor?.() || "";
+    // Other members' changes, by the current identity (it may load after the first read).
+    const answer = value => (value ? { all: value.all, others: actor ? value.all.filter(change => change.editor && change.editor !== actor) : [] } : null);
+    if ((entry.value && !entry.stale) || entry.loading) return answer(entry.value);
+    const token = {}; cache.set(path, { ...entry, loading: token });
+    const settle = value => {
+      if (!this.active || cache.get(path)?.loading !== token) return;
+      cache.set(path, { value, stale: false, loading: null });
+      this.changesShown(path);
+    };
+    void listChanges(this.app, path).then(all => settle({ all }), () => settle(entry.value || { all: [] }));
+    return answer(entry.value);
+  }
+  changesShown(path) { for (const rail of this.rails || []) if (rail.alive && rail.path === path) { rail.syncChanges(path); rail.applyState(); rail.place(); } }
+  changesMoved() {
+    if (!this.active) return;
+    clearTimeout(this.changesTimer);
+    this.changesTimer = setTimeout(() => {
+      if (!this.active) return;
+      const shown = new Set([...(this.rails || [])].filter(rail => rail.alive && rail.path).map(rail => rail.path)), cache = this.changeCache || new Map();
+      // Notes off screen are read again when they show; notes on screen now.
+      for (const [path, entry] of [...cache]) { if (shown.has(path)) cache.set(path, { ...entry, stale: true, loading: null }); else cache.delete(path); }
+      for (const path of shown) this.changesOf(path);
+    }, CHANGES_DELAY);
+  }
+  // What counts as seen on this visit: the member's last look before the note was opened. Opening a note is a look, so
+  // the next visit starts from now; the dot stays for this visit until the diff view opens.
+  changesSince(path) {
+    const visits = (this.visits ||= new Map());
+    if (!visits.has(path)) {
+      const actor = this.provider()?.getActor?.() || "";
+      visits.set(path, lastSeen(this.app, actor, path)); markSeen(this.app, actor, path);
+    }
+    return visits.get(path);
+  }
+  endVisits() {
+    if (!this.visits?.size) return;
+    const open = new Set(this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view?.file?.path).filter(Boolean));
+    for (const path of [...this.visits.keys()]) if (!open.has(path)) this.visits.delete(path);
+  }
+  async openNoteChanges(path) {
+    const since = this.changesSince(path);
+    await openChanges(this.app, path, { since, onSeen: () => { this.visits?.set(path, Date.now()); this.changesShown(path); } });
   }
   provider() { const api = this.app.plugins?.plugins?.["orbit-identity"]?.api; return this.active && api?.version === 1 && api.comments?.version === 1 ? api : null; }
   requireProvider() { this.ensureProvider?.(); const api = this.provider(); if (!api) throw new Error("Enable matching Orbit Identity before using document comments."); return api; }
@@ -562,6 +622,7 @@ class OrbitCommentsPlugin extends Plugin {
     const unregister = this.unregister; this.unregister = null; this.registeredWith = null; this.service = null; this.announced = null;
     try { unregister?.(); } catch { /* Identity unloaded first and disposed the service. */ }
     this.reattaching = null;
+    try { this.stopHead?.(); } catch { /* Already stopped. */ } this.stopHead = null; clearTimeout(this.changesTimer); this.changeCache?.clear();
   }
 }
 module.exports = OrbitCommentsPlugin;

@@ -191,6 +191,22 @@ body .orbit-comments-margin button.orbit-comments-margin-chip[data-tone="orange"
 .orbit-comments-margin-chip-icon { display: inline-flex; }
 .orbit-comments-margin-chip-icon svg { width: 13px; height: 13px; }
 .orbit-comments-margin-chip > span:empty { display: none; }
+/* Folded or compact: the round changes button (other members' changes, changes.js) directly left of the chip and as
+   tall as it, or alone at the chip's place on a note without comments. An accent dot marks unseen changes. */
+body .orbit-comments-margin button.orbit-comments-margin-changes {
+  --orbit-comments-tint: hsla(var(--interactive-accent-hsl), .1);
+  position: absolute; inset-inline-end: 0; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; min-height: 24px; padding: 0; margin: 0;
+  border: 0; border-radius: 12px; background: linear-gradient(var(--orbit-comments-tint), var(--orbit-comments-tint)), var(--background-primary); box-shadow: none;
+  color: var(--text-muted); pointer-events: auto; cursor: pointer;
+}
+body .orbit-comments-margin button.orbit-comments-margin-changes.is-beside { inset-inline-end: 28px; }
+body .orbit-comments-margin button.orbit-comments-margin-changes:hover { --orbit-comments-tint: hsla(var(--interactive-accent-hsl), .22); color: var(--text-accent); }
+body .orbit-comments-margin button.orbit-comments-margin-changes.has-unseen { color: var(--text-accent); }
+.orbit-comments-margin-changes-icon { display: inline-flex; }
+.orbit-comments-margin-changes-icon svg { width: 13px; height: 13px; }
+.orbit-comments-margin .orbit-comments-changes-tool { position: relative; }
+.orbit-comments-changes-dot { display: none; position: absolute; top: 3px; inset-inline-end: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--interactive-accent); box-shadow: 0 0 0 1.5px var(--background-primary); pointer-events: none; }
+.orbit-comments-margin :is(.orbit-comments-margin-changes, .orbit-comments-changes-tool).has-unseen > .orbit-comments-changes-dot { display: block; }
 /* A folding rail's header shows only while the pointer moves over the open rail with no note under it and the text
    at rest, or while one of its controls has keyboard focus. It never moves the notes when it hides. */
 .orbit-comments-margin.is-foldable .orbit-comments-margin-header { opacity: 0; transform: translateY(-4px); pointer-events: none; }
@@ -205,7 +221,7 @@ body .orbit-comments-margin button.orbit-comments-margin-chip[data-tone="orange"
 @keyframes orbit-comments-fade-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) {
   .orbit-comments-margin.is-foldable:not(.is-folded) .orbit-comments-note { animation: orbit-comments-note-in 220ms ease-out; }
-  .orbit-comments-margin.is-folded :is(.orbit-comments-note, .orbit-comments-margin-chip) { animation: orbit-comments-fade-in 120ms ease-out; }
+  .orbit-comments-margin.is-folded :is(.orbit-comments-note, .orbit-comments-margin-chip, .orbit-comments-margin-changes) { animation: orbit-comments-fade-in 120ms ease-out; }
   .orbit-comments-margin.is-foldable .orbit-comments-margin-header { transition: opacity 140ms ease, transform 140ms ease; }
 }
 

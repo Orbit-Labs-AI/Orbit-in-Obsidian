@@ -38,6 +38,8 @@ const { SelectionToolbar } = __orbitUse("orbit-collab-core/comment-selection.js"
 const { createCommentsExtension } = __orbitUse("orbit-comments/src/editor-extension.js");
 const { trackReadingSelection, sectionTop } = __orbitUse("orbit-comments/src/reading-selection.js");
 const { readingRail } = __orbitUse("orbit-comments/src/margin.js");
+const { listChanges, openChanges, lastSeen, markSeen } = __orbitUse("orbit-collab-core/changes.js");
+const { watchHead } = __orbitUse("orbit-collab-core/git-history.js");
 const { CommentPopover } = __orbitUse("orbit-comments/src/popover.js");
 const { settingsFrom, addSettingsTab } = __orbitUse("orbit-comments/src/settings.js");
 const { t, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
@@ -45,6 +47,8 @@ const { t, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
 const RETIRED_VIEW = "orbit-comments";
 const CHANGED = "Source or identity changed. Capture the passage again.";
 const FLASH_MS = 1700, SETTLE_MS = 1500;
+// A note's changes are read from Git again this long after HEAD moved (a pull or Orbit Sync's own commit).
+const CHANGES_DELAY = 3000;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag); el.className = className;
@@ -134,7 +138,63 @@ class OrbitCommentsPlugin extends Plugin {
       react: (id, value, options) => comments().react(id, value, options),
       reactions: id => comments().reactions(id) });
     this.ensureProvider();
-    this.app.workspace.onLayoutReady(() => { if (!this.active) return; this.layoutReady = true; this.retireSidebar(); this.ensureProvider(); this.announce(); this.updateBubbles(); });
+    this.app.workspace.onLayoutReady(() => {
+      if (!this.active) return; this.layoutReady = true; this.retireSidebar(); this.ensureProvider(); this.announce(); this.updateBubbles();
+      // HEAD moved: the notes on screen may have new changes by other members.
+      const root = this.app.vault.adapter?.getBasePath?.();
+      if (root) { try { this.stopHead = watchHead({ root, onChange: () => this.changesMoved() }); } catch { this.stopHead = null; } }
+    });
+    // A note no longer shown on any leaf ends its visit: the next open compares against this look.
+    this.registerEvent(this.app.workspace.on("layout-change", () => this.endVisits()));
+  }
+  // ----- Changes by other members (changes.js): the margin's changes button and the diff view -----
+  // The cached changes of a note ({ others, all }), or null until Git was read; reading starts here when needed. A stale
+  // entry (HEAD moved) keeps answering while it is read again, so the button does not flicker.
+  changesOf(path) {
+    if (!this.active || typeof path !== "string" || !/\.md$/i.test(path) || archivedPath(path, this.app)) return null;
+    const cache = (this.changeCache ||= new Map()), entry = cache.get(path) || {}, actor = this.provider()?.getActor?.() || "";
+    // Other members' changes, by the current identity (it may load after the first read).
+    const answer = value => (value ? { all: value.all, others: actor ? value.all.filter(change => change.editor && change.editor !== actor) : [] } : null);
+    if ((entry.value && !entry.stale) || entry.loading) return answer(entry.value);
+    const token = {}; cache.set(path, { ...entry, loading: token });
+    const settle = value => {
+      if (!this.active || cache.get(path)?.loading !== token) return;
+      cache.set(path, { value, stale: false, loading: null });
+      this.changesShown(path);
+    };
+    void listChanges(this.app, path).then(all => settle({ all }), () => settle(entry.value || { all: [] }));
+    return answer(entry.value);
+  }
+  changesShown(path) { for (const rail of this.rails || []) if (rail.alive && rail.path === path) { rail.syncChanges(path); rail.applyState(); rail.place(); } }
+  changesMoved() {
+    if (!this.active) return;
+    clearTimeout(this.changesTimer);
+    this.changesTimer = setTimeout(() => {
+      if (!this.active) return;
+      const shown = new Set([...(this.rails || [])].filter(rail => rail.alive && rail.path).map(rail => rail.path)), cache = this.changeCache || new Map();
+      // Notes off screen are read again when they show; notes on screen now.
+      for (const [path, entry] of [...cache]) { if (shown.has(path)) cache.set(path, { ...entry, stale: true, loading: null }); else cache.delete(path); }
+      for (const path of shown) this.changesOf(path);
+    }, CHANGES_DELAY);
+  }
+  // What counts as seen on this visit: the member's last look before the note was opened. Opening a note is a look, so
+  // the next visit starts from now; the dot stays for this visit until the diff view opens.
+  changesSince(path) {
+    const visits = (this.visits ||= new Map());
+    if (!visits.has(path)) {
+      const actor = this.provider()?.getActor?.() || "";
+      visits.set(path, lastSeen(this.app, actor, path)); markSeen(this.app, actor, path);
+    }
+    return visits.get(path);
+  }
+  endVisits() {
+    if (!this.visits?.size) return;
+    const open = new Set(this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view?.file?.path).filter(Boolean));
+    for (const path of [...this.visits.keys()]) if (!open.has(path)) this.visits.delete(path);
+  }
+  async openNoteChanges(path) {
+    const since = this.changesSince(path);
+    await openChanges(this.app, path, { since, onSeen: () => { this.visits?.set(path, Date.now()); this.changesShown(path); } });
   }
   provider() { const api = this.app.plugins?.plugins?.["orbit-identity"]?.api; return this.active && api?.version === 1 && api.comments?.version === 1 ? api : null; }
   requireProvider() { this.ensureProvider?.(); const api = this.provider(); if (!api) throw new Error("Enable matching Orbit Identity before using document comments."); return api; }
@@ -589,6 +649,7 @@ class OrbitCommentsPlugin extends Plugin {
     const unregister = this.unregister; this.unregister = null; this.registeredWith = null; this.service = null; this.announced = null;
     try { unregister?.(); } catch { /* Identity unloaded first and disposed the service. */ }
     this.reattaching = null;
+    try { this.stopHead?.(); } catch { /* Already stopped. */ } this.stopHead = null; clearTimeout(this.changesTimer); this.changeCache?.clear();
   }
 }
 module.exports = OrbitCommentsPlugin;
@@ -628,6 +689,29 @@ module.exports = {
 
 // Orbit Collab 0.0.6: document changes, the changes button, the diff view and edit highlights.
 module.exports = {
+  // Notify: a task you created was completed (Activity, kind task).
+  "{name} completed your task {item}": "{name} 完成了你的任务{item}",
+  "{name} completed your task": "{name} 完成了你的任务",
+  // Comments: the changes button beside the comment chip and in the open rail's header.
+  "Show changes by other members": "查看其他成员的修改",
+  "Show changes by other members (new changes)": "查看其他成员的修改（有新修改）",
+  // The diff view.
+  "Changes to {name}": "「{name}」的修改",
+  "Changes": "修改",
+  "Loading changes…": "正在读取修改…",
+  "No other member has changed this note yet.": "还没有其他成员修改过这篇笔记。",
+  "Git could not read this note's history.": "Git 无法读取这篇笔记的历史。",
+  "Changes need a desktop vault that is a Git repository.": "查看修改需要桌面端的库，且库是一个 Git 仓库。",
+  "This change is unavailable.": "这次修改已无法读取。",
+  "This note is over 1 MiB, so its changes are not shown.": "这篇笔记超过 1 MiB，不显示修改。",
+  "Since you last looked": "自上次查看以来",
+  "Changes since you last looked": "自上次查看以来的修改",
+  "{count} changes": "{count} 次修改",
+  "New": "新",
+  "{name} · {time}": "{name} · {time}",
+  "Highlight in the note": "在笔记中高亮",
+  "{count} unchanged lines": "{count} 行未改动",
+  "No difference: the text is as it was before this change.": "没有差异：内容已与修改前相同。",
 };
 
 },
@@ -8574,6 +8658,8 @@ const { normalize, blocks, widenLines } = __orbitUse("orbit-collab-core/excerpt.
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 
 const FLASH_MS = 1800, STYLE_ID = "orbit-reveal-style", FLASH = "orbit-reveal-flash";
+// The highlight of a document change: longer, in green, lines and words (changes.js).
+const CHANGE_MS = 6000, CHANGE = "orbit-change-flash";
 const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-[\s\S]*?-->/g;
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 const KEY = /^[0-9a-f]{16}$/;
@@ -8698,7 +8784,10 @@ function resolveTarget(text, target = {}) {
 
 // The flash style, once per document (popout windows have their own).
 function ensureStyle(doc) {
-  if (!doc || doc.getElementById?.(STYLE_ID)) return;
+  // A bundle from before the change highlight may have added the style first: its copy lacks the change rules.
+  const existing = doc?.getElementById?.(STYLE_ID);
+  if (!doc || (existing && existing.textContent.includes(CHANGE))) return;
+  existing?.remove?.();
   const style = doc.createElement("style");
   style.id = STYLE_ID;
   style.textContent = `@keyframes orbit-reveal-fade {
@@ -8707,7 +8796,20 @@ function ensureStyle(doc) {
 }
 .${FLASH} { animation: orbit-reveal-fade var(--orbit-reveal-ms, ${FLASH_MS}ms) ease-out forwards; border-radius: var(--radius-s, 4px); }
 .cm-line.${FLASH} { border-radius: 0; }
+/* Document changes (changes.js): what another member added or changed, in green, for a few seconds. */
+@keyframes orbit-change-fade {
+  0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }
+  100% { background-color: transparent; }
+}
+.${CHANGE} { animation: orbit-change-fade var(--orbit-reveal-ms, ${CHANGE_MS}ms) ease-out forwards; border-radius: 3px; }
+.cm-line.${CHANGE} { border-radius: 0; box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }
+.${CHANGE}.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }
+@keyframes orbit-change-word {
+  0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }
+  100% { background-color: transparent; }
+}
 @media (prefers-reduced-motion: reduce) {
+  .${CHANGE}, .${CHANGE}.is-word { animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22); }
   .${FLASH} { animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent); outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
   .cm-line.${FLASH} { outline: none; }
 }`;
@@ -8715,16 +8817,16 @@ function ensureStyle(doc) {
 }
 
 // Flashes an element (row, card, comment): scrolls it into view and adds the shared flash class for flashMs.
-function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center" } = {}) {
+function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center", className = FLASH } = {}) {
   if (!element?.classList) return false;
   ensureStyle(element.ownerDocument);
   try { if (scroll) element.scrollIntoView?.({ block, behavior: "auto" }); } catch { /* Detached element. */ }
-  element.classList.remove(FLASH);
+  element.classList.remove(className);
   void element.offsetWidth; // Restart the animation when the same element flashes twice.
   element.style?.setProperty?.("--orbit-reveal-ms", `${flashMs}ms`);
-  element.classList.add(FLASH);
+  element.classList.add(className);
   clearTimeout(element.__orbitRevealTimer);
-  element.__orbitRevealTimer = setTimeout(() => { element.classList.remove(FLASH); element.style?.removeProperty?.("--orbit-reveal-ms"); }, flashMs);
+  element.__orbitRevealTimer = setTimeout(() => { element.classList.remove(className); element.style?.removeProperty?.("--orbit-reveal-ms"); }, flashMs);
   return true;
 }
 
@@ -8776,6 +8878,59 @@ function flashEditor(cm, { from, to, line, endLine, range }, flashMs, center = t
   cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
 }
 
+// Change highlights in Source and Live Preview: whole lines ({ lines: [0-based] }) and word ranges ({ marks: [{ line,
+// from, to }] with columns in that line), fading over flashMs; the first one is scrolled into the middle. Returns how many
+// decorations were placed.
+function flashChanges(cm, { lines = [], marks = [] } = {}, flashMs = CHANGE_MS, center = true) {
+  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
+  ensureStyle(cm.dom?.ownerDocument);
+  if (!kit.installed.has(cm)) {
+    if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
+    kit.installed.add(cm);
+  }
+  const style = { attributes: { style: `--orbit-reveal-ms: ${flashMs}ms` } }, decorations = [], starts = [];
+  for (const line of new Set(lines)) {
+    if (!Number.isInteger(line) || line < 0 || line >= doc.lines) continue;
+    const from = doc.line(line + 1).from;
+    decorations.push(kit.Decoration.line({ class: CHANGE, ...style }).range(from)); starts.push(from);
+  }
+  for (const mark of marks) {
+    if (!Number.isInteger(mark?.line) || mark.line < 0 || mark.line >= doc.lines) continue;
+    const info = doc.line(mark.line + 1), lead = mark.line === 0 ? shift : 0;
+    const from = Math.min(info.to, info.from + lead + mark.from), to = Math.min(info.to, info.from + lead + mark.to);
+    if (to > from) { decorations.push(kit.Decoration.mark({ class: `${CHANGE} is-word`, ...style }).range(from, to)); starts.push(from); }
+  }
+  if (!decorations.length) return 0;
+  const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
+  if (center) effects.push(kit.EditorView.scrollIntoView(Math.min(...starts), { y: "center" }));
+  cm.dispatch({ effects });
+  clearTimeout(cm.__orbitRevealTimer);
+  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
+  return decorations.length;
+}
+// Change highlights in Reading view: the rendered sections that hold any of the lines (0-based), the first one scrolled
+// into view. Sections render lazily, so the first line is scrolled to first and the rest are found as they appear.
+async function flashSections(view, lines, flashMs = CHANGE_MS) {
+  const wanted = [...new Set(lines)].filter(Number.isInteger).sort((a, b) => a - b);
+  if (!wanted.length) return 0;
+  const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
+  const frame = () => new Promise(resolve => (win.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
+  try { view.previewMode?.applyScroll?.(wanted[0]); } catch { /* Older hosts scroll through eState only. */ }
+  ensureStyle(view.containerEl?.ownerDocument);
+  const started = Date.now(), done = new Set();
+  let first = true;
+  while (Date.now() - started < 1000) {
+    await frame();
+    for (const section of view.previewMode?.renderer?.sections || []) {
+      const span = sectionLines(section), el = section?.el;
+      if (!span || !el || done.has(el) || !el.isConnected || !el.offsetHeight || !wanted.some(line => line >= span.start && line <= span.end)) continue;
+      done.add(el);
+      flashElement(el, { flashMs, scroll: first, block: "center", className: CHANGE }); first = false;
+    }
+    if (done.size && Date.now() - started > 300) break;
+  }
+  return done.size;
+}
 // A rendered section's lines: hosts expose lineStart/lineEnd or start/end positions ({ line }), depending on the version.
 const sectionLines = section => {
   const start = Number.isInteger(section?.lineStart) ? section.lineStart : section?.start?.line, end = Number.isInteger(section?.lineEnd) ? section.lineEnd : section?.end?.line;
@@ -8854,7 +9009,7 @@ async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey
   return { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
 }
 
-module.exports = { revealInNote, flashElement, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH };
+module.exports = { revealInNote, flashElement, flashChanges, flashSections, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH, CHANGE, CHANGE_MS };
 
 },
 "orbit-collab-core/comment-panel.js": (module, exports) => {
@@ -9194,6 +9349,1050 @@ function createLiveEditor(app, parent, options = {}) {
 module.exports = { createLiveEditor, markdownEditorClass, SUBMIT_SHORTCUT, PREVIEW_DELAY };
 
 },
+"orbit-collab-core/git-history.js": (module, exports) => {
+"use strict";
+
+// Read-only Git access for the activity feed: rev-parse, cat-file, merge-base, log, diff and blame only.
+// Revisions are validated hex SHAs (or HEAD); paths follow "--" or "<sha>:". Nothing here writes to the repository.
+const childProcess = require("node:child_process");
+const fs = require("node:fs");
+const paths = require("node:path");
+const { loginFromEmail } = __orbitUse("orbit-collab-core/core.js");
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const MARK = "ORBIT-COMMIT";
+const SMALL = 1048576, LARGE = 64 * 1048576, MAX_RANGES = 200;
+// A spawned Git must read the vault repository, never one named by Obsidian's inherited environment.
+const INHERITED = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"];
+function gitEnv() {
+  const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", LANG: "C" };
+  for (const name of INHERITED) delete env[name];
+  return env;
+}
+function revision(value, head = true) {
+  if ((head && value === "HEAD") || (typeof value === "string" && SHA.test(value))) return value;
+  throw new TypeError("Invalid Git revision.");
+}
+function repoPath(value) {
+  if (typeof value !== "string" || !value || value.length > 4096 || /[\0\r\n]/.test(value) || value.startsWith("/")
+    || value.split("/").some(part => !part || part === "." || part === "..")) throw new TypeError("Invalid repository path.");
+  return value;
+}
+function blobSpec(value) {
+  const at = typeof value === "string" ? value.indexOf(":") : -1;
+  if (at < 0) return revision(value, false);
+  revision(value.slice(0, at)); repoPath(value.slice(at + 1)); return value;
+}
+const statusOf = letter => letter === "C" ? "A" : "ADMRT".includes(letter) ? letter : "";
+const zero = sha => /^0+$/.test(sha) ? "" : sha;
+function gitFailure(command, error, stderr = "") {
+  const detail = String(stderr || "").trim().split(/\r?\n/)[0].slice(0, 200);
+  const reason = error?.code === "ENOENT" ? "could not start Git" : error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "exceeded its output limit"
+    : error?.killed || error?.signal ? "timed out" : `failed${Number.isInteger(error?.code) ? ` with exit code ${error.code}` : ""}`;
+  return Object.assign(new Error(`git ${command} ${reason}${detail ? `: ${detail}` : "."}`), { code: error?.code ?? null });
+}
+const disposedError = () => Object.assign(new Error("The Git history reader was disposed."), { code: "ORBIT_GIT_DISPOSED" });
+const unexpected = command => new Error(`Unexpected git ${command} output.`);
+// -z output is positional: a header or status token is never confused with a path, whatever bytes the path holds.
+// With details, the header also holds the parents and the whole message (Git refuses NUL bytes in messages).
+function parseLog(text, details = false) {
+  const tokens = text.split("\0"), commits = []; let current = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (!token) continue;
+    if (token === MARK) {
+      const [sha, email = "", time = "", parents = "", message = ""] = tokens.slice(i + 1, i + (details ? 6 : 4)); i += details ? 5 : 3;
+      if (!SHA.test(sha || "")) throw unexpected("log");
+      current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, paths: [] };
+      if (details) Object.assign(current, { parents: parents.split(" ").filter(parent => SHA.test(parent)), message: String(message).slice(0, 65536) });
+      commits.push(current); continue;
+    }
+    const match = /^([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[1]);
+    const first = tokens[++i], second = two ? tokens[++i] : "";
+    if (!match || !current || !first || second === undefined || (two && !second)) throw unexpected("log");
+    const status = statusOf(match[1]);
+    if (status) current.paths.push({ status, path: two ? second : first, oldPath: status === "A" ? "" : first });
+  }
+  return commits;
+}
+// fileLog output: a header of five positional tokens (an empty body stays a token), then status entries of that commit.
+function parseFileLog(text) {
+  const tokens = text.split("\0"), commits = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (token === MARK) {
+      const [sha, email = "", time = "", subject = "", body = ""] = tokens.slice(i + 1, i + 6); i += 5;
+      if (!SHA.test(sha || "")) throw unexpected("log");
+      commits.push({ sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, subject: subject.trim(),
+        assisted: /^Assisted-by:/mi.test(body), path: "", oldPath: "" });
+      continue;
+    }
+    const match = /^([ACDMRT])\d*$/.exec(token), current = commits.at(-1);
+    if (!match || !current) continue;
+    const two = "RC".includes(match[1]), first = tokens[++i] || "", second = two ? tokens[++i] || "" : "";
+    if (!current.path) { current.path = two ? second : first; current.oldPath = two ? first : ""; }
+  }
+  return commits;
+}
+// Numstat with -z: "added\tremoved\tpath", or "added\tremoved\t" followed by the old and new paths of a rename.
+function parseNumstat(text) {
+  const tokens = text.split("\0"), counts = new Map(); let sha = "";
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (token === MARK) { sha = tokens[++i] || ""; continue; }
+    const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(token);
+    if (!match || !SHA.test(sha)) continue;
+    if (!match[3]) i += 2;
+    if (!counts.has(sha)) counts.set(sha, { added: match[1] === "-" ? 0 : Number(match[1]), removed: match[2] === "-" ? 0 : Number(match[2]) });
+  }
+  return counts;
+}
+function parseRaw(text) {
+  const tokens = text.split("\0"), changes = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (!token) continue;
+    const match = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[5]);
+    const first = tokens[++i], second = two ? tokens[++i] : "";
+    if (!match || !first || second === undefined || (two && !second)) throw unexpected("diff");
+    const status = statusOf(match[5]);
+    if (!status) continue;
+    // A copy is an add: its source is never read as the old version.
+    const copy = match[5] === "C";
+    changes.push({ status, path: two ? second : first, oldPath: status === "A" ? "" : first, oldMode: copy ? "000000" : match[1], newMode: match[2],
+      oldBlob: copy ? "" : zero(match[3]), newBlob: zero(match[4]) });
+  }
+  return changes;
+}
+
+class GitHistory {
+  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576 } = {}) {
+    this.root = root; this.gitPath = gitPath; this.execFile = execFile; this.spawn = spawn;
+    this.timeout = Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 15000;
+    this.maxBlob = Number.isSafeInteger(maxBlob) && maxBlob >= 0 ? maxBlob : 1048576;
+    this.children = new Set(); this.disposed = false;
+  }
+  ready() {
+    if (this.disposed) throw disposedError();
+    if (typeof this.root !== "string" || !paths.isAbsolute(this.root)) throw new TypeError("The Git history root must be an absolute vault path.");
+    if (typeof this.gitPath !== "string" || !this.gitPath.trim() || /[\0\r\n]/.test(this.gitPath)) throw new TypeError("Invalid Git binary.");
+  }
+  argv(args) { return ["-C", this.root, "-c", "core.quotepath=off", ...args]; }
+  run(args, { maxBuffer = SMALL, codes = [] } = {}) {
+    return new Promise((resolve, reject) => {
+      try { this.ready(); } catch (error) { reject(error); return; }
+      let child = null;
+      const done = (error, stdout, stderr) => {
+        if (child) this.children.delete(child);
+        if (this.disposed) return reject(disposedError());
+        const output = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? ""));
+        if (!error) return resolve({ code: 0, stdout: output });
+        if (Number.isInteger(error.code) && codes.includes(error.code)) return resolve({ code: error.code, stdout: output });
+        reject(gitFailure(args[0], error, stderr));
+      };
+      try { child = this.execFile(this.gitPath, this.argv(args), { encoding: "buffer", env: gitEnv(), maxBuffer, timeout: this.timeout, windowsHide: true }, done); }
+      catch (error) { reject(gitFailure(args[0], error)); return; }
+      if (child && !this.disposed) this.children.add(child);
+    });
+  }
+  async available() {
+    this.ready();
+    try {
+      const top = (await this.run(["rev-parse", "--show-toplevel"])).stdout.toString("utf8").trim();
+      // Never borrow a parent repository for a nested, unrelated vault.
+      if (!top || fs.realpathSync(paths.resolve(top)) !== fs.realpathSync(paths.resolve(this.root))) return false;
+      return Boolean(await this.head());
+    } catch (error) { if (this.disposed) throw error; return false; }
+  }
+  async head() {
+    const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { codes: [1] });
+    const sha = code ? "" : stdout.toString("utf8").trim();
+    return SHA.test(sha) ? sha : null;
+  }
+  async exists(sha) {
+    return (await this.run(["rev-parse", "--verify", "--quiet", `${revision(sha, false)}^{commit}`], { codes: [1] })).code === 0;
+  }
+  async isAncestor(a, b) {
+    return (await this.run(["merge-base", "--is-ancestor", revision(a), revision(b)], { codes: [1] })).code === 0;
+  }
+  async mergeBase(a, b) {
+    const { code, stdout } = await this.run(["merge-base", revision(a), revision(b)], { codes: [1] });
+    const sha = code ? "" : stdout.toString("utf8").trim().split("\n")[0];
+    return SHA.test(sha) ? sha : null;
+  }
+  // details: true adds `parents` (SHAs) and `message` (the full commit message, for editing-session trailers).
+  async log(base, head, { details = false } = {}) {
+    const format = details ? `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B` : `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
+    const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--name-status", "-z", "-M", "--no-color", "--no-show-signature",
+      format, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
+    return parseLog(stdout.toString("utf8"), details);
+  }
+  // Every commit reachable from HEAD that changed one path, oldest first, without following renames or simplifying
+  // history: { sha, email, login, at, status } (A, M, D, R or T; "merge" for a merge whose result for that path differs
+  // from every parent, i.e. a merge that wrote its own content there). Used to check who wrote a release record.
+  async pathHistory(path) {
+    const file = repoPath(path), format = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
+    const [plain, merges] = await Promise.all([
+      this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE }),
+      // --cc (dense combined) names the path only for merges that differ from all parents there.
+      this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE }),
+    ]);
+    const list = parseLog(plain.stdout.toString("utf8")).map(commit => ({ sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: commit.paths.find(entry => entry.path === file)?.status || "" }));
+    const tokens = merges.stdout.toString("utf8").split("\0");
+    for (let i = 0; i < tokens.length; i++) {
+      if (tokens[i].replace(/^\n+/, "") !== MARK) continue;
+      const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+      if (!SHA.test(sha || "")) throw unexpected("log");
+      let changed = false;
+      while (i + 1 < tokens.length && tokens[i + 1].replace(/^\n+/, "") !== MARK) { if (tokens[i + 1].replace(/^\n+/, "") === file) changed = true; i++; }
+      if (changed) list.push({ sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, status: "merge" });
+    }
+    return list.sort((a, b) => a.at - b.at);
+  }
+  // Renames recorded by Git (non-merge commits, rename detection), oldest first: [{ sha, login, email, at, from, to }].
+  // base may be null for the whole history reachable from head.
+  async renames(base, head) {
+    const range = base ? `${revision(base)}..${revision(head)}` : revision(head);
+    const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--diff-filter=R", "-M", "--name-status", "-z", "--no-color", "--no-show-signature",
+      `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, range, "--"], { maxBuffer: LARGE });
+    const moves = [];
+    for (const commit of parseLog(stdout.toString("utf8"))) for (const entry of commit.paths) {
+      if (entry.status === "R" && entry.oldPath && entry.path && entry.oldPath !== entry.path) moves.push({ sha: commit.sha, login: commit.login, email: commit.email, at: commit.at, from: entry.oldPath, to: entry.path });
+    }
+    return moves;
+  }
+  // The newest first-parent ancestor of head committed at or before atMs (author time), or null: where a new device's
+  // 30-day activity backfill starts.
+  async commitBefore(head, atMs) {
+    if (!Number.isSafeInteger(atMs) || atMs < 0) throw new TypeError("Invalid time.");
+    const { stdout } = await this.run(["log", "-1", "--first-parent", "--no-color", "--no-show-signature", `--before=${Math.floor(atMs / 1000)}`, "--format=%H", revision(head), "--"]);
+    const sha = stdout.toString("utf8").trim();
+    return SHA.test(sha) ? sha : null;
+  }
+  // The oldest first-parent ancestor of head (the root commit), or null.
+  async rootOf(head) {
+    const { stdout } = await this.run(["log", "--first-parent", "--max-parents=0", "--no-color", "--no-show-signature", "--format=%H", revision(head), "--"]);
+    const sha = stdout.toString("utf8").trim().split("\n").at(-1);
+    return SHA.test(sha || "") ? sha : null;
+  }
+  // One page's history, newest first, following renames: author, time, subject, whether the message carries an
+  // Assisted-by trailer, the page's path in that commit and its added/removed line counts. Used by review histories.
+  async fileLog(path, limit = 60) {
+    const file = repoPath(path), count = Number.isSafeInteger(limit) ? Math.min(200, Math.max(1, limit)) : 60;
+    const common = ["log", "--follow", `-n${count}`, "-M", "-z", "--no-color", "--no-show-signature"];
+    const [names, stats] = await Promise.all([
+      this.run([...common, "--name-status", `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%s%x00%b`, "--", file], { maxBuffer: LARGE }),
+      this.run([...common, "--numstat", `--format=%x00${MARK}%x00%H`, "--", file], { maxBuffer: LARGE }),
+    ]);
+    const commits = parseFileLog(names.stdout.toString("utf8")), counts = parseNumstat(stats.stdout.toString("utf8"));
+    for (const commit of commits) Object.assign(commit, counts.get(commit.sha) || { added: 0, removed: 0 });
+    return commits;
+  }
+  // One note's commits, oldest first, following renames, in git.log's details shape ({ sha, email, login, at, parents,
+  // message, paths }; paths holds the note's entry, its earlier name in oldPath): the changes of the diff view. At most
+  // `limit` of the newest commits (up to 500).
+  async noteLog(path, limit = 200) {
+    const file = repoPath(path), count = Number.isSafeInteger(limit) ? Math.min(500, Math.max(1, limit)) : 200;
+    const { stdout } = await this.run(["log", "--follow", "--no-merges", `-n${count}`, "-M", "--name-status", "-z", "--no-color", "--no-show-signature",
+      `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B`, "HEAD", "--", file], { maxBuffer: LARGE });
+    return parseLog(stdout.toString("utf8"), true).reverse();
+  }
+  // paths (optional) limits the diff to those repository paths; give both names of a rename to keep it paired.
+  async diff(base, head, paths = []) {
+    const only = [...new Set(Array.from(paths || [], repoPath))];
+    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--", ...only.map(path => `:(literal)${path}`)], { maxBuffer: LARGE });
+    return parseRaw(stdout.toString("utf8"));
+  }
+  // A parent chain base -> ... -> head (oldest first, base excluded): consecutive entries are always parent and child,
+  // so a large batch can be analyzed in exact parts at commit boundaries.
+  async ancestry(base, head) {
+    const from = revision(base, false), to = revision(head, false);
+    const { stdout } = await this.run(["log", "--ancestry-path", "--topo-order", "-z", "--no-color", "--no-show-signature", "--format=%H %P", `${from}..${to}`, "--"], { maxBuffer: LARGE });
+    const parents = new Map();
+    for (const entry of stdout.toString("utf8").split("\0")) {
+      const [sha, ...rest] = entry.trim().split(" ");
+      if (SHA.test(sha || "")) parents.set(sha, rest.filter(parent => SHA.test(parent)));
+    }
+    const chain = [], seen = new Set(); let current = to;
+    while (current && current !== from && parents.has(current) && !seen.has(current)) {
+      seen.add(current); chain.push(current);
+      current = parents.get(current).find(parent => parent === from || parents.has(parent));
+    }
+    return current === from ? chain.reverse() : [];
+  }
+  // One cat-file process per call. check: true uses --batch-check and returns { present: true, size } instead of text.
+  blobs(specs, { check = false } = {}) {
+    return new Promise((resolve, reject) => {
+      let list;
+      try { this.ready(); list = [...new Set(Array.from(specs || [], blobSpec))]; } catch (error) { reject(error); return; }
+      const results = new Map();
+      if (!list.length) { resolve(results); return; }
+      let child;
+      try { child = this.spawn(this.gitPath, this.argv(["cat-file", check ? "--batch-check" : "--batch", "--buffer"]), { env: gitEnv(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }); }
+      catch (error) { reject(gitFailure("cat-file", error)); return; }
+      this.children.add(child);
+      let index = 0, pending = null, body = null, stderr = "", settled = false, timer = null;
+      const finish = error => {
+        if (settled) return; settled = true; clearTimeout(timer); this.children.delete(child);
+        if (error) { try { child.kill(); } catch { /* Already exited. */ } reject(error); } else resolve(results);
+      };
+      // Inactivity timeout: a large batch may stream for long, but a silent Git process never hangs the run.
+      const arm = () => { clearTimeout(timer); timer = setTimeout(() => finish(gitFailure("cat-file", { killed: true }, stderr)), this.timeout); };
+      const close = () => {
+        const { spec, type, size, keep, parts } = body; body = null; index++;
+        results.set(spec, type !== "blob" ? { missing: true } : keep ? { text: Buffer.concat(parts).subarray(0, size).toString("utf8") } : { tooLarge: true, size });
+      };
+      const take = chunk => {
+        const data = pending ? Buffer.concat([pending, chunk]) : chunk; pending = null;
+        let at = 0;
+        while (at < data.length) {
+          if (body) {
+            const count = Math.min(body.remaining, data.length - at);
+            if (body.keep) body.parts.push(data.subarray(at, at + count));
+            body.remaining -= count; at += count;
+            if (!body.remaining) close();
+            continue;
+          }
+          const newline = data.indexOf(10, at);
+          if (newline < 0) { pending = data.subarray(at); if (pending.length > 65536) throw unexpected("cat-file"); return; }
+          const header = data.toString("utf8", at, newline); at = newline + 1;
+          if (index >= list.length) throw unexpected("cat-file");
+          const spec = list[index];
+          if (/ (?:missing|ambiguous)$/.test(header)) { results.set(spec, { missing: true }); index++; continue; }
+          const match = /^(?:[0-9a-f]{40}|[0-9a-f]{64}) (\S+) (\d+)$/.exec(header);
+          if (!match) throw unexpected("cat-file");
+          const type = match[1], size = Number(match[2]);
+          if (check) { results.set(spec, type === "blob" ? { present: true, size } : { missing: true }); index++; continue; }
+          // Read past an oversized object without keeping its bytes.
+          body = { spec, type, size, remaining: size + 1, keep: type === "blob" && size <= this.maxBlob, parts: [] };
+        }
+      };
+      child.stdout.on("data", chunk => { if (settled) return; arm(); try { take(chunk); } catch (error) { finish(error); } });
+      child.stderr?.on("data", chunk => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
+      child.on("error", error => finish(gitFailure("cat-file", error, stderr)));
+      child.on("close", code => {
+        if (this.disposed) finish(disposedError());
+        else if (index < list.length || body) finish(gitFailure("cat-file", { code: Number.isInteger(code) && code ? code : null }, stderr));
+        else finish();
+      });
+      child.stdin.on("error", () => { /* Reported by close. */ });
+      arm(); child.stdin.end(`${list.join("\n")}\n`);
+    });
+  }
+  async blame(rev, path, lines) {
+    const target = revision(rev), file = repoPath(path);
+    const wanted = [...new Set(Array.from(lines || [], Number).filter(line => Number.isSafeInteger(line) && line > 0))].sort((a, b) => a - b);
+    const result = new Map();
+    if (!wanted.length) return result;
+    let ranges = [];
+    for (const line of wanted) { const last = ranges.at(-1); if (last && line === last[1] + 1) last[1] = line; else ranges.push([line, line]); }
+    if (ranges.length > MAX_RANGES) ranges = [[wanted[0], wanted.at(-1)]];
+    const { stdout } = await this.run(["blame", "--porcelain", "--no-textconv", ...ranges.flatMap(([from, to]) => ["-L", `${from},${to}`]), target, "--", file], { maxBuffer: LARGE });
+    const owners = new Map(), emails = new Map(); let current = null;
+    for (const line of stdout.toString("utf8").split("\n")) {
+      if (line.startsWith("\t")) continue;
+      const header = /^([0-9a-f]{40}|[0-9a-f]{64}) \d+ (\d+)(?: \d+)?$/.exec(line);
+      if (header) { current = header[1]; owners.set(Number(header[2]), current); }
+      else if (current && line.startsWith("author-mail ")) emails.set(current, line.slice(12).trim().replace(/^<|>$/g, ""));
+    }
+    for (const line of wanted) {
+      const sha = owners.get(line), email = sha ? emails.get(sha) || "" : "";
+      if (sha) result.set(line, { sha, email, login: loginFromEmail(email) });
+    }
+    return result;
+  }
+  dispose() {
+    this.disposed = true;
+    for (const child of this.children) { try { child.kill(); } catch { /* Already exited. */ } }
+    this.children.clear();
+  }
+}
+
+// Obsidian Git keeps gitPath device-local (app local storage) in current versions and in data.json in older ones.
+// A configured binary must be named git or git.exe and live outside the vault, so a synced setting cannot run a vault file.
+function inside(folder, target) {
+  const relative = paths.relative(paths.resolve(folder).toLowerCase(), paths.resolve(target).toLowerCase());
+  return !relative || (relative !== ".." && !relative.startsWith(`..${paths.sep}`) && !paths.isAbsolute(relative));
+}
+function trustedGit(value, app) {
+  if (typeof value !== "string" || !value.trim() || /[\0\r\n]/.test(value)) return null;
+  const candidate = value.trim();
+  if (!/^git(?:\.exe)?$/i.test(candidate.split(/[\\/]/).at(-1))) return null;
+  if (/^git(?:\.exe)?$/i.test(candidate)) return candidate;
+  if (!paths.isAbsolute(candidate)) return null;
+  try {
+    const base = app?.vault?.adapter?.getBasePath?.();
+    if (typeof base === "string" && base) {
+      const real = value => { try { return fs.realpathSync(value); } catch { return value; } };
+      if ([candidate, real(candidate)].some(target => [base, real(base)].some(folder => inside(folder, target)))) return null;
+    }
+  } catch { return null; }
+  return candidate;
+}
+async function gitBinary(app) {
+  try {
+    let value = null;
+    try { value = app?.loadLocalStorage?.("obsidian-git:gitPath"); } catch { value = null; }
+    if (typeof value !== "string" || !value.trim()) {
+      const dir = app?.vault?.configDir, adapter = app?.vault?.adapter;
+      if (typeof dir === "string" && dir && typeof adapter?.read === "function") {
+        try { value = JSON.parse(await adapter.read(`${dir}/plugins/obsidian-git/data.json`))?.gitPath; } catch { value = null; }
+      }
+    }
+    if (typeof value !== "string" || !value.trim()) return "git";
+    return trustedGit(value, app) || "git";
+  } catch { return "git"; }
+}
+
+function watchHead({ root, fs: files = fs, interval = 2000, onChange }) {
+  const io = files.promises || { stat: async file => files.statSync(file), readFile: async (file, encoding) => files.readFileSync(file, encoding) };
+  let stopped = false, busy = false, last = null;
+  const read = async file => { try { return await io.readFile(file, "utf8"); } catch { return null; } };
+  const stat = async file => { try { const info = await io.stat(file); return `${info.mtimeMs}:${info.size}`; } catch { return "-"; } };
+  const gitDir = async () => {
+    const dot = paths.join(root, ".git");
+    try { if ((await io.stat(dot)).isDirectory()) return dot; } catch { return null; }
+    const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(await read(dot) || "")?.[1];
+    return pointer ? paths.resolve(root, pointer) : null;
+  };
+  // Ref names come from HEAD; Git forbids "..", but never let a damaged HEAD point the watcher outside the repository.
+  const safeRef = ref => /^refs\/[^\0\r\n\\]+$/.test(ref) && ref.split("/").every(part => part && part !== "." && part !== "..");
+  const signature = async () => {
+    const dir = await gitDir();
+    if (!dir) return "none";
+    const common = await read(paths.join(dir, "commondir")), shared = common?.trim() ? paths.resolve(dir, common.trim()) : dir;
+    const headFile = paths.join(dir, "HEAD"), head = await read(headFile), ref = /^ref:\s*(\S+)\s*$/.exec(head || "")?.[1];
+    const parts = [dir, await stat(headFile), head];
+    if (ref && safeRef(ref)) for (const folder of new Set([dir, shared])) { const file = paths.join(folder, ...ref.split("/")); parts.push(await stat(file), await read(file)); }
+    parts.push(await stat(paths.join(shared, "packed-refs")), await stat(paths.join(shared, "reftable", "tables.list")));
+    return JSON.stringify(parts);
+  };
+  const tick = async () => {
+    if (busy || stopped) return;
+    busy = true;
+    try {
+      const next = await signature();
+      if (stopped) return;
+      const changed = last !== null && next !== last; last = next;
+      if (changed) { try { const result = onChange?.(); if (typeof result?.catch === "function") result.catch(() => {}); } catch { /* The watcher never throws. */ } }
+    } catch { /* The watcher never throws. */ } finally { busy = false; }
+  };
+  const timer = setInterval(() => { void tick(); }, Number.isFinite(interval) && interval >= 100 ? interval : 2000);
+  timer?.unref?.();
+  void tick();
+  return () => { stopped = true; clearInterval(timer); };
+}
+
+module.exports = { GitHistory, gitBinary, watchHead };
+
+},
+"orbit-collab-core/changes.js": (module, exports) => {
+"use strict";
+// Document changes (Orbit Collab 0.0.6): what other members changed in a note, the net diff of a change, and the
+// temporary highlight of changed passages. The contract between Orbit Notify (edit rows), Orbit Comments (the changes
+// button beside the comment chip, and the diff view) and Orbit Identity.
+//
+// A change, as Notify's edit rows carry it (`row.change`) and as the functions below take it:
+//   { path, base, head, editor, at }
+//   path    the note's vault path at `head`
+//   base    the commit before the editor's first change of this editing episode ("" when the editor created the note)
+//   head    the newest commit of the episode
+//   editor  the editor's GitHub login
+//   at      the ISO time of `head`
+//
+// revealChange(app, change, options?) → Promise<boolean>
+//   Opens `change.path` (reusing a leaf that shows it) and flashes the passages that base → head added or changed for a
+//   few seconds, the first one scrolled into view. Resolves false, after opening the note at `options.line` (0-based,
+//   as reveal.js counts lines; else its top), when the commits are unavailable or nothing changed; the note is opened in
+//   every case where it exists, so callers never open it again.
+// openChanges(app, path, options?) → Promise<void>
+//   Opens the diff view of a note: its changes by editor and time, newest first, and the net diff of the selected one.
+//   `options.change` selects a change first.
+//
+// Further helpers: listChanges(app, path) reads a note's changes from Git (read-only), lastSeen/markSeen keep when the
+// member last looked at a note's changes (device-local, per account), and readChange(app, change) reads both versions.
+// Git is only read: rev-parse, log, diff and cat-file.
+const { normalize } = __orbitUse("orbit-collab-core/excerpt.js");
+const { lineDiff, diffKeys } = __orbitUse("orbit-collab-core/diff.js");
+const { GitHistory, gitBinary } = __orbitUse("orbit-collab-core/git-history.js");
+const { parseTrailers } = __orbitUse("orbit-collab-core/editing.js");
+const { revealInNote, flashChanges, flashSections, CHANGE_MS } = __orbitUse("orbit-collab-core/reveal.js");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+// The diff view groups one editor's consecutive commits to the note less than VIEW_GAP apart into one change, so a
+// morning's editing reads as one entry even when it spanned several sessions.
+const VIEW_GAP = 30 * 60000, LIMIT = 200, SHOWN = 40, CONTEXT = 3, SEEN_KEY = "orbit-changes-seen", SEEN_MAX = 1000;
+const STYLE_ID = "orbit-changes-style";
+
+function validChange(change) {
+  return Boolean(change) && typeof change === "object" && typeof change.path === "string" && change.path.length > 0
+    && (change.base === "" || SHA.test(change.base || "")) && SHA.test(change.head || "");
+}
+async function withGit(app, work) {
+  const root = app?.vault?.adapter?.getBasePath?.();
+  if (typeof root !== "string" || !root) throw new Error(t("Changes need a desktop vault that is a Git repository."));
+  const git = new GitHistory({ root, gitPath: await gitBinary(app) });
+  try { return await work(git); } finally { try { git.dispose(); } catch { /* Already closed. */ } }
+}
+const blobText = (blobs, spec) => { const blob = spec ? blobs.get(spec) : null; return typeof blob?.text === "string" ? normalize(blob.text) : null; };
+
+// A note's changes, newest first: [{ path, oldPath, base, head, editor, at, firstAt, commits }]. path is the note's name
+// at head, oldPath its name at base ("" when the change created it). Commits by authors without a GitHub noreply address
+// count with editor "".
+async function listChanges(app, path, { limit = LIMIT } = {}) {
+  return withGit(app, async git => {
+    const commits = await git.noteLog(path, limit), changes = [];
+    let open = null;
+    for (const commit of commits) {
+      const entry = commit.paths[0] || { status: "M", path, oldPath: path }, editor = commit.login || "";
+      const session = parseTrailers(commit.message).find(item => item.path === entry.path)?.session || "";
+      const joins = open && open.editor === editor && editor && (commit.at - open.last < VIEW_GAP || (session && session === open.session));
+      if (!joins) {
+        open = { path: entry.path, oldPath: entry.status === "A" ? "" : entry.oldPath || entry.path, base: entry.status === "A" ? "" : commit.parents[0] || "",
+          head: commit.sha, editor, at: commit.at, firstAt: commit.at, last: commit.at, session, commits: 0 };
+        changes.push(open);
+      }
+      open.path = entry.path; open.head = commit.sha; open.last = commit.at; open.at = commit.at; open.session = session || open.session; open.commits++;
+      if (entry.status === "D") open = null;
+    }
+    return changes.reverse().map(({ last, session, at, firstAt, ...change }) => ({ ...change, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString() }));
+  });
+}
+// Both versions of a change as LF text: { before, after, oldPath } (before is "" for a created note, after null when
+// head no longer has the note). The name at base comes from the change, else from Git's rename detection.
+async function readChange(app, change) {
+  if (!validChange(change)) throw new Error(t("This change is unavailable."));
+  return withGit(app, async git => {
+    let oldPath = typeof change.oldPath === "string" ? change.oldPath : change.path;
+    const specs = [change.base && oldPath ? `${change.base}:${oldPath}` : "", `${change.head}:${change.path}`].filter(Boolean);
+    let blobs = await git.blobs(specs);
+    if (change.base && oldPath && blobs.get(`${change.base}:${oldPath}`)?.missing) {
+      const moved = (await git.diff(change.base, change.head)).find(entry => entry.path === change.path && entry.status === "R");
+      oldPath = moved?.oldPath || "";
+      if (oldPath) blobs = new Map([...blobs, ...await git.blobs([`${change.base}:${oldPath}`])]);
+    }
+    const before = change.base && oldPath ? blobText(blobs, `${change.base}:${oldPath}`) : "", after = blobText(blobs, `${change.head}:${change.path}`);
+    if (before === null && blobs.get(`${change.base}:${oldPath}`)?.tooLarge) throw new Error(t("This note is over 1 MiB, so its changes are not shown."));
+    return { before: before ?? "", after, oldPath };
+  });
+}
+// The sizes of many changes in one Git read: Map(change → { added, removed }); a change whose versions cannot be read
+// (a rename not recorded in the change, a large file) is left out.
+async function changeSizes(app, changes) {
+  const valid = changes.filter(validChange), result = new Map();
+  if (!valid.length) return result;
+  return withGit(app, async git => {
+    const specs = valid.flatMap(change => [change.base && change.oldPath ? `${change.base}:${change.oldPath}` : "", `${change.head}:${change.path}`]).filter(Boolean);
+    const blobs = await git.blobs(specs);
+    for (const change of valid) {
+      const before = change.base && change.oldPath ? blobText(blobs, `${change.base}:${change.oldPath}`) : "", after = blobText(blobs, `${change.head}:${change.path}`);
+      if (before !== null && after !== null) result.set(change, sizes(lineDiff(before, after)));
+    }
+    return result;
+  });
+}
+// Lines added and removed (blank lines do not count).
+function sizes(diff) {
+  let added = 0, removed = 0;
+  for (const h of diff.hunks) {
+    for (let i = h.a0; i < h.a1; i++) if (diff.a[i].trim()) removed++;
+    for (let j = h.b0; j < h.b1; j++) if (diff.b[j].trim()) added++;
+  }
+  return { added, removed };
+}
+// The front matter's last line (0-based, -1 without one): highlights skip it (Identity keeps Author and updated there).
+function frontmatterEnd(lines) {
+  if (lines[0] !== "---") return -1;
+  for (let i = 1; i < lines.length; i++) if (lines[i] === "---" || lines[i] === "...") return i;
+  return -1;
+}
+// What head added or changed, in head's lines: { lines: [line], marks: [{ line, from, to }] } (words of lines that were
+// replaced one for one, whole lines otherwise), and where a pure deletion happened (`gaps`).
+function headMarks(diff) {
+  const lines = new Set(), marks = [], gaps = [], skip = frontmatterEnd(diff.b);
+  for (const h of diff.hunks) {
+    if (h.b1 === h.b0) { gaps.push(h.b0); continue; }
+    const paired = new Map((h.words || []).map(pair => [pair.b, pair]));
+    for (let j = h.b0; j < h.b1; j++) {
+      if (j <= skip || !diff.b[j].trim()) continue;
+      const pair = paired.get(j);
+      if (pair && pair.added.length && pair.added.every(([from, to]) => to - from < diff.b[j].length)) for (const [from, to] of pair.added) marks.push({ line: j, from, to });
+      else if (!pair || pair.added.length || pair.removed.length) lines.add(j);
+    }
+  }
+  return { lines: [...lines], marks, gaps: gaps.filter(line => line > skip) };
+}
+// Head's lines in the current text (a second diff when the note changed since head): line → current line, for the
+// lines that are still the same.
+function lineMap(head, current) {
+  const map = new Map();
+  if (head.length === current.length && head.every((line, index) => line === current[index])) { head.forEach((_, index) => map.set(index, index)); return map; }
+  const key = line => line.replace(/\s+$/, "");
+  let a = 0, b = 0;
+  for (const h of [...diffKeys(head.map(key), current.map(key)), { a0: head.length, a1: head.length, b0: current.length, b1: current.length }]) {
+    while (a < h.a0 && b < h.b0) map.set(a++, b++);
+    a = h.a1; b = h.b1;
+  }
+  return map;
+}
+
+// ----- Seen marks: when the member last looked at a note's changes, on this device, per account. -----
+function seenStore(app) {
+  let value = null;
+  try { value = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(SEEN_KEY) : null; } catch { value = null; }
+  if (value && typeof value === "object" && value.notes && typeof value.notes === "object" && Number.isSafeInteger(value.since)) return value;
+  // The first run here: changes before now count as seen, so an update does not mark every old change as new.
+  const fresh = { since: Date.now(), notes: {} }; saveSeen(app, fresh);
+  return fresh;
+}
+function saveSeen(app, value) {
+  const entries = Object.entries(value.notes).filter(([, at]) => Number.isSafeInteger(at)).sort((a, b) => b[1] - a[1]).slice(0, SEEN_MAX);
+  try { app?.saveLocalStorage?.(SEEN_KEY, { since: value.since, notes: Object.fromEntries(entries) }); } catch { /* Seen marks are a convenience. */ }
+}
+// When `actor` last looked at `path`'s changes (ms): when they opened the diff view or (Orbit Comments) the note.
+function lastSeen(app, actor, path) {
+  const store = seenStore(app), at = store.notes[`${actor || ""}\0${path}`];
+  return Number.isSafeInteger(at) ? at : store.since;
+}
+function markSeen(app, actor, path, at = Date.now()) {
+  const store = seenStore(app); store.notes[`${actor || ""}\0${path}`] = at; saveSeen(app, store);
+}
+
+// ----- Highlight in the note -----
+async function revealChange(app, change, options = {}) {
+  const line = Number.isSafeInteger(options?.line) && options.line >= 0 ? options.line : undefined;
+  const fallback = async () => {
+    try { if (change?.path && app.vault.getAbstractFileByPath(change.path)) await revealInNote(app, { path: change.path, line, flash: line !== undefined }); }
+    catch { /* The note is gone; the caller says so. */ }
+    return false;
+  };
+  if (!validChange(change) || !app?.vault?.getAbstractFileByPath?.(change.path)) return fallback();
+  let texts;
+  try { texts = await readChange(app, change); } catch { return fallback(); }
+  if (texts.after === null) return fallback();
+  const diff = lineDiff(texts.before, texts.after), found = headMarks(diff);
+  if (!found.lines.length && !found.marks.length && !found.gaps.length) return fallback();
+  const first = Math.min(...[...found.lines, ...found.marks.map(mark => mark.line), ...found.gaps]);
+  // Open at the first change without the ordinary flash; the change highlight follows once the view shows the note.
+  let opened;
+  try { opened = await revealInNote(app, { path: change.path, line: first, flash: false }, { focus: options.focus !== false }); } catch { return fallback(); }
+  if (!opened?.ok) return fallback();
+  const leaf = app.workspace.getLeavesOfType?.("markdown").find(item => item.view?.file?.path === change.path), view = leaf?.view, mode = view?.getMode?.();
+  let current;
+  if (mode === "source" && view.editor?.cm) current = normalize(view.editor.cm.state.doc.toString());
+  else { try { current = normalize(await app.vault.cachedRead(view?.file || app.vault.getAbstractFileByPath(change.path))); } catch { current = texts.after; } }
+  const map = lineMap(diff.b, current.split("\n"));
+  const lines = found.lines.map(item => map.get(item)).filter(Number.isInteger);
+  // A deletion shows where the text was: the line after it (or before it at the end).
+  for (const gap of found.gaps) { const at = map.get(Math.min(gap, diff.b.length - 1)) ?? map.get(gap - 1); if (Number.isInteger(at) && !found.lines.length && !found.marks.length) lines.push(at); }
+  const marks = found.marks.map(mark => ({ ...mark, line: map.get(mark.line) })).filter(mark => Number.isInteger(mark.line));
+  const ms = Number.isSafeInteger(options?.flashMs) ? options.flashMs : CHANGE_MS;
+  try {
+    if (mode === "source" && view.editor?.cm) return flashChanges(view.editor.cm, { lines, marks }, ms) > 0;
+    if (mode === "preview") return (await flashSections(view, [...lines, ...marks.map(mark => mark.line)], ms)) > 0;
+  } catch { /* The note is open; nothing to flash. */ }
+  return false;
+}
+
+// ----- The diff view -----
+function el(parent, tag, className = "", text) {
+  const node = parent.ownerDocument.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  parent.appendChild(node); return node;
+}
+function ensureStyle(doc) {
+  if (!doc || doc.getElementById?.(STYLE_ID)) return;
+  const style = doc.createElement("style"); style.id = STYLE_ID;
+  style.textContent = `.modal.orbit-ui-modal.orbit-changes-modal { --orbit-ui-modal-width: 960px; }
+.orbit-changes { display: grid; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); gap: 12px; min-height: min(60vh, 520px); }
+.orbit-changes-list { display: flex; flex-direction: column; gap: 2px; max-height: min(66vh, 620px); overflow-y: auto; padding-inline-end: 4px; }
+.orbit-changes-item { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px 8px; width: 100%; height: auto; padding: 6px 8px; border: 1px solid transparent; border-radius: var(--radius-m, 8px); background: none; box-shadow: none; color: var(--text-normal); text-align: start; cursor: pointer; }
+.orbit-changes-item:hover { background: var(--background-modifier-hover); }
+.orbit-changes-item.is-selected { border-color: hsla(var(--interactive-accent-hsl), .45); background: hsla(var(--interactive-accent-hsl), .1); }
+.orbit-changes-item:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus, 0 0 0 2px var(--interactive-accent)); }
+.orbit-changes-who { display: inline-flex; grid-row: span 2; }
+.orbit-changes-who .orbit-person { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }
+.orbit-changes-since-icon { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: hsla(var(--interactive-accent-hsl), .16); color: var(--text-accent); }
+.orbit-changes-since-icon svg { width: 13px; height: 13px; }
+.orbit-changes-name { overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-changes-meta { display: flex; gap: 6px; color: var(--text-muted); font-size: 11.5px; white-space: nowrap; }
+.orbit-changes-size { font-variant-numeric: tabular-nums; }
+.orbit-changes-size .is-added { color: var(--color-green); }
+.orbit-changes-size .is-removed { color: var(--color-red); }
+.orbit-changes-unseen { width: 7px; height: 7px; border-radius: 50%; background: var(--interactive-accent); align-self: center; }
+.orbit-changes-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.orbit-changes-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.orbit-changes-head-title { flex: 1 1 auto; min-width: 0; font-weight: 600; }
+.orbit-changes-diff { max-height: min(60vh, 560px); overflow: auto; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m, 8px); background: var(--background-primary); font: 12.5px / 1.55 var(--font-monospace); }
+.orbit-changes-line { display: grid; grid-template-columns: 3.2em 3.2em 1.4em minmax(0, 1fr); min-width: max-content; }
+.orbit-changes-line > span { padding-inline: 4px; white-space: pre-wrap; }
+.orbit-changes-line > .orbit-changes-number { color: var(--text-faint); text-align: end; user-select: none; }
+.orbit-changes-line > .orbit-changes-sign { color: var(--text-faint); text-align: center; user-select: none; }
+.orbit-changes-line.is-added { background: rgba(var(--color-green-rgb), .1); }
+.orbit-changes-line.is-added > .orbit-changes-sign { color: var(--color-green); }
+.orbit-changes-line.is-removed { background: rgba(var(--color-red-rgb), .09); }
+.orbit-changes-line.is-removed > .orbit-changes-text { color: var(--text-muted); text-decoration: line-through; text-decoration-color: rgba(var(--color-red-rgb), .6); }
+.orbit-changes-line.is-removed > .orbit-changes-sign { color: var(--color-red); }
+.orbit-changes-text ins { border-radius: 3px; background: rgba(var(--color-green-rgb), .3); color: inherit; text-decoration: none; }
+.orbit-changes-text del { border-radius: 3px; background: rgba(var(--color-red-rgb), .26); color: inherit; }
+.orbit-changes-fold { display: block; width: 100%; height: auto; padding: 2px 8px; border: 0; border-block: 1px dashed var(--background-modifier-border); border-radius: 0; background: var(--background-secondary); box-shadow: none; color: var(--text-muted); font: 11.5px / 1.6 var(--font-interface); text-align: start; cursor: pointer; }
+.orbit-changes-fold:hover { color: var(--text-normal); }
+.orbit-changes-note { color: var(--text-muted); font-size: 12.5px; }
+@media (max-width: 720px) {
+  .orbit-changes { grid-template-columns: minmax(0, 1fr); }
+  .orbit-changes-list { flex-direction: row; max-height: none; overflow-x: auto; }
+  .orbit-changes-item { width: auto; min-width: 180px; }
+}`;
+  (doc.head || doc.documentElement)?.appendChild(style);
+}
+const label = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
+function when(at) {
+  const time = Date.parse(at || "");
+  if (!Number.isFinite(time)) return "";
+  const seconds = Math.round((time - Date.now()) / 1000), size = Math.abs(seconds);
+  if (size < 45) return t("Just now");
+  const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, step]) => size >= step) || ["minute", 60];
+  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); } catch { return new Date(time).toLocaleString(); }
+}
+function sizeText(parent, size) {
+  const box = el(parent, "span", "orbit-changes-size");
+  if (!size) return box;
+  el(box, "span", "is-added", `+${size.added}`); box.append(" "); el(box, "span", "is-removed", `−${size.removed}`);
+  return box;
+}
+// One line with its word highlights (ranges of changed characters) as <ins> or <del>.
+function lineText(parent, text, ranges, tag) {
+  const span = el(parent, "span", "orbit-changes-text");
+  let at = 0;
+  for (const [from, to] of ranges || []) { if (from > at) span.append(text.slice(at, from)); el(span, tag, "", text.slice(from, to)); at = to; }
+  if (at < text.length) span.append(text.slice(at));
+  if (!text) span.append("​");
+  return span;
+}
+// The net diff as rows: changed lines with CONTEXT unchanged lines around them; a longer unchanged run folds into a
+// button that shows it. Line numbers are those of base (left) and head (right).
+function renderDiff(container, diff) {
+  container.replaceChildren();
+  if (!diff.hunks.length) { el(container, "p", "orbit-changes-note", t("No difference: the text is as it was before this change.")).style.padding = "8px 10px"; return; }
+  const row = (target, kind, oldNo, newNo, text, ranges) => {
+    const line = el(target, "div", `orbit-changes-line is-${kind}`);
+    el(line, "span", "orbit-changes-number", oldNo ? String(oldNo) : ""); el(line, "span", "orbit-changes-number", newNo ? String(newNo) : "");
+    el(line, "span", "orbit-changes-sign", kind === "added" ? "+" : kind === "removed" ? "−" : "");
+    lineText(line, text, ranges, kind === "added" ? "ins" : "del");
+  };
+  // Unchanged head lines from..to; `shift` turns a head line into its base line.
+  const same = (target, from, to, shift) => { for (let j = from; j < to; j++) row(target, "context", j - shift + 1, j + 1, diff.b[j]); };
+  const fold = (from, to, shift) => {
+    if (to <= from) return;
+    const button = el(container, "button", "orbit-changes-fold", t("{count} unchanged lines", { count: to - from })); button.type = "button";
+    button.addEventListener("click", () => {
+      const holder = container.ownerDocument.createElement("div"); holder.className = "orbit-changes-unfolded";
+      same(holder, from, to, shift); button.replaceWith(holder);
+    });
+  };
+  // An unchanged run between two hunks (or before the first, after the last): CONTEXT lines on each side that touches
+  // a hunk, the rest folded.
+  const run = (from, to, shift, before, after) => {
+    const head = before ? Math.min(to, from + CONTEXT) : from, tail = after ? Math.max(head, to - CONTEXT) : to;
+    same(container, from, head, shift); fold(head, tail, shift); same(container, tail, to, shift);
+  };
+  let b = 0, shift = 0;
+  diff.hunks.forEach((h, index) => {
+    run(b, h.b0, shift, index > 0, true);
+    const removed = new Map((h.words || []).map(pair => [pair.a, pair])), added = new Map((h.words || []).map(pair => [pair.b, pair]));
+    for (let i = h.a0; i < h.a1; i++) row(container, "removed", i + 1, 0, diff.a[i], removed.get(i)?.removed);
+    for (let j = h.b0; j < h.b1; j++) row(container, "added", 0, j + 1, diff.b[j], added.get(j)?.added);
+    shift += (h.b1 - h.b0) - (h.a1 - h.a0); b = h.b1;
+  });
+  run(b, diff.b.length, shift, true, false);
+}
+
+function identityApi(app) { const api = app?.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; }
+function actorOf(app) { try { const login = identityApi(app)?.getActor?.(); return typeof login === "string" && LOGIN.test(login) ? login : ""; } catch { return ""; } }
+
+async function openChanges(app, path, options = {}) {
+  const { Modal, setIcon } = require("obsidian");
+  if (typeof path !== "string" || !path) throw new Error(t("This change is unavailable."));
+  const actor = actorOf(app), since = Number.isSafeInteger(options?.since) ? options.since : lastSeen(app, actor, path);
+  class ChangesModal extends Modal {
+    onOpen() {
+      this.modalEl.classList.add("orbit-ui-modal", "orbit-changes-modal");
+      ensureStyle(this.modalEl.ownerDocument);
+      const name = path.split("/").at(-1).replace(/\.md$/i, "");
+      this.titleEl?.setText?.(t("Changes to {name}", { name }));
+      this.modalEl.setAttribute("aria-label", t("Changes to {name}", { name }));
+      const root = el(this.contentEl, "div", "orbit-changes");
+      this.list = el(root, "div", "orbit-changes-list"); this.list.setAttribute("role", "listbox"); this.list.setAttribute("aria-label", t("Changes"));
+      this.main = el(root, "section", "orbit-changes-main");
+      el(this.list, "p", "orbit-changes-note", t("Loading changes…"));
+      this.cache = new Map();
+      this.list.addEventListener("keydown", event => {
+        if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+        const items = [...this.list.querySelectorAll(".orbit-changes-item")], at = items.indexOf(this.list.ownerDocument.activeElement);
+        const next = items[Math.max(0, Math.min(items.length - 1, at + (event.key === "ArrowDown" ? 1 : -1)))];
+        if (next) { event.preventDefault(); next.focus(); next.click(); }
+      });
+      void this.load();
+    }
+    onClose() { this.contentEl.replaceChildren(); this.closed = true; }
+    async load() {
+      let all;
+      try { all = await listChanges(app, path); } catch (error) { this.fail(error); return; }
+      if (this.closed) return;
+      markSeen(app, actor, path); options.onSeen?.();
+      const others = all.filter(change => change.editor !== actor).slice(0, SHOWN), unseen = others.filter(change => Date.parse(change.at) > since);
+      const latest = all[0];
+      this.entries = [];
+      // Every change by others since the member last looked, as one net diff up to the note's newest commit.
+      if (unseen.length && latest) {
+        const oldest = unseen.at(-1);
+        this.entries.push({ since: true, change: { path: latest.path, oldPath: oldest.oldPath, base: oldest.base, head: latest.head, editor: "", at: latest.at }, count: unseen.length });
+      }
+      for (const change of others) this.entries.push({ change, unseen: unseen.includes(change) });
+      const wanted = options?.change;
+      if (validChange(wanted) && !this.entries.some(entry => entry.change.head === wanted.head && entry.change.base === wanted.base)) {
+        const known = others.find(change => change.head === wanted.head);
+        this.entries.unshift({ change: { ...wanted, oldPath: known?.oldPath ?? wanted.path } });
+      }
+      this.renderList();
+      // Sizes for the list, in one Git read; the selected change's own diff fills its size in any case.
+      void changeSizes(app, this.entries.map(entry => entry.change)).then(found => {
+        if (this.closed) return;
+        for (const entry of this.entries) {
+          const size = found.get(entry.change);
+          if (!size || entry.size) continue;
+          entry.size = size; const fresh = sizeText(entry.sizeEl.parentNode, size); entry.sizeEl.replaceWith(fresh); entry.sizeEl = fresh;
+        }
+      }, () => {});
+      const pick = validChange(wanted) ? this.entries.find(entry => entry.change.head === wanted.head && (entry.change.base === wanted.base || !wanted.base)) : null;
+      if (!this.entries.length) { this.main.replaceChildren(); el(this.main, "div", "orbit-ui-empty", t("No other member has changed this note yet.")); return; }
+      void this.select(pick || this.entries[0]);
+    }
+    fail(error) {
+      if (this.closed) return;
+      this.list.replaceChildren(); this.main.replaceChildren();
+      el(this.main, "div", "orbit-ui-banner", error?.message || t("Git could not read this note's history.")).dataset.tone = "error";
+    }
+    renderList() {
+      const api = identityApi(app), members = (() => { try { return api?.getMembers?.() || []; } catch { return []; } })();
+      this.list.replaceChildren(); this.items = new Map();
+      for (const entry of this.entries) {
+        const item = el(this.list, "button", "orbit-changes-item"); item.type = "button"; item.setAttribute("role", "option");
+        const who = el(item, "span", "orbit-changes-who");
+        if (entry.since) setIcon(el(who, "span", "orbit-changes-since-icon"), "history");
+        else { try { api?.renderPerson?.(who, entry.change.editor, { members }); } catch { /* Avatars are optional. */ } }
+        const title = el(item, "span", "orbit-changes-name", entry.since ? t("Since you last looked") : label(members, entry.change.editor));
+        const meta = el(item, "span", "orbit-changes-meta");
+        if (entry.since) el(meta, "span", "", t("{count} changes", { count: entry.count }));
+        else el(meta, "time", "", when(entry.change.at)).dateTime = entry.change.at;
+        entry.sizeEl = sizeText(meta, entry.size);
+        if (entry.unseen) { const dot = el(meta, "span", "orbit-changes-unseen"); dot.setAttribute("aria-label", t("New")); }
+        item.setAttribute("aria-label", `${title.textContent} · ${meta.textContent}`);
+        item.addEventListener("click", () => { void this.select(entry); });
+        this.items.set(entry, item);
+      }
+    }
+    async diffOf(entry) {
+      const key = `${entry.change.base}:${entry.change.head}:${entry.change.path}`;
+      if (!this.cache.has(key)) this.cache.set(key, readChange(app, entry.change).then(texts => lineDiff(texts.before, texts.after ?? "")));
+      return this.cache.get(key);
+    }
+    async select(entry) {
+      this.selected = entry;
+      for (const [other, item] of this.items) { item.classList.toggle("is-selected", other === entry); item.setAttribute("aria-selected", String(other === entry)); }
+      const api = identityApi(app), members = (() => { try { return api?.getMembers?.() || []; } catch { return []; } })();
+      this.main.replaceChildren();
+      const head = el(this.main, "header", "orbit-changes-head");
+      el(head, "span", "orbit-changes-head-title", entry.since ? t("Changes since you last looked") : t("{name} · {time}", { name: label(members, entry.change.editor), time: when(entry.change.at) }));
+      const sizeHolder = el(head, "span", "");
+      const reveal = el(head, "button", "orbit-ui-btn mod-primary mod-small"); reveal.type = "button";
+      setIcon(el(reveal, "span", ""), "highlighter"); el(reveal, "span", "", t("Highlight in the note"));
+      reveal.addEventListener("click", () => { this.close(); void revealChange(app, entry.change).then(ok => { if (!ok) options.onUnavailable?.(); }); });
+      const body = el(this.main, "div", "orbit-changes-diff"); el(body, "p", "orbit-changes-note", t("Loading changes…")).style.padding = "8px 10px";
+      let diff;
+      try { diff = await this.diffOf(entry); } catch (error) { if (this.selected === entry) { body.replaceChildren(); el(body, "p", "orbit-changes-note", error?.message || t("Git could not read this note's history.")).style.padding = "8px 10px"; } return; }
+      if (this.closed || this.selected !== entry) return;
+      entry.size = sizes(diff); sizeText(sizeHolder, entry.size);
+      const listed = entry.sizeEl; if (listed && !listed.childNodes.length) { const fresh = sizeText(listed.parentNode, entry.size); listed.replaceWith(fresh); entry.sizeEl = fresh; }
+      renderDiff(body, diff);
+      body.querySelector(".orbit-changes-line.is-added, .orbit-changes-line.is-removed")?.scrollIntoView?.({ block: "center" });
+    }
+  }
+  // Opened after the current event (a click on the changes button) has finished, so nothing in that event reaches it.
+  await new Promise(resolve => setTimeout(resolve, 0));
+  new ChangesModal(app).open();
+}
+
+module.exports = { revealChange, openChanges, listChanges, readChange, changeSizes, lastSeen, markSeen, headMarks, lineMap, sizes, validChange };
+
+},
+"orbit-collab-core/editing.js": (module, exports) => {
+"use strict";
+
+// Editing sessions: while a member keeps typing in one section of a note, Orbit Sync still commits and pushes every few
+// seconds, and each commit names the session in a trailer. Receivers group a session's commits into one change and hold
+// notifications about it until the session ends, so other members hear about the finished edit once instead of after
+// every sync. A session ends when its device stops sending it: after SESSION_IDLE_MS without typing in that section, or
+// when the member leaves the section or closes the note, the sender starts a new session for the next edit there.
+//
+//   docs(sync): 2026-10-23 01:20:05 +08:00 · 2 files
+//
+//   Orbit-Editing: 3f9a0c4e2b1d 项目/Orbit/主页设计.md#第三镜头%20转场
+//
+// One trailer per note that the session edited in that commit: a 12-hex session ID, the vault path and, after `#`, the
+// heading the cursor was under (`%`, `#`, spaces and control characters percent-encoded). Old builds and other Git clients
+// write no trailers; receivers then group by author and note with GROUP_GAP_MS (commit time) instead.
+const TRAILER = "Orbit-Editing";
+const SESSION = /^[0-9a-f]{12}$/;
+const LINE = /^Orbit-Editing: ([0-9a-f]{12}) ([^\s#]+)(?:#(\S*))?$/;
+// Sender: a pause this long without typing in the section ends the session.
+const SESSION_IDLE_MS = 2 * 60000;
+// Receivers: a session whose last commit arrived this long ago has ended; its held notifications go out as one. A
+// minute without new commits is enough: Orbit Sync commits every few seconds while the member types, so a pause this
+// long means the text is no longer half-typed. When the member resumes in the same session, the commits join the
+// announced change and update its row in place, without a second banner (Notify's edit rows, changes.js).
+const HOLD_MS = 60000;
+// Receivers: a session whose last commit is older than this (commit time), e.g. pulled after a long time offline, has
+// ended already.
+const STALE_MS = 15 * 60000;
+// Receivers without trailers: commits by one author to one note less than this apart (commit time) form one change.
+const GROUP_GAP_MS = 5 * 60000;
+// Receivers: a member counts as editing a note (presence) while their session's last commit is at most this old.
+const PRESENCE_MS = 3 * 60000;
+
+function newSessionId() {
+  const bytes = require("node:crypto").randomBytes(6);
+  return bytes.toString("hex");
+}
+// Only `%`, `#`, white space and control characters are escaped, so paths and headings stay readable in `git log`.
+const encode = text => String(text).replace(/[%#\s\u0000-\u001f\u007f]/g, char => encodeURIComponent(char));
+function decode(text) { try { return decodeURIComponent(text); } catch { return null; } }
+
+// One trailer line, or "" when the session or path is unusable.
+function formatTrailer({ session, path, section = "" }) {
+  if (!SESSION.test(session || "") || typeof path !== "string" || !path || path.length > 1000) return "";
+  const heading = typeof section === "string" ? Array.from(section.replace(/\s+/g, " ").trim()).slice(0, 120).join("") : "";
+  return `${TRAILER}: ${session} ${encode(path)}${heading ? `#${encode(heading)}` : ""}`;
+}
+// The trailer paragraph for a commit message ("" when no session edited the commit's notes): sessions is an array of
+// { session, path, section }. Duplicates (same session and path) are written once.
+function trailerBlock(sessions) {
+  const seen = new Set(), lines = [];
+  for (const item of sessions || []) {
+    const line = formatTrailer(item);
+    if (!line) continue;
+    const key = `${item.session}\0${item.path}`;
+    if (seen.has(key)) continue;
+    seen.add(key); lines.push(line);
+  }
+  return lines.join("\n");
+}
+// The sessions a commit message names: [{ session, path, section }]. Lines that do not parse are ignored.
+function parseTrailers(message) {
+  const out = [];
+  for (const line of String(message || "").split(/\r?\n/)) {
+    const match = LINE.exec(line.trim());
+    if (!match) continue;
+    const path = decode(match[2]), section = match[3] ? decode(match[3]) : "";
+    if (path === null || section === null || !path) continue;
+    out.push({ session: match[1], path, section });
+  }
+  return out;
+}
+
+module.exports = { TRAILER, SESSION_IDLE_MS, HOLD_MS, STALE_MS, GROUP_GAP_MS, PRESENCE_MS, newSessionId, formatTrailer, trailerBlock, parseTrailers };
+
+},
+"orbit-collab-core/diff.js": (module, exports) => {
+"use strict";
+
+// Myers O(ND) diff, shared by the activity classifier (activity.js), Notify's edit excerpts and document changes
+// (changes.js). Inputs are arrays of keys (normalized lines, words); the result is hunks of half-open ranges
+// { a0, a1, b0, b1 } where a[a0..a1) became b[b0..b1). Past MAX_EDITS edits, the region between the common prefix and
+// suffix becomes one hunk, so a huge rewrite never costs more than a bounded amount of work.
+const MAX_EDITS = 1000;
+
+function diffKeys(a, b, maxEdits = MAX_EDITS) {
+  const ids = new Map(), intern = key => { let id = ids.get(key); if (id === undefined) { id = ids.size; ids.set(key, id); } return id; };
+  const A = Int32Array.from(a, intern), B = Int32Array.from(b, intern);
+  let start = 0, endA = A.length, endB = B.length;
+  while (start < endA && start < endB && A[start] === B[start]) start++;
+  while (endA > start && endB > start && A[endA - 1] === B[endB - 1]) { endA--; endB--; }
+  const n = endA - start, m = endB - start, whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
+  if (!n && !m) return [];
+  if (!n || !m) return whole;
+  const max = Math.min(n + m, maxEdits), offset = max + 1, v = new Int32Array(2 * max + 3), trace = [];
+  for (let d = 0; d <= max; d++) {
+    trace.push(v.slice(offset - d - 1, offset + d + 2));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1, y = x - k;
+      while (x < n && y < m && A[start + x] === B[start + y]) { x++; y++; }
+      v[offset + k] = x;
+      if (x >= n && y >= m) return hunks(trace, d, n, m, start);
+    }
+  }
+  return whole;
+}
+function hunks(trace, edits, n, m, start) {
+  const matches = []; let x = n, y = m;
+  for (let d = edits; d > 0; d--) {
+    const window = trace[d], at = k => window[k + d + 1], k = x - y;
+    const previous = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1, px = at(previous), py = px - previous;
+    const sx = previous === k - 1 ? px + 1 : px, sy = sx - k;
+    while (x > sx && y > sy) { x--; y--; matches.push([x, y]); }
+    x = px; y = py;
+  }
+  while (x > 0 && y > 0) { x--; y--; matches.push([x, y]); }
+  const result = []; let pa = 0, pb = 0;
+  for (const [i, j] of matches.reverse()) {
+    if (i > pa || j > pb) result.push({ a0: start + pa, a1: start + i, b0: start + pb, b1: start + j });
+    pa = i + 1; pb = j + 1;
+  }
+  if (pa < n || pb < m) result.push({ a0: start + pa, a1: start + n, b0: start + pb, b1: start + m });
+  return result;
+}
+
+// Words for word-level highlights: runs of letters or digits, single CJK characters (Chinese has no spaces), runs of
+// white space and single other characters. Joined again they give the text back exactly.
+const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}_]+|\s+|[^\s\p{L}\p{N}_]/gu;
+function words(text) { return String(text ?? "").match(WORD) || []; }
+// The changed character ranges of two lines (or blocks): { removed: [[from, to]] in a, added: [[from, to]] in b }.
+// White space never counts as a change on its own.
+function wordRanges(a, b, maxEdits = 400) {
+  const left = words(a), right = words(b), removed = [], added = [];
+  const offsets = list => { const starts = [0]; for (const word of list) starts.push(starts.at(-1) + word.length); return starts; };
+  const sa = offsets(left), sb = offsets(right);
+  const push = (list, starts, tokens, from, to) => {
+    while (from < to && !tokens[from].trim()) from++;
+    while (to > from && !tokens[to - 1].trim()) to--;
+    if (to > from) list.push([starts[from], starts[to]]);
+  };
+  for (const h of diffKeys(left, right, maxEdits)) { push(removed, sa, left, h.a0, h.a1); push(added, sb, right, h.b0, h.b1); }
+  return { removed, added };
+}
+// A line diff for display: hunks over the raw lines with their word ranges where a hunk replaced lines one for one or
+// a few for a few. Lines compare with trailing white space and CR removed.
+function lineDiff(before, after) {
+  const a = String(before ?? "").replace(/\r\n?/g, "\n").split("\n"), b = String(after ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const key = line => line.replace(/\s+$/, "");
+  const list = diffKeys(a.map(key), b.map(key));
+  for (const h of list) {
+    const gone = h.a1 - h.a0, fresh = h.b1 - h.b0;
+    h.words = null;
+    // Pair the replaced lines in order; a long block keeps whole-line highlights (cheap, and clearer).
+    if (gone && fresh && gone <= 40 && fresh <= 40) {
+      h.words = [];
+      for (let i = 0; i < Math.min(gone, fresh); i++) h.words.push({ a: h.a0 + i, b: h.b0 + i, ...wordRanges(a[h.a0 + i], b[h.b0 + i]) });
+    }
+  }
+  return { a, b, hunks: list };
+}
+
+module.exports = { diffKeys, words, wordRanges, lineDiff, MAX_EDITS };
+
+},
 "orbit-comments/src/margin.js": (module, exports) => {
 "use strict";
 // Word/PDF-style sticky notes beside the text. One rail per main Markdown editor (the last child of
@@ -9484,6 +10683,9 @@ class MarginRail {
     const tools = node(header, "div", "orbit-comments-margin-tools");
     this.add = iconButton(tools, "message-square-plus", "Comment on the selection or the whole document", () => { void plugin.run(() => adapter.captureNew()); });
     this.board = iconButton(tools, "kanban-square", "Show all comments on the Board", () => { void plugin.run(() => plugin.openBoard(this.path)); });
+    // Changes by other members (changes.js): the open rail's header tool, with a dot while one is unseen.
+    this.changesTool = iconButton(tools, "git-compare", "Show changes by other members", () => this.openChanges(), "orbit-comments-changes-tool");
+    this.changesTool.hidden = true; node(this.changesTool, "span", "orbit-comments-changes-dot").setAttribute("aria-hidden", "true");
     // Threads whose passage was lost: the chip opens the first one, whose note offers Reattach.
     this.attention = node(header, "button", "orbit-ui-chip orbit-comments-margin-attention"); this.attention.type = "button"; this.attention.hidden = true;
     this.attention.dataset.tone = "orange"; this.attention.addEventListener("click", () => this.showLost());
@@ -9491,6 +10693,13 @@ class MarginRail {
     this.chip = node(el, "button", "orbit-ui-chip orbit-comments-margin-chip"); this.chip.type = "button"; this.chip.hidden = true; this.chip.setAttribute("aria-expanded", "false");
     setIcon(node(this.chip, "span", "orbit-comments-margin-chip-icon"), "message-square"); this.chipCount = node(this.chip, "span", "");
     this.chip.addEventListener("click", event => { if (this.unfold() && event.detail === 0) this.focusInside(); });
+    // Folded (or compact): a round changes button directly left of the chip and as tall as it; alone at the chip's place
+    // on a note without comments. A dot marks changes the member has not seen yet. A click opens the diff view.
+    this.changes = node(el, "button", "orbit-comments-margin-changes"); this.changes.type = "button"; this.changes.hidden = true;
+    setIcon(node(this.changes, "span", "orbit-comments-margin-changes-icon"), "git-compare");
+    node(this.changes, "span", "orbit-comments-changes-dot").setAttribute("aria-hidden", "true");
+    this.changes.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); this.openChanges(); });
+    this.changeCount = 0; this.changesUnseen = false;
     this.list = node(el, "div", "orbit-comments-margin-notes");
     // With All: this note's packed (settled) resolved threads load on request, from a row below the open rail's last
     // note; a failure stays under it.
@@ -9557,6 +10766,7 @@ class MarginRail {
     // The folded chip counts unresolved threads (orange while some need attention); the header opens their list.
     this.openCount = open.length; this.chipCount.textContent = open.length ? String(open.length) : "";
     this.chip.dataset.tone = attention ? "orange" : "accent"; this.chip.setAttribute("aria-label", t("Show comments ({count})", { count: open.length }));
+    this.syncChanges(path);
     this.coldCount = showResolved ? plugin.coldThreads?.(path) || 0 : 0;
     if (!this.coldCount && !this.thawing) this.olderError.hidden = true;
     this.olderLabel.textContent = this.thawing ? t("Loading older threads…") : t("Show {count} older resolved threads", { count: this.coldCount });
@@ -9577,6 +10787,17 @@ class MarginRail {
     if (this.pendingActive && this.cards.has(this.pendingActive)) { const id = this.pendingActive; this.pendingActive = ""; if (this.activate(id)) return; }
     this.place();
   }
+  // The note's changes by other members, from the plugin's cache (Git is read in the background): the folded button,
+  // the header tool, and their dot while a change is newer than the member's last look.
+  syncChanges(path = this.path) {
+    const info = path ? this.plugin.changesOf?.(path) : null, count = info?.others?.length || 0, since = count ? this.plugin.changesSince?.(path) ?? 0 : 0;
+    const unseen = count > 0 && info.others.some(change => Date.parse(change.at) > since);
+    this.changeCount = count; this.changesUnseen = unseen;
+    const text = unseen ? t("Show changes by other members (new changes)") : t("Show changes by other members");
+    for (const button of [this.changes, this.changesTool]) { button.setAttribute("aria-label", text); button.classList.toggle("has-unseen", unseen); }
+    this.changesTool.hidden = !count;
+  }
+  openChanges() { if (this.path) void this.plugin.run(() => this.plugin.openNoteChanges(this.path)); }
   // Cheap: which notes have an anchor now. Unsaved edits only move anchors, so no data refresh.
   place() {
     if (!this.alive) return;
@@ -9629,7 +10850,8 @@ class MarginRail {
       const mode = room ? "wide" : m.width >= COMPACT_BELOW && this.adapter.root ? "reserve" : "compact";
       if (mode !== this.mode) { this.setMode(mode, key, width); if (mode === "reserve") return true; }
     }
-    const markers = this.markersShown, chip = markers && !this.chip.hidden ? m.chip || 22 : 0;
+    // Markers start below the chip, or below the changes button when it stands alone.
+    const markers = this.markersShown, chip = markers && !this.chip.hidden ? m.chip || 22 : markers && !this.changes.hidden ? 24 : 0;
     const left = markers ? m.width - MARKER - 4 : this.mode === "wide" ? m.contentRight + Math.min(48, Math.max(GUTTER, (m.width - m.contentRight - width) / 2)) : m.width - width - GUTTER;
     // A fold change in reserve mode starts the glide now that the reader's place is known. Opening notes start just
     // right of the still centered text and slide in with it. During the glide the place is kept by scrolling back by
@@ -9640,8 +10862,11 @@ class MarginRail {
     } else if (Math.abs(m.drift) >= 0.5) this.adapter.scroller.scrollTop += m.drift;
     if (this.glide?.last) this.endGlide();
     this.el.style.left = `${Math.max(0, Math.round(left))}px`; this.el.style.width = `${markers ? MARKER : width}px`;
-    // The folded chip sits where the text starts; markers stack below it.
+    // The folded chip sits where the text starts; markers stack below it. The changes button sits left of the chip.
     this.chip.style.top = `${Math.round(m.inset)}px`;
+    const beside = !this.chip.hidden;
+    this.changes.style.top = `${Math.round(m.inset)}px`; this.changes.classList.toggle("is-beside", beside);
+    this.changes.style.height = beside && m.chip ? `${Math.round(m.chip)}px` : "";
     const placed = layoutNotes(this.items.filter(item => m.tops.has(item.id)).map(item => ({ id: item.id, anchor: m.tops.get(item.id), height: m.heights.get(item.id) || (markers ? MARKER : ESTIMATE), document: item.document, created: item.created })),
       { activeId: markers ? "" : this.draft ? DRAFT : this.activeId, gap: markers ? 2 : GAP, top: markers ? (chip ? m.inset + chip + 6 : 0) : m.header + GAP });
     const tops = new Map(placed.map(note => [note.id, note]));
@@ -9752,6 +10977,7 @@ class MarginRail {
     if (foldable) this.el.setAttribute("aria-expanded", String(!folded)); else this.el.removeAttribute("aria-expanded");
     if (!foldable || folded) this.el.classList.remove("is-header-shown");
     this.chip.hidden = !folded || !this.hasContent;
+    this.changes.hidden = !this.changeCount || !this.markersShown;
     // While folding is on, markers are buttons that name their thread.
     const buttons = this.foldable && this.markersShown;
     for (const card of this.cards.values()) { if (buttons) card.el.setAttribute("role", "button"); else card.el.removeAttribute("role"); }
