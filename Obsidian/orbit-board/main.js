@@ -4659,6 +4659,14 @@ module.exports = {
   "This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.": "这条待办行的父任务由它在笔记中的列表缩进决定。请在笔记中调整缩进，或先把它转为任务。",
   "Only a formal task can hold subtasks.": "只有正式任务才能包含子任务。",
   "A task cannot become a subtask of itself or of one of its own subtasks.": "任务不能成为它自己或它的子任务的子任务。",
+  // List rows with drag ordering.
+  "Change order": "调整顺序",
+  "Move up": "上移",
+  "Move down": "下移",
+  "Remove": "移除",
+  "Unlink document": "取消关联文档",
+  "Remove from parent": "移出父任务",
+  "Remove prerequisite": "移除前置任务",
 };
 
 },
@@ -8649,6 +8657,122 @@ function followTasks(api, tasks) {
 }
 Object.assign(module.exports, { followPath, followTasks });
 
+// Orbit list rows (kit `orbit-ui-list`, Identity's stylesheet): the related items of a task (subtasks, documents,
+// prerequisites, linked mentions) as one uniform row each, in their stored order: a grip that shows on hover, a leading
+// checkbox or icon, the title (opens the item), a meta line, a status chip, people, then ⋯ and × on hover. A list with
+// `onMove` sorts by drag (from the grip; one accent line shows where the row lands; Escape cancels) and by keyboard
+// (Move up and Move down in the row's ⋯ menu, also Alt+Arrow on a focused row). `onMove(ids, id)` receives the whole
+// new order and the moved ID; `onRemove(id)` unlinks one. Rows: { id, check: { checked, disabled, label, onChange },
+// icon, title (text) or render(node), hint, onOpen, openLabel, meta, chip: { text, tone }, people: [login], sortable, removable,
+// status }. Failures of onMove, onRemove and onChange go to `run(label, action, control)`.
+let listSerial = 0;
+function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, removeLabel = "Remove", focusKey = "list", empty = "", className = "" } = {}) {
+  const doc = parent.ownerDocument, list = element(parent, "div", `orbit-ui-list${className ? ` ${className}` : ""}`);
+  list.setAttribute("role", "list");
+  const type = `application/x-orbit-list-${++listSerial}`, ids = rows.map(row => row.id);
+  const act = (label, action, control) => run ? run(label, action, control) : plugin.run(label, action, control);
+  const sortable = row => Boolean(onMove) && rows.length > 1 && row.sortable !== false;
+  const moveTo = (id, index) => {
+    const from = ids.indexOf(id), order = ids.filter(item => item !== id);
+    const to = Math.max(0, Math.min(order.length, index));
+    order.splice(to, 0, id);
+    if (from === order.indexOf(id)) return;
+    act("Change order", () => onMove(order, id));
+  };
+  let dragged = null, line = null;
+  const clear = () => { line?.remove(); for (const node of list.querySelectorAll(".is-dragging")) node.classList.remove("is-dragging"); dragged = null; };
+  for (const [index, row] of rows.entries()) {
+    const item = element(list, "div", "orbit-ui-list-row");
+    item.setAttribute("role", "listitem"); item.dataset.id = row.id;
+    if (row.status) item.dataset.status = row.status;
+    item.classList.toggle("is-unavailable", Boolean(row.unavailable));
+    const movable = sortable(row);
+    if (movable) {
+      const grip = element(item, "span", "orbit-ui-list-grip");
+      setIcon(grip, "grip-vertical"); grip.setAttribute("aria-hidden", "true"); grip.title = t("Drag to reorder");
+      // Only the grip starts a drag, so selecting a title's text or clicking a control never moves the row.
+      item.addEventListener("pointerdown", event => { item.draggable = Boolean(event.target.closest?.(".orbit-ui-list-grip")); });
+      item.addEventListener("dragstart", event => {
+        if (!item.draggable || !event.dataTransfer) { event.preventDefault(); return; }
+        dragged = row.id; event.dataTransfer.setData(type, row.id); event.dataTransfer.effectAllowed = "move";
+        item.classList.add("is-dragging");
+      });
+      // A drag cancelled by Escape or dropped elsewhere changes nothing.
+      item.addEventListener("dragend", () => { item.draggable = false; clear(); });
+    } else if (onMove && rows.length > 1) element(item, "span", "orbit-ui-list-grip is-placeholder").setAttribute("aria-hidden", "true");
+    if (row.check) {
+      const check = input(item, "checkbox", row.check.checked); check.className = "orbit-ui-list-check";
+      check.disabled = Boolean(row.check.disabled); check.setAttribute("aria-label", row.check.label || row.hint || "");
+      check.dataset.focusKey = `${focusKey}-${row.id}-check`;
+      check.addEventListener("change", () => act("Toggle task", () => row.check.onChange(check.checked), check));
+    } else if (row.icon) setIcon(element(item, "span", "orbit-ui-list-icon"), row.icon);
+    const title = row.onOpen ? button(item, "", () => act(row.openLabel || "Open details", () => row.onOpen(row.id)), "orbit-ui-list-title") : element(item, "span", "orbit-ui-list-title");
+    title.dataset.focusKey = `${focusKey}-${row.id}-open`;
+    if (row.hint) title.title = row.hint;
+    const text = element(title, "span", "orbit-ui-list-text");
+    // Rendered Markdown inside the title button must not nest active controls.
+    if (typeof row.render === "function") row.render(text)?.setAttribute?.("inert", "");
+    else text.textContent = String(row.title ?? "");
+    if (row.meta) element(title, "span", "orbit-ui-list-meta").textContent = row.meta;
+    if (row.chip?.text) chip(item, row.chip.text, row.chip.tone || "gray", { raw: true, className: "orbit-ui-list-chip" });
+    if (row.people?.length) {
+      const people = element(item, "span", "orbit-ui-list-people");
+      for (const login of row.people.slice(0, 3)) plugin.provider?.()?.renderPerson?.(people, login);
+      if (row.people.length > 3) element(people, "span", "orbit-ui-list-more", `+${row.people.length - 3}`);
+    }
+    const actions = element(item, "span", "orbit-ui-list-actions");
+    const entries = [
+      movable && { title: "Move up", icon: "arrow-up", disabled: index === 0, action: () => moveTo(row.id, index - 1) },
+      movable && { title: "Move down", icon: "arrow-down", disabled: index === rows.length - 1, action: () => moveTo(row.id, index + 1) },
+      movable && onRemove && row.removable !== false && "separator",
+      onRemove && row.removable !== false && { title: removeLabel, icon: "x", action: () => act(removeLabel, () => onRemove(row.id)) },
+    ].filter(Boolean);
+    if (movable) {
+      const more = button(actions, "", event => openMenu(plugin, entries, event, more), "orbit-ui-icon-btn mod-small orbit-ui-list-more-btn");
+      setIcon(more, "more-horizontal"); more.title = t("More actions"); more.setAttribute("aria-label", more.title); more.setAttribute("aria-haspopup", "menu");
+      more.dataset.focusKey = `${focusKey}-${row.id}-more`;
+      item.addEventListener("contextmenu", event => { if (event.target.closest?.("a, input")) return; event.preventDefault(); openMenu(plugin, entries, event, more); });
+      item.addEventListener("keydown", event => {
+        const arrow = event.altKey && /^Arrow(Up|Down)$/.exec(event.key);
+        if (!arrow) return;
+        event.preventDefault(); moveTo(row.id, index + (/Up$/.test(event.key) ? -1 : 1));
+      });
+    }
+    if (onRemove && row.removable !== false) {
+      const label = t("Remove {name}", { name: row.title || "" });
+      const remove = button(actions, "", () => act(removeLabel, () => onRemove(row.id), remove), "orbit-ui-icon-btn mod-small orbit-ui-list-remove");
+      setIcon(remove, "x"); remove.title = t(removeLabel); remove.setAttribute("aria-label", label);
+      remove.dataset.focusKey = `${focusKey}-${row.id}-remove`;
+    }
+  }
+  if (!rows.length && empty) element(list, "p", "orbit-ui-list-empty", empty);
+  if (!onMove || rows.length < 2) return list;
+  // Drop targets: the line sits between rows at the pointer's half of the row below it.
+  const slot = event => {
+    const items = [...list.children].filter(node => node.classList?.contains("orbit-ui-list-row") && node.dataset.id !== dragged);
+    const index = items.findIndex(node => { const box = node.getBoundingClientRect(); return event.clientY < box.top + box.height / 2; });
+    return { items, index: index < 0 ? items.length : index };
+  };
+  list.addEventListener("dragover", event => {
+    if (!dragged || !event.dataTransfer?.types?.includes?.(type)) return;
+    event.preventDefault(); event.dataTransfer.dropEffect = "move";
+    const { items, index } = slot(event), below = items[index], above = items[index - 1];
+    line ||= Object.assign(doc.createElement("div"), { className: "orbit-ui-drop-line" });
+    if (line.parentNode !== list) list.appendChild(line);
+    line.style.top = `${Math.max(0, below ? below.offsetTop - 1 : above ? above.offsetTop + above.offsetHeight - 1 : 0)}px`;
+  });
+  list.addEventListener("dragleave", event => { if (!list.contains(event.relatedTarget)) line?.remove(); });
+  list.addEventListener("drop", event => {
+    if (!dragged || !event.dataTransfer?.types?.includes?.(type)) return;
+    event.preventDefault();
+    const id = dragged, { index } = slot(event);
+    clear();
+    moveTo(id, index);
+  });
+  return list;
+}
+Object.assign(module.exports, { sortableList });
+
 },
 "orbit-collab-core/excerpt.js": (module, exports) => {
 "use strict";
@@ -12012,7 +12136,7 @@ const { dateField } = __orbitUse("orbit-collab-core/date-picker.js");
 const { createLiveEditor } = __orbitUse("orbit-collab-core/live-editor.js");
 const { flashElement } = __orbitUse("orbit-collab-core/reveal.js");
 const {
-  pickTasks, pickDecision, pickNotes, taskItem, statusChip, taskStatus, chipList, relationList, tokenField, comboField, frequencyField, formatFrequency,
+  pickTasks, pickDecision, pickNotes, taskItem, statusChip, taskStatus, chipList, tokenField, comboField, frequencyField, formatFrequency,
 } = __orbitUse("orbit-collab-core/pickers.js");
 const { observedItem, stable } = __orbitUse("orbit-collab-core/history-store.js");
 const { STATUSES, newId, safeNotePath } = __orbitUse("orbit-collab-core/core.js");
@@ -12021,6 +12145,7 @@ const {
   short, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, nextRank,
   changedFields, assertUnchanged, renderConflicts, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   pickAssignees, commentsApi, commentsPlaceholder, relativeTime, dateTime, localDay, options, collator, followTasks,
+  sortableList, compareTasks, between, rank,
 } = __orbitUse("orbit-board/src/ui.js");
 const { BoardModal, kitButton, kitField, chip } = __orbitUse("orbit-board/src/modals.js");
 const { breadcrumb, fileName } = __orbitUse("orbit-board/src/mentions-panel.js");
@@ -12131,6 +12256,11 @@ function documentLinks(record) {
   return note && note !== record.source?.path ? [note] : [];
 }
 const noteName = path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""));
+// A related document as a list row: file icon, name, its folder as the meta line; the name opens it.
+function documentRow(path, open) {
+  const folder = String(path).split("/").slice(0, -1).join("/");
+  return { id: path, icon: "file-text", title: noteName(path), meta: folder ? friendly(folder) : "", hint: friendly(String(path).replace(/\.md$/i, "")), onOpen: open, openLabel: "Open linked note" };
+}
 // Task titles are Markdown; plain-text messages show them without emphasis markers or link syntax.
 const plainTitle = task => taskTitle(task).replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
   .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").trim();
@@ -12187,6 +12317,12 @@ async function openNoteTab(plugin, path) {
 function taskRow(record, id) {
   if (!record) return { id, title: t("Unavailable task"), chip: { text: t("Unavailable"), tone: "gray" } };
   return { ...taskItem(record), chip: statusChip(record) };
+}
+// A related task as a list row (prerequisites, blocking): a status icon, title, where it lives, status chip and people.
+function taskListRow(record, id, open) {
+  const row = taskRow(record, id);
+  return { id, icon: "circle-dot", title: row.title, meta: row.meta, chip: row.chip, people: record ? assigneesOf(record) : [], status: record?.values.status || "",
+    unavailable: !record, onOpen: open, hint: open ? t("Open details") : "" };
 }
 
 // Long Markdown clamps with a soft fade; the toggle appears only when the rendered height overflows. `state.expanded`
@@ -12503,9 +12639,11 @@ class TaskEditorModal extends BoardModal {
     if (!box) return;
     box.replaceChildren();
     const single = this.singleDoc, max = single ? 1 : MAX_LINKS;
-    chipList(box, { items: this.links.map(path => ({ id: path, label: noteName(path), title: path.replace(/\.md$/i, ""), icon: "file-text",
-      onOpen: () => { void this.attempt("Open linked note", () => openNoteTab(this.plugin, path)); } })), disabled: this.locked,
-    onRemove: path => { this.links = this.links.filter(link => link !== path); this.touch("note"); this.renderDocs(); } });
+    // The same list rows as the details, sortable by drag when the task keeps a list; the order saves with the task.
+    sortableList(this.plugin, box, { rows: this.links.map(path => documentRow(path, () => openNoteTab(this.plugin, path))), focusKey: "editor-doc", removeLabel: "Unlink document",
+      run: (label, action, control) => this.attempt(label, action, control),
+      onMove: this.locked || single ? null : order => { this.links = order; this.touch("note"); this.renderDocs(); },
+      onRemove: this.locked ? null : path => { this.links = this.links.filter(link => link !== path); this.touch("note"); this.renderDocs(); } });
     if (this.locked || this.links.length >= max) return;
     kitButton(box, "Link document", () => {
       const source = this.record?.source?.path || this.candidate?.source?.path;
@@ -12554,9 +12692,11 @@ class TaskEditorModal extends BoardModal {
     if (!box) return;
     for (const child of [...box.children]) if (!child.classList.contains("orbit-ui-field-label")) child.remove();
     const snapshot = this.plugin.snapshot(), find = id => snapshot.tasks.find(task => task.id === id);
-    relationList(box, { rows: this.blockedBy.map(id => ({ ...taskRow(find(id), id) })), disabled: this.locked, empty: this.locked ? t("None") : "", focusKey: "editor-blocked",
-      onRemove: id => { this.blockedBy = this.blockedBy.filter(item => item !== id); this.touch("blockedBy"); this.renderBlocked(); },
-      addLabel: t("Add prerequisites"), onAdd: () => this.addPrerequisites() });
+    sortableList(this.plugin, box, { rows: this.blockedBy.map(id => taskListRow(find(id), id, null)), empty: this.locked ? t("None") : "", focusKey: "editor-blocked",
+      removeLabel: "Remove prerequisite", run: (label, action, control) => this.attempt(label, action, control),
+      onMove: this.locked ? null : order => { this.blockedBy = order; this.touch("blockedBy"); this.renderBlocked(); },
+      onRemove: this.locked ? null : id => { this.blockedBy = this.blockedBy.filter(item => item !== id); this.touch("blockedBy"); this.renderBlocked(); } });
+    if (!this.locked) kitButton(box, "Add prerequisites", () => this.addPrerequisites(), { icon: "plus", mods: ["quiet", "small", "flush"] }).dataset.focusKey = "editor-blocked-add";
   }
 
   addPrerequisites() {
@@ -12932,9 +13072,9 @@ class TaskDetailModal extends BoardModal {
     return clampMarkdown(this.app, parent, text, sourcePath, this.summaryOwner, this, "orbit-board-detail-description");
   }
 
-  // Related documents as chips: the name opens the note, × unlinks it, "Link document" picks several notes at once.
-  // Member task notes keep a list; journal tasks and older task notes link one document; document tasks and inline todo
-  // lines link none (their document is the source).
+  // Related documents as list rows in their stored order (`links`, sortable by drag): the name opens the note, × unlinks
+  // it, "Link document" picks several notes at once. Member task notes keep a list; journal tasks and older task notes
+  // link one document; document tasks and inline todo lines link none (their document is the source).
   renderDocuments(record, snapshot, writable, native) {
     const section = this.documents, links = documentLinks(record), personal = Boolean(record.source?.personal);
     const linkable = !native && (!record.source || (record.source.managed && !record.source.documentTask)), max = personal ? MAX_LINKS : 1;
@@ -12949,10 +13089,11 @@ class TaskDetailModal extends BoardModal {
       const add = kitButton(header, "Link document", () => this.linkDocument(record, add), { icon: "plus", mods: ["quiet", "small"] });
       add.dataset.focusKey = "documents-add";
     }
-    chipList(section, { className: "orbit-board-doc-list", disabled: !editable, empty: t("No related documents yet."),
-      items: links.map(path => ({ id: path, label: noteName(path), title: path.replace(/\.md$/i, ""), icon: "file-text", focusKey: `doc-${path}`,
-        onOpen: () => { void this.attempt("Open linked note", async () => { await this.plugin.openNote(path); this.close(); }); } })),
-      onRemove: path => { this.pendingFocus = "documents-add"; this.saveField(personal ? "links" : "note", personal ? links.filter(link => link !== path) : "", null, record); } });
+    sortableList(this.plugin, section, { focusKey: "doc", empty: t("No related documents yet."), removeLabel: "Unlink document",
+      run: (label, action, control) => this.attempt(label, action, control),
+      rows: links.map(path => documentRow(path, async () => { await this.plugin.openNote(path); this.close(); })),
+      onMove: editable && personal ? order => this.saveField("links", order, null, record, "Change order") : null,
+      onRemove: editable ? path => { this.pendingFocus = "documents-add"; this.saveField(personal ? "links" : "note", personal ? links.filter(link => link !== path) : "", null, record); } : null });
   }
 
   linkDocument(record, control) {
@@ -12965,8 +13106,11 @@ class TaskDetailModal extends BoardModal {
       } });
   }
 
+  // Subtasks as list rows in their order among siblings (rank; Manual order on the Board shows the same): checkbox,
+  // title (opens its details), status, people, × (no longer a subtask). Dragging a row, or Move up / Move down, stores
+  // its new rank between its new neighbours. Inline todo lines follow their note and do not move.
   renderSubtasks(record, snapshot, writable, native) {
-    const children = snapshot.tasks.filter(task => task.id !== record.id && task.values.parentId === record.id);
+    const children = snapshot.tasks.filter(task => task.id !== record.id && task.values.parentId === record.id).sort(compareTasks("rank"));
     this.subtasks.hidden = native || (!children.length && !writable);
     if (this.subtasks.hidden) return;
     const header = element(this.subtasks, "div", "orbit-board-section-header");
@@ -12975,33 +13119,58 @@ class TaskDetailModal extends BoardModal {
     if (progress.total) element(header, "span", "orbit-ui-count", `${progress.done}/${progress.total}`);
     element(header, "span", "orbit-ui-spacer");
     if (writable) kitButton(header, "Add subtask", () => new TaskEditorModal(this.plugin, null, { parentId: record.id, assignee: assigneesOf(record)[0] || "", assignees: assigneesOf(record) }).open(), { icon: "plus", mods: ["quiet", "small"] });
-    const list = element(this.subtasks, "div", "orbit-board-subtask-list");
-    if (!children.length) element(list, "p", "orbit-board-dialog-empty", "No subtasks yet.");
-    for (const task of children) {
-      const row = element(list, "div", "orbit-board-subtask");
-      row.dataset.status = task.values.status;
-      const check = input(row, "checkbox", task.values.status === "done");
-      check.setAttribute("aria-label", t("Toggle {title}", { title: taskTitle(task) }));
-      check.disabled = !snapshot.canWrite || conflicted(task) || !canWriteTask(task, snapshot.actor);
-      check.dataset.focusKey = `${task.id}-toggle`;
-      check.addEventListener("change", () => { void this.attempt("Toggle task", async () => {
+    const editable = task => snapshot.canWrite && !conflicted(task) && canWriteTask(task, snapshot.actor);
+    const inline = task => Boolean(task.source && !task.source.managed && !task.source.documentTask);
+    const rows = children.map(task => ({
+      id: task.id, title: plainTitle(task), status: task.values.status,
+      render: node => renderMarkdown(this.app, node, richText(task), task.source?.path || task.values.note, this.summaryOwner),
+      check: { checked: task.values.status === "done", disabled: !editable(task), label: t("Toggle {title}", { title: taskTitle(task) }), onChange: async () => {
         const api = await this.plugin.readyProvider(true);
         if (!canEdit(api.get("task", task.id), api.getActor())) throw new Error("You do not have permission to edit this item.");
         if (task.source) await api.workspace.toggleTask(task.id, task.heads);
-        else await api.mutate("task", task.id, { status: check.checked ? "done" : "todo" }, { expectedHeads: task.heads });
-      }, check); });
-      const open = button(row, "", () => { void this.attempt("Task details", async () => { await this.plugin.openTask(task.id); this.close(); }); }, "orbit-board-subtask-title");
-      open.title = t("Open details");
-      // The row button owns interaction; rendered links inside it must not nest active controls.
-      renderMarkdown(this.app, open, richText(task), task.source?.path || task.values.note, this.summaryOwner).setAttribute("inert", "");
-      chip(row, conflicted(task) ? "Conflict" : titleCase(task.values.status), conflicted(task) ? "red" : STATUS_TONES[task.values.status] || "gray");
-      const people = element(row, "span", "orbit-board-people");
-      for (const id of assigneesOf(task)) this.plugin.provider()?.renderPerson?.(people, id);
-    }
+        else await api.mutate("task", task.id, { status: task.values.status === "done" ? "todo" : "done" }, { expectedHeads: task.heads });
+      } },
+      onOpen: async () => { await this.plugin.openTask(task.id); this.close(); }, hint: t("Open details"),
+      chip: conflicted(task) ? { text: t("Conflict"), tone: "red" } : { text: t(titleCase(task.values.status)), tone: STATUS_TONES[task.values.status] || "gray" },
+      people: assigneesOf(task), sortable: editable(task) && !inline(task), removable: editable(task) && !inline(task),
+    }));
+    sortableList(this.plugin, this.subtasks, { rows, focusKey: "subtask", empty: t("No subtasks yet."), removeLabel: "Remove from parent",
+      run: (label, action, control) => this.attempt(label, action, control),
+      onMove: writable || children.some(editable) ? (order, id) => this.rankSubtask(children, order, id) : null,
+      onRemove: id => this.detachSubtask(children.find(task => task.id === id)) });
   }
 
-  // Prerequisites (Blocked by) work like subtasks: one row per task with its status, open and × remove; one add
-  // button picks several at once. A second list names the tasks that wait for this one (Blocking).
+  // Stores a subtask's place among its siblings: a rank between its new neighbours. When they have no room between them
+  // (equal ranks of older tasks), every sibling is renumbered in the new order, if the member may edit each of them.
+  async rankSubtask(children, order, id) {
+    const api = await this.plugin.readyProvider(true), byId = new Map(children.map(task => [task.id, task])), index = order.indexOf(id);
+    // Tasks of one member task note share its revision, so after the first write a renumbering continues from the
+    // current revision of each sibling (its rank was checked against the displayed order before).
+    const write = async (task, value, guarded = true) => {
+      const current = api.get("task", task.id);
+      if (!current || conflicted(current) || (guarded && !same(current.heads, task.heads)) || rank(current) !== rank(task)) throw new Error("The task changed since it was displayed. Review it and try again.");
+      if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
+      if (rank(current) !== value) await api.mutate("task", task.id, { rank: value }, { expectedHeads: current.heads });
+    };
+    let value = null;
+    try { value = between(byId.get(order[index - 1]), byId.get(order[index + 1])); } catch { value = null; }
+    if (value !== null) { await write(byId.get(id), value); return; }
+    const tasks = order.map(item => byId.get(item));
+    if (tasks.some(task => conflicted(task) || !canWriteTask(task, api.getActor()) || (task.source && !task.source.managed))) throw new Error("These ranks have no space between them. Edit a task's Rank to separate them, then retry.");
+    for (const [position, task] of tasks.entries()) await write(task, (position + 1) * 1024, position === 0);
+  }
+
+  async detachSubtask(task) {
+    if (!task) return;
+    const api = await this.plugin.readyProvider(true), current = api.get("task", task.id);
+    if (!current || conflicted(current) || !same(current.heads, task.heads)) throw new Error("The task changed since it was displayed. Review it and try again.");
+    if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
+    await api.mutate("task", task.id, { parentId: "" }, { expectedHeads: task.heads });
+  }
+
+  // Prerequisites (Blocked by) work like subtasks: one list row per task in the stored order of `blockedBy` (sortable by
+  // drag) with its status, open and × remove; one add button picks several at once. A second list names the tasks that
+  // wait for this one (Blocking).
   renderPrerequisites(record, snapshot, writable, native) {
     const section = this.prerequisites, inline = Boolean(record.source && !record.source.managed && !record.source.documentTask);
     const blockedBy = record.values.blockedBy || [], blocking = snapshot.tasks.filter(task => task.id !== record.id && (task.values.blockedBy || []).includes(record.id));
@@ -13011,14 +13180,20 @@ class TaskDetailModal extends BoardModal {
     const header = element(section, "div", "orbit-board-section-header");
     element(header, "h3", "orbit-ui-modal-section-title", "Blocked by");
     if (blockedBy.length) element(header, "span", "orbit-ui-count", blockedBy.length);
+    element(header, "span", "orbit-ui-spacer");
+    if (editable) {
+      const add = kitButton(header, "Add prerequisites", () => this.addPrerequisites(record, snapshot), { icon: "plus", mods: ["quiet", "small"] });
+      add.dataset.focusKey = "blocked-add";
+    }
     const find = id => snapshot.tasks.find(task => task.id === id);
-    const open = id => { void this.attempt("Task details", async () => { await this.plugin.openTask(id); this.close(); }); };
-    relationList(section, { rows: blockedBy.map(id => ({ ...taskRow(find(id), id), onOpen: find(id) ? open : null })), disabled: !editable, focusKey: "blocked",
-      empty: editable ? "" : t("None"), addLabel: t("Add prerequisites"), onAdd: () => this.addPrerequisites(record, snapshot),
-      onRemove: id => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", blockedBy.filter(item => item !== id), null, record); } });
+    const open = id => async () => { await this.plugin.openTask(id); this.close(); };
+    const run = (label, action, control) => this.attempt(label, action, control);
+    sortableList(this.plugin, section, { rows: blockedBy.map(id => taskListRow(find(id), id, find(id) ? open(id) : null)), focusKey: "blocked", run,
+      empty: editable ? "" : t("None"), removeLabel: "Remove prerequisite", onMove: editable ? order => this.saveField("blockedBy", order, null, record, "Change order") : null,
+      onRemove: editable ? id => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", blockedBy.filter(item => item !== id), null, record); } : null });
     if (!blocking.length) return;
     element(section, "h4", "orbit-board-subheading", "Blocking");
-    relationList(section, { rows: blocking.map(task => ({ ...taskRow(task), onOpen: open })), disabled: true, focusKey: "blocking" });
+    sortableList(this.plugin, section, { rows: blocking.map(task => taskListRow(task, task.id, open(task.id))), focusKey: "blocking", run });
   }
 
   addPrerequisites(record, snapshot) {

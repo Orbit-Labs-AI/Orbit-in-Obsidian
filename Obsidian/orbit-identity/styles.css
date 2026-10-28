@@ -827,3 +827,47 @@ body button.orbit-trajectory-page:focus-visible { outline: none; box-shadow: var
 .orbit-identity-team-check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.45; cursor: pointer; }
 .orbit-identity-team-check > input { flex: none; margin: 2px 0 0; }
 .orbit-identity-team-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+/* ==========================================================================
+   Lists with drag ordering (W2 Board, Orbit Collab 0.0.6): related items as uniform rows (orbit-board/src/ui.js
+   sortableList). Grip on hover, leading checkbox or icon, title with an optional meta line, chip, people, then ⋯ and ×
+   on hover. The dragged row fades (is-dragging), one accent line marks where it lands (orbit-ui-drop-line) and a row
+   that will receive a child gets an accent outline (is-drop-into).
+   ========================================================================== */
+.orbit-ui-list { position: relative; display: flex; flex-direction: column; margin: 0 -6px; }
+.orbit-ui-list-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 0 6px; border-radius: var(--orbit-ui-radius-s, 6px); }
+.orbit-ui-list-row:hover, .orbit-ui-list-row:focus-within { background: var(--orbit-ui-hover, var(--background-modifier-hover)); }
+.orbit-ui-list-row.is-dragging { opacity: .4; }
+.orbit-ui-list-grip { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; margin-inline-end: -4px; color: var(--text-faint); cursor: grab; opacity: 0; transition: opacity .12s ease; }
+.orbit-ui-list-grip svg { width: 14px; height: 14px; }
+.orbit-ui-list-row:is(:hover, :focus-within) > .orbit-ui-list-grip:not(.is-placeholder) { opacity: 1; }
+.orbit-ui-list-check { flex: none; margin: 0; }
+.orbit-ui-list-icon { flex: none; display: inline-flex; color: var(--text-muted); }
+.orbit-ui-list-icon svg { width: 16px; height: 16px; }
+body :is(button, span).orbit-ui-list-title {
+  display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; min-width: 0; height: auto; min-height: 32px;
+  margin: 0; padding: 4px 0; border: 0; background: none; box-shadow: none; color: var(--text-normal);
+  font: 400 14px / 1.45 var(--font-interface); text-align: start; white-space: normal; overflow-wrap: anywhere;
+}
+body button.orbit-ui-list-title { cursor: pointer; }
+body button.orbit-ui-list-title:hover { background: none; }
+body button.orbit-ui-list-title:focus-visible { outline: none; border-radius: 4px; box-shadow: var(--orbit-ui-focus); }
+.orbit-ui-list-text { max-width: 100%; }
+.orbit-ui-list-text .markdown-rendered, .orbit-ui-list-text .markdown-rendered :is(p, h1, h2, h3, h4, h5, h6, ul, ol, li, blockquote, div) { display: inline; margin: 0; padding: 0; font: inherit; }
+.orbit-ui-list-meta { max-width: 100%; color: var(--text-muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.orbit-ui-list-row:is([data-status="done"], [data-status="canceled"]) .orbit-ui-list-text { color: var(--text-muted); }
+.orbit-ui-list-row.is-unavailable .orbit-ui-list-text { color: var(--text-faint); font-style: italic; }
+.orbit-ui-list-chip { flex: none; }
+.orbit-ui-list-people { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+.orbit-ui-list-people .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
+.orbit-ui-list-more { color: var(--text-muted); font-size: 11px; }
+.orbit-ui-list-actions { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+.orbit-ui-list-actions:empty { display: none; }
+.orbit-ui-list-actions > button { opacity: 0; transition: opacity .12s ease; }
+.orbit-ui-list-row:is(:hover, :focus-within) .orbit-ui-list-actions > button { opacity: 1; }
+@media (hover: none) { .orbit-ui-list-actions > button, .orbit-ui-list-grip:not(.is-placeholder) { opacity: 1; } }
+.orbit-ui-list-empty { margin: 0; padding: 4px 6px; color: var(--text-muted); font-size: 13px; }
+.orbit-ui-drop-line { position: absolute; z-index: 4; inset-inline: 6px; height: 2px; border-radius: 1px; background: var(--interactive-accent); pointer-events: none; }
+.orbit-ui-drop-line::before { content: ""; position: absolute; inset-inline-start: -3px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--interactive-accent); }
+.is-drop-into { outline: 2px solid var(--interactive-accent); outline-offset: -2px; background-color: hsla(var(--interactive-accent-hsl), .06); }
+@media (prefers-reduced-motion: reduce) { .orbit-ui-list-grip, .orbit-ui-list-actions > button { transition: none; } }
