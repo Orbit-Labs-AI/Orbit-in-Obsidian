@@ -1129,6 +1129,9 @@ class OrbitIdentityPlugin extends Plugin {
       case "task.toggle": return this.workspaceService.toggleTask(args.id, args.expectedHeads);
       // Converts without a dialog; optional values (title, assignees, priority, due, …) override the defaults.
       case "task.accept": return this.workspaceService.promote(args.id, args.values);
+      // Links a mention (id) to an existing member task (taskId, guarded by the task's expectedHeads), or unlinks it.
+      case "task.link": case "task.unlink":
+        return this.workspaceService.linkMention(args.id, args.taskId, args.expectedHeads, operation === "task.link");
       case "history.query": return this.workspaceService.history(args.id, args.limit || 50);
       default: throw new Error(t("Unknown Identity request operation."));
     }
@@ -3200,6 +3203,9 @@ function validateMetadata(data) {
   for (const field of ["labels", "blockedBy"]) if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(value => typeof value !== "string" || value.length > 100 || (field === "blockedBy" && !ID.test(value))))) throw new Error(`Invalid personal task ${field}.`);
   // Optional linked documents. Older builds ignore the field and keep it when they rewrite the metadata.
   if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(path => !safeNotePath(path)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
+  // Optional linked mentions (Orbit Collab 0.0.6): candidate IDs in the member's chosen order. Builds before 0.0.6 do
+  // not read the field, and keep it when they rewrite the metadata ({ ...data, ...patch }).
+  if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
   if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
   if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
 }
@@ -5805,6 +5811,21 @@ module.exports = {
   "Unlink document": "取消关联文档",
   "Remove from parent": "移出父任务",
   "Remove prerequisite": "移除前置任务",
+  // Linking a mention to an existing task.
+  "Unlink mention": "取消关联提及",
+  "Linked mentions": "关联提及",
+  "Unavailable mention": "不可用的提及",
+  "The mention was edited away or its note is gone.": "这条提及已被改掉，或所在笔记已不存在。",
+  "Open the linked task": "打开关联的任务",
+  "Link to task": "关联到任务",
+  "Linked to task": "已关联到任务",
+  "Only tasks in member task notes can link mentions.": "只有成员任务笔记中的任务才能关联提及。",
+  "This mention changed. Refresh and review it before linking it.": "这条提及已更改。请刷新并查看后再关联。",
+  "This mention was converted to a task already.": "这条提及已经转为任务。",
+  "This mention is linked to another task already. Unlink it there first.": "这条提及已关联到另一个任务。请先在那里取消关联。",
+  "Link up to 100 distinct mentions.": "最多关联 100 条不同的提及。",
+  "Provide the mention id and the taskId.": "请提供提及的 id 和 taskId。",
+  "Invalid personal task mentions.": "个人任务的关联提及无效。",
 };
 
 },
@@ -11987,7 +12008,9 @@ const PROMOTE_FIELDS = ["title", "description", "assignees", "priority", "due", 
 // Markers Orbit adds to a pinned source block; a converted task's copy of the block leaves them out.
 const stripMarkers = text => String(text).replace(/[ \t]*<!--\s*orbit-[\s\S]*?-->/g, "").replace(/[ \t]+\^orbit-[\w-]+(?=\s|$)/g, "");
 function validateTaskPatch(patch) {
-  if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(k => ![...Object.keys(MAP), "assignee", "assignees", "note", "links"].includes(k))) throw new Error("Unsupported native task field.");
+  if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(k => ![...Object.keys(MAP), "assignee", "assignees", "note", "links", "mentions"].includes(k))) throw new Error("Unsupported native task field.");
+  // Linked mentions (member task notes only): up to 100 distinct candidate IDs, in the member's order.
+  if (patch.mentions !== undefined && (!Array.isArray(patch.mentions) || patch.mentions.length > 100 || patch.mentions.some(id => typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)) || new Set(patch.mentions).size !== patch.mentions.length)) throw new Error("Link up to 100 distinct mentions.");
   // Linked documents (member task notes only): up to 20 distinct vault-relative Markdown paths.
   if (patch.links !== undefined && (!Array.isArray(patch.links) || patch.links.length > 20 || patch.links.some(path => !safeNotePath(path)) || new Set(patch.links).size !== patch.links.length)) throw new Error("Link up to 20 distinct Markdown notes outside private and archive folders.");
   for (const key of ["title", "description", "project", "cycle", "due", "decisionId", "note"]) if (patch[key] !== undefined && (typeof patch[key] !== "string" || patch[key].length > (key === "description" ? 10000 : 1024) || patch[key].includes("\0"))) throw new Error(`Invalid ${key}.`);
@@ -12730,6 +12753,7 @@ class WorkspaceService {
     options.beforeWrite?.();
     const record = this.get(id); if (!record) throw new Error("Native task not found; refresh the watched folders.");
     if (patch.links !== undefined && !record.source.personal) throw new Error("Only tasks in member task notes can link several documents.");
+    if (patch.mentions !== undefined && !record.source.personal) throw new Error("Only tasks in member task notes can link mentions.");
     if (this.diagnostics.length) throw new Error("Resolve workspace diagnostics before source edits.");
     this.assertSourceEditor(record); assertCanEdit(record, actor, patch);
     if (options.expectedHeads && JSON.stringify(options.expectedHeads) !== JSON.stringify(record.heads)) throw new Error("Task changed after display; review before saving.");
@@ -12833,6 +12857,29 @@ class WorkspaceService {
     const pinned = this.get(id);
     if (!pinned || pinned.source.documentHash !== pinnedHash) throw new Error("Source changed after pinning. Review it before linking.");
     return pinned;
+  }
+  // Links a mention or request to an existing member task instead of converting it (task.link), or unlinks it
+  // (task.unlink; also when the mention itself is gone). The task keeps the candidate IDs in `mentions`, in order;
+  // a converted mention keeps its single `sourceId`. A mention links to one task: a converted or already linked one
+  // is refused. `expectedHeads` are the task's. Returns the task.
+  async linkMention(id, taskId, expectedHeads, link = true) {
+    this.assertWrite();
+    if (typeof id !== "string" || !id || typeof taskId !== "string" || !taskId) throw new Error("Provide the mention id and the taskId.");
+    if (!Array.isArray(expectedHeads)) throw new Error("Query the task, then provide expectedHeads for a guarded update.");
+    const task = this.get(taskId);
+    if (!task || ["mention", "request"].includes(task.nativeKind)) throw new Error("Native task not found; refresh the watched folders.");
+    if (!task.source.personal) throw new Error("Only tasks in member task notes can link mentions.");
+    const current = Array.isArray(task.values.mentions) ? task.values.mentions : [];
+    if (!link) {
+      if (!current.includes(id)) return task;
+      return this.updateTask(taskId, { mentions: current.filter(item => item !== id) }, { expectedHeads });
+    }
+    const mention = this.get(id);
+    if (!mention || !["mention", "request"].includes(mention.nativeKind)) throw new Error("Select a mention or decision-request candidate.");
+    if (current.includes(id)) return task;
+    const holder = this.list().find(item => item.source.managed && item.id !== taskId && (item.values.sourceId === id || (item.values.mentions || []).includes(id)));
+    if (holder) throw new Error(holder.values.sourceId === id ? "This mention was converted to a task already." : "This mention is linked to another task already. Unlink it there first.");
+    return this.updateTask(taskId, { mentions: [...current, id] }, { expectedHeads });
   }
   // Accepts a mention or request as a member task. `values` (the conversion dialog's choices) may set PROMOTE_FIELDS;
   // the source link and the stable task ID stay. An unpinned source is pinned first, so later edits of the mention

@@ -62,8 +62,12 @@ const mentionsPanel = {
       if (!groups.has(path)) groups.set(path, []);
       groups.get(path).push(record);
     }
-    // A mention is converted once a personal task records it as its source.
+    // A mention is converted once a personal task records it as its source, and linked once a task lists it in
+    // `mentions` (Link to task); the card then leads to that task either way.
     const promoted = new Map(snapshot.tasks.filter(task => task.source?.managed && task.values?.sourceId).map(task => [task.values.sourceId, task]));
+    for (const task of snapshot.tasks) if (task.source?.managed && Array.isArray(task.values?.mentions)) {
+      for (const id of task.values.mentions) if (!promoted.has(id)) promoted.set(id, { ...task, linkedMention: true });
+    }
     const byTitle = (this.sortFor?.("mentions") || "activity") === "title", names = collator();
     const ordered = [...groups].map(([path, records]) => ({ path, records, activity: byTitle ? 0 : this.mentionActivity(records, snapshot) }))
       .sort((a, b) => (byTitle ? names.compare(fileName(a.path), fileName(b.path)) : b.activity - a.activity) || a.path.localeCompare(b.path));
@@ -189,8 +193,8 @@ const mentionsPanel = {
     if (task) {
       const open = button(head, "", () => { void this.plugin.run("Open task", () => this.attemptMention(record.id, "Open task", () => this.plugin.openTask(task.id)), open); }, "orbit-board-converted");
       setIcon?.(element(open, "span", "orbit-board-converted-icon"), "circle-check");
-      element(open, "span", "", "Converted to task");
-      open.title = t("Open the created task"); open.setAttribute("aria-label", open.title);
+      element(open, "span", "", task.linkedMention ? "Linked to task" : "Converted to task");
+      open.title = t(task.linkedMention ? "Open the linked task" : "Open the created task"); open.setAttribute("aria-label", open.title);
       open.dataset.focusKey = `${record.id}-promote`;
     }
     element(head, "span", "orbit-board-spacer");
@@ -198,6 +202,7 @@ const mentionsPanel = {
     const actions = element(head, "div", "orbit-board-row-actions orbit-ui-card-actions");
     this.mentionButton(actions, record, "panel-right-open", "Open details", "details", () => this.plugin.openTask(record.id));
     if (!task) this.mentionButton(actions, record, "list-plus", "Convert to task", "promote", () => this.plugin.promote(record)).disabled = !snapshot.canWrite || conflicted(record);
+    if (!task) this.mentionButton(actions, record, "link", "Link to task", "link", () => this.plugin.linkMention(record)).disabled = !snapshot.canWrite || conflicted(record);
     this.mentionButton(actions, record, "vote", "Propose decision", "propose", () => this.plugin.propose(record.id)).disabled = !snapshot.canWrite || conflicted(record);
     this.renderPeople(head, assigneesOf(record), snapshot, null, { limit: 3, placeholder: false });
     return element(head, "span", "orbit-board-mention-comment");
