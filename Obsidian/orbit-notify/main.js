@@ -5931,7 +5931,16 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
 
 // lineKey lets the inbox find a mention row's line again by its ID after edits above it.
 // diffKeys serves Notify's edit excerpts, which diff a block's old and new lines and words with the same algorithm.
-module.exports = { planBatch, analyzeBatch, groupChanges, rowId, lineKey, diffKeys };
+// Whether two versions of a page say the same, by the rules edits are judged by: the body after front matter, with Orbit
+// markers, white space and link destinations left out. The feed withdraws an edit row only when its episode's base and
+// newest version say the same (the editor restored the text), never merely because a re-analysis found no row.
+function sameText(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const body = text => { const raw = String(text).replace(/\r\n?/g, "\n").replace(/^\uFEFF/, ""), match = FRONTMATTER.exec(raw); return match ? raw.slice(match[0].length) : raw; };
+  const plainText = text => squash(body(text).split("\n").map(lineKey).map(linkless));
+  return plainText(a) === plainText(b);
+}
+module.exports = { planBatch, analyzeBatch, groupChanges, rowId, lineKey, diffKeys, sameText };
 
 },
 "orbit-collab-core/diff.js": (module, exports) => {
@@ -13020,7 +13029,7 @@ class ActivityFeed {
     return result;
   }
   // One window base..head: journal events first, then every finished change that is not analyzed yet, then the cursor.
-  async window(actor, api, git, { analyzeBatch, groupChanges }, { base, head, quiet }) {
+  async window(actor, api, git, { analyzeBatch, groupChanges, sameText }, { base, head, quiet }) {
     const memory = this.memory, started = this.clock();
     if (memory.window?.base !== base || memory.window?.head !== head) memory.window = { base, head, commits: await git.log(base, head, { details: true }) };
     const commits = memory.window.commits, index = new Map(commits.map((commit, at) => [commit.sha, at])), now = this.clock();
@@ -13081,11 +13090,14 @@ class ActivityFeed {
         edits = net.rows.filter(row => row.kind === "edit").slice(0, 1).map(row => ({ ...row, id: episode.id }));
         notices.push(...net.notices);
       }
-      // Nothing left of the editor's change (undone): the row it made goes, and with it any banner still to come. A change
-      // that joined an episode drops the row it made on its own before (it grew into the episode's row). Rows of this run
-      // that are not ingested yet are replaced or dropped here too.
+      // A change that joined an episode drops the row it made on its own before (it grew into the episode's row). When the
+      // analysis finds no edit row, the row goes only if the editor's change is really undone: the page at the episode's
+      // base says the same as at the newest commit. Otherwise (a deletion while the reader also edited the page, a change
+      // that does not touch the reader's lines) the existing row stays as it is. Rows of this run that are not ingested
+      // yet are replaced or dropped here too.
       const own = unit.paths.map(path => rowId(actor, "edit", path, unit.sender, unit.key)), kept = new Set(edits.map(row => row.id));
-      const gone = [...own, ...(episode ? [episode.id] : [])].filter(id => !kept.has(id)), drop = new Set([...gone, ...kept]);
+      const undone = !edits.length && await this.restored(git, sameText, episode ? episode.change.base : unit.base, unit.last, [...unit.paths, ...(episode ? [episode.path, episode.change.path] : [])]);
+      const gone = edits.length || undone ? [...own, ...(episode ? [episode.id] : [])].filter(id => !kept.has(id)) : [], drop = new Set([...gone, ...kept]);
       rows = rows.filter(row => !drop.has(row.id));
       rows.push(...part.rows.filter(row => row.kind !== "edit"), ...edits); notices.push(...part.notices); remove.push(...gone);
     };
@@ -13118,6 +13130,16 @@ class ActivityFeed {
     else if (!settled && !cursor) await this.ingest(actor, api, { cursor: { head: base, at: this.clock() } });
     if (quiet) memory.backfill = null;
     return { more };
+  }
+  // Whether the note reads the same at base and head (sameText): its first name found at each commit. A missing version
+  // (created, deleted) or an unreadable one is never "the same".
+  async restored(git, sameText, base, head, names) {
+    if (!base || !head || typeof sameText !== "function") return false;
+    const list = [...new Set(names.filter(Boolean))], specs = list.flatMap(path => [`${base}:${path}`, `${head}:${path}`]);
+    let blobs;
+    try { blobs = await git.blobs(specs); } catch (error) { if (FATAL.includes(error?.code)) throw error; return false; }
+    const first = commit => list.map(path => blobs.get(`${commit}:${path}`)).find(blob => typeof blob?.text === "string")?.text;
+    return sameText(first(base), first(head));
   }
   // The unread edit row of the change's page and editor that the change joins, or null: same sender (a login), one of the
   // change's paths, a base to diff from, not the change's own row, at most EPISODE_MS older than the change, and unread on
@@ -13235,7 +13257,7 @@ const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 // The diff view groups one editor's consecutive commits to the note less than VIEW_GAP apart into one change, so a
 // morning's editing reads as one entry even when it spanned several sessions.
-const VIEW_GAP = 30 * 60000, LIMIT = 200, SHOWN = 40, CONTEXT = 3, SEEN_KEY = "orbit-changes-seen", SEEN_MAX = 1000;
+const VIEW_GAP = 30 * 60000, LIMIT = 100, SHOWN = 40, CONTEXT = 3, SEEN_KEY = "orbit-changes-seen", SEEN_MAX = 1000;
 const STYLE_ID = "orbit-changes-style";
 
 function validChange(change) {
@@ -13250,6 +13272,18 @@ async function withGit(app, work) {
 }
 const blobText = (blobs, spec) => { const blob = spec ? blobs.get(spec) : null; return typeof blob?.text === "string" ? normalize(blob.text) : null; };
 
+// Where HEAD is now and which paths changed since `from` (both names of a rename): { head, paths } with paths null when
+// that cannot be told (no `from`, rewritten history). Read only: rev-parse and diff --raw.
+async function movedPaths(app, from) {
+  return withGit(app, async git => {
+    const head = await git.head();
+    if (!head || !SHA.test(from || "") || from === head) return { head, paths: from === head ? new Set() : null };
+    if (!(await git.exists(from))) return { head, paths: null };
+    const paths = new Set();
+    for (const entry of await git.diff(from, head)) { paths.add(entry.path); if (entry.oldPath) paths.add(entry.oldPath); }
+    return { head, paths };
+  });
+}
 // A note's changes, newest first: [{ path, oldPath, base, head, editor, at, firstAt, commits }]. path is the note's name
 // at head, oldPath its name at base ("" when the change created it). Commits by authors without a GitHub noreply address
 // count with editor "".
@@ -13260,7 +13294,9 @@ async function listChanges(app, path, { limit = LIMIT } = {}) {
     for (const commit of commits) {
       const entry = commit.paths[0] || { status: "M", path, oldPath: path }, editor = commit.login || "";
       const session = parseTrailers(commit.message).find(item => item.path === entry.path)?.session || "";
-      const joins = open && open.editor === editor && editor && (commit.at - open.last < VIEW_GAP || (session && session === open.session));
+      // A change holds only its editor's work: it ends where another commit (a merge, another member's commit to any
+      // file) came in between, so base..head never carries someone else's merged text.
+      const joins = open && open.editor === editor && editor && commit.parents[0] === open.head && (commit.at - open.last < VIEW_GAP || (session && session === open.session));
       if (!joins) {
         open = { path: entry.path, oldPath: entry.status === "A" ? "" : entry.oldPath || entry.path, base: entry.status === "A" ? "" : commit.parents[0] || "",
           head: commit.sha, editor, at: commit.at, firstAt: commit.at, last: commit.at, session, commits: 0 };
@@ -13638,7 +13674,7 @@ async function openChanges(app, path, options = {}) {
   new ChangesModal(app).open();
 }
 
-module.exports = { revealChange, openChanges, listChanges, readChange, changeSizes, lastSeen, markSeen, headMarks, lineMap, sizes, validChange };
+module.exports = { revealChange, openChanges, listChanges, movedPaths, readChange, changeSizes, lastSeen, markSeen, headMarks, lineMap, sizes, validChange };
 
 },
 "orbit-collab-core/notify-sections.js": (module, exports) => {

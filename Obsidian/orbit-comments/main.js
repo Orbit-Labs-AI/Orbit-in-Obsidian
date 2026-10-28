@@ -38,7 +38,7 @@ const { SelectionToolbar } = __orbitUse("orbit-collab-core/comment-selection.js"
 const { createCommentsExtension } = __orbitUse("orbit-comments/src/editor-extension.js");
 const { trackReadingSelection, sectionTop } = __orbitUse("orbit-comments/src/reading-selection.js");
 const { readingRail } = __orbitUse("orbit-comments/src/margin.js");
-const { listChanges, openChanges, lastSeen, markSeen } = __orbitUse("orbit-collab-core/changes.js");
+const { listChanges, movedPaths, openChanges, lastSeen, markSeen } = __orbitUse("orbit-collab-core/changes.js");
 const { watchHead } = __orbitUse("orbit-collab-core/git-history.js");
 const { CommentPopover } = __orbitUse("orbit-comments/src/popover.js");
 const { settingsFrom, addSettingsTab } = __orbitUse("orbit-comments/src/settings.js");
@@ -145,7 +145,10 @@ class OrbitCommentsPlugin extends Plugin {
       if (!this.active) return; this.layoutReady = true; this.retireSidebar(); this.ensureProvider(); this.announce(); this.updateBubbles();
       // HEAD moved: the notes on screen may have new changes by other members.
       const root = this.app.vault.adapter?.getBasePath?.();
-      if (root) { try { this.stopHead = watchHead({ root, onChange: () => this.changesMoved() }); } catch { this.stopHead = null; } }
+      if (root) {
+        try { this.stopHead = watchHead({ root, onChange: () => this.changesMoved() }); } catch { this.stopHead = null; }
+        void movedPaths(this.app, null).then(({ head }) => { if (this.active && !this.changesHead) this.changesHead = head; }, () => {});
+      }
     });
     // A note no longer shown on any leaf ends its visit: the next open compares against this look.
     this.registerEvent(this.app.workspace.on("layout-change", () => this.endVisits()));
@@ -175,13 +178,23 @@ class OrbitCommentsPlugin extends Plugin {
   changesMoved() {
     if (!this.active) return;
     clearTimeout(this.changesTimer);
-    this.changesTimer = setTimeout(() => {
-      if (!this.active) return;
-      const shown = new Set([...(this.rails || [])].filter(rail => rail.alive && rail.path).map(rail => rail.path)), cache = this.changeCache || new Map();
-      // Notes off screen are read again when they show; notes on screen now.
-      for (const [path, entry] of [...cache]) { if (shown.has(path)) cache.set(path, { ...entry, stale: true, loading: null }); else cache.delete(path); }
-      for (const path of shown) this.changesOf(path);
-    }, CHANGES_DELAY);
+    this.changesTimer = setTimeout(() => { void this.changesRefresh(); }, CHANGES_DELAY);
+  }
+  // One diff of the paths HEAD's move touched decides which cached notes are read again: those shown now at once (their
+  // old answer stays meanwhile), others when they show. Without a known previous HEAD every note counts as touched.
+  async changesRefresh() {
+    if (!this.active) return;
+    let moved = { head: null, paths: null };
+    try { moved = await movedPaths(this.app, this.changesHead); } catch { /* Every note counts as touched. */ }
+    if (!this.active) return;
+    if (moved.head) this.changesHead = moved.head;
+    const touched = path => !moved.paths || moved.paths.has(path) || (this.changeCache?.get(path)?.value?.all || []).some(change => moved.paths.has(change.oldPath));
+    const shown = new Set([...(this.rails || [])].filter(rail => rail.alive && rail.path).map(rail => rail.path)), cache = this.changeCache || new Map();
+    for (const [path, entry] of [...cache]) {
+      if (!touched(path)) continue;
+      if (shown.has(path)) cache.set(path, { ...entry, stale: true, loading: null }); else cache.delete(path);
+    }
+    for (const path of shown) if (cache.get(path)?.stale) this.changesOf(path);
   }
   // What counts as seen on this visit: the member's last look before the note was opened. Opening a note is a look, so
   // the next visit starts from now; the dot stays for this visit until the diff view opens.
@@ -10109,7 +10122,7 @@ const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 // The diff view groups one editor's consecutive commits to the note less than VIEW_GAP apart into one change, so a
 // morning's editing reads as one entry even when it spanned several sessions.
-const VIEW_GAP = 30 * 60000, LIMIT = 200, SHOWN = 40, CONTEXT = 3, SEEN_KEY = "orbit-changes-seen", SEEN_MAX = 1000;
+const VIEW_GAP = 30 * 60000, LIMIT = 100, SHOWN = 40, CONTEXT = 3, SEEN_KEY = "orbit-changes-seen", SEEN_MAX = 1000;
 const STYLE_ID = "orbit-changes-style";
 
 function validChange(change) {
@@ -10124,6 +10137,18 @@ async function withGit(app, work) {
 }
 const blobText = (blobs, spec) => { const blob = spec ? blobs.get(spec) : null; return typeof blob?.text === "string" ? normalize(blob.text) : null; };
 
+// Where HEAD is now and which paths changed since `from` (both names of a rename): { head, paths } with paths null when
+// that cannot be told (no `from`, rewritten history). Read only: rev-parse and diff --raw.
+async function movedPaths(app, from) {
+  return withGit(app, async git => {
+    const head = await git.head();
+    if (!head || !SHA.test(from || "") || from === head) return { head, paths: from === head ? new Set() : null };
+    if (!(await git.exists(from))) return { head, paths: null };
+    const paths = new Set();
+    for (const entry of await git.diff(from, head)) { paths.add(entry.path); if (entry.oldPath) paths.add(entry.oldPath); }
+    return { head, paths };
+  });
+}
 // A note's changes, newest first: [{ path, oldPath, base, head, editor, at, firstAt, commits }]. path is the note's name
 // at head, oldPath its name at base ("" when the change created it). Commits by authors without a GitHub noreply address
 // count with editor "".
@@ -10134,7 +10159,9 @@ async function listChanges(app, path, { limit = LIMIT } = {}) {
     for (const commit of commits) {
       const entry = commit.paths[0] || { status: "M", path, oldPath: path }, editor = commit.login || "";
       const session = parseTrailers(commit.message).find(item => item.path === entry.path)?.session || "";
-      const joins = open && open.editor === editor && editor && (commit.at - open.last < VIEW_GAP || (session && session === open.session));
+      // A change holds only its editor's work: it ends where another commit (a merge, another member's commit to any
+      // file) came in between, so base..head never carries someone else's merged text.
+      const joins = open && open.editor === editor && editor && commit.parents[0] === open.head && (commit.at - open.last < VIEW_GAP || (session && session === open.session));
       if (!joins) {
         open = { path: entry.path, oldPath: entry.status === "A" ? "" : entry.oldPath || entry.path, base: entry.status === "A" ? "" : commit.parents[0] || "",
           head: commit.sha, editor, at: commit.at, firstAt: commit.at, last: commit.at, session, commits: 0 };
@@ -10512,7 +10539,7 @@ async function openChanges(app, path, options = {}) {
   new ChangesModal(app).open();
 }
 
-module.exports = { revealChange, openChanges, listChanges, readChange, changeSizes, lastSeen, markSeen, headMarks, lineMap, sizes, validChange };
+module.exports = { revealChange, openChanges, listChanges, movedPaths, readChange, changeSizes, lastSeen, markSeen, headMarks, lineMap, sizes, validChange };
 
 },
 "orbit-collab-core/editing.js": (module, exports) => {

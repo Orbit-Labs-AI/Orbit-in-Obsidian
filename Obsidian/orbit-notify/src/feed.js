@@ -122,7 +122,7 @@ class ActivityFeed {
     return result;
   }
   // One window base..head: journal events first, then every finished change that is not analyzed yet, then the cursor.
-  async window(actor, api, git, { analyzeBatch, groupChanges }, { base, head, quiet }) {
+  async window(actor, api, git, { analyzeBatch, groupChanges, sameText }, { base, head, quiet }) {
     const memory = this.memory, started = this.clock();
     if (memory.window?.base !== base || memory.window?.head !== head) memory.window = { base, head, commits: await git.log(base, head, { details: true }) };
     const commits = memory.window.commits, index = new Map(commits.map((commit, at) => [commit.sha, at])), now = this.clock();
@@ -183,11 +183,14 @@ class ActivityFeed {
         edits = net.rows.filter(row => row.kind === "edit").slice(0, 1).map(row => ({ ...row, id: episode.id }));
         notices.push(...net.notices);
       }
-      // Nothing left of the editor's change (undone): the row it made goes, and with it any banner still to come. A change
-      // that joined an episode drops the row it made on its own before (it grew into the episode's row). Rows of this run
-      // that are not ingested yet are replaced or dropped here too.
+      // A change that joined an episode drops the row it made on its own before (it grew into the episode's row). When the
+      // analysis finds no edit row, the row goes only if the editor's change is really undone: the page at the episode's
+      // base says the same as at the newest commit. Otherwise (a deletion while the reader also edited the page, a change
+      // that does not touch the reader's lines) the existing row stays as it is. Rows of this run that are not ingested
+      // yet are replaced or dropped here too.
       const own = unit.paths.map(path => rowId(actor, "edit", path, unit.sender, unit.key)), kept = new Set(edits.map(row => row.id));
-      const gone = [...own, ...(episode ? [episode.id] : [])].filter(id => !kept.has(id)), drop = new Set([...gone, ...kept]);
+      const undone = !edits.length && await this.restored(git, sameText, episode ? episode.change.base : unit.base, unit.last, [...unit.paths, ...(episode ? [episode.path, episode.change.path] : [])]);
+      const gone = edits.length || undone ? [...own, ...(episode ? [episode.id] : [])].filter(id => !kept.has(id)) : [], drop = new Set([...gone, ...kept]);
       rows = rows.filter(row => !drop.has(row.id));
       rows.push(...part.rows.filter(row => row.kind !== "edit"), ...edits); notices.push(...part.notices); remove.push(...gone);
     };
@@ -220,6 +223,16 @@ class ActivityFeed {
     else if (!settled && !cursor) await this.ingest(actor, api, { cursor: { head: base, at: this.clock() } });
     if (quiet) memory.backfill = null;
     return { more };
+  }
+  // Whether the note reads the same at base and head (sameText): its first name found at each commit. A missing version
+  // (created, deleted) or an unreadable one is never "the same".
+  async restored(git, sameText, base, head, names) {
+    if (!base || !head || typeof sameText !== "function") return false;
+    const list = [...new Set(names.filter(Boolean))], specs = list.flatMap(path => [`${base}:${path}`, `${head}:${path}`]);
+    let blobs;
+    try { blobs = await git.blobs(specs); } catch (error) { if (FATAL.includes(error?.code)) throw error; return false; }
+    const first = commit => list.map(path => blobs.get(`${commit}:${path}`)).find(blob => typeof blob?.text === "string")?.text;
+    return sameText(first(base), first(head));
   }
   // The unread edit row of the change's page and editor that the change joins, or null: same sender (a login), one of the
   // change's paths, a base to diff from, not the change's own row, at most EPISODE_MS older than the change, and unread on

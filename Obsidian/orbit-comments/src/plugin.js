@@ -11,7 +11,7 @@ const { SelectionToolbar } = require("../../orbit-collab-core/comment-selection"
 const { createCommentsExtension } = require("./editor-extension");
 const { trackReadingSelection, sectionTop } = require("./reading-selection");
 const { readingRail } = require("./margin");
-const { listChanges, openChanges, lastSeen, markSeen } = require("../../orbit-collab-core/changes");
+const { listChanges, movedPaths, openChanges, lastSeen, markSeen } = require("../../orbit-collab-core/changes");
 const { watchHead } = require("../../orbit-collab-core/git-history");
 const { CommentPopover } = require("./popover");
 const { settingsFrom, addSettingsTab } = require("./settings");
@@ -118,7 +118,10 @@ class OrbitCommentsPlugin extends Plugin {
       if (!this.active) return; this.layoutReady = true; this.retireSidebar(); this.ensureProvider(); this.announce(); this.updateBubbles();
       // HEAD moved: the notes on screen may have new changes by other members.
       const root = this.app.vault.adapter?.getBasePath?.();
-      if (root) { try { this.stopHead = watchHead({ root, onChange: () => this.changesMoved() }); } catch { this.stopHead = null; } }
+      if (root) {
+        try { this.stopHead = watchHead({ root, onChange: () => this.changesMoved() }); } catch { this.stopHead = null; }
+        void movedPaths(this.app, null).then(({ head }) => { if (this.active && !this.changesHead) this.changesHead = head; }, () => {});
+      }
     });
     // A note no longer shown on any leaf ends its visit: the next open compares against this look.
     this.registerEvent(this.app.workspace.on("layout-change", () => this.endVisits()));
@@ -148,13 +151,23 @@ class OrbitCommentsPlugin extends Plugin {
   changesMoved() {
     if (!this.active) return;
     clearTimeout(this.changesTimer);
-    this.changesTimer = setTimeout(() => {
-      if (!this.active) return;
-      const shown = new Set([...(this.rails || [])].filter(rail => rail.alive && rail.path).map(rail => rail.path)), cache = this.changeCache || new Map();
-      // Notes off screen are read again when they show; notes on screen now.
-      for (const [path, entry] of [...cache]) { if (shown.has(path)) cache.set(path, { ...entry, stale: true, loading: null }); else cache.delete(path); }
-      for (const path of shown) this.changesOf(path);
-    }, CHANGES_DELAY);
+    this.changesTimer = setTimeout(() => { void this.changesRefresh(); }, CHANGES_DELAY);
+  }
+  // One diff of the paths HEAD's move touched decides which cached notes are read again: those shown now at once (their
+  // old answer stays meanwhile), others when they show. Without a known previous HEAD every note counts as touched.
+  async changesRefresh() {
+    if (!this.active) return;
+    let moved = { head: null, paths: null };
+    try { moved = await movedPaths(this.app, this.changesHead); } catch { /* Every note counts as touched. */ }
+    if (!this.active) return;
+    if (moved.head) this.changesHead = moved.head;
+    const touched = path => !moved.paths || moved.paths.has(path) || (this.changeCache?.get(path)?.value?.all || []).some(change => moved.paths.has(change.oldPath));
+    const shown = new Set([...(this.rails || [])].filter(rail => rail.alive && rail.path).map(rail => rail.path)), cache = this.changeCache || new Map();
+    for (const [path, entry] of [...cache]) {
+      if (!touched(path)) continue;
+      if (shown.has(path)) cache.set(path, { ...entry, stale: true, loading: null }); else cache.delete(path);
+    }
+    for (const path of shown) if (cache.get(path)?.stale) this.changesOf(path);
   }
   // What counts as seen on this visit: the member's last look before the note was opened. Opening a note is a look, so
   // the next visit starts from now; the dot stays for this visit until the diff view opens.
