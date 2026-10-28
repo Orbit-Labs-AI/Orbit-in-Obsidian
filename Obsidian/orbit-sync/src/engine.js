@@ -471,7 +471,10 @@ class SyncEngine {
   // Returns the merge commit.
   async mergeInMemory(repo, before) {
     const theirs = await this.git.trimmed(["rev-parse", repo.tracking]);
-    const result = await this.git.run(["merge-tree", "--write-tree", "-z", "--no-messages", before, theirs], { ok: [0, 1] });
+    // No directory-rename detection: when one side moved the Orbit store, a file the other side added to a legacy folder
+    // would follow the folder's majority into whichever month folder got most files. It stays at its legacy path, and
+    // Orbit Identity's tidy pass files it by its own time. File rename detection stays on.
+    const result = await this.git.run(["-c", "merge.directoryRenames=false", "merge-tree", "--write-tree", "-z", "--no-messages", before, theirs], { ok: [0, 1] });
     const fields = result.stdout.toString("utf8").split("\0"), tree = fields[0];
     const mergeBase = (await this.git.run(["merge-base", before, theirs], { ok: [0, 1] })).stdout.toString("utf8").trim();
     if (!mergeBase) throw new Error("The local and remote histories share no commit.");
@@ -542,7 +545,7 @@ class SyncEngine {
     };
     // A merge where either side has moved the store treats the legacy root as derived, also on a device whose own layout
     // switches only after this merge.
-    const moved = await this.present(ours, MARKER) || await this.present(theirs, MARKER);
+    const markerOurs = await this.present(ours, MARKER), markerTheirs = await this.present(theirs, MARKER), moved = markerOurs || markerTheirs;
     const derived = (path, base) => { try { return (moved && inLayout(path, 1)) || Boolean(this.settings.derived?.(path, base)); } catch { return false; } };
     const merge = async (path, base, mine, other, mode) => {
       const theirsLogin = await author(theirs, path);
@@ -585,6 +588,12 @@ class SyncEngine {
       }
       // Deleted on one side and changed or renamed on the other: the file stays as that side has it, and the record says
       // who deleted it, so the deleter can still delete it on purpose.
+      // One side moved the store and the other deleted the legacy file before it knew of the move (an unarchive, a
+      // restore, a resolved conflict, a removed hint): the deletion wins, without a record.
+      if (base && !mine !== !other && markerOurs !== markerTheirs && inLayout(path, 2) && (mine ? markerOurs : markerTheirs)) {
+        await drop(path);
+        continue;
+      }
       if (base && !mine !== !other) {
         const keep = mine || other;
         await putEntry(path, fileMode(keep.mode), keep.sha);
