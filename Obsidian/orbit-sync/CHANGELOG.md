@@ -7,6 +7,7 @@ Round "Feature 2": front matter merges keep real changes when a contribution is 
 
 - **Author.** The plugin's author is Orbit Labs; Obsidian's plugin list no longer says "Orbit Labs contributors".
 - **Front matter merges keep real changes.** When one device takes a contribution back (Identity's net-change rule) while another device changed the same note, `updated` now merges to the later date, and a contributor who was taken back stays gone, also when the Author key went with them.
+- **Store layout.** Conflict records go to the current store layout's conflicts folder, and the resolver lists both folders. Once the store has moved, files that older builds still write under `Agent/collaboration/` merge without conflict records.
 
 ## 0.0.4 — 2026-10-27
 Round "Feature 1": plugin updates that arrive through sync load while notes are open.

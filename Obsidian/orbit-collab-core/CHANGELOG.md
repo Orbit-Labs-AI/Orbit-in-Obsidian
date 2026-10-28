@@ -2,6 +2,17 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+Round "Feature 2": the store can move to the vault root, Tweet Card joins the suite, contributions follow the net change, Board and Notify are reorganized, and members see what others changed.
+
+- **Store layout 2 (behind a team switch).** The collaboration store can move from `Agent/collaboration/` to `collaboration/` at the vault root, grouped into `team/`, `records/`, `log/`, `state/` and `reports/`, with journal events and history observations in monthly folders (`store-layout.js`, `store-move.js`). Every store path resolves by the vault's layout and follows `collaboration/store.json` as soon as it appears; the tie-breaker moves the store from Identity's team settings (`store.migrate`) once every member runs 0.0.6, in one commit, and 0.0.6 devices tidy what older builds still write to the old folder. Layout 1 is unchanged.
+- **Tweet Card joins the suite** as its ninth plugin, continuing from its last separate release, 0.0.4. It follows Orbit Identity's language and Orbit Sync's team settings and applies team settings live. The `tweet-card` branch takes no new work.
+- **Contributions follow the net change** (`identity-extension.js`): editing episodes and `revertedFrontmatter` take an Author entry and `updated` back when the member restores the text; `contributionTarget` returns `people`, `dates` or `null`, so Agent-section notes and notes outside the scope keep their dates without Author. Orbit Sync's front matter merge keeps the later `updated` and merges a deleted list key as a set.
+- **Discussions and tasks.** `discussionTopics` returns `resolved` and `roots` for every topic kind (`topicState`), so task, mention and decision threads resolve on the Board. Member tasks keep linked mentions in an optional `mentions` list (`workspace.linkMention`, requests `task.link` and `task.unlink`); Identity's reminders treat a linked mention as handled.
+- **Notify's sections** (`notify-sections.js`): To-do keeps tasks, decisions, reviews, and sync conflicts and updates; Activity keeps mentions, comments, edits and updates. One edit row per page and editor while unread, withdrawn when the editor restores the text, with the change it shows (`row.change`); the editing hold is 1 minute instead of 4; new `task` rows when someone else completes a task you created.
+- **Document changes** (`changes.js`, `diff.js`): `revealChange` highlights what a change added in the note, `openChanges` opens the diff view, and `diff.js` holds the line and word diff that the feed, the excerpts and the diff view share. The UI kit gains sortable list rows and section panes.
+- **Author.** Every suite plugin names Orbit Labs as its author.
+
 ## 0.0.5 — 2026-10-27
 Round "Feature 1": Diagrams joins the suite, plugin updates load while notes are open, and the suite has a version of its own.
 

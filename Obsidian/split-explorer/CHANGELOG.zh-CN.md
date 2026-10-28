@@ -4,6 +4,11 @@
 
 Split Explorer 的所有重要变化，最新的在前。常规发布只递增最后一位版本号，详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
+## 未发布
+Split Explorer 把 Orbit 协作存储固定在智能体区。
+
+- **Orbit 存储属于智能体数据。** 协作存储文件夹 `Agent/collaboration` 和 `collaboration` 无论规则如何，始终显示在智能体区；团队把存储迁到仓库根目录后，它的位置不变。
+
 ## 0.0.6 — 2026-10-26
 第六轮（“Bug Fix 3”）：在 Human 与 Agent 分区之间拖放后链接仍然有效，不会意外落到仓库根目录，也不会留下多余的属性。
 

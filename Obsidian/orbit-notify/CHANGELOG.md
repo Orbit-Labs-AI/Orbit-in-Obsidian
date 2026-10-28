@@ -12,6 +12,7 @@ Round "Feature 2": To-do keeps only work, mentions move to Activity, both tabs a
 - **Edit notices.** An edit notice arrives once per page and editor while it is unread: later changes by the same editor update it in place without a second banner, and it disappears when the editor restores the text. The page's owner and authors get it, as well as the authors of the changed text. Opening it shows the note with the changed passages highlighted for a few seconds. A change is announced after one quiet minute instead of four.
 - **Task updates.** When someone else completes a task you created, Activity says so under Updates. The new setting **Task updates** turns these notices off.
 - **Agent interface.** `notify.list` rows carry their `section`; `notify.archive` and `notify.restore` also accept Activity IDs.
+- **Store layout.** Follows the collaboration store's layout: from `Agent/collaboration/` to `collaboration/` at the vault root once the team moves the store (release records, event files and conflict records).
 
 ## 0.0.4 — 2026-10-27
 Released with Orbit Collab 0.0.5. The build includes the shared translation that Orbit Sync's new status line uses.

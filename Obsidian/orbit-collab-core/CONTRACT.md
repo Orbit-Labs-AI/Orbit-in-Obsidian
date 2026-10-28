@@ -4,6 +4,8 @@ Implementation contract for separate desktop plugins: Identity, Board and Decisi
 
 ## Storage and ownership
 
+The store paths below are store layout 1 (`Agent/collaboration/`, every build before Orbit Collab 0.0.6). In layout 2 each place moves below `collaboration/` at the vault root as [Store layouts](#store-layouts) shows; code resolves every place through `store-layout.js` by the vault's current layout.
+
 | Path | Meaning | Editing rule |
 | --- | --- | --- |
 | `Agent/collaboration/settings.json` | Shared watched folders, exclusions and optional roster source | Configure through the board; retain conflicts |
@@ -52,6 +54,26 @@ Mirrored and packed copies of an event UUID are deduplicated. Different event co
 Observation history keeps meaningful changes actually seen by the scanner, once per flush, not every keystroke, line move or intermediate offline edit. Explicit plugin changes retain their individual action records.
 
 History/index snapshots contain source snippets and properties, so they share the confidentiality of the watched notes. Keep them in the same authorized vault, never in a public source repository. No email, token, raw chat, private/archive content or absolute machine path belongs in these records. Excluding a folder later does not erase earlier history.
+
+### Store layouts
+
+`store-layout.js` names every place of the store in both layouts (`PLACES`) and the vault's current layout. A vault uses layout 2 while `collaboration/store.json` exists; each plugin bundle reads it at load (`initLayout`, from Obsidian's index), follows its creation, deletion and rename (`followLayout`) and fires `orbit-store:changed` when the layout switches or while the store moves. Code reads places at call time (`place(key)`, `recordAt(key, id, at)`, `recordFile(app, key, id)`, `inStore(path)` for both roots); the old exports (`ROOT`, `TEAM_PATH`, `DEVICES_ROOT`, `PACKS_ROOT`, `HISTORY_ROOT`, `HINTS_ROOT`, `MAP_ROOT`, `ACCOUNTS_ROOT`) are live getters, and `markdown.js` `STORE` stays the layout 1 root.
+
+| Layout 1 (`Agent/collaboration/`) | Layout 2 (`collaboration/`) |
+| --- | --- |
+| `settings.json`, `team.json`, `members.json`, `member-folders/` | `team/scope.json`, `team/team.json`, `team/members.json`, `team/folders/` |
+| `tasks/`, `tasks.base`, `decisions/`, `canvases/`, `releases/` | the same names below `records/` |
+| `events/`, `history/` | `log/events/<YYYY-MM>/`, `log/history/<YYYY-MM>/` (the UTC month of the record's `at`) |
+| `packs/`, `history/packs/` | `log/packs/events/`, `log/packs/history/` |
+| `purged/`, `flags/` | the same names below `log/` |
+| `accounts/`, `devices/`, `anchors/`, `index/`, `conflicts/` | the same names below `state/` |
+| `reports/` | `reports/` |
+
+- **Readers.** In layout 2 the journal and the history store read month folders (`monthListing`) and still refuse any other nesting. Thawed and restored events go back to their month folder. `ensureStore` writes short README pages for the store and for `team/`, `records/`, `log/`, `state/` and `reports/` when they are missing, never over an existing page. The Git feed accepts event files of both layouts; an event that the move carried out of the layout 1 folder counts as old.
+- **Marker.** `collaboration/store.json` is `{"schema": 1, "layout": 2, "from": "Agent/collaboration", "movedBy": <login>, "movedAt": <ISO time>}`, written last by the move. Builds before 0.0.6 ignore it and keep using layout 1, so the move waits until every member is ready.
+- **Requests** (Identity's `api.request`; the bridge routes `store.*` to Identity). `store.status` returns `{layout, ready, waiting, legacy, members: [{login, ready, builds}], unfinished, tieBreaker, moving, progress, movedBy, movedAt, last, error}`; a member is ready when one of their device records names a suite build of 0.0.6 or later (no new record keys). `store.migrate {force?}` moves the store: only the tie-breaker, never while the journal has diagnostics, without a tie-breaker or without known members, and, unless `force: true`, never while members wait. It needs Orbit Sync and returns `store.status`.
+- **The move** (`store-move.js`). Identity pauses Orbit Sync through its API and waits until it is paused, so the move lands as one commit. A preflight checks that every legacy file has a target and that both paths are safe; otherwise nothing moves. Each file moves to `migratedPath(path, at)` with `at` read from the record: Markdown, canvas and Bases files through `fileManager.renameFile` (links in notes follow), others through the adapter; record bytes are never rewritten. An existing target is never overwritten: an identical legacy copy is removed (honouring the vault's trash setting), a different one stays and is listed. `tasks.base` gets its folder filter repointed and the legacy root README is dropped (its links name layout 1 folders). The marker is written last; then the emptied folders (and `Agent/` when empty) go, layout 2's pages and `tasks.base` are written, and Orbit Sync resumes. Journal, scan and workspace writes wait while the move runs. A move that stopped half way keeps Orbit Sync paused, so the team never receives half a move; running it again continues.
+- **Switching and tidying.** When the marker appears (the move here, or a pull), every suite plugin switches at once by refreshing its store services (no plugin reload): Identity resets its team and device caches and the index baseline, reloads the scope, runs `ensureStore`, schedules a scan, refreshes the journal and starts the tidy pass. The tidy pass (`tidyLegacy`, at startup in layout 2 and 10 s after files appear under the legacy root) drops seed files (READMEs, `tasks.base`), keeps the layout 2 copy of per-device and derived files (accounts, devices, anchors, index, members, member folder maps; a missing one moves), moves every other record when its target is free and drops it when identical; a different copy stays put and raises the status issue `store`. In Orbit Sync, once the marker is on either side of a merge (or the layout is 2), paths under the legacy root merge like derived files: the newer side wins, without a conflict record. Conflict records go to the current layout's folder, and the conflict store lists both.
 
 ### Account state
 

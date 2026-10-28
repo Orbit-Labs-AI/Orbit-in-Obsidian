@@ -2,6 +2,17 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## 未发布
+「Feature 2」轮：存储可以迁到仓库根目录，Tweet Card 加入套件，贡献者随净改动更新，看板和通知重新整理，成员可以看清他人改了什么。
+
+- **存储结构 2（由团队开关启用）。** 协作存储可以从 `Agent/collaboration/` 迁移到仓库根目录的 `collaboration/`，按 `team/`、`records/`、`log/`、`state/`、`reports/` 分组，日志事件和历史观察记录按月份存放（`store-layout.js`、`store-move.js`）。所有存储路径都按仓库当前结构解析，`collaboration/store.json` 出现后立即切换；每位成员都运行 0.0.6 后，拍板成员在 Identity 的团队设置中迁移存储（`store.migrate`），一次提交完成；0.0.6 设备会整理旧版本仍写入旧文件夹的文件。结构 1 保持不变。
+- **Tweet Card 加入套件**，成为第九个插件，以其最后一次单独发布的 0.0.4 为基线。它跟随 Orbit Identity 的语言和 Orbit Sync 的团队设置，团队设置立即生效。`tweet-card` 分支不再接收新工作。
+- **贡献者随净改动更新**（`identity-extension.js`）：编辑过程与 `revertedFrontmatter` 在成员恢复原文时撤回 Author 条目和 `updated`；`contributionTarget` 返回 `people`、`dates` 或 `null`，智能体分区的笔记和范围之外的笔记只更新日期、不写 Author。Orbit Sync 的属性合并保留较晚的 `updated`，并把一方删除的列表字段按集合合并。
+- **讨论与任务。** `discussionTopics` 为每种主题返回 `resolved` 和 `roots`（`topicState`），任务、提及和决策的讨论在看板上可以解决。成员任务在可选列表 `mentions` 中保存关联的提及（`workspace.linkMention`，请求 `task.link` 和 `task.unlink`）；Identity 的提醒把已关联的提及视为已处理。
+- **Notify 的分区**（`notify-sections.js`）：待办保留任务、决策、审阅以及同步冲突与更新；动态保留提及、评论、修改和通知。同一页面、同一编辑者在未读期间只有一条修改记录，编辑者恢复原文后撤回，并附带它显示的改动（`row.change`）；编辑等待由 4 分钟缩短为 1 分钟；他人完成你创建的任务时新增 `task` 记录。
+- **文档改动**（`changes.js`、`diff.js`）：`revealChange` 在笔记中高亮一次修改新增的内容，`openChanges` 打开差异视图，`diff.js` 提供修改提醒、摘录和差异视图共用的行与词级差异。界面组件新增可排序的列表行和分区面板。
+- **作者。** 每个套件插件的作者都是 Orbit Labs。
+
 ## 0.0.5 — 2026-10-27
 「Feature 1」轮：Diagrams 加入套件，笔记打开时插件更新也能加载，套件有了自己的版本号。
 

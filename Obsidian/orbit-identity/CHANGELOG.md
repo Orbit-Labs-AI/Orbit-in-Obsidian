@@ -9,6 +9,7 @@ Round "Feature 2": contributions follow the net change, every note keeps its dat
 - **Every note keeps its dates.** Agent-section notes with front matter, and notes outside the shared scope, get `updated` when you change them (and a missing `added` from the file's creation date), never `Author`. Templates, the collaboration store, Archive, hidden, private and excluded paths, member task files, drawings and Agent notes without front matter stay untouched.
 - **UI kit.** List rows with drag ordering (`orbit-ui-list`, `orbit-ui-drop-line`, `is-drop-into`) and section panes (`orbit-ui-panes`, `orbit-ui-pane`, `orbit-ui-pane-divider`), used by Board and Notify.
 - **Requests.** `task.link` and `task.unlink` link a mention to an existing member task.
+- **Store layout and the move.** Team settings show the store layout, which members are ready for the new one (a device on Orbit Collab 0.0.6 or later) and, for the tie-breaker, **Move the store**: `Agent/collaboration/` moves to `collaboration/` at the vault root in one commit while Orbit Sync is paused; links in notes follow, and nothing is overwritten. Every 0.0.6 device then switches at once and tidies files that older builds still write to the old folder. New requests `store.status` and `store.migrate`.
 
 ## 0.0.5 — 2026-10-27
 Carries Orbit Collab 0.0.5: device records name the suite build `0.0.5+2026.10.27`. The build also includes the shared translation that Orbit Sync's new status line uses.

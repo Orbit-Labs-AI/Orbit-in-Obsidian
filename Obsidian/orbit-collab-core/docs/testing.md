@@ -20,7 +20,7 @@ Obsidian. Every run builds its own environment in the system temp folder and rem
 cd Obsidian/orbit-collab-core
 node e2e/run.mjs --list              # scenarios
 node e2e/run.mjs smoke               # infrastructure check, about 30 s
-node e2e/run.mjs                     # every scenario except smoke, about 10 min (editing-hold waits 4 min)
+node e2e/run.mjs                     # every scenario except smoke, about 7 min (editing-hold waits 1 min)
 node e2e/run.mjs release team-config # selected scenarios
 pnpm test:e2e                        # same as node e2e/run.mjs
 ```
@@ -136,5 +136,5 @@ own notes.
   plugins themselves handle them.
 - **Startup state.** Each run starts from first launch. Upgrades of existing devices (migrations from `data.json` or
   local storage) are not covered; seed those by hand in a `--keep` environment.
-- **Timing.** `editing-hold` waits `HOLD_MS` (4 minutes) and polls every 15 s. The other scenarios poll for up to about
+- **Timing.** `editing-hold` waits `HOLD_MS` (1 minute) and polls every 15 s. The other scenarios poll for up to about
   60 s before they fail.
