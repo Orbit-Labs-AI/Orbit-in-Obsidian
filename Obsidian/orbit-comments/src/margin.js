@@ -287,6 +287,9 @@ class MarginRail {
     const tools = node(header, "div", "orbit-comments-margin-tools");
     this.add = iconButton(tools, "message-square-plus", "Comment on the selection or the whole document", () => { void plugin.run(() => adapter.captureNew()); });
     this.board = iconButton(tools, "kanban-square", "Show all comments on the Board", () => { void plugin.run(() => plugin.openBoard(this.path)); });
+    // Changes by other members (changes.js): the open rail's header tool, with a dot while one is unseen.
+    this.changesTool = iconButton(tools, "git-compare", "Show changes by other members", () => this.openChanges(), "orbit-comments-changes-tool");
+    this.changesTool.hidden = true; node(this.changesTool, "span", "orbit-comments-changes-dot").setAttribute("aria-hidden", "true");
     // Threads whose passage was lost: the chip opens the first one, whose note offers Reattach.
     this.attention = node(header, "button", "orbit-ui-chip orbit-comments-margin-attention"); this.attention.type = "button"; this.attention.hidden = true;
     this.attention.dataset.tone = "orange"; this.attention.addEventListener("click", () => this.showLost());
@@ -294,6 +297,13 @@ class MarginRail {
     this.chip = node(el, "button", "orbit-ui-chip orbit-comments-margin-chip"); this.chip.type = "button"; this.chip.hidden = true; this.chip.setAttribute("aria-expanded", "false");
     setIcon(node(this.chip, "span", "orbit-comments-margin-chip-icon"), "message-square"); this.chipCount = node(this.chip, "span", "");
     this.chip.addEventListener("click", event => { if (this.unfold() && event.detail === 0) this.focusInside(); });
+    // Folded (or compact): a round changes button directly left of the chip and as tall as it; alone at the chip's place
+    // on a note without comments. A dot marks changes the member has not seen yet. A click opens the diff view.
+    this.changes = node(el, "button", "orbit-comments-margin-changes"); this.changes.type = "button"; this.changes.hidden = true;
+    setIcon(node(this.changes, "span", "orbit-comments-margin-changes-icon"), "git-compare");
+    node(this.changes, "span", "orbit-comments-changes-dot").setAttribute("aria-hidden", "true");
+    this.changes.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); this.openChanges(); });
+    this.changeCount = 0; this.changesUnseen = false;
     this.list = node(el, "div", "orbit-comments-margin-notes");
     // With All: this note's packed (settled) resolved threads load on request, from a row below the open rail's last
     // note; a failure stays under it.
@@ -360,6 +370,7 @@ class MarginRail {
     // The folded chip counts unresolved threads (orange while some need attention); the header opens their list.
     this.openCount = open.length; this.chipCount.textContent = open.length ? String(open.length) : "";
     this.chip.dataset.tone = attention ? "orange" : "accent"; this.chip.setAttribute("aria-label", t("Show comments ({count})", { count: open.length }));
+    this.syncChanges(path);
     this.coldCount = showResolved ? plugin.coldThreads?.(path) || 0 : 0;
     if (!this.coldCount && !this.thawing) this.olderError.hidden = true;
     this.olderLabel.textContent = this.thawing ? t("Loading older threads…") : t("Show {count} older resolved threads", { count: this.coldCount });
@@ -380,6 +391,17 @@ class MarginRail {
     if (this.pendingActive && this.cards.has(this.pendingActive)) { const id = this.pendingActive; this.pendingActive = ""; if (this.activate(id)) return; }
     this.place();
   }
+  // The note's changes by other members, from the plugin's cache (Git is read in the background): the folded button,
+  // the header tool, and their dot while a change is newer than the member's last look.
+  syncChanges(path = this.path) {
+    const info = path ? this.plugin.changesOf?.(path) : null, count = info?.others?.length || 0, since = count ? this.plugin.changesSince?.(path) ?? 0 : 0;
+    const unseen = count > 0 && info.others.some(change => Date.parse(change.at) > since);
+    this.changeCount = count; this.changesUnseen = unseen;
+    const text = unseen ? t("Show changes by other members (new changes)") : t("Show changes by other members");
+    for (const button of [this.changes, this.changesTool]) { button.setAttribute("aria-label", text); button.classList.toggle("has-unseen", unseen); }
+    this.changesTool.hidden = !count;
+  }
+  openChanges() { if (this.path) void this.plugin.run(() => this.plugin.openNoteChanges(this.path)); }
   // Cheap: which notes have an anchor now. Unsaved edits only move anchors, so no data refresh.
   place() {
     if (!this.alive) return;
@@ -432,7 +454,8 @@ class MarginRail {
       const mode = room ? "wide" : m.width >= COMPACT_BELOW && this.adapter.root ? "reserve" : "compact";
       if (mode !== this.mode) { this.setMode(mode, key, width); if (mode === "reserve") return true; }
     }
-    const markers = this.markersShown, chip = markers && !this.chip.hidden ? m.chip || 22 : 0;
+    // Markers start below the chip, or below the changes button when it stands alone.
+    const markers = this.markersShown, chip = markers && !this.chip.hidden ? m.chip || 22 : markers && !this.changes.hidden ? 24 : 0;
     const left = markers ? m.width - MARKER - 4 : this.mode === "wide" ? m.contentRight + Math.min(48, Math.max(GUTTER, (m.width - m.contentRight - width) / 2)) : m.width - width - GUTTER;
     // A fold change in reserve mode starts the glide now that the reader's place is known. Opening notes start just
     // right of the still centered text and slide in with it. During the glide the place is kept by scrolling back by
@@ -443,8 +466,11 @@ class MarginRail {
     } else if (Math.abs(m.drift) >= 0.5) this.adapter.scroller.scrollTop += m.drift;
     if (this.glide?.last) this.endGlide();
     this.el.style.left = `${Math.max(0, Math.round(left))}px`; this.el.style.width = `${markers ? MARKER : width}px`;
-    // The folded chip sits where the text starts; markers stack below it.
+    // The folded chip sits where the text starts; markers stack below it. The changes button sits left of the chip.
     this.chip.style.top = `${Math.round(m.inset)}px`;
+    const beside = !this.chip.hidden;
+    this.changes.style.top = `${Math.round(m.inset)}px`; this.changes.classList.toggle("is-beside", beside);
+    this.changes.style.height = beside && m.chip ? `${Math.round(m.chip)}px` : "";
     const placed = layoutNotes(this.items.filter(item => m.tops.has(item.id)).map(item => ({ id: item.id, anchor: m.tops.get(item.id), height: m.heights.get(item.id) || (markers ? MARKER : ESTIMATE), document: item.document, created: item.created })),
       { activeId: markers ? "" : this.draft ? DRAFT : this.activeId, gap: markers ? 2 : GAP, top: markers ? (chip ? m.inset + chip + 6 : 0) : m.header + GAP });
     const tops = new Map(placed.map(note => [note.id, note]));
@@ -555,6 +581,7 @@ class MarginRail {
     if (foldable) this.el.setAttribute("aria-expanded", String(!folded)); else this.el.removeAttribute("aria-expanded");
     if (!foldable || folded) this.el.classList.remove("is-header-shown");
     this.chip.hidden = !folded || !this.hasContent;
+    this.changes.hidden = !this.changeCount || !this.markersShown;
     // While folding is on, markers are buttons that name their thread.
     const buttons = this.foldable && this.markersShown;
     for (const card of this.cards.values()) { if (buttons) card.el.setAttribute("role", "button"); else card.el.removeAttribute("role"); }
