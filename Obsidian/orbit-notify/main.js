@@ -1373,7 +1373,18 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       }
       return false;
     };
-    const shown = list.filter(row => !covered(row)), times = this.arrivals(actor, shown, { record: keep }), before = store.get("feed:readBefore");
+    // The feed announces what it reads (delivery's rule for quiet reminders): every comment mention while it works, and a
+    // mention in a page it reads while it works or while another member is still editing that page (it holds the change
+    // until the session ends). Those reminders wait for the feed's row instead of showing early.
+    const healthy = this.feed?.healthy?.(actor) === true;
+    const announced = row => {
+      if (row.category === "comment-mention" || (!row.category && row.commentId)) return healthy;
+      const path = row.sourcePath || record(api, "task", row.targetId)?.source?.path || "";
+      let holding = false;
+      try { holding = Boolean(path) && this.feed?.held?.(actor, path) === true; } catch { holding = false; }
+      return this.analyzed(path) && (healthy || holding);
+    };
+    const shown = list.filter(row => !covered(row) && !announced(row)), times = this.arrivals(actor, shown, { record: keep }), before = store.get("feed:readBefore");
     return shown.map(row => {
       const comment = row.commentId ? record(api, "comment", row.commentId) : null, written = Date.parse(comment?.history?.[0]?.at || "");
       const at = Number.isFinite(written) ? written : times.get(row.id), mark = store.get(`r:${row.id}`);
