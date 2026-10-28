@@ -40,6 +40,7 @@ const configSyncModule = __orbitUse("orbit-sync/src/config-sync.js");
 const ConfigSync = configSyncModule.ConfigSync || configSyncModule;
 
 const { place, storePath, followLayout } = __orbitUse("orbit-collab-core/store-layout.js");
+const { reloadAccountStates } = __orbitUse("orbit-collab-core/account-state.js");
 // Conflict records go to the active store layout's conflicts folder; the resolver lists both while legacy ones remain.
 const CONFLICT_FOLDERS = () => [storePath(1, "conflicts"), storePath(2, "conflicts")], HOUR = 3600000;
 const inConflicts = path => CONFLICT_FOLDERS().some(folder => String(path).startsWith(`${folder}/`));
@@ -168,7 +169,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
     this.local = { ...DEFAULTS, ...(await this.readLocal()) };
     // The engine reads the layout at every merge; the conflict list follows a switch.
-    await followLayout(this, () => this.queueConflicts(0));
+    await followLayout(this, async () => { this.queueConflicts(0); await reloadAccountStates(); });
     this.store = new ConflictStore(this);
     try { this.configSync = new ConfigSync(this); } catch (error) { this.configSync = null; this.lastError = error?.message || String(error); }
     this.statusEl = this.addStatusBarItem();
@@ -1064,6 +1065,7 @@ module.exports = {
   "The tie-breaker moves the store again to finish it.": "拍板成员再次迁移存储即可完成。",
   "{count} file(s) kept both copies because of a name clash:": "{count} 个文件因重名而保留了两份副本：",
   "Members ready for layout 2": "可使用结构 2 的成员",
+  "Device {device} still runs {build}.": "设备 {device} 仍在运行 {build}。",
   "No device has recorded its build yet.": "还没有设备记录它的版本。",
   "Move the store": "迁移存储",
   "Finish the move": "完成迁移",
@@ -3704,6 +3706,313 @@ function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
 module.exports = { normalize, blocks, widenLines, excerptLines, excerptRange, quoteMarkdown, displayLines, balance, dedentLine, columns };
 
 },
+"orbit-collab-core/account-state.js": (module, exports) => {
+"use strict";
+
+// Account state: what one member's devices must agree on (read marks, archived to-dos, snoozes, delivered banners, the
+// start of the activity feed, the last workspace), shared through Git like every collaboration record. Each account,
+// plugin namespace and device writes one file, `Agent/collaboration/accounts/<login>/<namespace>--<device>.json`, so no
+// two devices ever write the same file and Git never conflicts on it. Reading folds the files of one account and
+// namespace key by key: the newest write wins, a tie goes to the greater device ID, and `null` deletes a key (the
+// tombstone stays until it expires, so an older value elsewhere cannot come back). Values are content-free by contract:
+// IDs, logins, paths, times and small flags, never note or comment text. Other members can read these files; they are
+// collaboration records, not secrets.
+const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { place } = __orbitUse("orbit-collab-core/store-layout.js");
+
+const ACCOUNTS_ROOT_OF = () => place("accounts");
+const SCHEMA = 1;
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const NAMESPACE = /^[a-z][a-z0-9-]{0,31}$/;
+const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
+const FILE = /^([a-z][a-z0-9-]{0,31})--([0-9a-f-]{36})\.json$/;
+// A file stays below FIT_BYTES: when entries would not fit, the oldest go first (reported through onError), so a busy
+// account never reaches MAX_BYTES, where readers would ignore the file.
+const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
+
+const accountFolder = login => `${ACCOUNTS_ROOT_OF()}/${login}`;
+const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
+const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+// JSON values only (no undefined, functions, NaN or Infinity), small enough to keep the files small.
+function validValue(value) {
+  if (value === null) return true;
+  try {
+    const text = JSON.stringify(value);
+    return typeof text === "string" && text.length <= MAX_VALUE && JSON.stringify(JSON.parse(text)) === text;
+  } catch { return false; }
+}
+
+// Strict: the file's own login, namespace and device (also in its name), and entries `key: [value, atMs]`.
+function validateFile(value, name = "") {
+  const fail = () => { throw new Error("Invalid account state file."); };
+  if (!isObject(value) || value.schema !== SCHEMA || !LOGIN.test(value.login) || !NAMESPACE.test(value.namespace) || !DEVICE.test(value.device) || !isObject(value.entries)) fail();
+  if (Object.keys(value).sort().join(",") !== "device,entries,login,namespace,schema") fail();
+  if (name) { const match = FILE.exec(name); if (!match || match[1] !== value.namespace || match[2] !== value.device) fail(); }
+  const entries = Object.entries(value.entries);
+  if (entries.length > MAX_ENTRIES) fail();
+  for (const [key, entry] of entries) {
+    if (!KEY.test(key) || !Array.isArray(entry) || entry.length !== 2 || !Number.isSafeInteger(entry[1]) || entry[1] <= 0 || !validValue(entry[0])) fail();
+  }
+  return value;
+}
+
+// Newest write wins; the same millisecond goes to the greater device ID, so every device folds to the same value.
+function newer(a, b) { return !b || a.at > b.at || (a.at === b.at && a.device > b.device); }
+
+class AccountState {
+  // app: Obsidian's App. login, namespace: this store's account and plugin namespace. device: this device's ID (Orbit
+  // Identity's `api.deviceId()`, a UUID). onChange(keys) runs after other devices' files changed merged values; this
+  // device's own writes never call it. retentionDays: entries older than this are dropped from this device's file and
+  // ignored in other files (call `touch` to keep a long-lived key); a number, or { default, prefixes: { "r:": 30 } } for
+  // shorter lives of busy keys. keep: key prefixes that trimming never drops (long-lived marks such as "feed:").
+  // onError(error) hears about a write that failed or a file that had to drop old entries; `lastError` keeps the latest
+  // until a write succeeds.
+  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, keep = [], clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
+    if (!LOGIN.test(login || "")) throw new Error("Account state needs a valid login.");
+    if (!NAMESPACE.test(namespace || "")) throw new Error("Account state needs a valid namespace.");
+    if (!DEVICE.test(device || "")) throw new Error("Account state needs this device's ID.");
+    Object.assign(this, { app, login, namespace, device, onChange, onError, clock, debounce });
+    const days = isObject(retentionDays) ? retentionDays : { default: retentionDays };
+    this.retention = Math.max(1, Number(days.default) || 180) * DAY;
+    this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {}).filter(([prefix, value]) => prefix && Number(value) > 0)
+      .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY]).sort((a, b) => b[0].length - a[0].length);
+    this.keep = Array.isArray(keep) ? keep.filter(prefix => typeof prefix === "string" && prefix) : [];
+    this.lastError = null; this.trimmed = false;
+    this.own = new Map();      // key -> { value, at } written by this device
+    this.others = new Map();   // file name -> Map(key -> { value, at, device })
+    this.merged = new Map();   // key -> { value, at, device }
+    this.generations = new Map();
+    this.loading = null; this.timer = null; this.writing = Promise.resolve(); this.dirty = false; this.disposed = false; this.refs = [];
+    LIVE.add(this);
+  }
+  // The store layout switched: Git deleted the legacy files (so `others` lost them) and wrote the new ones before the
+  // marker, while name() still matched layout 1. Every file of the account is read again from the current folder, and
+  // keys whose merged value changed are reported like remote changes.
+  async reload() {
+    if (this.disposed) return;
+    for (const name of this.others.keys()) this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    const before = this.merged;
+    this.others.clear(); this.loading = null;
+    await this.load();
+    if (this.disposed) return;
+    const changed = new Set();
+    for (const key of new Set([...before.keys(), ...this.merged.keys()])) if (JSON.stringify(before.get(key)?.value ?? null) !== JSON.stringify(this.merged.get(key)?.value ?? null)) changed.add(key);
+    if (changed.size) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
+  }
+  get adapter() { return this.app.vault.adapter; }
+  get folder() { return accountFolder(this.login); }
+  get path() { return accountPath(this.login, this.namespace, this.device); }
+  get fileName() { return `${this.namespace}--${this.device}.json`; }
+  name(path) {
+    const prefix = `${this.folder}/`;
+    if (typeof path !== "string" || !path.startsWith(prefix)) return "";
+    const name = path.slice(prefix.length), match = FILE.exec(name);
+    return match && match[1] === this.namespace ? name : "";
+  }
+  retentionFor(key) { for (const [prefix, ms] of this.prefixes) if (key.startsWith(prefix)) return ms; return this.retention; }
+  expired(key, at) { return at < this.clock() - this.retentionFor(key) || at > this.clock() + FUTURE; }
+
+  // Reads this account's files of this namespace once (this device's own file seeds its entries) and starts watching
+  // the folder through vault events. Safe to call again: it returns the same promise.
+  load() {
+    if (!this.loading) this.loading = (async () => {
+      this.watch();
+      if (this.disposed || !await this.adapter.exists(this.folder)) return;
+      const files = ((await this.adapter.list(this.folder)).files || []).filter(path => this.name(path));
+      for (let index = 0; index < files.length && !this.disposed; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
+      this.fold();
+    })().catch(() => { this.loading = null; });
+    return this.loading;
+  }
+  watch() {
+    if (this.refs.length || typeof this.app.vault?.on !== "function") return;
+    const changed = (file, oldPath) => {
+      if (this.disposed) return;
+      if (oldPath && this.name(oldPath)) void this.forget(oldPath);
+      if (file?.path && this.name(file.path)) void this.read(file.path);
+    };
+    for (const event of ["create", "modify", "rename"]) this.refs.push(this.app.vault.on(event, changed));
+    this.refs.push(this.app.vault.on("delete", file => { if (!this.disposed && file?.path && this.name(file.path)) void this.forget(file.path); }));
+  }
+  // An unreadable, oversized or invalid file counts as empty; it never breaks the consumer.
+  async read(path, notify = true) {
+    const name = this.name(path);
+    if (!name || this.disposed) return;
+    const generation = (this.generations.get(name) || 0) + 1;
+    this.generations.set(name, generation);
+    let file = null;
+    try {
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
+      if (stat && !(stat.size <= MAX_BYTES)) throw new Error("Account state file too large.");
+      const raw = await this.adapter.read(path);
+      if (raw.length > MAX_BYTES) throw new Error("Account state file too large.");
+      file = validateFile(JSON.parse(raw), name);
+      if (file.login !== this.login) file = null;
+    } catch { file = null; }
+    if (this.disposed || this.generations.get(name) !== generation) return;
+    const entries = new Map();
+    for (const [key, [value, at]] of Object.entries(file?.entries || {})) if (!this.expired(key, at)) entries.set(key, { value, at, device: file.device });
+    if (name === this.fileName) {
+      // This device's own file: its entries seed the in-memory copy once; later this device is the only writer.
+      for (const [key, entry] of entries) if (newer(entry, this.own.get(key) && { ...this.own.get(key), device: this.device })) this.own.set(key, { value: entry.value, at: entry.at });
+      if (notify) this.fold(); return;
+    }
+    this.others.set(name, entries);
+    if (notify) this.fold(true);
+  }
+  async forget(path) {
+    const name = this.name(path);
+    if (!name || name === this.fileName) return;
+    this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    if (this.others.delete(name)) this.fold(true);
+  }
+  // Recomputes the merged view; reports the keys whose value changed when other files caused it.
+  fold(remote = false) {
+    const next = new Map();
+    const offer = (key, entry) => { if (!this.expired(key, entry.at) && newer(entry, next.get(key))) next.set(key, entry); };
+    for (const [key, entry] of this.own) offer(key, { ...entry, device: this.device });
+    for (const entries of this.others.values()) for (const [key, entry] of entries) offer(key, entry);
+    const changed = new Set();
+    for (const key of new Set([...this.merged.keys(), ...next.keys()])) {
+      const a = this.merged.get(key), b = next.get(key);
+      if (JSON.stringify(a?.value ?? null) !== JSON.stringify(b?.value ?? null)) changed.add(key);
+    }
+    this.merged = next;
+    if (remote && changed.size && !this.disposed) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
+    return changed;
+  }
+
+  // Merged reads. A deleted key reads as undefined.
+  get(key) { const entry = this.merged.get(key); return entry && entry.value !== null ? entry.value : undefined; }
+  has(key) { return this.get(key) !== undefined; }
+  stamp(key) { return this.merged.get(key)?.at || 0; }
+  // Map(key -> { value, at, device }) of the live keys that start with `prefix`.
+  entries(prefix = "") {
+    const out = new Map();
+    for (const [key, entry] of this.merged) if (entry.value !== null && key.startsWith(prefix)) out.set(key, entry);
+    return out;
+  }
+
+  // Writes. null deletes. Without `at` a write is the member's action now: it wins over every value seen so far, even one
+  // stamped by a device whose clock runs ahead. With an explicit `at` (a migration copying old times) a write older than
+  // the merged value is ignored, so the newer one stays.
+  set(key, value, at) { return this.setMany({ [key]: value }, at); }
+  delete(key, at) { return this.setMany({ [key]: null }, at); }
+  // Refreshes the time of a live key so retention keeps it (at most once a day).
+  touch(key) { const value = this.get(key); return value === undefined ? false : this.setMany({ [key]: value }); }
+  setMany(values, at) {
+    if (this.disposed || !isObject(values)) return false;
+    const explicit = at !== undefined && at !== null, now = this.clock();
+    let changed = false;
+    for (const [key, value] of Object.entries(values)) {
+      if (!KEY.test(key)) throw new Error(`Invalid account state key: ${key}`);
+      if (value === undefined || !validValue(value)) throw new Error(`Invalid account state value for ${key}.`);
+      const current = this.merged.get(key), own = this.own.get(key)?.at || 0;
+      const stamp = explicit ? Math.max(Math.floor(at), own + 1) : Math.max(now, own + 1, (current?.at || 0) + 1);
+      if (explicit && current && current.at > stamp) continue;
+      if (current && JSON.stringify(current.value) === JSON.stringify(value)) {
+        // Same value: only a refresh when asked through touch (a later stamp), never a rewrite on every call.
+        if (stamp - current.at < DAY) continue;
+      }
+      this.own.set(key, { value, at: stamp }); changed = true;
+    }
+    if (!changed) return false;
+    this.fold();
+    this.schedule();
+    return true;
+  }
+  schedule() {
+    this.dirty = true;
+    if (this.timer || this.disposed) return;
+    this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, this.debounce);
+  }
+  // Writes this device's file now if anything changed. The text goes to a temporary name first (`*.tmp` stays out of
+  // Git), then replaces the file in one rename, so a reader never sees half a file.
+  flush() {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    this.writing = this.writing.then(async () => {
+      if (!this.dirty) return;
+      this.dirty = false;
+      const now = this.clock();
+      for (const [key, entry] of this.own) if (this.expired(key, entry.at) && entry.at < now) this.own.delete(key);
+      // When the file would hold too many entries or grow too large, the shortest-lived keys go first (busy read marks
+      // before archive marks), oldest first within them; keys under a `keep` prefix never go. The member hears about it
+      // once per session through onError, and the newest marks always stay.
+      const kept = key => this.keep.some(prefix => key.startsWith(prefix));
+      const byAge = [...this.own].filter(([key]) => !kept(key))
+        .sort((a, b) => this.retentionFor(a[0]) - this.retentionFor(b[0]) || a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
+      const line = ([key, { value, at }]) => `    ${JSON.stringify(key)}: ${JSON.stringify([value, at])}`;
+      let size = [...this.own].reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0, count = this.own.size;
+      while (byAge.length && (count > MAX_ENTRIES || size > FIT_BYTES)) {
+        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++; count--;
+      }
+      const keys = [...this.own.keys()].sort(), entries = {};
+      for (const key of keys) { const { value, at } = this.own.get(key); entries[key] = [value, at]; }
+      const file = validateFile({ schema: SCHEMA, login: this.login, namespace: this.namespace, device: this.device, entries });
+      // One entry per line, keys sorted: a change touches only its own lines in Git.
+      const lines = keys.map(key => line([key, this.own.get(key)]));
+      const text = `{\n  "schema": ${file.schema},\n  "login": ${JSON.stringify(file.login)},\n  "namespace": ${JSON.stringify(file.namespace)},\n  "device": ${JSON.stringify(file.device)},\n  "entries": {${lines.length ? `\n${lines.join(",\n")}\n  ` : ""}}\n}\n`;
+      if (text.length > MAX_BYTES) throw new Error("Account state file too large.");
+      await this.writeText(text);
+      if (dropped) this.fold();
+      // Trimming is reported once per session (the file then stays full and drops one old entry per new one).
+      if (dropped && !this.trimmed) { this.trimmed = true; this.report(new Error(`Orbit kept only the newest ${keys.length} entries of ${this.namespace}: ${dropped} older ones were dropped to keep the file small.`), "warn"); }
+      this.lastError = null;
+    }).catch(error => { this.dirty = true; this.lastError = error; this.report(error); });
+    return this.writing;
+  }
+  report(error, level = "error") {
+    console[level]("Orbit account state", error);
+    try { this.onError(error); } catch { /* A consumer's handler must not break writes. */ }
+  }
+  async writeText(text) {
+    const adapter = this.adapter, path = this.path, base = adapter.getBasePath?.();
+    assertPhysicalPath(base, path);
+    for (const folder of [ACCOUNTS_ROOT_OF(), this.folder]) if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
+    try { if (await adapter.exists(path) && await adapter.read(path) === text) return; } catch { /* Rewritten below. */ }
+    let written = false;
+    if (base) {
+      // Obsidian's adapter.rename refuses an existing target; the file system replaces it atomically (also on Windows).
+      try {
+        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/")), temporary = `${target}.tmp`;
+        await fs.promises.writeFile(temporary, text, "utf8");
+        try { await fs.promises.rename(temporary, target); written = true; }
+        finally { if (!written) await fs.promises.rm(temporary, { force: true }).catch(() => {}); }
+      } catch { written = false; }
+    }
+    if (!written) await adapter.write(path, text);
+    this.generations.set(this.fileName, (this.generations.get(this.fileName) || 0) + 1);
+  }
+  // Writes what is pending, then stops watching. A consumer calls it on unload and when the actor changes.
+  async dispose() {
+    if (this.disposed) return;
+    try { if (this.dirty) await this.flush(); else await this.writing; } catch { /* Reported by flush. */ }
+    this.disposed = true; LIVE.delete(this);
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    for (const ref of this.refs) { try { this.app.vault.offref(ref); } catch { /* Already gone. */ } }
+    this.refs = []; this.others.clear(); this.merged.clear();
+  }
+}
+
+// This device's ID: Orbit Identity's (it also names the device readiness record), else the same local-storage key.
+function deviceIdOf(app) {
+  try { const id = app?.plugins?.plugins?.["orbit-identity"]?.api?.deviceId?.(); if (DEVICE.test(id || "")) return id; } catch { /* Identity not ready. */ }
+  try {
+    const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage("orbit-identity-device") : null;
+    return DEVICE.test(stored || "") ? stored : null;
+  } catch { return null; }
+}
+
+// Every live account state of this bundle, so a store layout switch reloads them all (reloadAccountStates).
+const LIVE = new Set();
+function reloadAccountStates() { return Promise.all([...LIVE].map(state => state.reload().catch(() => {}))); }
+module.exports = { AccountState, reloadAccountStates, accountFolder, accountPath, validateFile, deviceIdOf };
+// Read at access time: the place follows the vault's store layout.
+Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, enumerable: true });
+
+},
 "orbit-collab-core/store-layout.js": (module, exports) => {
 "use strict";
 // Where the suite keeps its records (Orbit Collab 0.0.6). Layout 1 keeps every record flat in Agent/collaboration/, as
@@ -3900,2420 +4209,6 @@ async function followLayout(plugin, onSwitch = null) {
 
 module.exports = { LEGACY_ROOT, ROOT, MARKER, LAYOUTS, PLACES, GROUPS, MONTHLY, rootOf, storePath, storePaths, monthOf, recordPath, monthFolder,
   layoutOf, layoutAt, inStore, inLayout, placeOf, migratedPath, currentLayout, setLayout, storeRoot, place, recordAt, recordName, recordFile, initLayout, watchLayout, followLayout };
-
-},
-"orbit-sync/src/config-sync.js": (module, exports) => {
-"use strict";
-
-// Shared Obsidian configuration through Git (R6). Obsidian's own files (app.json, appearance.json, the enabled plugin
-// lists, hotkeys, property types, core plugin settings, themes, snippets and plugin builds) are tracked as they are.
-// Plugin settings mix team and device values, so tools/obsidian/sync.json names each plugin's policy and
-// tools/obsidian/plugins/<id>.json holds the shared values, merged into each device's data.json. Only the maintainers
-// named in sync.json change the team configuration; on other devices a local change to a tracked file is undone and
-// the shared state applied again. Everything applies live; a plugin whose build changed reloads when the user is idle.
-//
-// Author guard: a change to team configuration counts only when the last commit that touched the file was written by a
-// maintainer (login from the GitHub noreply address; Identity's members map other addresses). Other devices read the
-// last maintainer-written version of the shared files and do not apply other changes live; a maintainer's device puts
-// the last maintainer-written version back, as an ordinary synced change, and says so once.
-
-const { Notice, Setting } = require("obsidian");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
-const policy = __orbitUse("orbit-sync/src/config-policy.js");
-const { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup } = __orbitUse("orbit-sync/src/config-apply.js");
-
-const STATE_FILE = "config-state.json";
-const IDLE_MS = 5000, RETRY_MS = 3000, CAPTURE_MS = 2000, ROLE_POLL_MS = 2000, ROLE_WAIT_MS = 120000, GITIGNORE_EVERY_MS = 30000;
-// Convergence guard: a plugin that rewrites its shared settings on load, or a file that keeps coming back after an
-// undo, is left alone after this many attempts until the shared state changes.
-const MAX_ATTEMPTS = 3;
-// Whole files that hold personal-looking choices (dark mode, fonts, hotkeys): undoing a member's change is always said.
-const ALWAYS_TOLD = new Set(["app.json", "appearance.json", "hotkeys.json"]);
-// Orbit Identity first: the other Orbit plugins reacquire its API when it reloads.
-const RELOAD_FIRST = ["orbit-identity"];
-// Reloads that waited this long get their own line in the status panel.
-const RELOAD_LATE_MS = 120000;
-// Obsidian's own fields, which hold a file name, a property or a search term and never unsaved plugin text (Obsidian
-// 1.14 app.js): the tab header title and the inline title (both contenteditable file names, the inline title outside the
-// note editor in Reading view), the Properties editor (key inputs, text inputs, contenteditable value and list fields)
-// and the in-note find and replace bar. A plugin reload leaves them alone, so they never hold a reload back.
-const CORE_FIELDS = ".view-header-title, .inline-title, .metadata-container, .document-search-container";
-// A note's own text: the content of a note editor, with the table cells and embeds inside it. Plugin UI that sits in
-// the editor's scroller beside the text (the Orbit Comments margin and its composers) is not note text.
-const NOTE_TEXT = ".markdown-source-view .cm-content";
-// Survives Orbit Sync's own reload in this window, so startup views open once per Obsidian session.
-const STARTUP_DONE = Symbol.for("orbit-sync.startup-done");
-const RELOADING = Symbol.for("orbit-sync.reloading");
-// Pulls that reach an instance already stopped (a cycle overlapping Orbit Sync's own reload) wait here for the next one.
-const HANDOFF = Symbol.for("orbit-sync.config-handoff");
-// When this window loaded each plugin that Orbit Sync reloaded; plugins loaded at startup count from the window's start.
-const LOADED_AT = Symbol.for("orbit-sync.loaded-at");
-const loadedAt = () => (globalThis[LOADED_AT] ||= new Map());
-
-const messageOf = error => String(error?.message || error || "");
-const pathsOf = entries => (Array.isArray(entries) ? entries : []).map(entry => typeof entry === "string" ? entry : entry?.path).filter(path => typeof path === "string");
-// GitHub noreply addresses carry the login; other addresses are mapped through Identity's members.
-function loginOf(email, name, members = []) {
-  const match = /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i.exec(String(email || "").trim());
-  if (match) return match[1].toLowerCase();
-  const lower = String(name || "").trim().toLowerCase(), local = String(email || "").split("@")[0].toLowerCase();
-  const member = members.find(item => [String(item.id || "").toLowerCase(), String(item.label || "").toLowerCase()].some(value => value && (value === lower || value === local)));
-  return member ? String(member.id).toLowerCase() : "";
-}
-
-class ConfigSync {
-  constructor(plugin) {
-    this.plugin = plugin;
-    this.app = plugin.app;
-    this.sync = null;           // Parsed sync.json, or null.
-    this.syncError = null;      // { error: "missing" | "invalid" | "newer", … }
-    this.role = "unknown";      // "maintainer" | "member" | "unknown" (Orbit Identity has no actor yet).
-    this.login = null;
-    this.sharedList = null;     // community-plugins.json as last read.
-    this.failedPlugins = new Map();
-    this.state = { schema: 1, base: {}, reported: {}, maintainers: null };
-    this.problems = new Map();  // key → translated message
-    this.pending = new Map();
-    this.reloads = new Map();   // plugin ID → { settings: boolean }
-    this.captureTimers = new Map();
-    this.timers = new Set();
-    this.reloadTimer = null;
-    this.reloadsSince = 0;      // when the waiting reloads started waiting
-    this.buffered = [];         // [{ paths, reverted }] that arrived before start or while the role was unknown
-    this.attempts = new Map();  // plugin ID → settings applies without a shared change
-    this.reverts = new Map();   // path → undo count this session
-    this.holdRevert = new Set();
-    this.told = new Set();      // what was announced this session
-    this.trustCache = new Map();
-    this.beforeRevert = null;
-    this.lastInput = 0;
-    this.running = false;
-    this.queue = Promise.resolve();
-  }
-
-  get configDir() { return this.app.vault.configDir || ".obsidian"; }
-  get adapter() { return this.app.vault.adapter; }
-  get selfId() { return this.plugin.manifest?.id || "orbit-sync"; }
-  get stateFile() { return `${this.plugin.manifest?.dir || `${this.configDir}/plugins/${this.selfId}`}/${STATE_FILE}`; }
-  // The engine's Git (run/text through execFile); null while the engine is off, and then the author guard is off too.
-  get git() { const git = this.plugin.engine?.git; return git && typeof git.text === "function" && typeof git.run === "function" ? git : null; }
-  get ready() { return this.running && this.role !== "unknown"; }
-
-  // Serializes every apply, capture and reload so two never touch the same files at once.
-  serial(task) {
-    const run = this.queue.then(() => this.running ? task() : undefined);
-    this.queue = run.catch(error => console.error("Orbit Sync: team settings", error));
-    return run;
-  }
-  later(fn, ms) {
-    const id = window.setTimeout(() => { this.timers.delete(id); fn(); }, ms);
-    this.timers.add(id);
-    return id;
-  }
-
-  async start() {
-    if (this.running) return;
-    this.running = true;
-    this.onInput = () => { this.lastInput = Date.now(); };
-    for (const name of ["keydown", "pointerdown", "wheel"]) window.addEventListener(name, this.onInput, true);
-    this.rawRef = this.app.vault.on("raw", path => this.onRaw(path));
-    this.state = await this.loadState();
-    await this.serial(async () => {
-      // The login first: a maintainer's device reads its own working copy of the description.
-      this.resolveRole();
-      await this.readSync();
-      this.resolveRole();
-      if (this.ready) await this.begin();
-    });
-    if (this.role === "unknown") this.waitForRole(Date.now());
-  }
-
-  // Everything that needs the role: the full apply, what arrived meanwhile, builds that changed under running plugins,
-  // and the startup views.
-  async begin() {
-    if (this.sync) await this.applyAll({ startup: true });
-    await this.flushBuffered();
-    await this.checkBuilds();
-    this.scheduleReloads();
-    await this.saveState();
-    await this.updateGitignore(true);
-    this.startup();
-  }
-
-  stop() {
-    this.running = false;
-    this.stopped = true;
-    // What this instance buffered goes to the next one (Orbit Sync's own reload).
-    if (this.buffered.length) (globalThis[HANDOFF] ||= []).push(...this.buffered.splice(0));
-    if (this.onInput) for (const name of ["keydown", "pointerdown", "wheel"]) window.removeEventListener(name, this.onInput, true);
-    if (this.rawRef) this.app.vault.offref(this.rawRef);
-    window.clearTimeout(this.teamTimer);
-    for (const id of this.timers) window.clearTimeout(id);
-    for (const id of this.captureTimers.values()) window.clearTimeout(id);
-    this.timers.clear(); this.captureTimers.clear(); this.reloads.clear();
-    this.reloadTimer = null; this.reloadsSince = 0; this.pending.delete("reloads");
-  }
-
-  // ---- Trust: who may change team configuration ----
-
-  trustedMaintainers() {
-    return (this.state.maintainers?.length ? this.state.maintainers : policy.DEFAULT_MAINTAINERS).map(login => String(login).toLowerCase());
-  }
-  members() {
-    const members = this.app.plugins?.plugins?.["orbit-identity"]?.api?.getMembers?.();
-    return Array.isArray(members) ? members : [];
-  }
-  deviceTrusted() { return !!this.login && this.trustedMaintainers().includes(String(this.login).toLowerCase()); }
-
-  // History of a path, newest first: [{ sha, login }]. Cached until the next pull or undo. A Git failure throws and is
-  // never cached: "no history" (untracked) and "could not tell" must not look alike.
-  async history(path) {
-    if (this.trustCache.has(path)) return this.trustCache.get(path);
-    const text = await this.git.text(["log", "--format=%H%x00%ae%x00%an", "-n", "200", "--", path], { ok: [0] });
-    const members = this.members();
-    const list = text.split("\n").filter(Boolean).map(line => { const [sha, email, name] = line.split("\0"); return { sha, login: loginOf(email, name, members) }; });
-    this.trustCache.set(path, list);
-    return list;
-  }
-  // { trusted, login, sha, untracked }: whether the last commit of a path was a maintainer's, and the last maintainer
-  // commit of it.
-  async authorship(path) {
-    if (!this.git) return { trusted: true, login: "", sha: null };
-    const maintainers = this.trustedMaintainers(), list = await this.history(path);
-    if (!list.length) return { trusted: true, login: "", sha: null, untracked: true };
-    const last = list[0], good = list.find(item => maintainers.includes(item.login));
-    return { trusted: maintainers.includes(last.login), login: last.login, sha: good?.sha || null };
-  }
-  // The text of a shared file this device may use: the working copy on a maintainer's device or without Git, else the
-  // last version a maintainer committed (null when there is none).
-  async trustedText(path) {
-    const exists = await this.adapter.exists(path).catch(() => false);
-    if (!this.git || this.deviceTrusted()) return exists ? this.adapter.read(path) : null;
-    const who = await this.authorship(path);
-    if (who.untracked) return null;
-    if (!who.trusted) this.reportUntrusted(path, who.login, false);
-    if (!who.sha) return null;
-    try { return (await this.git.run(["show", `${who.sha}:${path}`], { ok: [0] })).stdout.toString("utf8"); } catch { return null; }
-  }
-  async trustedJson(path) {
-    const text = await this.trustedText(path);
-    if (text == null) return null;
-    try { return JSON.parse(text); } catch { return undefined; }
-  }
-  // A maintainer's device puts back the last maintainer-written version (or removes a file no maintainer wrote).
-  async restoreTrusted(path, login) {
-    const who = await this.authorship(path);
-    try {
-      if (who.sha) {
-        const { stdout } = await this.git.run(["show", `${who.sha}:${path}`], { ok: [0] });
-        const buffer = stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + stdout.byteLength);
-        if (typeof this.adapter.writeBinary === "function") await this.adapter.writeBinary(path, buffer); else await this.adapter.write(path, stdout.toString("utf8"));
-      } else if (await this.adapter.exists(path)) await this.adapter.remove(path);
-      this.trustCache.delete(path);
-      this.reportUntrusted(path, login, true);
-      return true;
-    } catch (error) {
-      this.problems.set(`restore-${path}`, t("Could not put back {path}: {error}", { path, error: messageOf(error) }));
-      return false;
-    }
-  }
-  reportUntrusted(path, login, restored) {
-    const key = `untrusted:${path}:${login}`;
-    const text = restored ? t("{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.", { path, login: login || "?" })
-      : t("A change to {path} by @{login} was not applied: only {maintainers} change the team settings.", { path, login: login || "?", maintainers: this.maintainersLabel() });
-    this.problems.set(`untrusted-${path}`, text);
-    if (!this.told.has(key)) { this.told.add(key); new Notice(text, 10000); }
-  }
-
-  // ---- Shared description and role ----
-
-  async readSync() {
-    const path = policy.SYNC_FILE;
-    this.problems.delete("sync");
-    let text = null;
-    try { text = await this.trustedText(path); }
-    catch (error) {
-      // Fail closed: keep the last description read this session, else treat it as unreadable (never as missing).
-      this.problems.set("sync", t("Could not read {path}: {error}", { path, error: messageOf(error) }));
-      if (!this.sync) this.syncError = { error: "unreadable" };
-      return;
-    }
-    if (text == null) { this.sync = null; this.syncError = { error: "missing" }; return; }
-    const parsed = policy.parseSync(text);
-    if (parsed.error) {
-      this.sync = null; this.syncError = parsed;
-      if (parsed.error === "invalid") this.problems.set("sync", t("{path} is invalid ({detail}); team settings are not applied until it is fixed.", { path, detail: parsed.detail }));
-      return;
-    }
-    if (policy.stable(this.sync) !== policy.stable(parsed)) this.teamSettingsChanged();
-    this.sync = parsed; this.syncError = null;
-    // A maintainer-written description names the maintainers that later changes are checked against.
-    if (policy.stable(this.state.maintainers) !== policy.stable(parsed.maintainers)) { this.state.maintainers = parsed.maintainers; this.trustCache.clear(); }
-  }
-
-  resolveRole() {
-    const api = this.app.plugins?.plugins?.["orbit-identity"]?.api;
-    // While Orbit Identity reloads its API is gone for a moment: keep the login already known.
-    const login = (typeof api?.getActor === "function" ? api.getActor() : null) || this.login;
-    this.login = login || null;
-    const maintainers = this.sync?.maintainers || this.trustedMaintainers(), before = this.role;
-    if (login) this.role = maintainers.includes(String(login).toLowerCase()) ? "maintainer" : "member";
-    else if (this.role !== "member") this.role = "unknown";
-    if (before !== this.role) this.teamSettingsChanged();
-  }
-
-  // ---- What the team manages (api.teamSettings) ----
-
-  // { managed, editable, maintainers, local } for one plugin: managed = sync.json gives it a shared policy; editable =
-  // this device may change those settings (a maintainer, or the plugin is not managed); local = the key paths that stay
-  // on each device. Plugins keep a member's view-option clicks in memory instead of saving them.
-  teamSettings(id) {
-    const entry = policy.policyOf(this.sync, id), managed = Boolean(this.sync) && entry.policy !== "local";
-    return { managed, editable: !managed || this.role === "maintainer", maintainers: [...(this.sync?.maintainers || this.trustedMaintainers())],
-      local: [...(entry.local || [])], policy: entry.policy, ...(entry.policy === "keys" ? { keys: [...(entry.keys || [])] } : {}) };
-  }
-  teamSettingsChanged() {
-    window.clearTimeout(this.teamTimer);
-    this.teamTimer = window.setTimeout(() => { try { this.app.workspace.trigger("orbit-sync:team-settings"); } catch { /* Nobody listens. */ } }, 50);
-  }
-
-  // Orbit Identity names the actor after its first Git check. Until then nothing under the shared patterns is committed
-  // or undone; without an actor after two minutes this device follows the team settings as a member.
-  waitForRole(since) {
-    this.later(() => {
-      if (!this.running) return;
-      this.resolveRole();
-      if (this.role === "unknown" && Date.now() - since < ROLE_WAIT_MS) { this.waitForRole(since); return; }
-      void this.serial(async () => {
-        if (this.role === "unknown") await this.loginFromGit();
-        if (this.role === "unknown") this.role = "member";
-        await this.begin();
-      });
-    }, ROLE_POLL_MS);
-  }
-
-  // Without an Identity actor: the GitHub noreply address in this repository's Git configuration names the login.
-  async loginFromGit() {
-    if (!this.git) return;
-    try {
-      const email = (await this.git.text(["config", "user.email"], { ok: [0, 1] })).trim();
-      const match = /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i.exec(email);
-      if (!match) return;
-      this.login = match[1].toLowerCase();
-      this.resolveRole();
-    } catch { /* Stays unknown; the caller falls back to member. */ }
-  }
-
-  maintainersLabel() {
-    return (this.sync?.maintainers || this.trustedMaintainers()).map(login => `@${login}`).join(", ");
-  }
-
-  // ---- Engine hooks ----
-
-  // entries: plain paths or porcelain entries { path, x, y, untracked }; options.untracked: a Set for plain paths.
-  // Returns { stage, revert, held }. The engine may call this before start(): the description is read on demand. Fails
-  // closed: only a vault without sync.json stages shared configuration freely; with an unreadable or newer description
-  // the last known maintainers decide.
-  async filterCommit(entries, options = {}) {
-    const list = Array.isArray(entries) ? entries : [];
-    if (!this.sync) await this.readSync();
-    this.resolveRole();
-    if (!this.sync && this.syncError?.error === "missing") return { stage: pathsOf(list), revert: [], held: [] };
-    const read = await readJson(this.adapter, `${this.configDir}/community-plugins.json`);
-    if (Array.isArray(read)) this.sharedList = read;
-    const base = { configDir: this.configDir, enabled: new Set(this.sharedList || []), untracked: options?.untracked || null, self: this.selfId, holdRevert: this.holdRevert };
-    if (this.role === "unknown") {
-      const result = policy.filterPaths(list, { ...base, maintainer: true });
-      const shared = path => !!policy.classify(path, this.configDir);
-      return { stage: result.stage.filter(path => !shared(path)), revert: [], held: [...result.held, ...result.stage.filter(shared)] };
-    }
-    const maintainer = this.sync ? this.role === "maintainer" : this.deviceTrusted();
-    const result = policy.filterPaths(list, { ...base, maintainer });
-    // A plugin, theme or snippet turned on here: the managed .gitignore block names it before the next cycle.
-    if (maintainer && this.ready) {
-      const lists = [`${this.configDir}/community-plugins.json`, `${this.configDir}/appearance.json`];
-      const now = list.some(entry => lists.includes(typeof entry === "string" ? entry : entry?.path));
-      void this.serial(() => this.updateGitignore(now));
-    }
-    if (this.ready && (this.buffered.length || globalThis[HANDOFF]?.length)) void this.serial(() => this.flushBuffered());
-    // A maintainer's own change to the description takes effect on this device too.
-    if (maintainer && this.ready && result.stage.includes(policy.SYNC_FILE)) {
-      void this.serial(async () => { await this.readSync(); this.resolveRole(); this.attempts.clear(); if (this.sync) await this.applyAll({ startup: false }); });
-    }
-    // A member's new shared settings file stays on the device; say so instead of holding it silently.
-    for (const path of result.held) {
-      if (policy.classify(path, this.configDir)?.kind === "managed") this.problems.set(`held-${path}`, t("{path} stays on this device: only {maintainers} change the team settings.", { path, maintainers: this.maintainersLabel() }));
-    }
-    // Convergence guard: a path undone again and again is held from now on, and reported.
-    for (const path of result.revert) {
-      const count = (this.reverts.get(path) || 0) + 1;
-      this.reverts.set(path, count);
-      if (count >= MAX_ATTEMPTS) { this.holdRevert.add(path); this.problems.set(`loop-${path}`, t("{path} keeps changing on this device; Orbit Sync stopped undoing it. Restart Obsidian.", { path })); }
-    }
-    // The text before the undo tells a real change from Obsidian rewriting a file it reads.
-    this.beforeRevert = new Map();
-    for (const path of result.revert) {
-      if (!path.endsWith(".json")) { this.beforeRevert.set(path, null); continue; }
-      try { this.beforeRevert.set(path, await this.adapter.read(path)); } catch { this.beforeRevert.set(path, null); }
-    }
-    return result;
-  }
-
-  async afterRevert(paths) {
-    if (!Array.isArray(paths) || !paths.length) return;
-    const before = this.beforeRevert || new Map();
-    this.beforeRevert = null;
-    for (const path of paths) {
-      if (this.told.has(path) || !(await this.userChange(path, before.get(path)))) continue;
-      this.told.add(path);
-      new Notice(t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this.maintainersLabel(), file: path.split("/").pop() }), 8000);
-    }
-    this.trustCache.clear();
-    if (this.running && this.role === "unknown") this.resolveRole();
-    if (!this.running && this.stopped) { (globalThis[HANDOFF] ||= []).push({ paths, reverted: true }); return; }
-    if (!this.ready) { this.buffered.push({ paths, reverted: true }); return; }
-    await this.serial(async () => { await this.flushBuffered(); await this.applyPaths(paths, { reverted: true }); });
-  }
-
-  // Whether undoing a file discarded something the user did. app.json, appearance.json and hotkeys.json: any difference
-  // in content. Other files: a value the shared file holds was changed or removed (added keys and formatting are
-  // Obsidian's own normalization).
-  async userChange(path, text) {
-    if (text == null) return !path.endsWith(".json");
-    let mine, shared;
-    try { mine = JSON.parse(text); shared = JSON.parse(await this.adapter.read(path)); } catch { return true; }
-    if (ALWAYS_TOLD.has(path.split("/").pop())) return !policy.same(mine, shared);
-    if (!shared || typeof shared !== "object" || Array.isArray(shared) || !mine || typeof mine !== "object" || Array.isArray(mine)) return !policy.same(mine, shared);
-    return Object.keys(shared).some(key => !policy.same(mine[key], shared[key]));
-  }
-
-  // changed: an array of paths, or the engine's { changed, … } record.
-  async afterIntegrate(changed) {
-    const paths = Array.isArray(changed) ? changed : Array.isArray(changed?.changed) ? changed.changed : [];
-    if (!paths.length) return;
-    this.trustCache.clear();
-    if (this.running && this.role === "unknown") this.resolveRole();
-    if (!this.running && this.stopped) { (globalThis[HANDOFF] ||= []).push({ paths, reverted: false }); return; }
-    if (!this.ready) { this.buffered.push({ paths, reverted: false }); return; }
-    await this.serial(async () => { await this.flushBuffered(); await this.applyPaths(paths, { reverted: false }); });
-  }
-
-  async flushBuffered() {
-    const handed = globalThis[HANDOFF] || [];
-    delete globalThis[HANDOFF];
-    const items = [...handed, ...this.buffered.splice(0)];
-    if (!items.length) return;
-    const reverted = new Set(items.filter(item => item.reverted).flatMap(item => item.paths));
-    await this.applyPaths([...new Set(items.flatMap(item => item.paths))], { reverted: false, revertedPaths: reverted });
-  }
-
-  // ---- Applying ----
-
-  async applyPaths(paths, { reverted, revertedPaths = null }) {
-    let items = paths.map(path => ({ path, kind: policy.classify(path, this.configDir) })).filter(item => item.kind);
-    if (!items.length) return;
-    // Author guard on pulled changes (an undo restores the committed version, which was checked when it arrived).
-    // Property types are team content any member may change.
-    if (!reverted && this.git) {
-      const kept = [];
-      for (const item of items) {
-        if (revertedPaths?.has(item.path) || (item.kind.kind === "config" && item.kind.name === "types.json")) { kept.push(item); continue; }
-        let who;
-        try { who = await this.authorship(item.path); }
-        catch (error) {
-          // Could not tell who changed it: not applied now; the next pull or "Apply team settings now" retries.
-          this.problems.set(`author-${item.path}`, t("Could not check who changed {path}: {error}", { path: item.path, error: messageOf(error) }));
-          continue;
-        }
-        this.problems.delete(`author-${item.path}`);
-        if (who.trusted) { kept.push(item); continue; }
-        if (this.deviceTrusted()) { if (await this.restoreTrusted(item.path, who.login)) kept.push(item); }
-        else if (item.kind.kind === "managed") kept.push(item); // Read through trustedText: the maintainers' version.
-        else this.reportUntrusted(item.path, who.login, false);
-      }
-      items = kept;
-    }
-    const has = test => items.some(item => test(item.kind));
-    if (has(kind => kind.kind === "managed" && kind.file === "sync")) {
-      await this.readSync();
-      this.resolveRole();
-      this.attempts.clear();
-      if (this.sync) await this.applyAll({ startup: false });
-    }
-    if (has(kind => kind.kind === "managed" && kind.file === "layout")) this.plugin.layoutSync?.teamChanged?.();
-    if (this.sync) {
-      const names = new Set(items.filter(item => item.kind.kind === "config").map(item => item.kind.name));
-      if (names.has("community-plugins.json")) await this.applyCommunity();
-      if (names.has("core-plugins.json")) await this.applyCore();
-      if (names.has("app.json") || names.has("appearance.json")) await this.applyApp();
-      // Themes, snippet CSS, hotkeys, property types and core plugin settings: Obsidian reloads them itself when the
-      // file changes on disk. The list of enabled snippets is in appearance.json, handled above.
-      for (const id of new Set(items.filter(item => item.kind.kind === "managed" && item.kind.file === "plugin").map(item => item.kind.id))) {
-        this.attempts.delete(id);
-        await this.applySettings(id, { reverted });
-      }
-    }
-    // Builds reload even when the description cannot be read: a newer format usually ships with a newer Orbit Sync.
-    for (const id of new Set(items.filter(item => item.kind.kind === "build").map(item => item.kind.id))) await this.onBuildChanged(id);
-    this.scheduleReloads();
-    await this.saveState();
-  }
-
-  async applyAll({ startup }) {
-    await this.applyCommunity();
-    await this.applyCore();
-    // At start Obsidian has just read app.json and appearance.json itself; pulls of the first cycle come through the
-    // buffer with their paths.
-    if (!startup) await this.applyApp();
-    for (const id of Object.keys(this.sync.plugins)) await this.applySettings(id, { reverted: false });
-    this.scheduleReloads();
-    await this.saveState();
-  }
-
-  // Plugins whose build on disk differs from the running one (pulled before this plugin started) reload.
-  async checkBuilds() {
-    const plugins = this.app.plugins;
-    if (typeof plugins?.loadManifests !== "function") return;
-    try { await plugins.loadManifests(); } catch { return; }
-    // Every Orbit build carries the same version, so the build's modification time decides: newer than when this window
-    // loaded the plugin (its start, or Orbit Sync's last reload of it) means it changed underneath.
-    const started = Math.floor(globalThis.performance?.timeOrigin || 0);
-    for (const [id, instance] of Object.entries(plugins.plugins || {})) {
-      const disk = plugins.manifests?.[id]?.version, running = instance?.manifest?.version;
-      let changed = !!(disk && running && disk !== running);
-      if (!changed && id !== this.selfId && started && typeof this.adapter.stat === "function") {
-        const since = loadedAt().get(id) || started;
-        try { const stat = await this.adapter.stat(`${this.pluginDir(id)}/main.js`); changed = !!stat && stat.mtime > since + 2000; } catch { /* Missing build: nothing to reload. */ }
-      }
-      if (changed) this.reloads.set(id, { settings: this.reloads.get(id)?.settings || false });
-    }
-  }
-
-  async applyCommunity() {
-    const list = await readJson(this.adapter, `${this.configDir}/community-plugins.json`);
-    if (!Array.isArray(list)) return;
-    this.sharedList = list;
-    const result = await applyCommunityPlugins(this.app, list, { apiVersion: this.apiVersion(), self: this.selfId, failed: this.failedPlugins });
-    for (const id of result.enabled) loadedAt().set(id, Date.now());
-    const old = result.skipped.filter(item => item.reason === "version");
-    if (old.length) {
-      const text = old.map(item => t("Update Obsidian to {version} to use {plugin}.", { version: item.version, plugin: item.name })).join(" ");
-      this.problems.set("plugins-version", text);
-      // Reported once per plugin version, not at every start.
-      const key = old.map(item => `${item.id}@${item.version}`).join(",");
-      if (!this.state.reported[key]) { this.state.reported[key] = Date.now(); new Notice(text, 10000); }
-    } else this.problems.delete("plugins-version");
-    const missing = result.skipped.filter(item => item.reason === "missing").map(item => item.id);
-    if (missing.length) this.pending.set("plugins-missing", t("Waiting for the files of {plugins}; they turn on when they arrive.", { plugins: missing.join(", ") }));
-    else this.pending.delete("plugins-missing");
-    if (result.failed.length) this.problems.set("plugins-failed", t("Could not turn on {plugins}.", { plugins: result.failed.map(item => item.id).join(", ") }));
-    else this.problems.delete("plugins-failed");
-  }
-
-  async applyCore() {
-    const value = await readJson(this.adapter, `${this.configDir}/core-plugins.json`);
-    if (value) await applyCorePlugins(this.app, value);
-  }
-
-  async applyApp() {
-    const applied = await applyAppConfig(this.app);
-    if (applied.includes("config")) this.pending.delete("app");
-    else this.pending.set("app", t("Restart Obsidian to apply the shared app and appearance settings."));
-  }
-
-  apiVersion() {
-    try { return require("obsidian").apiVersion || null; } catch { return null; }
-  }
-
-  pluginDir(id) {
-    return this.app.plugins?.manifests?.[id]?.dir || `${this.configDir}/plugins/${id}`;
-  }
-
-  // The agreed shared values of a plugin and its merged data.json. On a maintainer's device this device's changes since
-  // the last agreed state win and are written to the shared file; elsewhere the maintainers' shared file wins.
-  async settingsFor(id) {
-    const entry = policy.policyOf(this.sync, id);
-    const sharedPath = `${policy.SHARED_PLUGINS}/${id}.json`, localPath = `${this.pluginDir(id)}/data.json`;
-    let shared;
-    try { shared = await this.trustedJson(sharedPath); }
-    catch (error) { return { error: t("Could not check who changed {path}: {error}", { path: sharedPath, error: messageOf(error) }) }; }
-    const local = await readJson(this.adapter, localPath);
-    if (shared === undefined) return { error: t("{path} is not valid JSON; the shared settings of {plugin} are not applied.", { path: sharedPath, plugin: id }) };
-    if (local === undefined) return { error: t("This device's settings file of {plugin} is not valid JSON; it was left as it is.", { plugin: id }) };
-    const localView = policy.project(local, entry), remoteView = shared ? policy.project(shared, entry) : null;
-    let agreed = remoteView, sharedNext = null, removed = [];
-    if (this.role === "maintainer" && entry.policy !== "local") {
-      const chosen = remoteView ? policy.threeWay(this.state.base[id], localView, remoteView, true) : localView;
-      ({ value: agreed, removed } = policy.scrub(chosen));
-      if (Object.keys(agreed).length && !policy.same(agreed, remoteView)) {
-        // Keys of the shared file outside the policy (defaults for devices without Orbit Sync) stay as they are.
-        const kept = Object.fromEntries(Object.entries(shared || {}).filter(([key]) => !(key in (remoteView || {}))));
-        sharedNext = { ...kept, ...agreed };
-      }
-    }
-    const merged = agreed || Object.keys(entry.defaults || {}).length ? policy.merge(local, agreed || {}, entry) : local;
-    return { entry, sharedPath, localPath, local, localView, agreed, sharedNext, merged, removed };
-  }
-
-  // Applies one plugin's shared settings. A running plugin without onExternalSettingsChange gets them at its next idle
-  // reload, written while it is unloaded, so its in-memory settings never overwrite the merge.
-  async applySettings(id, { reverted = false } = {}) {
-    const entry = policy.policyOf(this.sync, id);
-    if (entry.policy === "local" && !Object.keys(entry.defaults || {}).length) return;
-    const result = await this.settingsFor(id);
-    if (result.error) { this.problems.set(`settings-${id}`, result.error); return; }
-    this.problems.delete(`settings-${id}`);
-    if (result.removed.length) this.problems.set(`unsafe-${id}`, t("Not shared from {plugin}: {keys} look like a device path or a secret.", { plugin: id, keys: result.removed.join(", ") }));
-    else this.problems.delete(`unsafe-${id}`);
-    if (result.sharedNext) await this.writeJson(result.sharedPath, result.sharedNext);
-    const base = this.state.base[id];
-    if (result.agreed) this.state.base[id] = result.agreed;
-    if (!result.merged || policy.same(result.merged, result.local || {})) { this.attempts.delete(id); this.problems.delete(`converge-${id}`); return; }
-    // Convergence guard: the plugin keeps writing other values back.
-    const tries = (this.attempts.get(id) || 0) + 1;
-    this.attempts.set(id, tries);
-    if (tries > MAX_ATTEMPTS) {
-      this.reloads.delete(id);
-      this.problems.set(`converge-${id}`, t("{plugin} keeps changing its shared settings back; Orbit Sync stopped applying them until the shared settings change.", { plugin: id }));
-      return;
-    }
-    const drifted = this.role === "member" && base && !policy.same(result.localView, base) && !policy.same(result.localView, result.agreed);
-    const plugin = this.app.plugins?.plugins?.[id];
-    if (plugin && typeof plugin.onExternalSettingsChange !== "function") this.reloads.set(id, { settings: true });
-    else {
-      await this.writeJson(result.localPath, result.merged);
-      // Told directly: whether Obsidian reports a write made by this same app is not relied on. Plugins reload idempotently.
-      if (plugin) { try { await plugin.onExternalSettingsChange(); } catch (error) { console.error(`Orbit Sync: ${id} settings`, error); } }
-    }
-    if (drifted && !reverted && !this.told.has(`settings:${id}`)) {
-      this.told.add(`settings:${id}`);
-      new Notice(t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this.maintainersLabel(), file: id }), 8000);
-    }
-  }
-
-  async onBuildChanged(id) {
-    const plugins = this.app.plugins;
-    if (typeof plugins?.loadManifests === "function") await plugins.loadManifests();
-    if (plugins?.plugins?.[id]) this.reloads.set(id, { settings: this.reloads.get(id)?.settings || false });
-    else if (this.sync && Array.isArray(this.sharedList) && this.sharedList.includes(id)) await this.applyCommunity();
-  }
-
-  // ---- Raw file events: maintainer capture and member drift of plugin settings ----
-
-  onRaw(path) {
-    if (!this.ready || !this.sync || typeof path !== "string") return;
-    const prefix = `${this.configDir}/plugins/`;
-    if (!path.startsWith(prefix) || !path.endsWith("/data.json")) return;
-    const dir = path.slice(0, -"/data.json".length);
-    const id = Object.values(this.app.plugins?.manifests || {}).find(manifest => manifest.dir === dir)?.id || dir.slice(prefix.length);
-    if (policy.policyOf(this.sync, id).policy === "local") return;
-    window.clearTimeout(this.captureTimers.get(id));
-    this.captureTimers.set(id, window.setTimeout(() => {
-      this.captureTimers.delete(id);
-      void this.serial(async () => { await this.applySettings(id); this.scheduleReloads(); await this.saveState(); });
-    }, CAPTURE_MS));
-  }
-
-  // ---- Reloads at idle moments ----
-
-  // Unsaved text outside a note's own editor and Obsidian's own fields: comment composers, task editors, form fields.
-  hasDrafts() {
-    for (const element of document.querySelectorAll?.("textarea, input[type=text], [contenteditable=true]") || []) {
-      const text = element.tagName === "TEXTAREA" || element.tagName === "INPUT" ? element.value : element.textContent;
-      if (!text || !String(text).trim()) continue;
-      if (!element.closest?.(`${NOTE_TEXT}, ${CORE_FIELDS}`)) return true;
-    }
-    return false;
-  }
-
-  idle(id) {
-    if (Date.now() - this.lastInput < IDLE_MS) return false;
-    if (document.querySelector(".modal-container, .menu, .suggestion-container")) return false;
-    const active = document.activeElement;
-    if (active && active !== document.body) {
-      if (active.matches?.("input, textarea, select")) return false;
-      // A paused note editor is safe to reload around; an editor inside a plugin view (task details, comment composer)
-      // is not.
-      if (active.isContentEditable && active.closest?.(".workspace-leaf-content")?.getAttribute("data-type") !== "markdown") return false;
-    }
-    if (this.hasDrafts()) return false;
-    // A plugin whose view is in front or holds unsaved work (an Excalidraw drawing before its autosave) waits.
-    if (id && pluginBusy(this.app, id)) return false;
-    // Never in the middle of a sync cycle.
-    const engine = typeof this.plugin.api?.status === "function" ? this.plugin.api.status() : null;
-    return !(engine && (engine.state === "syncing" || engine.syncing === true || engine.busy === true || engine.running === true));
-  }
-
-  scheduleReloads() {
-    this.noteWaitingReloads();
-    if (!this.running || !this.reloads.size || this.reloadTimer) return;
-    this.reloadTimer = this.later(() => { this.reloadTimer = null; void this.runReloads(); }, RETRY_MS);
-  }
-
-  // After RELOAD_LATE_MS the status panel names the waiting plugins; the line goes once they have loaded.
-  noteWaitingReloads() {
-    const had = this.pending.has("reloads");
-    if (!this.reloads.size) { this.reloadsSince = 0; this.pending.delete("reloads"); }
-    else {
-      this.reloadsSince ||= Date.now();
-      if (Date.now() - this.reloadsSince >= RELOAD_LATE_MS) this.pending.set("reloads", t("Updated {plugins} load at the next pause or when Obsidian restarts.", { plugins: [...this.reloads.keys()].join(", ") }));
-    }
-    if (had !== this.pending.has("reloads")) this.plugin.render?.();
-  }
-
-  // Reloads the first plugin in rank order that is not busy, so a plugin whose view stays in front holds back only its
-  // own reload. Orbit Sync reloads itself after every other plugin.
-  async runReloads() {
-    if (!this.running || !this.reloads.size) return;
-    if (!this.idle(null)) { this.scheduleReloads(); return; }
-    const ids = [...this.reloads.keys()].sort((a, b) => this.rank(a) - this.rank(b));
-    if (ids.length === 1 && ids[0] === this.selfId) { this.reloadSelf(); return; }
-    const id = ids.find(item => item !== this.selfId && !pluginBusy(this.app, item));
-    if (!id) { this.scheduleReloads(); return; }
-    const job = this.reloads.get(id);
-    this.reloads.delete(id);
-    await this.serial(async () => {
-      try {
-        const result = await reloadPlugin(this.app, id, job.settings ? () => this.writeMergedSettings(id) : null);
-        loadedAt().set(id, Date.now());
-        if (result.error) {
-          // One more plain attempt, so a reload never leaves a plugin off.
-          if (!this.app.plugins?.plugins?.[id]) await Promise.resolve(this.app.plugins.enablePlugin(id)).catch(() => false);
-          throw new Error(result.error);
-        }
-        this.problems.delete(`reload-${id}`);
-      } catch (error) {
-        const text = t("Could not reload {plugin}: {error}", { plugin: id, error: messageOf(error) });
-        this.problems.set(`reload-${id}`, text);
-        if (!this.told.has(`reload:${id}`)) { this.told.add(`reload:${id}`); new Notice(text, 10000); }
-      }
-    });
-    this.scheduleReloads();
-  }
-  rank(id) {
-    if (id === this.selfId) return 1000;
-    const index = RELOAD_FIRST.indexOf(id);
-    return index >= 0 ? index : 100;
-  }
-
-  // Runs between unload and load of a reload: the plugin cannot overwrite the file meanwhile.
-  async writeMergedSettings(id) {
-    const result = await this.settingsFor(id);
-    if (result.error || !result.merged || policy.same(result.merged, result.local || {})) return;
-    await this.writeJson(result.localPath, result.merged);
-  }
-
-  // Orbit Sync reloads itself last, from a timer that holds only `app`: this instance is unloaded on the way. The marker
-  // tells onunload that this is a planned reload (Obsidian Git keeps its timers off). If the new build does not load,
-  // Obsidian Git syncs this device again and the user is told.
-  reloadSelf() {
-    const app = this.app, id = this.selfId;
-    this.reloads.delete(id);
-    const failed = t("Orbit Sync could not restart after an update; Obsidian Git syncs this device again. Restart Obsidian.");
-    void this.saveState().finally(() => {
-      window.setTimeout(async () => {
-        let ok = false;
-        try {
-          globalThis[RELOADING] = Date.now();
-          await app.plugins.disablePlugin(id);
-          if (typeof app.plugins.loadManifests === "function") await app.plugins.loadManifests();
-          ok = await app.plugins.enablePlugin(id);
-        } catch (error) { console.error("Orbit Sync: reload", error); ok = false; }
-        // The marker covers only this reload: a later "turn off" by the user must hand the device back to Obsidian Git.
-        finally { delete globalThis[RELOADING]; }
-        if (ok) return;
-        try { await __orbitUse("orbit-sync/src/takeover.js").restoreObsidianGit(app); } catch (error) { console.error("Orbit Sync: restoring Obsidian Git", error); }
-        new Notice(failed, 0);
-      }, 50);
-    });
-  }
-
-  // ---- Identity-based startup ----
-
-  startup() {
-    if (globalThis[STARTUP_DONE] || !this.running) return;
-    globalThis[STARTUP_DONE] = true;
-    const values = {};
-    if (this.login) {
-      values.login = this.login;
-      const label = this.members().find(member => member.id === this.login)?.label;
-      if (label) values.alias = label;
-    }
-    // Plugins that load after this one register their views a moment later.
-    // The team layout and this account's tabs first (layout-sync.js), so the startup views see the final layout.
-    this.later(() => {
-      if (!this.running) return;
-      void (async () => {
-        try { await this.plugin.layoutSync?.startup?.(); } catch (error) { console.error("Orbit Sync: layout", error); }
-        if (this.running && this.sync?.startup?.length) await runStartup(this.app, policy.resolveStartup(this.sync.startup, values));
-      })();
-    }, 1500);
-  }
-
-  // ---- The managed .gitignore block (maintainer devices) ----
-
-  // Names the shared Obsidian files of this vault in .gitignore (config-policy.gitignoreBlock): the five shared config
-  // files, the enabled plugins' builds, the theme and the enabled snippets. Lines outside the block are never changed. Only on a maintainer's device with
-  // sync.json, at most every 30 s unless `now`; the block's change is an ordinary synced commit.
-  async updateGitignore(now = false) {
-    if (!this.running || this.role !== "maintainer" || !this.sync) return false;
-    if (!now && Date.now() - (this.gitignoreAt || 0) < GITIGNORE_EVERY_MS) return false;
-    this.gitignoreAt = Date.now();
-    try {
-      const dir = this.configDir, path = ".gitignore";
-      const text = (await this.adapter.exists(path)) ? await this.adapter.read(path) : "";
-      const plugins = await readJson(this.adapter, `${dir}/community-plugins.json`), appearance = await readJson(this.adapter, `${dir}/appearance.json`);
-      const block = policy.gitignoreBlock({ configDir: dir, plugins: [...(Array.isArray(plugins) ? plugins : []), this.selfId],
-        theme: typeof appearance?.cssTheme === "string" ? appearance.cssTheme : "", snippets: Array.isArray(appearance?.enabledCssSnippets) ? appearance.enabledCssSnippets : [] });
-      const next = policy.withGitignoreBlock(text.replace(/\r\n/g, "\n"), block);
-      this.problems.delete("gitignore");
-      if (next === text.replace(/\r\n/g, "\n")) return false;
-      await this.adapter.write(path, next);
-      this.plugin.engine?.touch();
-      return true;
-    } catch (error) {
-      this.problems.set("gitignore", t("Could not update {path}: {error}", { path: ".gitignore", error: messageOf(error) }));
-      return false;
-    }
-  }
-
-  // ---- State and status ----
-
-  async loadState() {
-    const value = await readJson(this.adapter, this.stateFile);
-    return value && value.schema === 1 ? { schema: 1, base: value.base || {}, reported: value.reported || {}, maintainers: Array.isArray(value.maintainers) ? value.maintainers : null }
-      : { schema: 1, base: {}, reported: {}, maintainers: null };
-  }
-  async saveState() {
-    try { await this.writeJson(this.stateFile, this.state); } catch (error) { console.error("Orbit Sync: state", error); }
-  }
-  // Writes only when the content differs, so Git and Obsidian see no change for an identical apply. Files in the
-  // configuration folder are written like Obsidian writes them (no final newline), shared files like the repository's.
-  async writeJson(path, value) {
-    const text = policy.formatJson(value, !path.startsWith(`${this.configDir}/`));
-    try { if (await this.adapter.exists(path) && await this.adapter.read(path) === text) return; } catch { /* Write below. */ }
-    const folder = path.split("/").slice(0, -1).join("/");
-    if (folder && !(await this.adapter.exists(folder))) await this.adapter.mkdir(folder);
-    await this.adapter.write(path, text);
-  }
-
-  status() {
-    const problems = [...this.problems.values()], pending = [...this.pending.values()];
-    if (this.reloads.size && !this.pending.has("reloads")) pending.push(t("Reloading {plugins} when you pause.", { plugins: [...this.reloads.keys()].join(", ") }));
-    if (!this.running) return { state: "off", message: t("Team settings are not running."), problems, pending };
-    if (this.syncError?.error === "missing") return { state: "off", message: t("This vault shares no Obsidian settings ({path} is missing).", { path: policy.SYNC_FILE }), problems, pending };
-    if (this.syncError?.error === "newer") return { state: "update-needed", message: t("Update Orbit Sync to read the team settings (format {schema}).", { schema: this.syncError.schema }), problems, pending };
-    if (this.syncError) return { state: "problem", message: problems[0] || t("The team settings cannot be read."), problems, pending };
-    const message = this.role === "maintainer" ? t("You maintain the team settings: changes on this device are shared.")
-      : this.role === "member" ? t("This device follows the team settings managed by {maintainers}.", { maintainers: this.maintainersLabel() })
-        : t("Waiting for Orbit Identity before applying team settings.");
-    return { state: problems.length ? "problem" : pending.length ? "pending" : "ok", message, problems, pending };
-  }
-
-  renderSettings(containerEl) {
-    const section = containerEl.createDiv({ cls: "orbit-sync-config" });
-    const render = () => {
-      section.empty();
-      new Setting(section).setName(t("Team settings")).setHeading();
-      const status = this.status();
-      new Setting(section).setName(status.message)
-        .setDesc(t("Obsidian settings, plugin settings, the sidebar layout, themes, snippets, enabled plugins and plugin builds come from Git. Identity and device bindings stay on this device; read marks and open tabs follow your account."));
-      for (const text of [...status.problems, ...status.pending]) section.createEl("p", { text, cls: "setting-item-description orbit-sync-config-note" });
-      if (!this.sync) return;
-      new Setting(section).setName(t("Apply team settings now")).setDesc(t("Applies the shared settings again without restarting Obsidian."))
-        .addButton(button => button.setButtonText(t("Apply")).onClick(async () => {
-          button.setDisabled(true);
-          this.attempts.clear();
-          try { await this.serial(() => this.applyAll({ startup: false })); } finally { render(); }
-        }));
-      if (this.role !== "maintainer") return;
-      new Setting(section).setName(t("Share this device's plugin settings now")).setDesc(t("Writes the shared part of each plugin's settings to {path}.", { path: policy.SHARED_PLUGINS }))
-        .addButton(button => button.setButtonText(t("Share")).onClick(async () => {
-          button.setDisabled(true);
-          try { await this.serial(async () => { for (const id of Object.keys(this.sync.plugins)) await this.applySettings(id); await this.saveState(); }); } finally { render(); }
-        }));
-    };
-    render();
-  }
-}
-
-module.exports = { ConfigSync, loginOf };
-
-},
-"orbit-sync/src/takeover.js": (module, exports) => {
-"use strict";
-
-// Obsidian Git takeover, device-local. While Orbit Sync syncs this device, Obsidian Git's automatic commit, pull and push
-// are off; its previous values are kept in Orbit Sync's device.json. Restoring needs only `app`, so it also works after
-// Orbit Sync's own instance is gone (disabled, uninstalled) and from a timer that outlives it.
-const TAKEOVER = Object.freeze({ autoSaveInterval: 0, autoPullInterval: 0, autoPushInterval: 0, autoPullOnBoot: false, autoBackupAfterFileChange: false });
-const SELF = "orbit-sync", GIT = "obsidian-git";
-
-const devicePath = app => `${app.vault.configDir}/plugins/${SELF}/device.json`;
-const gitDataPath = app => `${app.vault.configDir}/plugins/${GIT}/data.json`;
-async function readJson(app, path) { try { return JSON.parse(await app.vault.adapter.read(path)); } catch { return null; } }
-// The default store reads and writes device.json directly; the plugin passes one backed by its loaded settings.
-function fileStore(app) {
-  return { read: async () => (await readJson(app, devicePath(app))) || {}, write: async local => app.vault.adapter.write(devicePath(app), JSON.stringify(local, null, 2) + "\n") };
-}
-async function currentValues(app) {
-  const plugin = app.plugins?.plugins?.[GIT];
-  return plugin?.settings || readJson(app, gitDataPath(app));
-}
-// Live when Obsidian Git runs (its settings, saved, and its timers restarted); otherwise its data.json, read at its next load.
-async function applyValues(app, values) {
-  const plugin = app.plugins?.plugins?.[GIT];
-  if (plugin?.settings && typeof plugin.saveSettings === "function") {
-    Object.assign(plugin.settings, values); await plugin.saveSettings();
-    if (typeof plugin.automaticsManager?.reload === "function") plugin.automaticsManager.reload("commit", "push", "pull");
-    else if (app.plugins.enabledPlugins?.has(GIT)) { await app.plugins.disablePlugin(GIT); await app.plugins.enablePlugin(GIT); }
-    return true;
-  }
-  const data = await readJson(app, gitDataPath(app));
-  if (!data) return false;
-  await app.vault.adapter.write(gitDataPath(app), JSON.stringify({ ...data, ...values }, null, 2));
-  return true;
-}
-// Turns Obsidian Git's timers off; the first takeover remembers the previous values. Returns whether anything changed.
-async function takeOver(app, store = fileStore(app)) {
-  const local = await store.read();
-  if (local.letObsidianGit) return false;
-  const current = await currentValues(app);
-  if (!current || Object.entries(TAKEOVER).every(([key, value]) => current[key] === undefined || current[key] === value)) return false;
-  if (!local.obsidianGit) {
-    local.obsidianGit = Object.fromEntries(Object.keys(TAKEOVER).filter(key => current[key] !== undefined).map(key => [key, current[key]]));
-    await store.write(local);
-  }
-  return applyValues(app, TAKEOVER);
-}
-// Gives Obsidian Git its previous timers back. Returns whether there was anything to restore.
-async function restoreObsidianGit(app, store = fileStore(app)) {
-  const local = await store.read();
-  if (!local.obsidianGit) return false;
-  await applyValues(app, local.obsidianGit);
-  local.obsidianGit = null;
-  await store.write(local);
-  return true;
-}
-
-// Restores saved values that were copied before Orbit Sync's folder could disappear (uninstall deletes device.json).
-async function restoreValues(app, values) { return values ? applyValues(app, values) : false; }
-
-module.exports = { takeOver, restoreObsidianGit, restoreValues, fileStore, TAKEOVER };
-
-},
-"orbit-sync/src/config-apply.js": (module, exports) => {
-"use strict";
-
-// Applies shared Obsidian configuration to the running app without a restart. Obsidian reloads some files itself when
-// they change on disk (plugin data.json through onExternalSettingsChange, hotkeys.json, types.json, core plugin
-// settings, theme and snippet CSS); this module covers the rest: the enabled community and core plugins, app.json and
-// appearance.json, plugin reloads that keep their open views, and the identity-based startup views. Internal Obsidian
-// APIs are feature-detected; what cannot apply live is reported as pending until the next start.
-
-const { compareVersions } = __orbitUse("orbit-sync/src/config-policy.js");
-
-const wait = ms => new Promise(resolve => window.setTimeout(resolve, ms));
-const has = (object, name) => typeof object?.[name] === "function";
-
-async function readJson(adapter, path) {
-  try { return (await adapter.exists(path)) ? JSON.parse(await adapter.read(path)) : null; } catch { return undefined; }
-}
-
-// Community plugins: enable and disable the difference to the shared list without saving the list (it is already on
-// disk), so Obsidian never rewrites the tracked file with another order. Returns what changed and what was skipped.
-// failed: Map of plugin ID → manifest version that already failed to load this session; not retried until it changes.
-async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new Map() }) {
-  const result = { enabled: [], disabled: [], skipped: [], failed: [] };
-  const plugins = app.plugins;
-  if (!Array.isArray(list) || !plugins || !has(plugins, "enablePlugin")) return result;
-  if (has(plugins, "isEnabled") && !plugins.isEnabled()) return result; // Restricted mode: Obsidian loads no community plugin.
-  const wanted = list.filter(id => typeof id === "string");
-  const set = plugins.enabledPlugins instanceof Set ? plugins.enabledPlugins : null;
-  const missing = wanted.filter(id => !plugins.plugins?.[id]);
-  const extra = set ? [...set].filter(id => !wanted.includes(id) && id !== self) : [];
-  if (!missing.length && !extra.length) return result;
-  if (missing.length && has(plugins, "loadManifests")) await plugins.loadManifests();
-  for (const id of extra) {
-    try { await plugins.disablePlugin(id); result.disabled.push(id); } catch (error) { result.failed.push({ id, error: String(error?.message || error) }); }
-  }
-  for (const id of missing) {
-    const manifest = plugins.manifests?.[id];
-    if (!manifest) { result.skipped.push({ id, reason: "missing" }); continue; }
-    if (manifest.minAppVersion && apiVersion && compareVersions(manifest.minAppVersion, apiVersion) > 0) { result.skipped.push({ id, reason: "version", version: manifest.minAppVersion, name: manifest.name || id }); continue; }
-    if (failed.get(id) === manifest.version) { result.failed.push({ id, error: "load" }); continue; }
-    let ok = false;
-    try { ok = await plugins.enablePlugin(id); } catch { ok = false; }
-    if (ok) { result.enabled.push(id); failed.delete(id); } else { result.failed.push({ id, error: "load" }); failed.set(id, manifest.version); }
-  }
-  // The intent list as Obsidian holds it after a start with this file: every listed ID, in file order.
-  if (set) { set.clear(); for (const id of wanted) set.add(id); if (self && !set.has(self) && plugins.plugins?.[self]) set.add(self); }
-  return result;
-}
-
-// Core plugins: core-plugins.json is an object { id: enabled } (older vaults: an array of enabled IDs).
-async function applyCorePlugins(app, value) {
-  const manager = app.internalPlugins, result = { enabled: [], disabled: [] };
-  if (!manager || !has(manager, "getPluginById") || !value || typeof value !== "object") return result;
-  const wanted = Array.isArray(value) ? Object.fromEntries(value.map(id => [id, true])) : value;
-  for (const [id, on] of Object.entries(wanted)) {
-    const plugin = manager.getPluginById(id);
-    if (!plugin || typeof on !== "boolean" || plugin.enabled === on) continue;
-    try {
-      if (on && has(plugin, "enable")) { await plugin.enable(false); result.enabled.push(id); }
-      else if (!on && has(plugin, "disable")) { plugin.disable(false); result.disabled.push(id); }
-    } catch (error) { console.error(`Orbit Sync: core plugin ${id}`, error); }
-  }
-  if (manager.config && typeof manager.config === "object") Object.assign(manager.config, wanted);
-  return result;
-}
-
-// app.json and appearance.json: Obsidian's own reloader compares the files with its config and fires config-changed
-// per key (theme, accent, fonts, base font size, cssTheme…). The enabled CSS snippets are read only at start, so they
-// are applied here.
-async function applyAppConfig(app) {
-  const vault = app.vault, applied = [];
-  if (has(vault, "reloadConfig")) { vault.reloadConfig(); await wait(800); applied.push("config"); }
-  const css = app.customCss;
-  if (css && css.enabledSnippets instanceof Set) {
-    const wanted = vault.getConfig?.("enabledCssSnippets");
-    const next = Array.isArray(wanted) ? wanted : [];
-    if (next.length !== css.enabledSnippets.size || next.some(name => !css.enabledSnippets.has(name))) {
-      css.enabledSnippets = new Set(next);
-      if (has(css, "readSnippets")) await css.readSnippets(true); else css.requestLoadSnippets?.();
-      applied.push("snippets");
-    }
-    const theme = vault.getConfig?.("cssTheme") || "";
-    if (css.theme !== theme && has(css, "setTheme")) { css.setTheme(theme); applied.push("theme"); }
-  }
-  return applied;
-}
-
-// The leaves a plugin owns, found by what its unload removed: leaves that disappeared or changed type while their
-// view type is no longer registered.
-// Every leaf, background tabs included: workspace.iterateAllLeaves visits only the selected tab of each tab group.
-function allLeaves(app) {
-  const out = [], ws = app.workspace;
-  const walk = item => { if (!item) return; if (Array.isArray(item.children)) item.children.forEach(walk); else if (typeof item.getViewState === "function") out.push(item); };
-  for (const split of [ws.rootSplit, ws.leftSplit, ws.rightSplit, ws.floatingSplit]) walk(split);
-  return out;
-}
-function snapshotLeaves(app) {
-  const leaves = [];
-  allLeaves(app).forEach(leaf => {
-    const parent = leaf.parent;
-    leaves.push({ leaf, state: leaf.getViewState(), parent, index: parent?.children?.indexOf(leaf) ?? -1, side: sideOf(app, leaf), active: app.workspace.activeLeaf === leaf });
-  });
-  return leaves;
-}
-function sideOf(app, leaf) {
-  const root = leaf.getRoot?.();
-  return root === app.workspace.rightSplit ? "right" : root === app.workspace.leftSplit ? "left" : "tab";
-}
-const attached = (app, leaf) => allLeaves(app).includes(leaf);
-const registered = (app, type) => !!app.viewRegistry?.getViewCreatorByType?.(type) || !!app.viewRegistry?.viewByType?.[type];
-
-// Reloads a community plugin (new main.js and styles.css) and puts its open views back where they were. between()
-// runs while the plugin is unloaded.
-async function reloadPlugin(app, id, between = null) {
-  const plugins = app.plugins;
-  if (!plugins?.plugins?.[id]) return { reloaded: false };
-  const before = snapshotLeaves(app);
-  await plugins.disablePlugin(id);
-  if (between) await between();
-  const lost = before.filter(item => item.state?.type && !registered(app, item.state.type)
-    && (!attached(app, item.leaf) || item.leaf.getViewState().type !== item.state.type));
-  if (has(plugins, "loadManifests")) await plugins.loadManifests();
-  const ok = await plugins.enablePlugin(id);
-  if (!ok) return { reloaded: false, error: "load" };
-  const restored = await restoreLeaves(app, lost);
-  return { reloaded: true, restored };
-}
-// A plugin is busy while one of its views is the active leaf or reports unsaved work (Excalidraw keeps a drawing's
-// unsaved state until its autosave), so a reload never discards it.
-function pluginBusy(app, id) {
-  const instance = app.plugins?.plugins?.[id];
-  if (!instance) return false;
-  const active = app.workspace?.activeLeaf;
-  for (const leaf of allLeaves(app)) {
-    const view = leaf.view;
-    if (!view || view.plugin !== instance) continue;
-    if (leaf === active) return true;
-    try { if (view.semaphores?.dirty || view.dirty === true || (typeof view.isDirty === "function" && view.isDirty())) return true; } catch { return true; }
-  }
-  return false;
-}
-
-async function restoreLeaves(app, lost) {
-  let restored = 0;
-  for (const item of lost) {
-    if (!registered(app, item.state.type)) continue;
-    try {
-      let leaf = item.leaf;
-      if (!attached(app, leaf)) {
-        const parentAlive = item.parent && item.parent.containerEl?.isConnected && has(app.workspace, "createLeafInParent");
-        leaf = parentAlive ? app.workspace.createLeafInParent(item.parent, Math.max(0, Math.min(item.index, item.parent.children.length)))
-          : item.side === "right" ? app.workspace.getRightLeaf(false) : item.side === "left" ? app.workspace.getLeftLeaf(false) : app.workspace.getLeaf("tab");
-      }
-      if (!leaf) continue;
-      await leaf.setViewState({ ...item.state, active: false });
-      restored++;
-    } catch (error) { console.error("Orbit Sync: restoring a view", error); }
-  }
-  return restored;
-}
-
-// Identity-based startup: open what is missing, never close or move the user's tabs.
-async function runStartup(app, steps) {
-  const done = [];
-  for (const step of steps) {
-    try {
-      const place = step.place || "tab";
-      if (step.view) {
-        if (!registered(app, step.view) || app.workspace.getLeavesOfType(step.view).length) continue;
-        const leaf = place === "right" ? app.workspace.getRightLeaf(false) : place === "left" ? app.workspace.getLeftLeaf(false) : app.workspace.getLeaf("tab");
-        if (!leaf) continue;
-        await leaf.setViewState({ type: step.view, active: false, ...(step.state ? { state: step.state } : {}) });
-        done.push(step.view);
-      } else if (step.file) {
-        const file = app.vault.getFileByPath?.(step.file) ?? app.vault.getAbstractFileByPath(step.file);
-        if (!file || file.children) continue;
-        let open = false;
-        for (const leaf of allLeaves(app)) if (leaf.getViewState()?.state?.file === step.file) open = true;
-        if (open) continue;
-        const leaf = place === "right" ? app.workspace.getRightLeaf(false) : place === "left" ? app.workspace.getLeftLeaf(false) : app.workspace.getLeaf("tab");
-        await leaf?.openFile(file, { active: false });
-        done.push(step.file);
-      }
-    } catch (error) { console.error("Orbit Sync: startup step", error); }
-  }
-  return done;
-}
-
-module.exports = { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup, wait };
-
-},
-"orbit-sync/src/config-policy.js": (module, exports) => {
-"use strict";
-
-// Pure rules of the shared Obsidian configuration: which repository paths are team configuration, what `sync.json`
-// says, and how a plugin's shared settings merge into its device-local data.json. No Obsidian imports, so a Node script
-// can check them.
-
-const SCHEMA = 1;
-const SHARED_ROOT = "tools/obsidian";
-const SYNC_FILE = `${SHARED_ROOT}/sync.json`;
-const SHARED_PLUGINS = `${SHARED_ROOT}/plugins`;
-// The team layout (the maintainer's sidebars, layout-sync.js).
-const LAYOUT_FILE = `${SHARED_ROOT}/layout.json`;
-const DEFAULT_MAINTAINERS = Object.freeze(["yhyfhgs"]);
-// Files Obsidian reads at startup that hold team configuration. bookmarks.json (personal), graph.json and
-// workspace*.json (view state that changes with every click) stay on the device.
-const CONFIG_FILES = Object.freeze(["app.json", "appearance.json", "core-plugins.json", "community-plugins.json", "hotkeys.json", "types.json",
-  "daily-notes.json", "page-preview.json", "canvas.json", "backlink.json", "switcher.json", "note-composer.json"]);
-const PLUGIN_BUILD = Object.freeze(["main.js", "manifest.json", "styles.css"]);
-const THEME_FILES = Object.freeze(["theme.css", "manifest.json"]);
-const POLICIES = Object.freeze(["shared", "keys", "local"]);
-const UNSAFE_SEGMENT = new Set(["__proto__", "prototype", "constructor"]);
-const PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-
-// Classifies one repository-relative path. kind: "config" (an Obsidian file), "build" (a plugin's main.js, manifest.json
-// or styles.css; id names the plugin folder), "theme", "snippet", "managed" (sync.json and the shared plugin settings),
-// or null for everything else.
-function classify(path, configDir = ".obsidian") {
-  if (typeof path !== "string" || !path) return null;
-  if (path === SYNC_FILE) return { kind: "managed", file: "sync" };
-  if (path === LAYOUT_FILE) return { kind: "managed", file: "layout" };
-  if (path.startsWith(`${SHARED_PLUGINS}/`)) {
-    const name = path.slice(SHARED_PLUGINS.length + 1);
-    return /^[^/]+\.json$/.test(name) && PLUGIN_ID.test(name.slice(0, -5)) ? { kind: "managed", file: "plugin", id: name.slice(0, -5) } : null;
-  }
-  if (!path.startsWith(`${configDir}/`)) return null;
-  const parts = path.slice(configDir.length + 1).split("/");
-  if (parts.length === 1) return CONFIG_FILES.includes(parts[0]) ? { kind: "config", name: parts[0] } : null;
-  if (parts[0] === "plugins" && parts.length === 3 && PLUGIN_ID.test(parts[1]) && PLUGIN_BUILD.includes(parts[2])) return { kind: "build", id: parts[1], name: parts[2] };
-  if (parts[0] === "themes" && parts.length === 3 && !parts[1].startsWith(".") && THEME_FILES.includes(parts[2])) return { kind: "theme", name: parts[1] };
-  if (parts[0] === "snippets" && parts.length === 2 && !parts[1].startsWith(".") && parts[1].endsWith(".css")) return { kind: "snippet", name: parts[1].slice(0, -4) };
-  return null;
-}
-
-// sync.json → a normalized description, or { error, schema } when it cannot be used. A newer schema is not an error
-// of the file: this build is too old to read it.
-function parseSync(text) {
-  let raw;
-  try { raw = JSON.parse(text); } catch (error) { return { error: "invalid", detail: error.message }; }
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "invalid", detail: "not an object" };
-  if (raw.schema !== SCHEMA) return Number.isInteger(raw.schema) && raw.schema > SCHEMA ? { error: "newer", schema: raw.schema } : { error: "invalid", detail: "schema" };
-  const maintainers = raw.maintainers === undefined ? [...DEFAULT_MAINTAINERS]
-    : Array.isArray(raw.maintainers) && raw.maintainers.every(login => typeof login === "string" && /^[a-z0-9-]{1,39}$/i.test(login)) ? raw.maintainers.map(login => login.toLowerCase()) : null;
-  if (!maintainers) return { error: "invalid", detail: "maintainers" };
-  const plugins = {};
-  for (const [id, entry] of Object.entries(raw.plugins || {})) {
-    if (!PLUGIN_ID.test(id) || !entry || typeof entry !== "object") return { error: "invalid", detail: `plugins.${id}` };
-    const policy = entry.policy;
-    if (!POLICIES.includes(policy)) return { error: "invalid", detail: `plugins.${id}.policy` };
-    const keys = policy === "keys" ? entry.keys : undefined, local = entry.local || [];
-    if (policy === "keys" && (!Array.isArray(keys) || !keys.every(validPath))) return { error: "invalid", detail: `plugins.${id}.keys` };
-    if (!Array.isArray(local) || !local.every(validPath)) return { error: "invalid", detail: `plugins.${id}.local` };
-    const defaults = entry.defaults === undefined ? {} : entry.defaults;
-    if (!defaults || typeof defaults !== "object" || Array.isArray(defaults) || Object.keys(defaults).some(key => UNSAFE_SEGMENT.has(key))) return { error: "invalid", detail: `plugins.${id}.defaults` };
-    plugins[id] = Object.freeze({ policy, keys: keys ? [...keys] : undefined, local: [...local], defaults });
-  }
-  const startup = Array.isArray(raw.startup) ? raw.startup.filter(validStartup) : [];
-  return { schema: SCHEMA, maintainers, plugins, startup };
-}
-
-function validPath(path) {
-  return typeof path === "string" && path.length > 0 && path.length <= 200 && path.split(".").every(part => part && !UNSAFE_SEGMENT.has(part));
-}
-function validStartup(step) {
-  if (!step || typeof step !== "object") return false;
-  if (!["right", "left", "tab"].includes(step.place || "tab")) return false;
-  if (step.view !== undefined) return typeof step.view === "string" && /^[A-Za-z0-9._-]{1,100}$/.test(step.view) && (step.state === undefined || (step.state && typeof step.state === "object"));
-  return typeof step.file === "string" && step.file.length <= 500 && !step.file.startsWith("/") && !step.file.split("/").includes("..");
-}
-
-const policyOf = (sync, id) => sync?.plugins?.[id] || { policy: "local", local: [], defaults: {} };
-const split = path => path.split(".");
-function getPath(object, path) {
-  let value = object;
-  for (const part of split(path)) { if (!value || typeof value !== "object" || !Object.prototype.hasOwnProperty.call(value, part)) return undefined; value = value[part]; }
-  return value;
-}
-function setPath(object, path, value) {
-  const parts = split(path); let target = object;
-  for (const part of parts.slice(0, -1)) {
-    if (!target[part] || typeof target[part] !== "object" || Array.isArray(target[part])) target[part] = {};
-    target = target[part];
-  }
-  target[parts.at(-1)] = value;
-}
-function deletePath(object, path) {
-  const parts = split(path); let target = object;
-  for (const part of parts.slice(0, -1)) { if (!target || typeof target !== "object") return; target = target[part]; }
-  if (target && typeof target === "object") delete target[parts.at(-1)];
-}
-const clone = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
-
-// The shared part of a plugin's settings: every key (policy "shared") or the listed paths ("keys"), minus "local" paths.
-function project(data, entry) {
-  const out = {};
-  if (!data || typeof data !== "object" || Array.isArray(data) || entry.policy === "local") return out;
-  const roots = entry.policy === "keys" ? entry.keys : Object.keys(data).filter(key => !UNSAFE_SEGMENT.has(key));
-  for (const path of roots) { const value = getPath(data, path); if (value !== undefined) setPath(out, path, clone(value)); }
-  for (const path of entry.local) deletePath(out, path);
-  return out;
-}
-
-// Local data.json with the shared values applied: shared paths take the shared value, local paths inside them keep this
-// device's value, every other key stays. Missing keys listed in `defaults` are filled in.
-function merge(local, shared, entry) {
-  const base = local && typeof local === "object" && !Array.isArray(local) ? clone(local) : {};
-  if (entry.policy === "local") return applyDefaults(base, entry);
-  const values = project(shared, entry);
-  const roots = entry.policy === "keys" ? entry.keys.filter(path => getPath(values, path) !== undefined) : Object.keys(values);
-  for (const root of roots) {
-    const next = clone(getPath(values, root));
-    for (const path of entry.local.filter(path => path.startsWith(`${root}.`))) {
-      const inner = path.slice(root.length + 1), kept = getPath(local, path);
-      if (next && typeof next === "object" && !Array.isArray(next)) { if (kept === undefined) deletePath(next, inner); else setPath(next, inner, clone(kept)); }
-    }
-    setPath(base, root, next);
-  }
-  return applyDefaults(base, entry);
-}
-function applyDefaults(base, entry) {
-  for (const [key, value] of Object.entries(entry.defaults || {})) if (!Object.prototype.hasOwnProperty.call(base, key)) base[key] = clone(value);
-  return base;
-}
-
-// Three-way choice per top-level key of the shared projection: what this device changed since the last agreed state
-// wins on a maintainer's device; remote changes win otherwise. Without an agreed state (a second maintainer device, lost
-// state) the shared file wins: only later changes on this device are captured.
-function threeWay(base, local, remote, preferLocal) {
-  if (!preferLocal || !base) return clone(remote);
-  const out = {};
-  for (const key of new Set([...Object.keys(remote), ...Object.keys(local)])) {
-    const value = same(local[key], base?.[key]) ? remote[key] : local[key];
-    if (value !== undefined) out[key] = clone(value);
-  }
-  return out;
-}
-
-// Canonical JSON: sorted keys, for comparisons that ignore key order.
-function stable(value) {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (value && typeof value === "object") return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
-  return JSON.stringify(value ?? null);
-}
-const same = (a, b) => stable(a) === stable(b);
-// JSON with two-space indent and LF. Obsidian writes its own files without a final newline; files in the repository's
-// folders end with one.
-const formatJson = (value, newline = true) => `${JSON.stringify(value, null, 2)}${newline ? "\n" : ""}`;
-
-// Values that must never reach the shared repository: device paths, secrets and tokens. Returns the offending leaf
-// paths. Numbers and booleans are never secrets.
-const SECRET_KEY = /(?:api[-_]?key|token|secret|password|passphrase|credential|cookie|session)/i;
-const DEVICE_PATH = /^(?:\/(?:Users|home|private|var|tmp|opt|Volumes)\/|[A-Za-z]:[\\/]|\\\\|~\/)/;
-const secretValue = item => typeof item === "string" ? item !== "" && !/^\d+(?:\.\d+)?$/.test(item) : item !== null && typeof item === "object" ? JSON.stringify(item) !== "{}" && JSON.stringify(item) !== "[]" : false;
-function unsafePaths(value, prefix = "") {
-  const found = [];
-  if (Array.isArray(value)) value.forEach((item, index) => found.push(...unsafePaths(item, `${prefix}[${index}]`)));
-  else if (value && typeof value === "object") {
-    for (const [key, item] of Object.entries(value)) {
-      const path = prefix ? `${prefix}.${key}` : key;
-      if (SECRET_KEY.test(key) && secretValue(item)) found.push(path);
-      else found.push(...unsafePaths(item, path));
-    }
-  } else if (typeof value === "string" && DEVICE_PATH.test(value)) found.push(prefix);
-  return found;
-}
-// The projection without unsafe values: only the offending leaf (object key or array item) is left out.
-function scrub(projection) {
-  const removed = [];
-  const walk = (value, prefix) => {
-    if (Array.isArray(value)) {
-      const out = [];
-      value.forEach((item, index) => { const path = `${prefix}[${index}]`; if (typeof item === "string" && DEVICE_PATH.test(item)) removed.push(path); else out.push(walk(item, path)); });
-      return out;
-    }
-    if (value && typeof value === "object") {
-      const out = {};
-      for (const [key, item] of Object.entries(value)) {
-        const path = prefix ? `${prefix}.${key}` : key;
-        if ((SECRET_KEY.test(key) && secretValue(item)) || (typeof item === "string" && DEVICE_PATH.test(item))) { removed.push(path); continue; }
-        out[key] = walk(item, path);
-      }
-      return out;
-    }
-    return value;
-  };
-  const value = walk(projection, "");
-  return { value: removed.length ? value : projection, removed };
-}
-
-// Splits the engine's changed paths for commit. entries: strings, or porcelain entries { path, x, y, untracked } /
-// { path, status }. untracked: optional Set of untracked paths for plain strings; an unknown state counts as tracked.
-// Members may change types.json (property types are team content); every other shared file is the maintainers'. A
-// maintainer shares plugin builds only for plugins in the shared enabled list (and Orbit Sync itself).
-// holdRevert: paths that keep coming back; they are held instead of being undone again.
-function filterPaths(entries, { configDir = ".obsidian", maintainer, enabled = null, untracked = null, self = "orbit-sync", holdRevert = null } = {}) {
-  const stage = [], revert = [], held = [];
-  for (const entry of entries || []) {
-    const path = typeof entry === "string" ? entry : entry?.path;
-    if (typeof path !== "string") continue;
-    const status = typeof entry === "object" && entry ? String(entry.status ?? `${entry.x ?? ""}${entry.y ?? ""}`) : "";
-    const isUntracked = status === "??" || (typeof entry === "object" && entry?.untracked === true) || !!untracked?.has?.(path);
-    const kind = classify(path, configDir);
-    if (!kind) {
-      // Other files inside the configuration folder (data.json, workspace.json, caches) never leave the device.
-      if (path.startsWith(`${configDir}/`)) held.push(path); else stage.push(path);
-      continue;
-    }
-    if (maintainer) {
-      // Builds of plugins outside the shared list stay on the device, unless a tracked build is being deleted.
-      const deleted = typeof entry === "object" && entry && (entry.x === "D" || entry.y === "D" || /D/.test(String(entry.status || "")));
-      if (kind.kind === "build" && kind.id !== self && enabled && !enabled.has(kind.id) && !(deleted && !isUntracked)) held.push(path); else stage.push(path);
-    } else if (kind.kind === "config" && kind.name === "types.json") stage.push(path);
-    else if (isUntracked || holdRevert?.has?.(path)) held.push(path);
-    else revert.push(path);
-  }
-  return { stage, revert, held };
-}
-
-function compareVersions(a, b) {
-  const pa = String(a || "0").split(/[.-]/).map(n => parseInt(n, 10) || 0), pb = String(b || "0").split(/[.-]/).map(n => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) { const d = (pa[i] || 0) - (pb[i] || 0); if (d) return d > 0 ? 1 : -1; }
-  return 0;
-}
-
-// The managed block of the vault's .gitignore: named exceptions for the shared Obsidian files, so a plugin, theme or
-// snippet the maintainers turn on is shared without wildcards (devices on Obsidian Git commit every file that is not
-// ignored). It assumes the usual `.obsidian/*` rules above it and re-ignores everything else inside a named folder.
-// Deterministic: sorted, built from the shared lists, so two maintainer devices write the same text.
-const GITIGNORE_BEGIN = "# BEGIN Orbit Sync: shared Obsidian files (written by Orbit Sync on maintainer devices; edit outside this block)";
-const GITIGNORE_END = "# END Orbit Sync";
-// The Obsidian files the team shares as they are (decision D-20261022-5). hotkeys.json, backlink.json, switcher.json,
-// page-preview.json, daily-notes.json, canvas.json and note-composer.json stay personal: the block never names them.
-const GITIGNORE_CONFIG = Object.freeze(["app.json", "appearance.json", "community-plugins.json", "core-plugins.json", "types.json"]);
-const ignoreName = name => String(name).replace(/[\\*?[\]!#]/g, char => `\\${char}`).replace(/ +$/, match => match.replace(/ /g, "\\ "));
-function gitignoreBlock({ configDir = ".obsidian", plugins = [], theme = "", snippets = [] }) {
-  const dir = configDir, lines = [GITIGNORE_BEGIN];
-  for (const name of [...GITIGNORE_CONFIG].sort()) lines.push(`!${dir}/${name}`);
-  const ids = [...new Set(plugins)].filter(id => typeof id === "string" && PLUGIN_ID.test(id)).sort();
-  // Each folder line is followed by a re-ignore of its other contents, so the block stays safe in a vault without
-  // hand-written `.obsidian/*` rules.
-  if (ids.length) lines.push(`!${dir}/plugins/`, `${dir}/plugins/*`);
-  for (const id of ids) lines.push(`!${dir}/plugins/${id}/`, `${dir}/plugins/${id}/*`, ...PLUGIN_BUILD.map(file => `!${dir}/plugins/${id}/${file}`));
-  if (typeof theme === "string" && theme && !theme.startsWith(".") && !/[/\n]/.test(theme)) {
-    const name = ignoreName(theme);
-    lines.push(`!${dir}/themes/`, `${dir}/themes/*`, `${dir}/themes/*/*`, `!${dir}/themes/${name}/`, `${dir}/themes/${name}/*`, ...THEME_FILES.map(file => `!${dir}/themes/${name}/${file}`));
-  }
-  const names = [...new Set(snippets)].filter(name => typeof name === "string" && name && !name.startsWith(".") && !/[/\n]/.test(name)).sort();
-  if (names.length) lines.push(`!${dir}/snippets/`, `${dir}/snippets/*`, ...names.map(name => `!${dir}/snippets/${ignoreName(name)}.css`));
-  lines.push(GITIGNORE_END);
-  return lines.join("\n");
-}
-// { before, block, after } of a .gitignore text; block is "" when it has none.
-function splitGitignore(text) {
-  const value = String(text || ""), start = value.indexOf(GITIGNORE_BEGIN);
-  if (start < 0) return { before: value, block: "", after: "" };
-  const endAt = value.indexOf(GITIGNORE_END, start);
-  if (endAt < 0) return { before: value, block: "", after: "" };
-  const end = endAt + GITIGNORE_END.length;
-  return { before: value.slice(0, start), block: value.slice(start, end), after: value.slice(end) };
-}
-// The .gitignore text with the block replaced (or appended after one blank line).
-function withGitignoreBlock(text, block) {
-  const parts = splitGitignore(text);
-  if (parts.block) return `${parts.before}${block}${parts.after}`;
-  const base = parts.before.replace(/\n*$/, "");
-  return `${base}${base ? "\n\n" : ""}${block}\n`;
-}
-
-// Startup steps with {login} and {alias} resolved; steps that need an unknown value are dropped.
-function resolveStartup(steps, values) {
-  const fill = text => text.replace(/\{(login|alias)\}/g, (match, key) => values[key] ?? "\u0000");
-  const deep = value => typeof value === "string" ? fill(value) : Array.isArray(value) ? value.map(deep)
-    : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, deep(item)])) : value;
-  return steps.map(step => deep(step)).filter(step => !JSON.stringify(step).includes("\\u0000"));
-}
-
-module.exports = {
-  SCHEMA, SYNC_FILE, SHARED_PLUGINS, LAYOUT_FILE, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
-  gitignoreBlock, splitGitignore, withGitignoreBlock, GITIGNORE_BEGIN, GITIGNORE_END, GITIGNORE_CONFIG,
-  classify, parseSync, policyOf, project, merge, threeWay, stable, same, formatJson, unsafePaths, scrub, filterPaths,
-  compareVersions, resolveStartup, clone,
-};
-
-},
-"orbit-sync/src/conflicts.js": (module, exports) => {
-"use strict";
-
-// Conflict records and the resolver. A record is a small JSON file in the store's conflicts folder that the merge commit
-// carries to everyone; the file keeps the local text, the record holds the other side's text. Resolving changes the note
-// (or not) and deletes the record, which is an ordinary synced change. Old Orbit builds ignore the folder.
-const { Modal } = require("obsidian");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
-const { resolveAnchor, normalized } = __orbitUse("orbit-collab-core/comment-anchor.js");
-const { formatJson, matches, tokens } = __orbitUse("orbit-sync/src/merge.js");
-
-// text, frontmatter, json: a passage or value; binary: the other version is a copy file; deleted: one side deleted a file
-// the other changed or renamed (deletedBy names who deleted it); moved: a file was set aside as copyPath because the other
-// side made its name a folder; special: a symbolic link or submodule both changed, ours kept.
-const KINDS = new Set(["text", "frontmatter", "json", "binary", "deleted", "moved", "special"]);
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const str = value => (typeof value === "string" ? value : "");
-function validRecord(value) {
-  if (!value || typeof value !== "object" || value.schema !== 1 || !ID.test(value.id) || typeof value.path !== "string" || !value.path || !KINDS.has(value.kind)) return null;
-  const number = key => (Number.isInteger(value[key]) && value[key] >= 0 ? value[key] : 0);
-  return { schema: 1, id: value.id, path: value.path, kind: value.kind, at: Number(value.at) || 0, line: number("line"), from: number("from"), to: Math.max(number("from"), number("to")),
-    quote: str(value.quote), prefix: str(value.prefix), suffix: str(value.suffix), base: str(value.base), ours: str(value.ours), theirs: str(value.theirs),
-    oursLogin: str(value.oursLogin), theirsLogin: str(value.theirsLogin), copyPath: str(value.copyPath), pointer: Array.isArray(value.pointer) ? value.pointer : null,
-    deletedBy: value.deletedBy === "ours" ? "ours" : "theirs" };
-}
-// The kept passage in the note's current text: Comments' strict anchor rule (exact context; text is written there, so
-// nothing is ever found by similarity), then a unique quote, then the unique place between prefix and suffix for a
-// passage that is empty on this side.
-function locatePassage(raw, record) {
-  const text = normalized(raw);
-  if (record.quote.trim() && record.quote.length <= 4000) {
-    try {
-      const found = resolveAnchor({ kind: "range", path: record.path, documentKey: "", documentHash: "0".repeat(64), textHash: "0".repeat(64),
-        from: record.from, to: record.to, quote: record.quote, prefix: record.prefix.slice(-64), suffix: record.suffix.slice(0, 64) }, raw, [], { strict: true });
-      if (found.status === "attached") return { from: found.from, to: found.to };
-    } catch { /* Fall through to the plain search. */ }
-  }
-  const unique = needle => { const at = text.indexOf(needle); return at >= 0 && text.indexOf(needle, at + 1) < 0 ? at : -1; };
-  if (record.quote) { const at = unique(record.quote); return at >= 0 ? { from: at, to: at + record.quote.length } : null; }
-  if (record.prefix || record.suffix) { const at = unique(record.prefix + record.suffix); return at >= 0 ? { from: at + record.prefix.length, to: at + record.prefix.length } : null; }
-  return null;
-}
-function setAt(root, pointer, value) {
-  let parent = root;
-  for (let index = 0; index < pointer.length; index++) {
-    const step = pointer[index], last = index === pointer.length - 1;
-    const key = step && typeof step === "object" ? (Array.isArray(parent) ? parent.findIndex(item => String(item?.id) === String(step.id)) : -1) : step;
-    if (key === -1 || parent === null || typeof parent !== "object" || !(key in parent)) throw new Error(t("The changed value is no longer in the file. Open it and edit it by hand."));
-    if (last) parent[key] = value; else parent = parent[key];
-  }
-  return root;
-}
-
-class ConflictStore {
-  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.records = new Map(); this.files = new Map(); this.loaded = false; }
-  get folder() { return this.plugin.conflictFolder(); }
-  // Records from the active layout's folder and, while legacy ones remain after the store moved, the other layout's.
-  async load() {
-    const adapter = this.app.vault.adapter, next = new Map(), files = new Map();
-    const folders = this.plugin.conflictFolders?.() || [this.folder];
-    for (const folder of [this.folder, ...folders.filter(item => item !== this.folder)]) {
-      try {
-        if (!await adapter.exists(folder)) continue;
-        for (const file of (await adapter.list(folder)).files) {
-          if (!file.endsWith(".json")) continue;
-          try { const record = validRecord(JSON.parse(await adapter.read(file))); if (record && !next.has(record.id)) { next.set(record.id, record); files.set(record.id, file); } } catch { /* A half-synced record is read next time. */ }
-        }
-      } catch { /* No folder: no conflicts. */ }
-    }
-    const changed = next.size !== this.records.size || [...next.keys()].some(id => !this.records.has(id));
-    this.records = next; this.files = files; this.loaded = true;
-    return changed;
-  }
-  list() { return [...this.records.values()].sort((a, b) => b.at - a.at); }
-  get(id) { return this.records.get(id) || null; }
-  summary(record) {
-    return { id: record.id, path: record.path, line: record.line, from: record.from, to: record.to, quote: record.quote,
-      logins: [...new Set([record.oursLogin, record.theirsLogin].filter(Boolean))], at: record.at, kind: record.kind, copyPath: record.copyPath };
-  }
-  async remove(record) {
-    const path = this.files.get(record.id) || `${this.folder}/${record.id}.json`, file = this.app.vault.getAbstractFileByPath(path);
-    if (file) await this.app.vault.delete(file); else if (await this.app.vault.adapter.exists(path)) await this.app.vault.adapter.remove(path);
-    this.records.delete(record.id);
-  }
-  async removeCopy(record) {
-    const copy = record.copyPath && this.app.vault.getAbstractFileByPath(record.copyPath);
-    if (copy) await this.app.vault.delete(copy);
-  }
-  // choice: "keep" (the file stays as it is), "theirs" (the other version replaces the kept passage), "both" (the other
-  // version goes below the kept passage as its own paragraph).
-  async resolve(id, choice) {
-    const record = this.get(id);
-    if (!record) throw new Error(t("This conflict was already resolved."));
-    if (!["keep", "theirs", "both"].includes(choice)) throw new Error(t("Choose keep, theirs or both."));
-    if (choice !== "keep") {
-      const file = this.app.vault.getAbstractFileByPath(record.path);
-      if (record.kind === "moved" || record.kind === "special") throw new Error(t("Only one version of this file can stay."));
-      if (record.kind === "deleted") {
-        if (choice !== "theirs") throw new Error(t("Only one version of this file can stay."));
-        if (file && file.extension !== undefined) await this.app.vault.delete(file);
-        await this.remove(record); return;
-      }
-      if (record.kind === "binary") {
-        const copy = record.copyPath && this.app.vault.getAbstractFileByPath(record.copyPath);
-        if (!copy) throw new Error(t("The other version's copy is gone."));
-        if (choice === "theirs") {
-          const data = await this.app.vault.readBinary(copy);
-          if (file) await this.app.vault.modifyBinary(file, data); else await this.app.vault.createBinary(record.path, data);
-          await this.app.vault.delete(copy);
-        }
-        await this.remove(record); return;
-      }
-      if (!file || file.extension === undefined) throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path: record.path }));
-      if (record.kind === "json") {
-        if (choice !== "theirs" || !record.pointer) throw new Error(t("Only one version of a setting can stay."));
-        await this.app.vault.process(file, raw => formatJson(setAt(JSON.parse(raw), record.pointer, JSON.parse(record.theirs)), raw));
-      } else {
-        if (!record.theirs && !record.copyPath && choice === "both") throw new Error(t("The other version is empty."));
-        if (!record.theirs && record.copyPath) throw new Error(t("The other version is too long to insert here. Compare it with the copy {path}.", { path: record.copyPath }));
-        await this.edit(file, record, (text, at) => {
-          if (choice === "theirs") return { from: at.from, to: at.to, insert: record.theirs };
-          const kept = text.slice(at.from, at.to), gap = kept.endsWith("\n\n") ? "" : kept.endsWith("\n") ? "\n" : "\n\n";
-          return { from: at.to, to: at.to, insert: gap + record.theirs + (record.theirs.endsWith("\n") || text.slice(at.to).startsWith("\n") ? "" : "\n") };
-        });
-      }
-    } else if (record.kind === "binary") await this.removeCopy(record);
-    await this.remove(record);
-  }
-  // Applies a change through the open editor when the note is open (cursor and undo history kept), else through the vault.
-  async edit(file, record, change) {
-    const view = this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).find(item => item?.file?.path === file.path && item.editor);
-    const apply = raw => {
-      const text = normalized(raw), at = locatePassage(raw, record);
-      if (!at) throw new Error(t("The passage changed since the conflict. Open the note and edit it by hand."));
-      return { text, ...change(text, at) };
-    };
-    if (view) {
-      const editor = view.editor, result = apply(editor.getValue());
-      // Offsets are in LF text; CodeMirror's document is LF too.
-      editor.replaceRange(result.insert, editor.offsetToPos(result.from), editor.offsetToPos(result.to));
-      await view.save?.();
-      return;
-    }
-    await this.app.vault.process(file, raw => {
-      const crlf = /\r\n/.test(raw), result = apply(raw), next = result.text.slice(0, result.from) + result.insert + result.text.slice(result.to);
-      return crlf ? next.replace(/\n/g, "\r\n") : next;
-    });
-  }
-}
-
-// Words that differ between the two versions (kept for scripts that used it; the card uses conflict-card.diffSegments).
-function changedRuns(a, b) {
-  const ta = tokens(a), tb = tokens(b), pairs = matches(ta, tb), runs = [[], []];
-  let i = 0, j = 0;
-  const flush = (side, from, to, list) => { const text = list.slice(from, to).join("").trim(); if (text) runs[side].push(text); };
-  for (const [x, y] of [...pairs, [ta.length, tb.length]]) { if (x > i) flush(0, i, x, ta); if (y > j) flush(1, j, y, tb); i = x + 1; j = y + 1; }
-  return runs;
-}
-
-// The resolver: the shared conflict card (conflict-card.js) at full size in a modal.
-class ConflictModal extends Modal {
-  constructor(plugin, record) { super(plugin.app); this.plugin = plugin; this.record = record; }
-  onOpen() {
-    this.modalEl.classList.add("orbit-ui-modal", "orbit-sync-resolver");
-    this.modalEl.setAttribute("aria-label", t("Sync conflict"));
-    this.plugin.renderConflictInto(this.contentEl, this.record, { compact: false, onDone: () => window.setTimeout(() => this.close(), 600), onOpen: async () => { this.close(); await this.plugin.revealConflict(this.record); } });
-  }
-  onClose() { this.contentEl.replaceChildren(); }
-}
-module.exports = { ConflictStore, ConflictModal, validRecord, locatePassage, changedRuns };
-
-},
-"orbit-sync/src/merge.js": (module, exports) => {
-"use strict";
-
-// Three-way file merge for Orbit Sync. Pure: no Obsidian, no Git, no file system. Inputs are Buffers (or null for a missing
-// side); the result keeps the local side ("ours") wherever both sides changed the same thing, so nobody who is typing sees
-// their text replaced, and every such place becomes a conflict record carrying the other side's text.
-const MAX_D = 1500, CONTEXT = 64;
-const CODE = new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx", "css", "scss", "less", "py", "sh", "bash", "zsh", "ps1", "bat", "cmd", "rb", "go", "rs",
-  "java", "kt", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "php", "pl", "lua", "r", "sql", "yml", "yaml", "toml", "ini", "cfg", "conf", "html", "htm", "xml", "svg",
-  "vue", "svelte", "lock", "gitignore", "gitattributes", "editorconfig", "env"]);
-const JSON_EXT = new Set(["json", "canvas"]);
-const LFS = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/;
-// Front matter keys merged as sets (contributor lists such as Author, tags) and keys merged to the later date (`updated`):
-// the suite's property model (properties.js SET_KEYS / LATEST_KEYS) plus older spellings. Compared in lowercase.
-const properties = __orbitUse("orbit-collab-core/properties.js");
-const LIST_KEYS = new Set(["tags", "tag", "aliases", "alias", "cssclasses", "cssclass", ...properties.SET_KEYS].map(key => key.toLowerCase()));
-const DATE_KEY = /^(updated|modified|last_?modified|lastmod|date_?modified|date_?updated|updated_?at|modified_?at|mtime)$/i;
-const LATEST = new Set(properties.LATEST_KEYS.map(key => key.toLowerCase()));
-const latestKey = key => DATE_KEY.test(key) || LATEST.has(key.toLowerCase());
-// Tokens for the word-level merge: one token per CJK character, runs of letters and digits, runs of spaces, each newline,
-// and every other character on its own.
-const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uffef";
-const TOKEN = new RegExp(`\\n|[^\\S\\n]+|[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}\\p{M}_])+|[\\s\\S]`, "gu");
-
-const tokens = text => text.match(TOKEN) || [];
-const lines = text => text.match(/[^\n]*\n|[^\n]+$/g) || [];
-const join = parts => parts.join("");
-const same = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
-const extension = path => {
-  const name = String(path).split("/").at(-1).toLowerCase();
-  if (name.endsWith(".excalidraw.md")) return "excalidraw.md";
-  const dot = name.lastIndexOf(".");
-  return dot > 0 ? name.slice(dot + 1) : dot === 0 ? name.slice(1) : "";
-};
-
-// Myers' O(ND) difference algorithm; returns the matched index pairs in order. Common ends are trimmed first; a middle that
-// needs more than MAX_D edits counts as replaced as a whole, which only makes the merge more cautious, never wrong.
-function matches(a, b) {
-  const pairs = [];
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) { pairs.push([start, start]); start++; }
-  let endA = a.length, endB = b.length;
-  const tail = [];
-  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; tail.push([endA, endB]); }
-  const middle = myers(a.slice(start, endA), b.slice(start, endB));
-  if (middle) for (const [x, y] of middle) pairs.push([x + start, y + start]);
-  return pairs.concat(tail.reverse());
-}
-function myers(a, b) {
-  const n = a.length, m = b.length, max = n + m;
-  if (!n || !m) return [];
-  const off = max + 1, v = new Int32Array(2 * max + 3), trace = [];
-  for (let d = 0; d <= max; d++) {
-    if (d > MAX_D) return null;
-    trace.push(v.slice(off - d, off + d + 1));
-    for (let k = -d; k <= d; k += 2) {
-      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1, y = x - k;
-      while (x < n && y < m && a[x] === b[y]) { x++; y++; }
-      v[off + k] = x;
-      if (x >= n && y >= m) return backtrack(trace, d, n, m);
-    }
-  }
-  return [];
-}
-function backtrack(trace, depth, n, m) {
-  const pairs = [];
-  let x = n, y = m;
-  for (let d = depth; d > 0; d--) {
-    const snapshot = trace[d], get = k => snapshot[k + d], k = x - y;
-    const prevK = k === -d || (k !== d && get(k - 1) < get(k + 1)) ? k + 1 : k - 1, prevX = get(prevK), prevY = prevX - prevK;
-    while (x > prevX && y > prevY) { pairs.push([x - 1, y - 1]); x--; y--; }
-    x = prevX; y = prevY;
-  }
-  while (x > 0 && y > 0) { pairs.push([x - 1, y - 1]); x--; y--; }
-  return pairs.reverse();
-}
-
-// diff3: splits the three sequences into stable runs (equal everywhere) and unstable chunks between them.
-function chunks(base, ours, theirs) {
-  const mo = new Array(base.length), mt = new Array(base.length), result = [];
-  for (const [i, j] of matches(base, ours)) mo[i] = j;
-  for (const [i, k] of matches(base, theirs)) mt[i] = k;
-  let i = 0, j = 0, k = 0;
-  for (;;) {
-    if (i < base.length && mo[i] === j && mt[i] === k) {
-      const last = result.at(-1);
-      if (last?.stable) last.items.push(base[i]); else result.push({ stable: true, items: [base[i]] });
-      i++; j++; k++; continue;
-    }
-    let next = i;
-    while (next < base.length && (mo[next] === undefined || mt[next] === undefined)) next++;
-    const endJ = next < base.length ? mo[next] : ours.length, endK = next < base.length ? mt[next] : theirs.length;
-    if (next > i || endJ > j || endK > k) result.push({ stable: false, base: base.slice(i, next), ours: ours.slice(j, endJ), theirs: theirs.slice(k, endK) });
-    if (next >= base.length) break;
-    i = next; j = endJ; k = endK;
-  }
-  return result;
-}
-// One chunk's outcome: the side that changed, the same change once, or null for a true conflict.
-function settle(chunk) {
-  if (same(chunk.ours, chunk.base) || same(chunk.ours, chunk.theirs)) return chunk.theirs;
-  if (same(chunk.theirs, chunk.base)) return chunk.ours;
-  return null;
-}
-// Word-level merge of one conflicting passage. Places where the same tokens changed differently keep ours.
-function mergeTokens(base, ours, theirs) {
-  let text = "", clean = true;
-  for (const chunk of chunks(tokens(base), tokens(ours), tokens(theirs))) {
-    if (chunk.stable) { text += join(chunk.items); continue; }
-    const settled = settle(chunk);
-    if (settled) text += join(settled); else { clean = false; text += join(chunk.ours); }
-  }
-  return { text, clean };
-}
-// Line-level three-way merge with an optional word-level pass over conflicting hunks. Offsets refer to the merged text.
-function mergeText(base, ours, theirs, { words = true } = {}) {
-  let text = "";
-  const conflicts = [];
-  for (const chunk of chunks(lines(base), lines(ours), lines(theirs))) {
-    if (chunk.stable) { text += join(chunk.items); continue; }
-    const settled = settle(chunk);
-    if (settled) { text += join(settled); continue; }
-    const hunk = { base: join(chunk.base), ours: join(chunk.ours), theirs: join(chunk.theirs) };
-    // Both sides added different lines at the same place (two people appending to a note): keep both, ours first.
-    if (words && !chunk.base.length && hunk.ours.endsWith("\n") && hunk.theirs.endsWith("\n")) { text += hunk.ours + hunk.theirs; continue; }
-    if (words) {
-      const merged = mergeTokens(hunk.base, hunk.ours, hunk.theirs);
-      if (merged.clean) { text += merged.text; continue; }
-      conflicts.push({ from: text.length, to: text.length + merged.text.length, ...hunk });
-      text += merged.text; continue;
-    }
-    conflicts.push({ from: text.length, to: text.length + hunk.ours.length, ...hunk });
-    text += hunk.ours;
-  }
-  return { text, conflicts };
-}
-// Two files added on both sides: their common lines act as the base, so additions on either side are both kept.
-function syntheticBase(ours, theirs) {
-  const a = lines(ours), b = lines(theirs);
-  return join(matches(a, b).map(([i]) => a[i]));
-}
-
-// Front matter: a leading YAML block between --- lines, merged per top-level key.
-function splitFrontMatter(text) {
-  const match = /^---[ \t]*\n([\s\S]*?\n)?---[ \t]*(?:\n|$)/.exec(text);
-  return match ? { yaml: match[1] || "", body: text.slice(match[0].length) } : null;
-}
-const KEY_LINE = /^(?:"([^"]+)"|'([^']+)'|([^\s#:'"\-[{][^:]*?|-[^\s:][^:]*?))[ \t]*:(?=[ \t\r\n]|$)/;
-function yamlBlocks(yaml) {
-  const blocks = [];
-  for (const line of lines(yaml)) {
-    const match = KEY_LINE.exec(line);
-    if (match) blocks.push({ key: (match[1] ?? match[2] ?? match[3]).trim(), text: line });
-    else if (blocks.length) blocks.at(-1).text += line;
-    else blocks.push({ key: "\u0000preamble", text: line });
-  }
-  return blocks;
-}
-const unquote = value => value.trim().replace(/^(["'])([\s\S]*)\1$/, "$2");
-function listItems(block) {
-  const value = lines(block)[0].slice(block.indexOf(":") + 1).trim();
-  if (value.startsWith("[")) {
-    if (!value.endsWith("]")) return null;
-    const inner = value.slice(1, -1).trim();
-    return { flow: true, items: inner ? inner.split(",").map(item => item.trim()).filter(Boolean) : [] };
-  }
-  if (value && !value.startsWith("#")) return { flow: false, items: [value], scalar: true };
-  const items = [];
-  let indent = "  ";
-  for (const line of lines(block).slice(1)) {
-    const match = /^([ \t]*)-[ \t]+(.*?)[ \t]*\n?$/.exec(line);
-    if (match) { indent = match[1]; items.push(match[2]); } else if (line.trim()) return null;
-  }
-  return { flow: false, items, indent };
-}
-function mergeList(key, base, ours, theirs) {
-  const b = base ? listItems(base) : { items: [] }, o = listItems(ours), th = listItems(theirs);
-  if (!b || !o || !th) return null;
-  const known = item => unquote(item), inBase = new Set(b.items.map(known)), inTheirs = new Set(th.items.map(known));
-  // Ours' items without those theirs removed, then theirs' additions in their order.
-  const result = o.items.filter(item => !(inBase.has(known(item)) && !inTheirs.has(known(item))));
-  const present = new Set(result.map(known));
-  for (const item of th.items) if (!inBase.has(known(item)) && !present.has(known(item))) { result.push(item); present.add(known(item)); }
-  const head = ours.slice(0, ours.indexOf(":") + 1), newline = ours.endsWith("\n") ? "\n" : "";
-  if (o.flow || (o.scalar && th.flow)) return `${head} [${result.join(", ")}]${newline}`;
-  if (!result.length) return `${head} []${newline}`;
-  const indent = o.indent ?? th.indent ?? "  ";
-  return `${head}\n${result.map(item => `${indent}- ${item}`).join("\n")}${newline}`;
-}
-function scalar(block) { return block.slice(block.indexOf(":") + 1).trim(); }
-function later(ours, theirs) {
-  const a = unquote(scalar(ours)), b = unquote(scalar(theirs)), x = Date.parse(a), y = Date.parse(b);
-  if (Number.isFinite(x) && Number.isFinite(y)) return y > x ? theirs : ours;
-  return b > a ? theirs : ours;
-}
-// Where a key that leads theirs' front matter goes: after a leading preamble (comments before the first key), if any.
-const firstKey = out => (out[0]?.key === "\u0000preamble" ? 1 : 0);
-function mergeFrontMatter(base, ours, theirs) {
-  const map = blocks => new Map(blocks.map(block => [block.key, block.text]));
-  const b = map(yamlBlocks(base)), o = yamlBlocks(ours), om = map(o), th = yamlBlocks(theirs), tm = map(th);
-  const out = [], conflicts = [];
-  const pick = key => {
-    const bv = b.get(key), ov = om.get(key), tv = tm.get(key);
-    if (ov === tv) return ov;
-    // A date that merges to the later one (`updated`) takes the later side even when the other side kept the base: a
-    // contribution taken back on one device never undoes a change that another device made that day or later.
-    if (latestKey(key) && ov !== undefined && tv !== undefined) return later(ov, tv);
-    if (ov === bv) return tv;
-    if (tv === bv) return ov;
-    // A list that one side deleted and the other changed merges as sets: the deleting side removed every value it had,
-    // so a contributor taken back (the whole Author key, when it came with them) stays gone. Nothing left: the key goes.
-    if (bv !== undefined && (ov === undefined) !== (tv === undefined) && LIST_KEYS.has(key.toLowerCase())) {
-      const empty = `${(ov ?? tv).slice(0, (ov ?? tv).indexOf(":"))}: []\n`, merged = mergeList(key, bv, ov ?? empty, tv ?? empty);
-      if (merged !== null) return listItems(merged)?.items.length ? merged : undefined;
-    }
-    // Deleted on one side and changed on the other: keep the changed value.
-    if (ov === undefined) return tv;
-    if (tv === undefined) return ov;
-    if (latestKey(key)) return later(ov, tv);
-    if (LIST_KEYS.has(key.toLowerCase())) { const merged = mergeList(key, bv, ov, tv); if (merged !== null) return merged; }
-    const trim = text => (text ?? "").replace(/\n$/, "");
-    conflicts.push({ key, base: trim(bv), ours: trim(ov), theirs: trim(tv) });
-    return ov;
-  };
-  const seen = new Set();
-  for (const block of o) { if (seen.has(block.key)) continue; seen.add(block.key); const value = pick(block.key); if (value !== undefined) out.push({ key: block.key, text: value }); }
-  // A key only theirs has goes after the key it follows on their side (not at the end), so the canonical property order
-  // that both sides write survives the merge.
-  let previous = null;
-  for (const block of th) {
-    if (!seen.has(block.key)) {
-      seen.add(block.key);
-      const value = pick(block.key);
-      if (value !== undefined) { const at = previous === null ? -1 : out.findIndex(entry => entry.key === previous); out.splice(at >= 0 ? at + 1 : firstKey(out), 0, { key: block.key, text: value }); }
-    }
-    if (out.some(entry => entry.key === block.key)) previous = block.key;
-  }
-  let yaml = "";
-  for (const block of out) {
-    if (yaml && !yaml.endsWith("\n")) yaml += "\n";
-    const conflict = conflicts.find(item => item.key === block.key);
-    if (conflict) { conflict.from = yaml.length; conflict.to = yaml.length + block.text.replace(/\n$/, "").length; }
-    yaml += block.text;
-  }
-  if (yaml && !yaml.endsWith("\n")) yaml += "\n";
-  return { yaml, conflicts };
-}
-
-// JSON and Canvas: structural three-way merge. Objects by key, arrays of objects with an id by id, everything else whole.
-const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
-const equal = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
-const byId = list => Array.isArray(list) && list.every(item => isObject(item) && (typeof item.id === "string" || typeof item.id === "number"));
-const MISSING = Symbol("missing");
-function mergeValue(base, ours, theirs, pointer, conflicts) {
-  if (equal(ours, theirs)) return ours;
-  if (base !== MISSING && equal(base, ours)) return theirs;
-  if (base !== MISSING && equal(base, theirs)) return ours;
-  if (ours === MISSING) return theirs;
-  if (theirs === MISSING) return ours;
-  if (isObject(ours) && isObject(theirs) && (base === MISSING || isObject(base))) {
-    const b = base === MISSING ? {} : base, result = {};
-    for (const key of [...Object.keys(ours), ...Object.keys(theirs).filter(key => !Object.hasOwn(ours, key))]) {
-      const value = mergeValue(Object.hasOwn(b, key) ? b[key] : MISSING, Object.hasOwn(ours, key) ? ours[key] : MISSING,
-        Object.hasOwn(theirs, key) ? theirs[key] : MISSING, [...pointer, key], conflicts);
-      if (value !== MISSING) result[key] = value;
-    }
-    return result;
-  }
-  if (byId(ours) && byId(theirs) && (base === MISSING || byId(base))) {
-    const index = list => new Map(list.map(item => [String(item.id), item]));
-    const b = base === MISSING ? new Map() : index(base), o = index(ours), th = index(theirs), result = [];
-    const merged = id => mergeValue(b.has(id) ? b.get(id) : MISSING, o.has(id) ? o.get(id) : MISSING, th.has(id) ? th.get(id) : MISSING, [...pointer, { id }], conflicts);
-    for (const item of ours) { const value = merged(String(item.id)); if (value !== MISSING) result.push(value); }
-    // Theirs' new items go after the item they followed on their side, so a group of nodes stays together.
-    let previous = null;
-    for (const item of theirs) {
-      const id = String(item.id);
-      if (!o.has(id)) {
-        const value = merged(id);
-        if (value !== MISSING) {
-          const at = previous === null ? -1 : result.findIndex(entry => String(entry.id) === previous);
-          if (at >= 0) result.splice(at + 1, 0, value); else result.push(value);
-        }
-      }
-      if (result.some(entry => String(entry.id) === id)) previous = id;
-    }
-    return result;
-  }
-  conflicts.push({ pointer, base: base === MISSING ? undefined : base, ours, theirs });
-  return ours;
-}
-function jsonIndent(text) {
-  const match = /\n([ \t]+)\S/.exec(text);
-  if (!match) return /\n/.test(text.trim()) ? 2 : 0;
-  return match[1].startsWith("\t") ? "\t" : match[1].length;
-}
-// Obsidian writes Canvas files with one node or edge per line; keep that layout so the next save does not rewrite the file.
-function canvasText(value) {
-  if (!isObject(value)) return null;
-  const entry = ([key, item]) => Array.isArray(item)
-    ? `\t${JSON.stringify(key)}:[${item.length ? `\n${item.map(element => `\t\t${JSON.stringify(element)}`).join(",\n")}\n\t` : ""}]`
-    : `\t${JSON.stringify(key)}:${JSON.stringify(item)}`;
-  return `{\n${Object.entries(value).map(entry).join(",\n")}\n}`;
-}
-// JSON text in the layout of an existing file: Canvas lines, tabs or spaces, compact, and its final newline.
-function formatJson(value, like) {
-  const indent = jsonIndent(like);
-  const layout = /^\{\n\t"[^"\n]+":\[\n\t\t\{/m.test(like) || /^\{\n\t"[^"\n]+":\[\]/.test(like) ? canvasText(value) : null;
-  return (layout ?? (indent ? JSON.stringify(value, null, indent) : JSON.stringify(value))) + (like.endsWith("\n") ? "\n" : "");
-}
-// Numbers whose text JSON.parse cannot give back (1.0, 1e3, integers past 2^53): a structural merge would rewrite them.
-function unsafeNumbers(text) {
-  const bare = String(text ?? "").replace(/"(?:[^"\\]|\\.)*"/g, '""');
-  return (bare.match(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) || []).some(token => String(Number(token)) !== token);
-}
-function mergeJson(base, ours, theirs) {
-  if ([base, ours, theirs].some(unsafeNumbers)) return null;
-  let b, o, th;
-  try { b = base === null ? MISSING : JSON.parse(base); o = JSON.parse(ours); th = JSON.parse(theirs); } catch { return null; }
-  const conflicts = [], value = mergeValue(b, o, th, [], conflicts), text = formatJson(value, ours);
-  return { text, conflicts: conflicts.map(item => ({ pointer: item.pointer, base: item.base === undefined ? "" : JSON.stringify(item.base, null, 2),
-    ours: JSON.stringify(item.ours, null, 2), theirs: JSON.stringify(item.theirs, null, 2) })) };
-}
-
-function decode(buffer) {
-  if (buffer === null) return null;
-  if (buffer.subarray(0, 8000).includes(0)) return undefined;
-  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buffer); } catch { return undefined; }
-}
-const pad = value => String(value).padStart(2, "0");
-// `<name> (conflict <login> <YYYY-MM-DD HHmm>).<ext>`; the stamp is local time and never holds a colon (Windows).
-function copyPath(path, login, now = new Date()) {
-  const slash = path.lastIndexOf("/"), folder = path.slice(0, slash + 1), name = path.slice(slash + 1), ext = extension(path);
-  const cut = ext && name.toLowerCase().endsWith(`.${ext}`) ? name.slice(0, name.length - ext.length - 1) : name, stem = cut || name;
-  const who = String(login || "unknown").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-");
-  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}${pad(now.getMinutes())}`;
-  return `${folder}${stem} (conflict ${who} ${stamp})${ext && stem !== name ? `.${name.slice(stem.length + 1)}` : ""}`;
-}
-// Where a passage sits in the merged text, with the context the resolver uses to find it again after later edits.
-function locate(text, from, to) {
-  from = Math.min(from, text.length); to = Math.min(Math.max(from, to), text.length);
-  return { line: text.slice(0, from).split("\n").length - 1, from, to, quote: text.slice(from, to),
-    prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT) };
-}
-
-// mergeFile({ path, base, ours, theirs, theirsLogin?, now? }) → { content: Buffer|null, conflicts: [...], copies: [...] }.
-// content null deletes the file. Conflict entries hold kind, line, from, to, quote, prefix, suffix, base, ours, theirs (and
-// pointer for JSON); offsets refer to the merged text with LF line endings.
-function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin = "", now = new Date() }) {
-  if (ours === null && theirs === null) return { content: null, conflicts: [], copies: [] };
-  if (ours === null) return { content: base !== null && theirs.equals(base) ? null : theirs, conflicts: [], copies: [] };
-  if (theirs === null) return { content: base !== null && ours.equals(base) ? null : ours, conflicts: [], copies: [] };
-  if (ours.equals(theirs)) return { content: ours, conflicts: [], copies: [] };
-  if (base !== null && base.equals(ours)) return { content: theirs, conflicts: [], copies: [] };
-  if (base !== null && base.equals(theirs)) return { content: ours, conflicts: [], copies: [] };
-  const ext = extension(path), b = decode(base), o = decode(ours), th = decode(theirs);
-  const binary = () => {
-    const copy = copyPath(path, theirsLogin, now);
-    return { content: ours, copies: [{ path: copy, content: theirs }],
-      conflicts: [{ kind: "binary", line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "", copyPath: copy }] };
-  };
-  // Git LFS pointers are binary in effect: a merged pointer names an object that does not exist.
-  if (ext === "excalidraw.md" || o === undefined || th === undefined || b === undefined || [ours, theirs].some(buffer => LFS.test(buffer.subarray(0, 64).toString("latin1")))) return binary();
-  // Line endings and a byte-order mark follow ours; the merge itself runs on LF text.
-  const crlf = /\r\n/.test(o), bom = o.startsWith("﻿");
-  const clean = text => text === null ? null : text.replace(/^﻿/, "").replace(/\r\n/g, "\n");
-  // A missing final newline (Obsidian's default) would make two appends one conflicting line: merge with one on every
-  // side and take it away again when ours had none.
-  const finalNewline = clean(o).endsWith("\n") || clean(o) === "", withNewline = text => (text === null || text === "" || text.endsWith("\n") ? text : `${text}\n`);
-  const cb = withNewline(clean(b)), co = withNewline(clean(o)), ct = withNewline(clean(th));
-  const trim = text => (!finalNewline && text.endsWith("\n") ? text.slice(0, -1) : text);
-  const finish = (text, conflicts) => {
-    const output = (bom ? "﻿" : "") + (crlf ? text.replace(/\n/g, "\r\n") : text);
-    return { content: Buffer.from(output, "utf8"), conflicts, copies: [] };
-  };
-  if (JSON_EXT.has(ext)) {
-    const merged = mergeJson(cb, co, ct);
-    if (merged) return finish(trim(merged.text), merged.conflicts.map(item => ({ kind: "json", line: 0, from: 0, to: 0, quote: item.ours, prefix: "", suffix: "", ...item })));
-    // Line merge keeps every number's text; a result that is no longer JSON keeps ours whole and records theirs.
-    const lined = mergeText(cb ?? syntheticBase(co, ct), co, ct, { words: false }), text = trim(lined.text);
-    let valid = true;
-    try { JSON.parse(text); } catch { valid = false; }
-    if (valid) return finish(text, lined.conflicts.map(item => ({ kind: "json", pointer: null, ...locate(text, item.from, item.to), base: item.base, ours: item.ours, theirs: item.theirs })));
-    return finish(trim(co), [{ kind: "json", pointer: null, line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: cb ?? "", ours: trim(co), theirs: trim(ct) }]);
-  }
-  const words = !CODE.has(ext) && !JSON_EXT.has(ext);
-  const baseText = cb ?? syntheticBase(co, ct);
-  const fo = words && splitFrontMatter(co), ft = words && splitFrontMatter(ct);
-  if (fo && ft) {
-    const fb = splitFrontMatter(baseText) ?? { yaml: "", body: baseText };
-    const head = mergeFrontMatter(fb.yaml, fo.yaml, ft.yaml), body = mergeText(fb.body, fo.body, ft.body, { words });
-    const prefix = `---\n${head.yaml}---\n`, text = trim(prefix + body.text);
-    const conflicts = [
-      ...head.conflicts.map(item => ({ kind: "frontmatter", ...locate(text, 4 + item.from, 4 + item.to), base: item.base, ours: item.ours, theirs: item.theirs })),
-      ...body.conflicts.map(item => ({ kind: "text", ...locate(text, prefix.length + item.from, prefix.length + item.to), base: item.base, ours: item.ours, theirs: item.theirs })),
-    ];
-    return finish(text, conflicts);
-  }
-  const merged = mergeText(baseText, co, ct, { words }), text = trim(merged.text);
-  return finish(text, merged.conflicts.map(item => ({ kind: "text", ...locate(text, item.from, item.to), base: item.base, ours: item.ours, theirs: item.theirs })));
-}
-
-module.exports = { mergeFile, mergeText, mergeTokens, mergeJson, formatJson, mergeFrontMatter, copyPath, matches, tokens, extension };
-
-},
-"orbit-collab-core/properties.js": (module, exports) => {
-"use strict";
-// Document properties (front matter): one model for the whole suite, the same one that TeamHub's
-// materials/document-metadata.md describes for people and agents. ORDER is the canonical order; keys that it does not
-// list keep their relative order after it. TYPES are the Obsidian property types (`.obsidian/types.json` stores them under
-// lowercase keys). LEGACY_KEYS are keys that older builds and workflows wrote and that the model replaces; migrate()
-// folds them into the canonical keys. Pure functions only: callers decide when to write.
-
-const ORDER = Object.freeze([
-  "added", "updated",
-  "Author", "Agent",
-  "origin", "status",
-  "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
-  "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
-  "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision",
-  "orbit_document_id",
-  "workspace",
-  "aliases", "tags", "cssclasses",
-  "sources",
-]);
-const TYPES = Object.freeze({
-  added: "date", updated: "date", author: "multitext", agent: "multitext", origin: "text", status: "text",
-  orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
-  orbit_kind: "text", orbit_owner: "text", orbit_member: "text", orbit_folder_token: "text",
-  orbit_permission: "text", orbit_editors: "multitext", orbit_assignees: "multitext", orbit_status: "text", orbit_priority: "text",
-  orbit_due: "date", orbit_decision: "text", orbit_document_id: "text", workspace: "text",
-  aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
-});
-// Keys whose lists merge as sets across devices (Orbit Sync's front matter merge): a value one side added stays, a value
-// one side removed goes. `updated` merges to the later date. Every other key merges as a whole value.
-const SET_KEYS = Object.freeze(["Author", "Agent", "orbit_reviewers", "orbit_assignees", "orbit_editors", "aliases", "tags", "cssclasses", "sources"]);
-const LATEST_KEYS = Object.freeze(["updated"]);
-// The fields each kind of document carries. `required` are written when a note of that kind is created or normalized;
-// `optional` may appear. Agent files take only dates (memory facts add `sources`).
-const KINDS = Object.freeze({
-  human: { required: ["added", "updated", "Author"], optional: ["orbit_owner", "Agent", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision", "orbit_document_id", "workspace", "aliases", "tags", "cssclasses", "created"] },
-  "agent-page": { required: ["added", "updated", "Author", "Agent", "origin", "orbit_reviewers"], optional: ["status", "orbit_review", "orbit_review_round", "orbit_review_decision", "orbit_owner", "orbit_document_id", "workspace", "aliases", "tags", "cssclasses", "sources"] },
-  "member-board": { required: ["added", "updated", "Author", "orbit_kind", "orbit_owner", "orbit_member"], optional: ["orbit_folder_token"] },
-  "agent-file": { required: ["added", "updated"], optional: ["sources", "status", "workspace", "name", "description"] },
-});
-// Keys that the model replaces. Attribution variants fold into Author / Agent; the review trail of older agent workflows
-// (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
-// page carries no status (other values, such as review or draft, stay).
-const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
-const listOf = value => Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
-function login(value) {
-  if (typeof value !== "string") return null;
-  const id = value.trim().replace(/^@/, "").toLowerCase();
-  return LOGIN.test(id) ? id : null;
-}
-// The canonical position of a key: its index in ORDER, or after every listed key (stable for unlisted keys).
-const rank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
-// A new object with the same entries in canonical order. Unlisted keys keep their relative order after the listed ones.
-function ordered(frontmatter) {
-  const keys = Object.keys(frontmatter || {});
-  const sorted = keys.map((key, index) => ({ key, index })).sort((a, b) => rank(a.key) - rank(b.key) || a.index - b.index).map(item => item.key);
-  const result = {};
-  for (const key of sorted) result[key] = frontmatter[key];
-  return result;
-}
-// Reorders the object that Obsidian's processFrontMatter passes in place (it serializes in insertion order). Returns true
-// when the order changed.
-function reorder(frontmatter) {
-  if (!frontmatter || typeof frontmatter !== "object") return false;
-  const before = Object.keys(frontmatter), next = ordered(frontmatter), after = Object.keys(next);
-  if (before.every((key, index) => key === after[index])) return false;
-  for (const key of before) delete frontmatter[key];
-  for (const key of after) frontmatter[key] = next[key];
-  return true;
-}
-// The kind of a note from its path and front matter. `section` is Split Explorer's section of the note ("human",
-// "agent" or null when unknown); a note in the Agent section is an agent file unless it is a member board page.
-function kindOf(frontmatter = {}, { section = null } = {}) {
-  if (["personal-tasks", "personal-board"].includes(frontmatter?.orbit_kind)) return "member-board";
-  if (section === "agent") return "agent-file";
-  if (frontmatter?.origin === "agent") return "agent-page";
-  return "human";
-}
-// Folds legacy keys into the model. Returns { frontmatter, changes, kept }: `changes` names each key that was added,
-// changed or removed, `kept` the legacy keys left in place because their values are not valid logins. The input is not
-// modified. Never guesses: valid legacy values join the canonical list (deduplicated, the canonical list's order first),
-// invalid ones keep every legacy key in place. Agent files carry no people: their legacy attribution and empty
-// contributor lists go.
-function migrate(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
-  const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
-  const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
-  const fold = (target, sources, valid) => {
-    const present = sources.filter(key => has(fm, key));
-    if (!present.length) return;
-    const values = present.flatMap(key => listOf(fm[key]));
-    if (values.some(value => !valid(value))) { kept.push(...present); return; }
-    const existing = has(fm, target) ? listOf(fm[target]) : null;
-    const merged = [...new Set([...(existing || []), ...values.map(value => target === "Author" ? login(value) : String(value).trim())])];
-    if (!existing || merged.length !== existing.length) { fm[target] = merged; changes.push(target); }
-    for (const key of present) drop(key);
-  };
-  if (kind === "agent-file") {
-    for (const key of ["orbit_author", "author", "authors"]) drop(key);
-    for (const key of ["Author", "orbit_owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
-  } else {
-    // Legacy scalar ownership survives as orbit_owner when nothing else names an owner.
-    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "orbit_owner") && login(fm.orbit_author)) { fm.orbit_owner = login(fm.orbit_author); changes.push("orbit_owner"); }
-    fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)));
-  }
-  fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()));
-  for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
-  // Member board pages are Orbit-managed Board data: older builds marked some `origin: agent`, which they never carry.
-  if (kind === "member-board") drop("origin");
-  if (has(fm, "status") && fm.status === "approved" && kind !== "agent-file") drop("status");
-  // People tags (`people/<login>`) were written by early builds; Orbit never adds them now.
-  if (has(fm, "tags")) {
-    const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
-    if (rest.length !== tags.length) { if (rest.length) fm.tags = rest; else delete fm.tags; changes.push("tags"); }
-  }
-  return { frontmatter: fm, changes: [...new Set(changes)], kept: [...new Set(kept)] };
-}
-// The required keys a note of `kind` lacks.
-function missing(frontmatter = {}, kind = kindOf(frontmatter)) { return (KINDS[kind]?.required || []).filter(key => !has(frontmatter, key)); }
-
-module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, ordered, reorder, kindOf, migrate, missing, login };
-
-},
-"orbit-collab-core/comment-anchor.js": (module, exports) => {
-"use strict";
-
-const { digest, safePath } = __orbitUse("orbit-collab-core/markdown.js");
-const HASH = /^[0-9a-f]{64}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const normalized = text => text.replace(/\r\n/g, "\n").replace(/^﻿/, "");
-function validateAnchor(anchor) {
-  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
-    || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
-    || !safePath(anchor.path) || !HASH.test(anchor.documentHash) || !HASH.test(anchor.textHash)
-    || !(anchor.documentKey === "" || UUID.test(anchor.documentKey)) || !["document", "range"].includes(anchor.kind)
-    || !Number.isInteger(anchor.from) || !Number.isInteger(anchor.to) || anchor.from < 0 || anchor.to < anchor.from || anchor.to > 1048576
-    || ["quote", "prefix", "suffix"].some(key => typeof anchor[key] !== "string" || anchor[key].includes("\0"))
-    || anchor.quote.length > 4000 || anchor.prefix.length > 64 || anchor.suffix.length > 64) throw new Error("Invalid document comment anchor.");
-  if (anchor.kind === "document" ? anchor.from !== 0 || anchor.to !== 0 || anchor.quote || anchor.prefix || anchor.suffix
-    : !anchor.quote.trim() || anchor.to - anchor.from !== anchor.quote.length) throw new Error("Invalid document comment range.");
-  return anchor;
-}
-function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
-  const text = normalized(raw), kind = from === to ? "document" : "range";
-  if (to > text.length) throw new Error("Selection is outside the saved document.");
-  return validateAnchor({ kind, path, documentKey, documentHash: digest(raw), textHash: digest(text),
-    from: kind === "range" ? from : 0, to: kind === "range" ? to : 0,
-    quote: kind === "range" ? text.slice(from, to) : "", prefix: kind === "range" ? text.slice(Math.max(0, from - 64), from) : "",
-    suffix: kind === "range" ? text.slice(to, to + 64) : "" });
-}
-
-// Finding a passage again after edits (R4, R7). Every search is indexOf-based or runs in a bounded window, so a 1 MB
-// note costs a few linear scans per thread, never a quadratic one.
-//
-// Each basis (the record anchor or a position hint) proposes candidate spans: exact occurrences of its quote, the text
-// between its surviving prefix and suffix context, or (when no pair meets) an approximate match beside one context.
-// A candidate scores the context it kept plus how much its text resembles the quote. Position never decides between
-// candidates: equal scores are ambiguous, so identical template blocks or copied paragraphs are never guessed.
-const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
-const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
-const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
-const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
-// Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
-const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u");
-// Hint sources: a range a member chose by hand ("selected", the re-select tool) outranks an editor that followed the
-// text, which outranks a passage the owner's device confirmed; all outrank the anchor.
-const RANK = { selected: 3, mapped: 2, confirmed: 1 };
-// Edge alignment: quote head/tail lengths tried, and how much of the quote a trimmed span must keep.
-const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
-// One refresh resolves every thread of a note against the same text: keep its normalized form and hash.
-let cache = { raw: null, text: "", hash: "" };
-function textOf(raw) {
-  if (cache.raw !== raw) { const text = normalized(raw); cache = { raw, text, hash: digest(text) }; }
-  return cache;
-}
-const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-// Binds a hint to one revision of the thread's anchor: a reattach makes every older hint irrelevant, whatever its clock.
-const anchorHash = anchor => digest(JSON.stringify(canonical(anchor)));
-function lineAt(text, offset) { let line = 0; for (let at = text.indexOf("\n"); at !== -1 && at < offset; at = text.indexOf("\n", at + 1)) line++; return line; }
-function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
-function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
-// The end of front matter, so a recovered passage never spans the properties and the body.
-function frontMatterEnd(text) {
-  if (!text.startsWith("---\n")) return 0;
-  const close = text.indexOf("\n---", 3);
-  return close === -1 ? 0 : close + 4;
-}
-// A passage found again must not run across a heading or the front matter edge, unless the original did.
-function plausibleGap(text, from, to, basis, matterEnd) {
-  if (matterEnd && from < matterEnd && to > matterEnd && !basis.quote.includes("\n---")) return false;
-  const gap = (from === 0 || text[from - 1] === "\n" ? "\n" : "") + text.slice(from, to);
-  return !HEADING_INSIDE.test(gap) || HEADING_LINE.test(basis.quote);
-}
-function lastHeadingEnd(region) {
-  let end = -1;
-  for (const match of region.matchAll(/(?:^|\n)[ \t]{0,3}#{1,6}(?:[ \t][^\n]*)?(?=\n|$)/g)) end = match.index + match[0].length;
-  return end;
-}
-// Tokens with their offsets: words, and adjacent pairs of CJK characters (a lone CJK character is its own token).
-function tokenList(text, base = 0) {
-  const tokens = [];
-  for (const match of text.matchAll(TOKEN)) {
-    const value = match[0], at = base + match.index;
-    if (!CJK_RUN.test(value)) { tokens.push({ value, from: at, to: at + value.length }); continue; }
-    const chars = Array.from(value);
-    let offset = at;
-    if (chars.length === 1) { tokens.push({ value, from: at, to: at + value.length }); continue; }
-    for (let i = 0; i + 1 < chars.length; i++) { tokens.push({ value: chars[i] + chars[i + 1], from: offset, to: offset + chars[i].length + chars[i + 1].length }); offset += chars[i].length; }
-  }
-  return tokens;
-}
-function bag(tokens) { const counts = new Map(); for (const token of tokens) counts.set(token.value, (counts.get(token.value) || 0) + 1); return { counts, size: tokens.length }; }
-function likeness(a, b) {
-  if (!a.size || !b.size) return 0;
-  let shared = 0;
-  for (const [value, count] of b.counts) shared += Math.min(count, a.counts.get(value) || 0);
-  return 2 * shared / (a.size + b.size);
-}
-function attached(text, from, to, exact, strong = exact) {
-  const result = { status: "attached", from, to, line: lineAt(text, from), exact, quote: text.slice(from, to), strong };
-  if (to === from) result.deleted = true;
-  return result;
-}
-function validBasis(basis, hash) {
-  return Boolean(basis) && typeof basis === "object" && Number.isInteger(basis.from) && Number.isInteger(basis.to) && basis.from >= 0 && basis.to >= basis.from
-    && ["quote", "prefix", "suffix", "textHash"].every(key => typeof basis[key] === "string") && basis.to - basis.from === basis.quote.length
-    && (basis.anchorHash === undefined || basis.anchorHash === hash);
-}
-// Hits of `needle` (up to MAX_HITS; `overflow` past it). In repetitive text only one edge of a run of hits counts.
-function hitsOf(text, needle, keepLast) {
-  const hits = [];
-  for (let at = text.indexOf(needle); at !== -1 && hits.length < MAX_HITS; at = text.indexOf(needle, at + 1)) hits.push(at);
-  return { hits: hits.filter((at, i) => keepLast ? hits[i + 1] !== at + 1 : hits[i - 1] !== at - 1), overflow: hits.length >= MAX_HITS };
-}
-// Where the passage starts (ends of the prefix context) and ends (starts of the suffix context), each with the context
-// length that matched. A quote found past the hit cap is ambiguous; a context piece found that often says nothing. Tails shrink from 32 characters, then skip a few characters next to the passage, so small edits
-// there are tolerated. Context shorter than the shortest tail reached the start or end of the note when it was recorded.
-function contextEnds(text, prefix) {
-  if (!prefix) return { list: [{ at: 0, size: 0 }], overflow: false };
-  for (const skip of SKIPS) for (const size of TAILS) {
-    if (size + skip > prefix.length) continue;
-    const found = hitsOf(text, prefix.slice(prefix.length - size - skip, prefix.length - skip), true);
-    // A context piece found everywhere (past the hit cap) locates nothing.
-    if (found.overflow) return { list: [], overflow: false };
-    if (found.hits.length) return { list: found.hits.map(at => ({ at: at + size + skip, size })), overflow: false };
-  }
-  return { list: prefix.length < TAILS.at(-1) && text.startsWith(prefix) ? [{ at: prefix.length, size: prefix.length }] : [], overflow: false };
-}
-function contextStarts(text, suffix) {
-  if (!suffix) return { list: [{ at: text.length, size: 0 }], overflow: false };
-  for (const skip of SKIPS) for (const size of TAILS) {
-    if (size + skip > suffix.length) continue;
-    const found = hitsOf(text, suffix.slice(skip, skip + size), false);
-    if (found.overflow) return { list: [], overflow: false };
-    if (found.hits.length) return { list: found.hits.map(at => ({ at: Math.max(0, at - skip), size })), overflow: false };
-  }
-  return { list: suffix.length < TAILS.at(-1) && text.endsWith(suffix) ? [{ at: text.length - suffix.length, size: suffix.length }] : [], overflow: false };
-}
-// A recovered span keeps whitespace at its edges only where the quote had it (a list passage never ends inside the
-// next item's indentation).
-function trimmed(text, from, to, quote) {
-  if (!/^\s/.test(quote)) while (from < to && /\s/.test(text[from])) from++;
-  if (!/\s$/.test(quote)) while (to > from && /\s/.test(text[to - 1])) to--;
-  return [from, to];
-}
-// Text typed right before or after a passage never joins it (R4): a recovered span whose start (end) differs from the
-// quote's is cut to where the quote's head (tail) occurs in it, as long as the rest keeps most of the quote's length.
-// Edits inside the passage stay inside; a head or tail that was itself edited leaves that edge as it is.
-function aligned(text, from, to, quote) {
-  const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP);
-  if (gap === quote || quote.length < ALIGNED) return [from, to];
-  let start = 0, end = gap.length;
-  if (commonPrefix(gap, quote) < ALIGNED) for (const size of EDGE) {
-    if (size > quote.length) continue;
-    const at = gap.indexOf(quote.slice(0, size));
-    if (at === -1) continue;
-    if (at > 0 && gap.length - at >= keep) start = at;
-    break;
-  }
-  if (commonSuffix(gap, quote) < ALIGNED) for (const size of EDGE) {
-    if (size > quote.length) continue;
-    const at = gap.lastIndexOf(quote.slice(-size));
-    if (at === -1) continue;
-    if (at + size < gap.length && at + size - start >= keep) end = at + size;
-    break;
-  }
-  return start === 0 && end === gap.length ? [from, to] : trimmed(text, from + start, from + end, quote);
-}
-// The window beside one surviving context whose tokens best match the old quote (grown one token at a time, so the cost
-// stays linear in the bounded window).
-function approximate(text, basis, quote, edge, forward) {
-  if (!quote.size) return null;
-  const reach = 2 * basis.quote.length + 200;
-  let region = forward ? text.slice(edge, edge + reach) : text.slice(Math.max(0, edge - reach), edge), base = forward ? edge : edge - region.length;
-  // A passage never continues into another section.
-  if (!HEADING_LINE.test(basis.quote)) {
-    if (forward) { const cut = region.search(HEADING_INSIDE); if (cut !== -1) region = region.slice(0, cut); }
-    else { const cut = lastHeadingEnd(region); if (cut !== -1) { base += cut; region = region.slice(cut); } }
-  }
-  const tokens = tokenList(region, base);
-  if (!forward) tokens.reverse();
-  const seen = new Map(); let shared = 0, best = null;
-  for (let i = 0; i < tokens.length && i < 2 * quote.size + 8; i++) {
-    const value = tokens[i].value, count = seen.get(value) || 0;
-    if (count < (quote.counts.get(value) || 0)) shared++;
-    seen.set(value, count + 1);
-    const dice = 2 * shared / (quote.size + i + 1);
-    if (!best || dice > best.dice) best = { dice, at: forward ? tokens[i].to : tokens[i].from };
-  }
-  if (!best || best.dice < SIMILAR) return null;
-  return forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice };
-}
-// Every plausible place of one basis, scored. Returns { found } (the clear best), { ambiguous: true } or null.
-function locateBasis(text, basis, matterEnd, memo) {
-  // Hints of one thread mostly share their quote and context: each search runs once per resolve.
-  const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
-  const quote = bag(tokenList(basis.quote)), candidates = new Map(), short = basis.quote.trim().length < SHORT_QUOTE;
-  let overflow = false;
-  const offer = (from, to, score, strong, exact = false) => {
-    const key = `${from}:${to}`, old = candidates.get(key);
-    if (!old || old.score < score) candidates.set(key, { from, to, score, strong: strong || Boolean(old?.strong), exact: exact || Boolean(old?.exact) });
-    else if (exact) old.exact = true;
-  };
-  if (basis.quote) {
-    const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
-    for (const at of found.hits) {
-      const end = at + basis.quote.length;
-      const context = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at)) + commonPrefix(basis.suffix, text.slice(end, end + basis.suffix.length));
-      // A short quote occurs by chance: it needs some of its context, even when it is unique.
-      if (!short || context >= MIN_CONTEXT) offer(at, end, context + LIKENESS, context >= 2 * STRONG, true);
-    }
-  }
-  const ends = once("ends", basis.prefix, () => contextEnds(text, basis.prefix)), starts = once("starts", basis.suffix, () => contextStarts(text, basis.suffix));
-  const maxGap = 4 * basis.quote.length + 200;
-  const sorted = [...starts.list].sort((a, b) => a.at - b.at);
-  let pairs = 0;
-  for (const end of ends.list) {
-    // Starts from end.at - 8 to end.at + maxGap (binary search, then a bounded walk).
-    let low = 0, high = sorted.length;
-    while (low < high) { const mid = (low + high) >> 1; if (sorted[mid].at < end.at - 8) low = mid + 1; else high = mid; }
-    for (let i = low; i < sorted.length && sorted[i].at <= end.at + maxGap && pairs < MAX_PAIRS; i++, pairs++) {
-      const start = sorted[i];
-      // Contexts that overlap by a few characters met over a deleted passage (a space next to it went too).
-      let [from, to] = start.at < end.at ? [start.at, start.at] : trimmed(text, end.at, start.at, basis.quote);
-      if (to > from && basis.quote) [from, to] = aligned(text, from, to, basis.quote);
-      if (to > from && !plausibleGap(text, from, to, basis, matterEnd)) continue;
-      const before = Math.max(end.size, commonSuffix(basis.prefix, text.slice(Math.max(0, end.at - basis.prefix.length), end.at)));
-      const after = Math.max(start.size, commonPrefix(basis.suffix, text.slice(start.at, start.at + basis.suffix.length)));
-      const gap = text.slice(from, to), like = basis.quote ? likeness(quote, bag(tokenList(gap))) : gap.trim() ? 0 : 1;
-      offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
-    }
-  }
-  // Only one side survived: match the quote approximately next to it.
-  if (!candidates.size && basis.quote) {
-    for (const end of ends.list.slice(0, 20)) {
-      const found = approximate(text, basis, quote, end.at, true);
-      if (!found) continue;
-      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
-      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
-    }
-    for (const start of starts.list.slice(0, 20)) {
-      const found = approximate(text, basis, quote, start.at, false);
-      if (!found) continue;
-      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
-      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
-    }
-  }
-  // Text typed at a passage's edges never extends it: a recovered span that holds an exact occurrence of the quote with
-  // only additions around it is that occurrence (which then carries the span's context score).
-  for (const hit of [...candidates.values()].filter(item => item.exact)) for (const [key, item] of candidates) {
-    if (item.exact || item.from > hit.from || item.to < hit.to) continue;
-    candidates.delete(key); if (item.score > hit.score) { hit.score = item.score; hit.strong ||= item.strong; }
-  }
-  const ranked = [...candidates.values()].sort((a, b) => b.score - a.score);
-  if (!ranked.length) return overflow ? { ambiguous: true } : null;
-  const [best, second] = ranked;
-  if (overflow || (second && best.score - second.score < CLEAR_LEAD)) return { ambiguous: true };
-  return { found: best };
-}
-// Old-build rule, for callers that write text at the result (conflict resolution): a basis recorded for exactly this
-// text, or a unique quote whose recorded context is unchanged. Nothing is ever found by similarity.
-function strictly(text, bases) {
-  let ambiguous = false;
-  for (const basis of bases) {
-    if (!basis.quote) continue;
-    const { hits, overflow } = hitsOf(text, basis.quote, false);
-    if (hits.length > 1 || overflow) { ambiguous = true; continue; }
-    const at = hits[0];
-    if (at === undefined) continue;
-    const end = at + basis.quote.length;
-    if (text.slice(Math.max(0, at - basis.prefix.length), at) === basis.prefix && text.slice(end, end + basis.suffix.length) === basis.suffix) return attached(text, at, end, false, true);
-  }
-  return { status: ambiguous ? "ambiguous" : "detached" };
-}
-// Where one basis is in the current text: its own offsets when recorded for this text, else its clear best place.
-function placeOf(text, hash, basis) {
-  if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return { from: basis.from, to: basis.to };
-  return locateBasis(text, basis, frontMatterEnd(text), new Map())?.found || null;
-}
-// Ranges overlap, or contain each other; a point (deleted passage) meets a range it touches.
-const meets = (a, b) => a.from === a.to || b.from === b.to ? a.from <= b.to && b.from <= a.to : a.from < b.to && b.from < a.to;
-// After a range chosen by hand, only the newest choice counts, plus later hints that follow that same passage: from the
-// device that chose it (its editor follows the choice), or whose place overlaps the chosen passage in the current text.
-// A later hint of the old passage (a build that ignores "selected" files, or an editor that mapped the old range before
-// the choice arrived) never takes the thread back, whatever its clock says.
-function afterChoice(text, hash, hints, chosen, order) {
-  const pick = hints.filter(hint => hint.source === "selected" && String(hint.at || "") === chosen).sort(order)[0];
-  const span = placeOf(text, hash, pick);
-  return hints.filter(hint => hint === pick || (hint.source !== "selected" && String(hint.at || "") >= chosen
-    && ((hint.writer === pick.writer && hint.device === pick.device) || (span && (place => place && meets(place, span))(placeOf(text, hash, hint))))));
-}
-// Resolves a comment anchor against the current note. Bases are the record anchor plus valid position hints for this
-// anchor revision (anchor-hints.js). A basis recorded for exactly this text attaches at its offsets (`exact`; an
-// editor's hint before a confirmed one before the anchor). Otherwise every basis proposes its best place and the
-// strongest wins (ties: chosen ranges, editor hints, confirmed ones, then the anchor; the clock decides last). A
-// "selected" hint (a range a member chose by hand) retires the anchor and every hint written before it. Returns
-// { status: "attached" | "ambiguous" | "detached", from, to, line, exact, quote, strong }, with `deleted` when only the
-// place of a deleted passage is known; `strong` says both contexts or a well-anchored quote agreed. With
-// `{ strict: true }` only exact bases and unique quotes with unchanged context attach. Pure and deterministic.
-function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
-  validateAnchor(anchor);
-  const { text, hash } = textOf(raw);
-  if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
-  const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
-  const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
-  let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
-  // A range chosen by hand replaces the passage: hints written before the newest choice, and the record anchor, no
-  // longer say where the thread is (a chosen passage that is gone leaves the thread lost, never back on its old text).
-  const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
-  if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
-  const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
-  for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
-  if (strict) return strictly(text, bases);
-  const matterEnd = frontMatterEnd(text), memo = new Map();
-  let ambiguous = false, best = null;
-  for (const basis of bases) {
-    const found = locateBasis(text, basis, matterEnd, memo);
-    if (found?.ambiguous) ambiguous = true;
-    // Bases are in tie order already, so only a strictly better score replaces the current best.
-    else if (found && (!best || found.found.score > best.score)) best = found.found;
-    // A place where this basis's whole recorded context survived cannot be beaten in a meaningful way.
-    if (best && found?.found === best && best.score >= basis.prefix.length + basis.suffix.length + LIKENESS) break;
-  }
-  return best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
-}
-function commentTopic(values) {
-  return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
-}
-module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash };
 
 },
 "orbit-collab-core/markdown.js": (module, exports) => {
@@ -9178,6 +7073,2420 @@ function withBanner(raw, line) {
 module.exports = { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
 
 },
+"orbit-collab-core/comment-anchor.js": (module, exports) => {
+"use strict";
+
+const { digest, safePath } = __orbitUse("orbit-collab-core/markdown.js");
+const HASH = /^[0-9a-f]{64}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const normalized = text => text.replace(/\r\n/g, "\n").replace(/^﻿/, "");
+function validateAnchor(anchor) {
+  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
+    || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
+    || !safePath(anchor.path) || !HASH.test(anchor.documentHash) || !HASH.test(anchor.textHash)
+    || !(anchor.documentKey === "" || UUID.test(anchor.documentKey)) || !["document", "range"].includes(anchor.kind)
+    || !Number.isInteger(anchor.from) || !Number.isInteger(anchor.to) || anchor.from < 0 || anchor.to < anchor.from || anchor.to > 1048576
+    || ["quote", "prefix", "suffix"].some(key => typeof anchor[key] !== "string" || anchor[key].includes("\0"))
+    || anchor.quote.length > 4000 || anchor.prefix.length > 64 || anchor.suffix.length > 64) throw new Error("Invalid document comment anchor.");
+  if (anchor.kind === "document" ? anchor.from !== 0 || anchor.to !== 0 || anchor.quote || anchor.prefix || anchor.suffix
+    : !anchor.quote.trim() || anchor.to - anchor.from !== anchor.quote.length) throw new Error("Invalid document comment range.");
+  return anchor;
+}
+function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
+  const text = normalized(raw), kind = from === to ? "document" : "range";
+  if (to > text.length) throw new Error("Selection is outside the saved document.");
+  return validateAnchor({ kind, path, documentKey, documentHash: digest(raw), textHash: digest(text),
+    from: kind === "range" ? from : 0, to: kind === "range" ? to : 0,
+    quote: kind === "range" ? text.slice(from, to) : "", prefix: kind === "range" ? text.slice(Math.max(0, from - 64), from) : "",
+    suffix: kind === "range" ? text.slice(to, to + 64) : "" });
+}
+
+// Finding a passage again after edits (R4, R7). Every search is indexOf-based or runs in a bounded window, so a 1 MB
+// note costs a few linear scans per thread, never a quadratic one.
+//
+// Each basis (the record anchor or a position hint) proposes candidate spans: exact occurrences of its quote, the text
+// between its surviving prefix and suffix context, or (when no pair meets) an approximate match beside one context.
+// A candidate scores the context it kept plus how much its text resembles the quote. Position never decides between
+// candidates: equal scores are ambiguous, so identical template blocks or copied paragraphs are never guessed.
+const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
+const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
+const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
+const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
+// Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
+const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u");
+// Hint sources: a range a member chose by hand ("selected", the re-select tool) outranks an editor that followed the
+// text, which outranks a passage the owner's device confirmed; all outrank the anchor.
+const RANK = { selected: 3, mapped: 2, confirmed: 1 };
+// Edge alignment: quote head/tail lengths tried, and how much of the quote a trimmed span must keep.
+const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
+// One refresh resolves every thread of a note against the same text: keep its normalized form and hash.
+let cache = { raw: null, text: "", hash: "" };
+function textOf(raw) {
+  if (cache.raw !== raw) { const text = normalized(raw); cache = { raw, text, hash: digest(text) }; }
+  return cache;
+}
+const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
+// Binds a hint to one revision of the thread's anchor: a reattach makes every older hint irrelevant, whatever its clock.
+const anchorHash = anchor => digest(JSON.stringify(canonical(anchor)));
+function lineAt(text, offset) { let line = 0; for (let at = text.indexOf("\n"); at !== -1 && at < offset; at = text.indexOf("\n", at + 1)) line++; return line; }
+function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
+function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
+// The end of front matter, so a recovered passage never spans the properties and the body.
+function frontMatterEnd(text) {
+  if (!text.startsWith("---\n")) return 0;
+  const close = text.indexOf("\n---", 3);
+  return close === -1 ? 0 : close + 4;
+}
+// A passage found again must not run across a heading or the front matter edge, unless the original did.
+function plausibleGap(text, from, to, basis, matterEnd) {
+  if (matterEnd && from < matterEnd && to > matterEnd && !basis.quote.includes("\n---")) return false;
+  const gap = (from === 0 || text[from - 1] === "\n" ? "\n" : "") + text.slice(from, to);
+  return !HEADING_INSIDE.test(gap) || HEADING_LINE.test(basis.quote);
+}
+function lastHeadingEnd(region) {
+  let end = -1;
+  for (const match of region.matchAll(/(?:^|\n)[ \t]{0,3}#{1,6}(?:[ \t][^\n]*)?(?=\n|$)/g)) end = match.index + match[0].length;
+  return end;
+}
+// Tokens with their offsets: words, and adjacent pairs of CJK characters (a lone CJK character is its own token).
+function tokenList(text, base = 0) {
+  const tokens = [];
+  for (const match of text.matchAll(TOKEN)) {
+    const value = match[0], at = base + match.index;
+    if (!CJK_RUN.test(value)) { tokens.push({ value, from: at, to: at + value.length }); continue; }
+    const chars = Array.from(value);
+    let offset = at;
+    if (chars.length === 1) { tokens.push({ value, from: at, to: at + value.length }); continue; }
+    for (let i = 0; i + 1 < chars.length; i++) { tokens.push({ value: chars[i] + chars[i + 1], from: offset, to: offset + chars[i].length + chars[i + 1].length }); offset += chars[i].length; }
+  }
+  return tokens;
+}
+function bag(tokens) { const counts = new Map(); for (const token of tokens) counts.set(token.value, (counts.get(token.value) || 0) + 1); return { counts, size: tokens.length }; }
+function likeness(a, b) {
+  if (!a.size || !b.size) return 0;
+  let shared = 0;
+  for (const [value, count] of b.counts) shared += Math.min(count, a.counts.get(value) || 0);
+  return 2 * shared / (a.size + b.size);
+}
+function attached(text, from, to, exact, strong = exact) {
+  const result = { status: "attached", from, to, line: lineAt(text, from), exact, quote: text.slice(from, to), strong };
+  if (to === from) result.deleted = true;
+  return result;
+}
+function validBasis(basis, hash) {
+  return Boolean(basis) && typeof basis === "object" && Number.isInteger(basis.from) && Number.isInteger(basis.to) && basis.from >= 0 && basis.to >= basis.from
+    && ["quote", "prefix", "suffix", "textHash"].every(key => typeof basis[key] === "string") && basis.to - basis.from === basis.quote.length
+    && (basis.anchorHash === undefined || basis.anchorHash === hash);
+}
+// Hits of `needle` (up to MAX_HITS; `overflow` past it). In repetitive text only one edge of a run of hits counts.
+function hitsOf(text, needle, keepLast) {
+  const hits = [];
+  for (let at = text.indexOf(needle); at !== -1 && hits.length < MAX_HITS; at = text.indexOf(needle, at + 1)) hits.push(at);
+  return { hits: hits.filter((at, i) => keepLast ? hits[i + 1] !== at + 1 : hits[i - 1] !== at - 1), overflow: hits.length >= MAX_HITS };
+}
+// Where the passage starts (ends of the prefix context) and ends (starts of the suffix context), each with the context
+// length that matched. A quote found past the hit cap is ambiguous; a context piece found that often says nothing. Tails shrink from 32 characters, then skip a few characters next to the passage, so small edits
+// there are tolerated. Context shorter than the shortest tail reached the start or end of the note when it was recorded.
+function contextEnds(text, prefix) {
+  if (!prefix) return { list: [{ at: 0, size: 0 }], overflow: false };
+  for (const skip of SKIPS) for (const size of TAILS) {
+    if (size + skip > prefix.length) continue;
+    const found = hitsOf(text, prefix.slice(prefix.length - size - skip, prefix.length - skip), true);
+    // A context piece found everywhere (past the hit cap) locates nothing.
+    if (found.overflow) return { list: [], overflow: false };
+    if (found.hits.length) return { list: found.hits.map(at => ({ at: at + size + skip, size })), overflow: false };
+  }
+  return { list: prefix.length < TAILS.at(-1) && text.startsWith(prefix) ? [{ at: prefix.length, size: prefix.length }] : [], overflow: false };
+}
+function contextStarts(text, suffix) {
+  if (!suffix) return { list: [{ at: text.length, size: 0 }], overflow: false };
+  for (const skip of SKIPS) for (const size of TAILS) {
+    if (size + skip > suffix.length) continue;
+    const found = hitsOf(text, suffix.slice(skip, skip + size), false);
+    if (found.overflow) return { list: [], overflow: false };
+    if (found.hits.length) return { list: found.hits.map(at => ({ at: Math.max(0, at - skip), size })), overflow: false };
+  }
+  return { list: suffix.length < TAILS.at(-1) && text.endsWith(suffix) ? [{ at: text.length - suffix.length, size: suffix.length }] : [], overflow: false };
+}
+// A recovered span keeps whitespace at its edges only where the quote had it (a list passage never ends inside the
+// next item's indentation).
+function trimmed(text, from, to, quote) {
+  if (!/^\s/.test(quote)) while (from < to && /\s/.test(text[from])) from++;
+  if (!/\s$/.test(quote)) while (to > from && /\s/.test(text[to - 1])) to--;
+  return [from, to];
+}
+// Text typed right before or after a passage never joins it (R4): a recovered span whose start (end) differs from the
+// quote's is cut to where the quote's head (tail) occurs in it, as long as the rest keeps most of the quote's length.
+// Edits inside the passage stay inside; a head or tail that was itself edited leaves that edge as it is.
+function aligned(text, from, to, quote) {
+  const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP);
+  if (gap === quote || quote.length < ALIGNED) return [from, to];
+  let start = 0, end = gap.length;
+  if (commonPrefix(gap, quote) < ALIGNED) for (const size of EDGE) {
+    if (size > quote.length) continue;
+    const at = gap.indexOf(quote.slice(0, size));
+    if (at === -1) continue;
+    if (at > 0 && gap.length - at >= keep) start = at;
+    break;
+  }
+  if (commonSuffix(gap, quote) < ALIGNED) for (const size of EDGE) {
+    if (size > quote.length) continue;
+    const at = gap.lastIndexOf(quote.slice(-size));
+    if (at === -1) continue;
+    if (at + size < gap.length && at + size - start >= keep) end = at + size;
+    break;
+  }
+  return start === 0 && end === gap.length ? [from, to] : trimmed(text, from + start, from + end, quote);
+}
+// The window beside one surviving context whose tokens best match the old quote (grown one token at a time, so the cost
+// stays linear in the bounded window).
+function approximate(text, basis, quote, edge, forward) {
+  if (!quote.size) return null;
+  const reach = 2 * basis.quote.length + 200;
+  let region = forward ? text.slice(edge, edge + reach) : text.slice(Math.max(0, edge - reach), edge), base = forward ? edge : edge - region.length;
+  // A passage never continues into another section.
+  if (!HEADING_LINE.test(basis.quote)) {
+    if (forward) { const cut = region.search(HEADING_INSIDE); if (cut !== -1) region = region.slice(0, cut); }
+    else { const cut = lastHeadingEnd(region); if (cut !== -1) { base += cut; region = region.slice(cut); } }
+  }
+  const tokens = tokenList(region, base);
+  if (!forward) tokens.reverse();
+  const seen = new Map(); let shared = 0, best = null;
+  for (let i = 0; i < tokens.length && i < 2 * quote.size + 8; i++) {
+    const value = tokens[i].value, count = seen.get(value) || 0;
+    if (count < (quote.counts.get(value) || 0)) shared++;
+    seen.set(value, count + 1);
+    const dice = 2 * shared / (quote.size + i + 1);
+    if (!best || dice > best.dice) best = { dice, at: forward ? tokens[i].to : tokens[i].from };
+  }
+  if (!best || best.dice < SIMILAR) return null;
+  return forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice };
+}
+// Every plausible place of one basis, scored. Returns { found } (the clear best), { ambiguous: true } or null.
+function locateBasis(text, basis, matterEnd, memo) {
+  // Hints of one thread mostly share their quote and context: each search runs once per resolve.
+  const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
+  const quote = bag(tokenList(basis.quote)), candidates = new Map(), short = basis.quote.trim().length < SHORT_QUOTE;
+  let overflow = false;
+  const offer = (from, to, score, strong, exact = false) => {
+    const key = `${from}:${to}`, old = candidates.get(key);
+    if (!old || old.score < score) candidates.set(key, { from, to, score, strong: strong || Boolean(old?.strong), exact: exact || Boolean(old?.exact) });
+    else if (exact) old.exact = true;
+  };
+  if (basis.quote) {
+    const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
+    for (const at of found.hits) {
+      const end = at + basis.quote.length;
+      const context = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at)) + commonPrefix(basis.suffix, text.slice(end, end + basis.suffix.length));
+      // A short quote occurs by chance: it needs some of its context, even when it is unique.
+      if (!short || context >= MIN_CONTEXT) offer(at, end, context + LIKENESS, context >= 2 * STRONG, true);
+    }
+  }
+  const ends = once("ends", basis.prefix, () => contextEnds(text, basis.prefix)), starts = once("starts", basis.suffix, () => contextStarts(text, basis.suffix));
+  const maxGap = 4 * basis.quote.length + 200;
+  const sorted = [...starts.list].sort((a, b) => a.at - b.at);
+  let pairs = 0;
+  for (const end of ends.list) {
+    // Starts from end.at - 8 to end.at + maxGap (binary search, then a bounded walk).
+    let low = 0, high = sorted.length;
+    while (low < high) { const mid = (low + high) >> 1; if (sorted[mid].at < end.at - 8) low = mid + 1; else high = mid; }
+    for (let i = low; i < sorted.length && sorted[i].at <= end.at + maxGap && pairs < MAX_PAIRS; i++, pairs++) {
+      const start = sorted[i];
+      // Contexts that overlap by a few characters met over a deleted passage (a space next to it went too).
+      let [from, to] = start.at < end.at ? [start.at, start.at] : trimmed(text, end.at, start.at, basis.quote);
+      if (to > from && basis.quote) [from, to] = aligned(text, from, to, basis.quote);
+      if (to > from && !plausibleGap(text, from, to, basis, matterEnd)) continue;
+      const before = Math.max(end.size, commonSuffix(basis.prefix, text.slice(Math.max(0, end.at - basis.prefix.length), end.at)));
+      const after = Math.max(start.size, commonPrefix(basis.suffix, text.slice(start.at, start.at + basis.suffix.length)));
+      const gap = text.slice(from, to), like = basis.quote ? likeness(quote, bag(tokenList(gap))) : gap.trim() ? 0 : 1;
+      offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
+    }
+  }
+  // Only one side survived: match the quote approximately next to it.
+  if (!candidates.size && basis.quote) {
+    for (const end of ends.list.slice(0, 20)) {
+      const found = approximate(text, basis, quote, end.at, true);
+      if (!found) continue;
+      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
+      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
+    }
+    for (const start of starts.list.slice(0, 20)) {
+      const found = approximate(text, basis, quote, start.at, false);
+      if (!found) continue;
+      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
+      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
+    }
+  }
+  // Text typed at a passage's edges never extends it: a recovered span that holds an exact occurrence of the quote with
+  // only additions around it is that occurrence (which then carries the span's context score).
+  for (const hit of [...candidates.values()].filter(item => item.exact)) for (const [key, item] of candidates) {
+    if (item.exact || item.from > hit.from || item.to < hit.to) continue;
+    candidates.delete(key); if (item.score > hit.score) { hit.score = item.score; hit.strong ||= item.strong; }
+  }
+  const ranked = [...candidates.values()].sort((a, b) => b.score - a.score);
+  if (!ranked.length) return overflow ? { ambiguous: true } : null;
+  const [best, second] = ranked;
+  if (overflow || (second && best.score - second.score < CLEAR_LEAD)) return { ambiguous: true };
+  return { found: best };
+}
+// Old-build rule, for callers that write text at the result (conflict resolution): a basis recorded for exactly this
+// text, or a unique quote whose recorded context is unchanged. Nothing is ever found by similarity.
+function strictly(text, bases) {
+  let ambiguous = false;
+  for (const basis of bases) {
+    if (!basis.quote) continue;
+    const { hits, overflow } = hitsOf(text, basis.quote, false);
+    if (hits.length > 1 || overflow) { ambiguous = true; continue; }
+    const at = hits[0];
+    if (at === undefined) continue;
+    const end = at + basis.quote.length;
+    if (text.slice(Math.max(0, at - basis.prefix.length), at) === basis.prefix && text.slice(end, end + basis.suffix.length) === basis.suffix) return attached(text, at, end, false, true);
+  }
+  return { status: ambiguous ? "ambiguous" : "detached" };
+}
+// Where one basis is in the current text: its own offsets when recorded for this text, else its clear best place.
+function placeOf(text, hash, basis) {
+  if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return { from: basis.from, to: basis.to };
+  return locateBasis(text, basis, frontMatterEnd(text), new Map())?.found || null;
+}
+// Ranges overlap, or contain each other; a point (deleted passage) meets a range it touches.
+const meets = (a, b) => a.from === a.to || b.from === b.to ? a.from <= b.to && b.from <= a.to : a.from < b.to && b.from < a.to;
+// After a range chosen by hand, only the newest choice counts, plus later hints that follow that same passage: from the
+// device that chose it (its editor follows the choice), or whose place overlaps the chosen passage in the current text.
+// A later hint of the old passage (a build that ignores "selected" files, or an editor that mapped the old range before
+// the choice arrived) never takes the thread back, whatever its clock says.
+function afterChoice(text, hash, hints, chosen, order) {
+  const pick = hints.filter(hint => hint.source === "selected" && String(hint.at || "") === chosen).sort(order)[0];
+  const span = placeOf(text, hash, pick);
+  return hints.filter(hint => hint === pick || (hint.source !== "selected" && String(hint.at || "") >= chosen
+    && ((hint.writer === pick.writer && hint.device === pick.device) || (span && (place => place && meets(place, span))(placeOf(text, hash, hint))))));
+}
+// Resolves a comment anchor against the current note. Bases are the record anchor plus valid position hints for this
+// anchor revision (anchor-hints.js). A basis recorded for exactly this text attaches at its offsets (`exact`; an
+// editor's hint before a confirmed one before the anchor). Otherwise every basis proposes its best place and the
+// strongest wins (ties: chosen ranges, editor hints, confirmed ones, then the anchor; the clock decides last). A
+// "selected" hint (a range a member chose by hand) retires the anchor and every hint written before it. Returns
+// { status: "attached" | "ambiguous" | "detached", from, to, line, exact, quote, strong }, with `deleted` when only the
+// place of a deleted passage is known; `strong` says both contexts or a well-anchored quote agreed. With
+// `{ strict: true }` only exact bases and unique quotes with unchanged context attach. Pure and deterministic.
+function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
+  validateAnchor(anchor);
+  const { text, hash } = textOf(raw);
+  if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
+  const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
+  const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
+  let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
+  // A range chosen by hand replaces the passage: hints written before the newest choice, and the record anchor, no
+  // longer say where the thread is (a chosen passage that is gone leaves the thread lost, never back on its old text).
+  const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
+  if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
+  const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
+  for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
+  if (strict) return strictly(text, bases);
+  const matterEnd = frontMatterEnd(text), memo = new Map();
+  let ambiguous = false, best = null;
+  for (const basis of bases) {
+    const found = locateBasis(text, basis, matterEnd, memo);
+    if (found?.ambiguous) ambiguous = true;
+    // Bases are in tie order already, so only a strictly better score replaces the current best.
+    else if (found && (!best || found.found.score > best.score)) best = found.found;
+    // A place where this basis's whole recorded context survived cannot be beaten in a meaningful way.
+    if (best && found?.found === best && best.score >= basis.prefix.length + basis.suffix.length + LIKENESS) break;
+  }
+  return best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
+}
+function commentTopic(values) {
+  return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
+}
+module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash };
+
+},
+"orbit-sync/src/config-sync.js": (module, exports) => {
+"use strict";
+
+// Shared Obsidian configuration through Git (R6). Obsidian's own files (app.json, appearance.json, the enabled plugin
+// lists, hotkeys, property types, core plugin settings, themes, snippets and plugin builds) are tracked as they are.
+// Plugin settings mix team and device values, so tools/obsidian/sync.json names each plugin's policy and
+// tools/obsidian/plugins/<id>.json holds the shared values, merged into each device's data.json. Only the maintainers
+// named in sync.json change the team configuration; on other devices a local change to a tracked file is undone and
+// the shared state applied again. Everything applies live; a plugin whose build changed reloads when the user is idle.
+//
+// Author guard: a change to team configuration counts only when the last commit that touched the file was written by a
+// maintainer (login from the GitHub noreply address; Identity's members map other addresses). Other devices read the
+// last maintainer-written version of the shared files and do not apply other changes live; a maintainer's device puts
+// the last maintainer-written version back, as an ordinary synced change, and says so once.
+
+const { Notice, Setting } = require("obsidian");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const policy = __orbitUse("orbit-sync/src/config-policy.js");
+const { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup } = __orbitUse("orbit-sync/src/config-apply.js");
+
+const STATE_FILE = "config-state.json";
+const IDLE_MS = 5000, RETRY_MS = 3000, CAPTURE_MS = 2000, ROLE_POLL_MS = 2000, ROLE_WAIT_MS = 120000, GITIGNORE_EVERY_MS = 30000;
+// Convergence guard: a plugin that rewrites its shared settings on load, or a file that keeps coming back after an
+// undo, is left alone after this many attempts until the shared state changes.
+const MAX_ATTEMPTS = 3;
+// Whole files that hold personal-looking choices (dark mode, fonts, hotkeys): undoing a member's change is always said.
+const ALWAYS_TOLD = new Set(["app.json", "appearance.json", "hotkeys.json"]);
+// Orbit Identity first: the other Orbit plugins reacquire its API when it reloads.
+const RELOAD_FIRST = ["orbit-identity"];
+// Reloads that waited this long get their own line in the status panel.
+const RELOAD_LATE_MS = 120000;
+// Obsidian's own fields, which hold a file name, a property or a search term and never unsaved plugin text (Obsidian
+// 1.14 app.js): the tab header title and the inline title (both contenteditable file names, the inline title outside the
+// note editor in Reading view), the Properties editor (key inputs, text inputs, contenteditable value and list fields)
+// and the in-note find and replace bar. A plugin reload leaves them alone, so they never hold a reload back.
+const CORE_FIELDS = ".view-header-title, .inline-title, .metadata-container, .document-search-container";
+// A note's own text: the content of a note editor, with the table cells and embeds inside it. Plugin UI that sits in
+// the editor's scroller beside the text (the Orbit Comments margin and its composers) is not note text.
+const NOTE_TEXT = ".markdown-source-view .cm-content";
+// Survives Orbit Sync's own reload in this window, so startup views open once per Obsidian session.
+const STARTUP_DONE = Symbol.for("orbit-sync.startup-done");
+const RELOADING = Symbol.for("orbit-sync.reloading");
+// Pulls that reach an instance already stopped (a cycle overlapping Orbit Sync's own reload) wait here for the next one.
+const HANDOFF = Symbol.for("orbit-sync.config-handoff");
+// When this window loaded each plugin that Orbit Sync reloaded; plugins loaded at startup count from the window's start.
+const LOADED_AT = Symbol.for("orbit-sync.loaded-at");
+const loadedAt = () => (globalThis[LOADED_AT] ||= new Map());
+
+const messageOf = error => String(error?.message || error || "");
+const pathsOf = entries => (Array.isArray(entries) ? entries : []).map(entry => typeof entry === "string" ? entry : entry?.path).filter(path => typeof path === "string");
+// GitHub noreply addresses carry the login; other addresses are mapped through Identity's members.
+function loginOf(email, name, members = []) {
+  const match = /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i.exec(String(email || "").trim());
+  if (match) return match[1].toLowerCase();
+  const lower = String(name || "").trim().toLowerCase(), local = String(email || "").split("@")[0].toLowerCase();
+  const member = members.find(item => [String(item.id || "").toLowerCase(), String(item.label || "").toLowerCase()].some(value => value && (value === lower || value === local)));
+  return member ? String(member.id).toLowerCase() : "";
+}
+
+class ConfigSync {
+  constructor(plugin) {
+    this.plugin = plugin;
+    this.app = plugin.app;
+    this.sync = null;           // Parsed sync.json, or null.
+    this.syncError = null;      // { error: "missing" | "invalid" | "newer", … }
+    this.role = "unknown";      // "maintainer" | "member" | "unknown" (Orbit Identity has no actor yet).
+    this.login = null;
+    this.sharedList = null;     // community-plugins.json as last read.
+    this.failedPlugins = new Map();
+    this.state = { schema: 1, base: {}, reported: {}, maintainers: null };
+    this.problems = new Map();  // key → translated message
+    this.pending = new Map();
+    this.reloads = new Map();   // plugin ID → { settings: boolean }
+    this.captureTimers = new Map();
+    this.timers = new Set();
+    this.reloadTimer = null;
+    this.reloadsSince = 0;      // when the waiting reloads started waiting
+    this.buffered = [];         // [{ paths, reverted }] that arrived before start or while the role was unknown
+    this.attempts = new Map();  // plugin ID → settings applies without a shared change
+    this.reverts = new Map();   // path → undo count this session
+    this.holdRevert = new Set();
+    this.told = new Set();      // what was announced this session
+    this.trustCache = new Map();
+    this.beforeRevert = null;
+    this.lastInput = 0;
+    this.running = false;
+    this.queue = Promise.resolve();
+  }
+
+  get configDir() { return this.app.vault.configDir || ".obsidian"; }
+  get adapter() { return this.app.vault.adapter; }
+  get selfId() { return this.plugin.manifest?.id || "orbit-sync"; }
+  get stateFile() { return `${this.plugin.manifest?.dir || `${this.configDir}/plugins/${this.selfId}`}/${STATE_FILE}`; }
+  // The engine's Git (run/text through execFile); null while the engine is off, and then the author guard is off too.
+  get git() { const git = this.plugin.engine?.git; return git && typeof git.text === "function" && typeof git.run === "function" ? git : null; }
+  get ready() { return this.running && this.role !== "unknown"; }
+
+  // Serializes every apply, capture and reload so two never touch the same files at once.
+  serial(task) {
+    const run = this.queue.then(() => this.running ? task() : undefined);
+    this.queue = run.catch(error => console.error("Orbit Sync: team settings", error));
+    return run;
+  }
+  later(fn, ms) {
+    const id = window.setTimeout(() => { this.timers.delete(id); fn(); }, ms);
+    this.timers.add(id);
+    return id;
+  }
+
+  async start() {
+    if (this.running) return;
+    this.running = true;
+    this.onInput = () => { this.lastInput = Date.now(); };
+    for (const name of ["keydown", "pointerdown", "wheel"]) window.addEventListener(name, this.onInput, true);
+    this.rawRef = this.app.vault.on("raw", path => this.onRaw(path));
+    this.state = await this.loadState();
+    await this.serial(async () => {
+      // The login first: a maintainer's device reads its own working copy of the description.
+      this.resolveRole();
+      await this.readSync();
+      this.resolveRole();
+      if (this.ready) await this.begin();
+    });
+    if (this.role === "unknown") this.waitForRole(Date.now());
+  }
+
+  // Everything that needs the role: the full apply, what arrived meanwhile, builds that changed under running plugins,
+  // and the startup views.
+  async begin() {
+    if (this.sync) await this.applyAll({ startup: true });
+    await this.flushBuffered();
+    await this.checkBuilds();
+    this.scheduleReloads();
+    await this.saveState();
+    await this.updateGitignore(true);
+    this.startup();
+  }
+
+  stop() {
+    this.running = false;
+    this.stopped = true;
+    // What this instance buffered goes to the next one (Orbit Sync's own reload).
+    if (this.buffered.length) (globalThis[HANDOFF] ||= []).push(...this.buffered.splice(0));
+    if (this.onInput) for (const name of ["keydown", "pointerdown", "wheel"]) window.removeEventListener(name, this.onInput, true);
+    if (this.rawRef) this.app.vault.offref(this.rawRef);
+    window.clearTimeout(this.teamTimer);
+    for (const id of this.timers) window.clearTimeout(id);
+    for (const id of this.captureTimers.values()) window.clearTimeout(id);
+    this.timers.clear(); this.captureTimers.clear(); this.reloads.clear();
+    this.reloadTimer = null; this.reloadsSince = 0; this.pending.delete("reloads");
+  }
+
+  // ---- Trust: who may change team configuration ----
+
+  trustedMaintainers() {
+    return (this.state.maintainers?.length ? this.state.maintainers : policy.DEFAULT_MAINTAINERS).map(login => String(login).toLowerCase());
+  }
+  members() {
+    const members = this.app.plugins?.plugins?.["orbit-identity"]?.api?.getMembers?.();
+    return Array.isArray(members) ? members : [];
+  }
+  deviceTrusted() { return !!this.login && this.trustedMaintainers().includes(String(this.login).toLowerCase()); }
+
+  // History of a path, newest first: [{ sha, login }]. Cached until the next pull or undo. A Git failure throws and is
+  // never cached: "no history" (untracked) and "could not tell" must not look alike.
+  async history(path) {
+    if (this.trustCache.has(path)) return this.trustCache.get(path);
+    const text = await this.git.text(["log", "--format=%H%x00%ae%x00%an", "-n", "200", "--", path], { ok: [0] });
+    const members = this.members();
+    const list = text.split("\n").filter(Boolean).map(line => { const [sha, email, name] = line.split("\0"); return { sha, login: loginOf(email, name, members) }; });
+    this.trustCache.set(path, list);
+    return list;
+  }
+  // { trusted, login, sha, untracked }: whether the last commit of a path was a maintainer's, and the last maintainer
+  // commit of it.
+  async authorship(path) {
+    if (!this.git) return { trusted: true, login: "", sha: null };
+    const maintainers = this.trustedMaintainers(), list = await this.history(path);
+    if (!list.length) return { trusted: true, login: "", sha: null, untracked: true };
+    const last = list[0], good = list.find(item => maintainers.includes(item.login));
+    return { trusted: maintainers.includes(last.login), login: last.login, sha: good?.sha || null };
+  }
+  // The text of a shared file this device may use: the working copy on a maintainer's device or without Git, else the
+  // last version a maintainer committed (null when there is none).
+  async trustedText(path) {
+    const exists = await this.adapter.exists(path).catch(() => false);
+    if (!this.git || this.deviceTrusted()) return exists ? this.adapter.read(path) : null;
+    const who = await this.authorship(path);
+    if (who.untracked) return null;
+    if (!who.trusted) this.reportUntrusted(path, who.login, false);
+    if (!who.sha) return null;
+    try { return (await this.git.run(["show", `${who.sha}:${path}`], { ok: [0] })).stdout.toString("utf8"); } catch { return null; }
+  }
+  async trustedJson(path) {
+    const text = await this.trustedText(path);
+    if (text == null) return null;
+    try { return JSON.parse(text); } catch { return undefined; }
+  }
+  // A maintainer's device puts back the last maintainer-written version (or removes a file no maintainer wrote).
+  async restoreTrusted(path, login) {
+    const who = await this.authorship(path);
+    try {
+      if (who.sha) {
+        const { stdout } = await this.git.run(["show", `${who.sha}:${path}`], { ok: [0] });
+        const buffer = stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + stdout.byteLength);
+        if (typeof this.adapter.writeBinary === "function") await this.adapter.writeBinary(path, buffer); else await this.adapter.write(path, stdout.toString("utf8"));
+      } else if (await this.adapter.exists(path)) await this.adapter.remove(path);
+      this.trustCache.delete(path);
+      this.reportUntrusted(path, login, true);
+      return true;
+    } catch (error) {
+      this.problems.set(`restore-${path}`, t("Could not put back {path}: {error}", { path, error: messageOf(error) }));
+      return false;
+    }
+  }
+  reportUntrusted(path, login, restored) {
+    const key = `untrusted:${path}:${login}`;
+    const text = restored ? t("{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.", { path, login: login || "?" })
+      : t("A change to {path} by @{login} was not applied: only {maintainers} change the team settings.", { path, login: login || "?", maintainers: this.maintainersLabel() });
+    this.problems.set(`untrusted-${path}`, text);
+    if (!this.told.has(key)) { this.told.add(key); new Notice(text, 10000); }
+  }
+
+  // ---- Shared description and role ----
+
+  async readSync() {
+    const path = policy.SYNC_FILE;
+    this.problems.delete("sync");
+    let text = null;
+    try { text = await this.trustedText(path); }
+    catch (error) {
+      // Fail closed: keep the last description read this session, else treat it as unreadable (never as missing).
+      this.problems.set("sync", t("Could not read {path}: {error}", { path, error: messageOf(error) }));
+      if (!this.sync) this.syncError = { error: "unreadable" };
+      return;
+    }
+    if (text == null) { this.sync = null; this.syncError = { error: "missing" }; return; }
+    const parsed = policy.parseSync(text);
+    if (parsed.error) {
+      this.sync = null; this.syncError = parsed;
+      if (parsed.error === "invalid") this.problems.set("sync", t("{path} is invalid ({detail}); team settings are not applied until it is fixed.", { path, detail: parsed.detail }));
+      return;
+    }
+    if (policy.stable(this.sync) !== policy.stable(parsed)) this.teamSettingsChanged();
+    this.sync = parsed; this.syncError = null;
+    // A maintainer-written description names the maintainers that later changes are checked against.
+    if (policy.stable(this.state.maintainers) !== policy.stable(parsed.maintainers)) { this.state.maintainers = parsed.maintainers; this.trustCache.clear(); }
+  }
+
+  resolveRole() {
+    const api = this.app.plugins?.plugins?.["orbit-identity"]?.api;
+    // While Orbit Identity reloads its API is gone for a moment: keep the login already known.
+    const login = (typeof api?.getActor === "function" ? api.getActor() : null) || this.login;
+    this.login = login || null;
+    const maintainers = this.sync?.maintainers || this.trustedMaintainers(), before = this.role;
+    if (login) this.role = maintainers.includes(String(login).toLowerCase()) ? "maintainer" : "member";
+    else if (this.role !== "member") this.role = "unknown";
+    if (before !== this.role) this.teamSettingsChanged();
+  }
+
+  // ---- What the team manages (api.teamSettings) ----
+
+  // { managed, editable, maintainers, local } for one plugin: managed = sync.json gives it a shared policy; editable =
+  // this device may change those settings (a maintainer, or the plugin is not managed); local = the key paths that stay
+  // on each device. Plugins keep a member's view-option clicks in memory instead of saving them.
+  teamSettings(id) {
+    const entry = policy.policyOf(this.sync, id), managed = Boolean(this.sync) && entry.policy !== "local";
+    return { managed, editable: !managed || this.role === "maintainer", maintainers: [...(this.sync?.maintainers || this.trustedMaintainers())],
+      local: [...(entry.local || [])], policy: entry.policy, ...(entry.policy === "keys" ? { keys: [...(entry.keys || [])] } : {}) };
+  }
+  teamSettingsChanged() {
+    window.clearTimeout(this.teamTimer);
+    this.teamTimer = window.setTimeout(() => { try { this.app.workspace.trigger("orbit-sync:team-settings"); } catch { /* Nobody listens. */ } }, 50);
+  }
+
+  // Orbit Identity names the actor after its first Git check. Until then nothing under the shared patterns is committed
+  // or undone; without an actor after two minutes this device follows the team settings as a member.
+  waitForRole(since) {
+    this.later(() => {
+      if (!this.running) return;
+      this.resolveRole();
+      if (this.role === "unknown" && Date.now() - since < ROLE_WAIT_MS) { this.waitForRole(since); return; }
+      void this.serial(async () => {
+        if (this.role === "unknown") await this.loginFromGit();
+        if (this.role === "unknown") this.role = "member";
+        await this.begin();
+      });
+    }, ROLE_POLL_MS);
+  }
+
+  // Without an Identity actor: the GitHub noreply address in this repository's Git configuration names the login.
+  async loginFromGit() {
+    if (!this.git) return;
+    try {
+      const email = (await this.git.text(["config", "user.email"], { ok: [0, 1] })).trim();
+      const match = /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i.exec(email);
+      if (!match) return;
+      this.login = match[1].toLowerCase();
+      this.resolveRole();
+    } catch { /* Stays unknown; the caller falls back to member. */ }
+  }
+
+  maintainersLabel() {
+    return (this.sync?.maintainers || this.trustedMaintainers()).map(login => `@${login}`).join(", ");
+  }
+
+  // ---- Engine hooks ----
+
+  // entries: plain paths or porcelain entries { path, x, y, untracked }; options.untracked: a Set for plain paths.
+  // Returns { stage, revert, held }. The engine may call this before start(): the description is read on demand. Fails
+  // closed: only a vault without sync.json stages shared configuration freely; with an unreadable or newer description
+  // the last known maintainers decide.
+  async filterCommit(entries, options = {}) {
+    const list = Array.isArray(entries) ? entries : [];
+    if (!this.sync) await this.readSync();
+    this.resolveRole();
+    if (!this.sync && this.syncError?.error === "missing") return { stage: pathsOf(list), revert: [], held: [] };
+    const read = await readJson(this.adapter, `${this.configDir}/community-plugins.json`);
+    if (Array.isArray(read)) this.sharedList = read;
+    const base = { configDir: this.configDir, enabled: new Set(this.sharedList || []), untracked: options?.untracked || null, self: this.selfId, holdRevert: this.holdRevert };
+    if (this.role === "unknown") {
+      const result = policy.filterPaths(list, { ...base, maintainer: true });
+      const shared = path => !!policy.classify(path, this.configDir);
+      return { stage: result.stage.filter(path => !shared(path)), revert: [], held: [...result.held, ...result.stage.filter(shared)] };
+    }
+    const maintainer = this.sync ? this.role === "maintainer" : this.deviceTrusted();
+    const result = policy.filterPaths(list, { ...base, maintainer });
+    // A plugin, theme or snippet turned on here: the managed .gitignore block names it before the next cycle.
+    if (maintainer && this.ready) {
+      const lists = [`${this.configDir}/community-plugins.json`, `${this.configDir}/appearance.json`];
+      const now = list.some(entry => lists.includes(typeof entry === "string" ? entry : entry?.path));
+      void this.serial(() => this.updateGitignore(now));
+    }
+    if (this.ready && (this.buffered.length || globalThis[HANDOFF]?.length)) void this.serial(() => this.flushBuffered());
+    // A maintainer's own change to the description takes effect on this device too.
+    if (maintainer && this.ready && result.stage.includes(policy.SYNC_FILE)) {
+      void this.serial(async () => { await this.readSync(); this.resolveRole(); this.attempts.clear(); if (this.sync) await this.applyAll({ startup: false }); });
+    }
+    // A member's new shared settings file stays on the device; say so instead of holding it silently.
+    for (const path of result.held) {
+      if (policy.classify(path, this.configDir)?.kind === "managed") this.problems.set(`held-${path}`, t("{path} stays on this device: only {maintainers} change the team settings.", { path, maintainers: this.maintainersLabel() }));
+    }
+    // Convergence guard: a path undone again and again is held from now on, and reported.
+    for (const path of result.revert) {
+      const count = (this.reverts.get(path) || 0) + 1;
+      this.reverts.set(path, count);
+      if (count >= MAX_ATTEMPTS) { this.holdRevert.add(path); this.problems.set(`loop-${path}`, t("{path} keeps changing on this device; Orbit Sync stopped undoing it. Restart Obsidian.", { path })); }
+    }
+    // The text before the undo tells a real change from Obsidian rewriting a file it reads.
+    this.beforeRevert = new Map();
+    for (const path of result.revert) {
+      if (!path.endsWith(".json")) { this.beforeRevert.set(path, null); continue; }
+      try { this.beforeRevert.set(path, await this.adapter.read(path)); } catch { this.beforeRevert.set(path, null); }
+    }
+    return result;
+  }
+
+  async afterRevert(paths) {
+    if (!Array.isArray(paths) || !paths.length) return;
+    const before = this.beforeRevert || new Map();
+    this.beforeRevert = null;
+    for (const path of paths) {
+      if (this.told.has(path) || !(await this.userChange(path, before.get(path)))) continue;
+      this.told.add(path);
+      new Notice(t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this.maintainersLabel(), file: path.split("/").pop() }), 8000);
+    }
+    this.trustCache.clear();
+    if (this.running && this.role === "unknown") this.resolveRole();
+    if (!this.running && this.stopped) { (globalThis[HANDOFF] ||= []).push({ paths, reverted: true }); return; }
+    if (!this.ready) { this.buffered.push({ paths, reverted: true }); return; }
+    await this.serial(async () => { await this.flushBuffered(); await this.applyPaths(paths, { reverted: true }); });
+  }
+
+  // Whether undoing a file discarded something the user did. app.json, appearance.json and hotkeys.json: any difference
+  // in content. Other files: a value the shared file holds was changed or removed (added keys and formatting are
+  // Obsidian's own normalization).
+  async userChange(path, text) {
+    if (text == null) return !path.endsWith(".json");
+    let mine, shared;
+    try { mine = JSON.parse(text); shared = JSON.parse(await this.adapter.read(path)); } catch { return true; }
+    if (ALWAYS_TOLD.has(path.split("/").pop())) return !policy.same(mine, shared);
+    if (!shared || typeof shared !== "object" || Array.isArray(shared) || !mine || typeof mine !== "object" || Array.isArray(mine)) return !policy.same(mine, shared);
+    return Object.keys(shared).some(key => !policy.same(mine[key], shared[key]));
+  }
+
+  // changed: an array of paths, or the engine's { changed, … } record.
+  async afterIntegrate(changed) {
+    const paths = Array.isArray(changed) ? changed : Array.isArray(changed?.changed) ? changed.changed : [];
+    if (!paths.length) return;
+    this.trustCache.clear();
+    if (this.running && this.role === "unknown") this.resolveRole();
+    if (!this.running && this.stopped) { (globalThis[HANDOFF] ||= []).push({ paths, reverted: false }); return; }
+    if (!this.ready) { this.buffered.push({ paths, reverted: false }); return; }
+    await this.serial(async () => { await this.flushBuffered(); await this.applyPaths(paths, { reverted: false }); });
+  }
+
+  async flushBuffered() {
+    const handed = globalThis[HANDOFF] || [];
+    delete globalThis[HANDOFF];
+    const items = [...handed, ...this.buffered.splice(0)];
+    if (!items.length) return;
+    const reverted = new Set(items.filter(item => item.reverted).flatMap(item => item.paths));
+    await this.applyPaths([...new Set(items.flatMap(item => item.paths))], { reverted: false, revertedPaths: reverted });
+  }
+
+  // ---- Applying ----
+
+  async applyPaths(paths, { reverted, revertedPaths = null }) {
+    let items = paths.map(path => ({ path, kind: policy.classify(path, this.configDir) })).filter(item => item.kind);
+    if (!items.length) return;
+    // Author guard on pulled changes (an undo restores the committed version, which was checked when it arrived).
+    // Property types are team content any member may change.
+    if (!reverted && this.git) {
+      const kept = [];
+      for (const item of items) {
+        if (revertedPaths?.has(item.path) || (item.kind.kind === "config" && item.kind.name === "types.json")) { kept.push(item); continue; }
+        let who;
+        try { who = await this.authorship(item.path); }
+        catch (error) {
+          // Could not tell who changed it: not applied now; the next pull or "Apply team settings now" retries.
+          this.problems.set(`author-${item.path}`, t("Could not check who changed {path}: {error}", { path: item.path, error: messageOf(error) }));
+          continue;
+        }
+        this.problems.delete(`author-${item.path}`);
+        if (who.trusted) { kept.push(item); continue; }
+        if (this.deviceTrusted()) { if (await this.restoreTrusted(item.path, who.login)) kept.push(item); }
+        else if (item.kind.kind === "managed") kept.push(item); // Read through trustedText: the maintainers' version.
+        else this.reportUntrusted(item.path, who.login, false);
+      }
+      items = kept;
+    }
+    const has = test => items.some(item => test(item.kind));
+    if (has(kind => kind.kind === "managed" && kind.file === "sync")) {
+      await this.readSync();
+      this.resolveRole();
+      this.attempts.clear();
+      if (this.sync) await this.applyAll({ startup: false });
+    }
+    if (has(kind => kind.kind === "managed" && kind.file === "layout")) this.plugin.layoutSync?.teamChanged?.();
+    if (this.sync) {
+      const names = new Set(items.filter(item => item.kind.kind === "config").map(item => item.kind.name));
+      if (names.has("community-plugins.json")) await this.applyCommunity();
+      if (names.has("core-plugins.json")) await this.applyCore();
+      if (names.has("app.json") || names.has("appearance.json")) await this.applyApp();
+      // Themes, snippet CSS, hotkeys, property types and core plugin settings: Obsidian reloads them itself when the
+      // file changes on disk. The list of enabled snippets is in appearance.json, handled above.
+      for (const id of new Set(items.filter(item => item.kind.kind === "managed" && item.kind.file === "plugin").map(item => item.kind.id))) {
+        this.attempts.delete(id);
+        await this.applySettings(id, { reverted });
+      }
+    }
+    // Builds reload even when the description cannot be read: a newer format usually ships with a newer Orbit Sync.
+    for (const id of new Set(items.filter(item => item.kind.kind === "build").map(item => item.kind.id))) await this.onBuildChanged(id);
+    this.scheduleReloads();
+    await this.saveState();
+  }
+
+  async applyAll({ startup }) {
+    await this.applyCommunity();
+    await this.applyCore();
+    // At start Obsidian has just read app.json and appearance.json itself; pulls of the first cycle come through the
+    // buffer with their paths.
+    if (!startup) await this.applyApp();
+    for (const id of Object.keys(this.sync.plugins)) await this.applySettings(id, { reverted: false });
+    this.scheduleReloads();
+    await this.saveState();
+  }
+
+  // Plugins whose build on disk differs from the running one (pulled before this plugin started) reload.
+  async checkBuilds() {
+    const plugins = this.app.plugins;
+    if (typeof plugins?.loadManifests !== "function") return;
+    try { await plugins.loadManifests(); } catch { return; }
+    // Every Orbit build carries the same version, so the build's modification time decides: newer than when this window
+    // loaded the plugin (its start, or Orbit Sync's last reload of it) means it changed underneath.
+    const started = Math.floor(globalThis.performance?.timeOrigin || 0);
+    for (const [id, instance] of Object.entries(plugins.plugins || {})) {
+      const disk = plugins.manifests?.[id]?.version, running = instance?.manifest?.version;
+      let changed = !!(disk && running && disk !== running);
+      if (!changed && id !== this.selfId && started && typeof this.adapter.stat === "function") {
+        const since = loadedAt().get(id) || started;
+        try { const stat = await this.adapter.stat(`${this.pluginDir(id)}/main.js`); changed = !!stat && stat.mtime > since + 2000; } catch { /* Missing build: nothing to reload. */ }
+      }
+      if (changed) this.reloads.set(id, { settings: this.reloads.get(id)?.settings || false });
+    }
+  }
+
+  async applyCommunity() {
+    const list = await readJson(this.adapter, `${this.configDir}/community-plugins.json`);
+    if (!Array.isArray(list)) return;
+    this.sharedList = list;
+    const result = await applyCommunityPlugins(this.app, list, { apiVersion: this.apiVersion(), self: this.selfId, failed: this.failedPlugins });
+    for (const id of result.enabled) loadedAt().set(id, Date.now());
+    const old = result.skipped.filter(item => item.reason === "version");
+    if (old.length) {
+      const text = old.map(item => t("Update Obsidian to {version} to use {plugin}.", { version: item.version, plugin: item.name })).join(" ");
+      this.problems.set("plugins-version", text);
+      // Reported once per plugin version, not at every start.
+      const key = old.map(item => `${item.id}@${item.version}`).join(",");
+      if (!this.state.reported[key]) { this.state.reported[key] = Date.now(); new Notice(text, 10000); }
+    } else this.problems.delete("plugins-version");
+    const missing = result.skipped.filter(item => item.reason === "missing").map(item => item.id);
+    if (missing.length) this.pending.set("plugins-missing", t("Waiting for the files of {plugins}; they turn on when they arrive.", { plugins: missing.join(", ") }));
+    else this.pending.delete("plugins-missing");
+    if (result.failed.length) this.problems.set("plugins-failed", t("Could not turn on {plugins}.", { plugins: result.failed.map(item => item.id).join(", ") }));
+    else this.problems.delete("plugins-failed");
+  }
+
+  async applyCore() {
+    const value = await readJson(this.adapter, `${this.configDir}/core-plugins.json`);
+    if (value) await applyCorePlugins(this.app, value);
+  }
+
+  async applyApp() {
+    const applied = await applyAppConfig(this.app);
+    if (applied.includes("config")) this.pending.delete("app");
+    else this.pending.set("app", t("Restart Obsidian to apply the shared app and appearance settings."));
+  }
+
+  apiVersion() {
+    try { return require("obsidian").apiVersion || null; } catch { return null; }
+  }
+
+  pluginDir(id) {
+    return this.app.plugins?.manifests?.[id]?.dir || `${this.configDir}/plugins/${id}`;
+  }
+
+  // The agreed shared values of a plugin and its merged data.json. On a maintainer's device this device's changes since
+  // the last agreed state win and are written to the shared file; elsewhere the maintainers' shared file wins.
+  async settingsFor(id) {
+    const entry = policy.policyOf(this.sync, id);
+    const sharedPath = `${policy.SHARED_PLUGINS}/${id}.json`, localPath = `${this.pluginDir(id)}/data.json`;
+    let shared;
+    try { shared = await this.trustedJson(sharedPath); }
+    catch (error) { return { error: t("Could not check who changed {path}: {error}", { path: sharedPath, error: messageOf(error) }) }; }
+    const local = await readJson(this.adapter, localPath);
+    if (shared === undefined) return { error: t("{path} is not valid JSON; the shared settings of {plugin} are not applied.", { path: sharedPath, plugin: id }) };
+    if (local === undefined) return { error: t("This device's settings file of {plugin} is not valid JSON; it was left as it is.", { plugin: id }) };
+    const localView = policy.project(local, entry), remoteView = shared ? policy.project(shared, entry) : null;
+    let agreed = remoteView, sharedNext = null, removed = [];
+    if (this.role === "maintainer" && entry.policy !== "local") {
+      const chosen = remoteView ? policy.threeWay(this.state.base[id], localView, remoteView, true) : localView;
+      ({ value: agreed, removed } = policy.scrub(chosen));
+      if (Object.keys(agreed).length && !policy.same(agreed, remoteView)) {
+        // Keys of the shared file outside the policy (defaults for devices without Orbit Sync) stay as they are.
+        const kept = Object.fromEntries(Object.entries(shared || {}).filter(([key]) => !(key in (remoteView || {}))));
+        sharedNext = { ...kept, ...agreed };
+      }
+    }
+    const merged = agreed || Object.keys(entry.defaults || {}).length ? policy.merge(local, agreed || {}, entry) : local;
+    return { entry, sharedPath, localPath, local, localView, agreed, sharedNext, merged, removed };
+  }
+
+  // Applies one plugin's shared settings. A running plugin without onExternalSettingsChange gets them at its next idle
+  // reload, written while it is unloaded, so its in-memory settings never overwrite the merge.
+  async applySettings(id, { reverted = false } = {}) {
+    const entry = policy.policyOf(this.sync, id);
+    if (entry.policy === "local" && !Object.keys(entry.defaults || {}).length) return;
+    const result = await this.settingsFor(id);
+    if (result.error) { this.problems.set(`settings-${id}`, result.error); return; }
+    this.problems.delete(`settings-${id}`);
+    if (result.removed.length) this.problems.set(`unsafe-${id}`, t("Not shared from {plugin}: {keys} look like a device path or a secret.", { plugin: id, keys: result.removed.join(", ") }));
+    else this.problems.delete(`unsafe-${id}`);
+    if (result.sharedNext) await this.writeJson(result.sharedPath, result.sharedNext);
+    const base = this.state.base[id];
+    if (result.agreed) this.state.base[id] = result.agreed;
+    if (!result.merged || policy.same(result.merged, result.local || {})) { this.attempts.delete(id); this.problems.delete(`converge-${id}`); return; }
+    // Convergence guard: the plugin keeps writing other values back.
+    const tries = (this.attempts.get(id) || 0) + 1;
+    this.attempts.set(id, tries);
+    if (tries > MAX_ATTEMPTS) {
+      this.reloads.delete(id);
+      this.problems.set(`converge-${id}`, t("{plugin} keeps changing its shared settings back; Orbit Sync stopped applying them until the shared settings change.", { plugin: id }));
+      return;
+    }
+    const drifted = this.role === "member" && base && !policy.same(result.localView, base) && !policy.same(result.localView, result.agreed);
+    const plugin = this.app.plugins?.plugins?.[id];
+    if (plugin && typeof plugin.onExternalSettingsChange !== "function") this.reloads.set(id, { settings: true });
+    else {
+      await this.writeJson(result.localPath, result.merged);
+      // Told directly: whether Obsidian reports a write made by this same app is not relied on. Plugins reload idempotently.
+      if (plugin) { try { await plugin.onExternalSettingsChange(); } catch (error) { console.error(`Orbit Sync: ${id} settings`, error); } }
+    }
+    if (drifted && !reverted && !this.told.has(`settings:${id}`)) {
+      this.told.add(`settings:${id}`);
+      new Notice(t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this.maintainersLabel(), file: id }), 8000);
+    }
+  }
+
+  async onBuildChanged(id) {
+    const plugins = this.app.plugins;
+    if (typeof plugins?.loadManifests === "function") await plugins.loadManifests();
+    if (plugins?.plugins?.[id]) this.reloads.set(id, { settings: this.reloads.get(id)?.settings || false });
+    else if (this.sync && Array.isArray(this.sharedList) && this.sharedList.includes(id)) await this.applyCommunity();
+  }
+
+  // ---- Raw file events: maintainer capture and member drift of plugin settings ----
+
+  onRaw(path) {
+    if (!this.ready || !this.sync || typeof path !== "string") return;
+    const prefix = `${this.configDir}/plugins/`;
+    if (!path.startsWith(prefix) || !path.endsWith("/data.json")) return;
+    const dir = path.slice(0, -"/data.json".length);
+    const id = Object.values(this.app.plugins?.manifests || {}).find(manifest => manifest.dir === dir)?.id || dir.slice(prefix.length);
+    if (policy.policyOf(this.sync, id).policy === "local") return;
+    window.clearTimeout(this.captureTimers.get(id));
+    this.captureTimers.set(id, window.setTimeout(() => {
+      this.captureTimers.delete(id);
+      void this.serial(async () => { await this.applySettings(id); this.scheduleReloads(); await this.saveState(); });
+    }, CAPTURE_MS));
+  }
+
+  // ---- Reloads at idle moments ----
+
+  // Unsaved text outside a note's own editor and Obsidian's own fields: comment composers, task editors, form fields.
+  hasDrafts() {
+    for (const element of document.querySelectorAll?.("textarea, input[type=text], [contenteditable=true]") || []) {
+      const text = element.tagName === "TEXTAREA" || element.tagName === "INPUT" ? element.value : element.textContent;
+      if (!text || !String(text).trim()) continue;
+      if (!element.closest?.(`${NOTE_TEXT}, ${CORE_FIELDS}`)) return true;
+    }
+    return false;
+  }
+
+  idle(id) {
+    if (Date.now() - this.lastInput < IDLE_MS) return false;
+    if (document.querySelector(".modal-container, .menu, .suggestion-container")) return false;
+    const active = document.activeElement;
+    if (active && active !== document.body) {
+      if (active.matches?.("input, textarea, select")) return false;
+      // A paused note editor is safe to reload around; an editor inside a plugin view (task details, comment composer)
+      // is not.
+      if (active.isContentEditable && active.closest?.(".workspace-leaf-content")?.getAttribute("data-type") !== "markdown") return false;
+    }
+    if (this.hasDrafts()) return false;
+    // A plugin whose view is in front or holds unsaved work (an Excalidraw drawing before its autosave) waits.
+    if (id && pluginBusy(this.app, id)) return false;
+    // Never in the middle of a sync cycle.
+    const engine = typeof this.plugin.api?.status === "function" ? this.plugin.api.status() : null;
+    return !(engine && (engine.state === "syncing" || engine.syncing === true || engine.busy === true || engine.running === true));
+  }
+
+  scheduleReloads() {
+    this.noteWaitingReloads();
+    if (!this.running || !this.reloads.size || this.reloadTimer) return;
+    this.reloadTimer = this.later(() => { this.reloadTimer = null; void this.runReloads(); }, RETRY_MS);
+  }
+
+  // After RELOAD_LATE_MS the status panel names the waiting plugins; the line goes once they have loaded.
+  noteWaitingReloads() {
+    const had = this.pending.has("reloads");
+    if (!this.reloads.size) { this.reloadsSince = 0; this.pending.delete("reloads"); }
+    else {
+      this.reloadsSince ||= Date.now();
+      if (Date.now() - this.reloadsSince >= RELOAD_LATE_MS) this.pending.set("reloads", t("Updated {plugins} load at the next pause or when Obsidian restarts.", { plugins: [...this.reloads.keys()].join(", ") }));
+    }
+    if (had !== this.pending.has("reloads")) this.plugin.render?.();
+  }
+
+  // Reloads the first plugin in rank order that is not busy, so a plugin whose view stays in front holds back only its
+  // own reload. Orbit Sync reloads itself after every other plugin.
+  async runReloads() {
+    if (!this.running || !this.reloads.size) return;
+    if (!this.idle(null)) { this.scheduleReloads(); return; }
+    const ids = [...this.reloads.keys()].sort((a, b) => this.rank(a) - this.rank(b));
+    if (ids.length === 1 && ids[0] === this.selfId) { this.reloadSelf(); return; }
+    const id = ids.find(item => item !== this.selfId && !pluginBusy(this.app, item));
+    if (!id) { this.scheduleReloads(); return; }
+    const job = this.reloads.get(id);
+    this.reloads.delete(id);
+    await this.serial(async () => {
+      try {
+        const result = await reloadPlugin(this.app, id, job.settings ? () => this.writeMergedSettings(id) : null);
+        loadedAt().set(id, Date.now());
+        if (result.error) {
+          // One more plain attempt, so a reload never leaves a plugin off.
+          if (!this.app.plugins?.plugins?.[id]) await Promise.resolve(this.app.plugins.enablePlugin(id)).catch(() => false);
+          throw new Error(result.error);
+        }
+        this.problems.delete(`reload-${id}`);
+      } catch (error) {
+        const text = t("Could not reload {plugin}: {error}", { plugin: id, error: messageOf(error) });
+        this.problems.set(`reload-${id}`, text);
+        if (!this.told.has(`reload:${id}`)) { this.told.add(`reload:${id}`); new Notice(text, 10000); }
+      }
+    });
+    this.scheduleReloads();
+  }
+  rank(id) {
+    if (id === this.selfId) return 1000;
+    const index = RELOAD_FIRST.indexOf(id);
+    return index >= 0 ? index : 100;
+  }
+
+  // Runs between unload and load of a reload: the plugin cannot overwrite the file meanwhile.
+  async writeMergedSettings(id) {
+    const result = await this.settingsFor(id);
+    if (result.error || !result.merged || policy.same(result.merged, result.local || {})) return;
+    await this.writeJson(result.localPath, result.merged);
+  }
+
+  // Orbit Sync reloads itself last, from a timer that holds only `app`: this instance is unloaded on the way. The marker
+  // tells onunload that this is a planned reload (Obsidian Git keeps its timers off). If the new build does not load,
+  // Obsidian Git syncs this device again and the user is told.
+  reloadSelf() {
+    const app = this.app, id = this.selfId;
+    this.reloads.delete(id);
+    const failed = t("Orbit Sync could not restart after an update; Obsidian Git syncs this device again. Restart Obsidian.");
+    void this.saveState().finally(() => {
+      window.setTimeout(async () => {
+        let ok = false;
+        try {
+          globalThis[RELOADING] = Date.now();
+          await app.plugins.disablePlugin(id);
+          if (typeof app.plugins.loadManifests === "function") await app.plugins.loadManifests();
+          ok = await app.plugins.enablePlugin(id);
+        } catch (error) { console.error("Orbit Sync: reload", error); ok = false; }
+        // The marker covers only this reload: a later "turn off" by the user must hand the device back to Obsidian Git.
+        finally { delete globalThis[RELOADING]; }
+        if (ok) return;
+        try { await __orbitUse("orbit-sync/src/takeover.js").restoreObsidianGit(app); } catch (error) { console.error("Orbit Sync: restoring Obsidian Git", error); }
+        new Notice(failed, 0);
+      }, 50);
+    });
+  }
+
+  // ---- Identity-based startup ----
+
+  startup() {
+    if (globalThis[STARTUP_DONE] || !this.running) return;
+    globalThis[STARTUP_DONE] = true;
+    const values = {};
+    if (this.login) {
+      values.login = this.login;
+      const label = this.members().find(member => member.id === this.login)?.label;
+      if (label) values.alias = label;
+    }
+    // Plugins that load after this one register their views a moment later.
+    // The team layout and this account's tabs first (layout-sync.js), so the startup views see the final layout.
+    this.later(() => {
+      if (!this.running) return;
+      void (async () => {
+        try { await this.plugin.layoutSync?.startup?.(); } catch (error) { console.error("Orbit Sync: layout", error); }
+        if (this.running && this.sync?.startup?.length) await runStartup(this.app, policy.resolveStartup(this.sync.startup, values));
+      })();
+    }, 1500);
+  }
+
+  // ---- The managed .gitignore block (maintainer devices) ----
+
+  // Names the shared Obsidian files of this vault in .gitignore (config-policy.gitignoreBlock): the five shared config
+  // files, the enabled plugins' builds, the theme and the enabled snippets. Lines outside the block are never changed. Only on a maintainer's device with
+  // sync.json, at most every 30 s unless `now`; the block's change is an ordinary synced commit.
+  async updateGitignore(now = false) {
+    if (!this.running || this.role !== "maintainer" || !this.sync) return false;
+    if (!now && Date.now() - (this.gitignoreAt || 0) < GITIGNORE_EVERY_MS) return false;
+    this.gitignoreAt = Date.now();
+    try {
+      const dir = this.configDir, path = ".gitignore";
+      const text = (await this.adapter.exists(path)) ? await this.adapter.read(path) : "";
+      const plugins = await readJson(this.adapter, `${dir}/community-plugins.json`), appearance = await readJson(this.adapter, `${dir}/appearance.json`);
+      const block = policy.gitignoreBlock({ configDir: dir, plugins: [...(Array.isArray(plugins) ? plugins : []), this.selfId],
+        theme: typeof appearance?.cssTheme === "string" ? appearance.cssTheme : "", snippets: Array.isArray(appearance?.enabledCssSnippets) ? appearance.enabledCssSnippets : [] });
+      const next = policy.withGitignoreBlock(text.replace(/\r\n/g, "\n"), block);
+      this.problems.delete("gitignore");
+      if (next === text.replace(/\r\n/g, "\n")) return false;
+      await this.adapter.write(path, next);
+      this.plugin.engine?.touch();
+      return true;
+    } catch (error) {
+      this.problems.set("gitignore", t("Could not update {path}: {error}", { path: ".gitignore", error: messageOf(error) }));
+      return false;
+    }
+  }
+
+  // ---- State and status ----
+
+  async loadState() {
+    const value = await readJson(this.adapter, this.stateFile);
+    return value && value.schema === 1 ? { schema: 1, base: value.base || {}, reported: value.reported || {}, maintainers: Array.isArray(value.maintainers) ? value.maintainers : null }
+      : { schema: 1, base: {}, reported: {}, maintainers: null };
+  }
+  async saveState() {
+    try { await this.writeJson(this.stateFile, this.state); } catch (error) { console.error("Orbit Sync: state", error); }
+  }
+  // Writes only when the content differs, so Git and Obsidian see no change for an identical apply. Files in the
+  // configuration folder are written like Obsidian writes them (no final newline), shared files like the repository's.
+  async writeJson(path, value) {
+    const text = policy.formatJson(value, !path.startsWith(`${this.configDir}/`));
+    try { if (await this.adapter.exists(path) && await this.adapter.read(path) === text) return; } catch { /* Write below. */ }
+    const folder = path.split("/").slice(0, -1).join("/");
+    if (folder && !(await this.adapter.exists(folder))) await this.adapter.mkdir(folder);
+    await this.adapter.write(path, text);
+  }
+
+  status() {
+    const problems = [...this.problems.values()], pending = [...this.pending.values()];
+    if (this.reloads.size && !this.pending.has("reloads")) pending.push(t("Reloading {plugins} when you pause.", { plugins: [...this.reloads.keys()].join(", ") }));
+    if (!this.running) return { state: "off", message: t("Team settings are not running."), problems, pending };
+    if (this.syncError?.error === "missing") return { state: "off", message: t("This vault shares no Obsidian settings ({path} is missing).", { path: policy.SYNC_FILE }), problems, pending };
+    if (this.syncError?.error === "newer") return { state: "update-needed", message: t("Update Orbit Sync to read the team settings (format {schema}).", { schema: this.syncError.schema }), problems, pending };
+    if (this.syncError) return { state: "problem", message: problems[0] || t("The team settings cannot be read."), problems, pending };
+    const message = this.role === "maintainer" ? t("You maintain the team settings: changes on this device are shared.")
+      : this.role === "member" ? t("This device follows the team settings managed by {maintainers}.", { maintainers: this.maintainersLabel() })
+        : t("Waiting for Orbit Identity before applying team settings.");
+    return { state: problems.length ? "problem" : pending.length ? "pending" : "ok", message, problems, pending };
+  }
+
+  renderSettings(containerEl) {
+    const section = containerEl.createDiv({ cls: "orbit-sync-config" });
+    const render = () => {
+      section.empty();
+      new Setting(section).setName(t("Team settings")).setHeading();
+      const status = this.status();
+      new Setting(section).setName(status.message)
+        .setDesc(t("Obsidian settings, plugin settings, the sidebar layout, themes, snippets, enabled plugins and plugin builds come from Git. Identity and device bindings stay on this device; read marks and open tabs follow your account."));
+      for (const text of [...status.problems, ...status.pending]) section.createEl("p", { text, cls: "setting-item-description orbit-sync-config-note" });
+      if (!this.sync) return;
+      new Setting(section).setName(t("Apply team settings now")).setDesc(t("Applies the shared settings again without restarting Obsidian."))
+        .addButton(button => button.setButtonText(t("Apply")).onClick(async () => {
+          button.setDisabled(true);
+          this.attempts.clear();
+          try { await this.serial(() => this.applyAll({ startup: false })); } finally { render(); }
+        }));
+      if (this.role !== "maintainer") return;
+      new Setting(section).setName(t("Share this device's plugin settings now")).setDesc(t("Writes the shared part of each plugin's settings to {path}.", { path: policy.SHARED_PLUGINS }))
+        .addButton(button => button.setButtonText(t("Share")).onClick(async () => {
+          button.setDisabled(true);
+          try { await this.serial(async () => { for (const id of Object.keys(this.sync.plugins)) await this.applySettings(id); await this.saveState(); }); } finally { render(); }
+        }));
+    };
+    render();
+  }
+}
+
+module.exports = { ConfigSync, loginOf };
+
+},
+"orbit-sync/src/takeover.js": (module, exports) => {
+"use strict";
+
+// Obsidian Git takeover, device-local. While Orbit Sync syncs this device, Obsidian Git's automatic commit, pull and push
+// are off; its previous values are kept in Orbit Sync's device.json. Restoring needs only `app`, so it also works after
+// Orbit Sync's own instance is gone (disabled, uninstalled) and from a timer that outlives it.
+const TAKEOVER = Object.freeze({ autoSaveInterval: 0, autoPullInterval: 0, autoPushInterval: 0, autoPullOnBoot: false, autoBackupAfterFileChange: false });
+const SELF = "orbit-sync", GIT = "obsidian-git";
+
+const devicePath = app => `${app.vault.configDir}/plugins/${SELF}/device.json`;
+const gitDataPath = app => `${app.vault.configDir}/plugins/${GIT}/data.json`;
+async function readJson(app, path) { try { return JSON.parse(await app.vault.adapter.read(path)); } catch { return null; } }
+// The default store reads and writes device.json directly; the plugin passes one backed by its loaded settings.
+function fileStore(app) {
+  return { read: async () => (await readJson(app, devicePath(app))) || {}, write: async local => app.vault.adapter.write(devicePath(app), JSON.stringify(local, null, 2) + "\n") };
+}
+async function currentValues(app) {
+  const plugin = app.plugins?.plugins?.[GIT];
+  return plugin?.settings || readJson(app, gitDataPath(app));
+}
+// Live when Obsidian Git runs (its settings, saved, and its timers restarted); otherwise its data.json, read at its next load.
+async function applyValues(app, values) {
+  const plugin = app.plugins?.plugins?.[GIT];
+  if (plugin?.settings && typeof plugin.saveSettings === "function") {
+    Object.assign(plugin.settings, values); await plugin.saveSettings();
+    if (typeof plugin.automaticsManager?.reload === "function") plugin.automaticsManager.reload("commit", "push", "pull");
+    else if (app.plugins.enabledPlugins?.has(GIT)) { await app.plugins.disablePlugin(GIT); await app.plugins.enablePlugin(GIT); }
+    return true;
+  }
+  const data = await readJson(app, gitDataPath(app));
+  if (!data) return false;
+  await app.vault.adapter.write(gitDataPath(app), JSON.stringify({ ...data, ...values }, null, 2));
+  return true;
+}
+// Turns Obsidian Git's timers off; the first takeover remembers the previous values. Returns whether anything changed.
+async function takeOver(app, store = fileStore(app)) {
+  const local = await store.read();
+  if (local.letObsidianGit) return false;
+  const current = await currentValues(app);
+  if (!current || Object.entries(TAKEOVER).every(([key, value]) => current[key] === undefined || current[key] === value)) return false;
+  if (!local.obsidianGit) {
+    local.obsidianGit = Object.fromEntries(Object.keys(TAKEOVER).filter(key => current[key] !== undefined).map(key => [key, current[key]]));
+    await store.write(local);
+  }
+  return applyValues(app, TAKEOVER);
+}
+// Gives Obsidian Git its previous timers back. Returns whether there was anything to restore.
+async function restoreObsidianGit(app, store = fileStore(app)) {
+  const local = await store.read();
+  if (!local.obsidianGit) return false;
+  await applyValues(app, local.obsidianGit);
+  local.obsidianGit = null;
+  await store.write(local);
+  return true;
+}
+
+// Restores saved values that were copied before Orbit Sync's folder could disappear (uninstall deletes device.json).
+async function restoreValues(app, values) { return values ? applyValues(app, values) : false; }
+
+module.exports = { takeOver, restoreObsidianGit, restoreValues, fileStore, TAKEOVER };
+
+},
+"orbit-sync/src/config-apply.js": (module, exports) => {
+"use strict";
+
+// Applies shared Obsidian configuration to the running app without a restart. Obsidian reloads some files itself when
+// they change on disk (plugin data.json through onExternalSettingsChange, hotkeys.json, types.json, core plugin
+// settings, theme and snippet CSS); this module covers the rest: the enabled community and core plugins, app.json and
+// appearance.json, plugin reloads that keep their open views, and the identity-based startup views. Internal Obsidian
+// APIs are feature-detected; what cannot apply live is reported as pending until the next start.
+
+const { compareVersions } = __orbitUse("orbit-sync/src/config-policy.js");
+
+const wait = ms => new Promise(resolve => window.setTimeout(resolve, ms));
+const has = (object, name) => typeof object?.[name] === "function";
+
+async function readJson(adapter, path) {
+  try { return (await adapter.exists(path)) ? JSON.parse(await adapter.read(path)) : null; } catch { return undefined; }
+}
+
+// Community plugins: enable and disable the difference to the shared list without saving the list (it is already on
+// disk), so Obsidian never rewrites the tracked file with another order. Returns what changed and what was skipped.
+// failed: Map of plugin ID → manifest version that already failed to load this session; not retried until it changes.
+async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new Map() }) {
+  const result = { enabled: [], disabled: [], skipped: [], failed: [] };
+  const plugins = app.plugins;
+  if (!Array.isArray(list) || !plugins || !has(plugins, "enablePlugin")) return result;
+  if (has(plugins, "isEnabled") && !plugins.isEnabled()) return result; // Restricted mode: Obsidian loads no community plugin.
+  const wanted = list.filter(id => typeof id === "string");
+  const set = plugins.enabledPlugins instanceof Set ? plugins.enabledPlugins : null;
+  const missing = wanted.filter(id => !plugins.plugins?.[id]);
+  const extra = set ? [...set].filter(id => !wanted.includes(id) && id !== self) : [];
+  if (!missing.length && !extra.length) return result;
+  if (missing.length && has(plugins, "loadManifests")) await plugins.loadManifests();
+  for (const id of extra) {
+    try { await plugins.disablePlugin(id); result.disabled.push(id); } catch (error) { result.failed.push({ id, error: String(error?.message || error) }); }
+  }
+  for (const id of missing) {
+    const manifest = plugins.manifests?.[id];
+    if (!manifest) { result.skipped.push({ id, reason: "missing" }); continue; }
+    if (manifest.minAppVersion && apiVersion && compareVersions(manifest.minAppVersion, apiVersion) > 0) { result.skipped.push({ id, reason: "version", version: manifest.minAppVersion, name: manifest.name || id }); continue; }
+    if (failed.get(id) === manifest.version) { result.failed.push({ id, error: "load" }); continue; }
+    let ok = false;
+    try { ok = await plugins.enablePlugin(id); } catch { ok = false; }
+    if (ok) { result.enabled.push(id); failed.delete(id); } else { result.failed.push({ id, error: "load" }); failed.set(id, manifest.version); }
+  }
+  // The intent list as Obsidian holds it after a start with this file: every listed ID, in file order.
+  if (set) { set.clear(); for (const id of wanted) set.add(id); if (self && !set.has(self) && plugins.plugins?.[self]) set.add(self); }
+  return result;
+}
+
+// Core plugins: core-plugins.json is an object { id: enabled } (older vaults: an array of enabled IDs).
+async function applyCorePlugins(app, value) {
+  const manager = app.internalPlugins, result = { enabled: [], disabled: [] };
+  if (!manager || !has(manager, "getPluginById") || !value || typeof value !== "object") return result;
+  const wanted = Array.isArray(value) ? Object.fromEntries(value.map(id => [id, true])) : value;
+  for (const [id, on] of Object.entries(wanted)) {
+    const plugin = manager.getPluginById(id);
+    if (!plugin || typeof on !== "boolean" || plugin.enabled === on) continue;
+    try {
+      if (on && has(plugin, "enable")) { await plugin.enable(false); result.enabled.push(id); }
+      else if (!on && has(plugin, "disable")) { plugin.disable(false); result.disabled.push(id); }
+    } catch (error) { console.error(`Orbit Sync: core plugin ${id}`, error); }
+  }
+  if (manager.config && typeof manager.config === "object") Object.assign(manager.config, wanted);
+  return result;
+}
+
+// app.json and appearance.json: Obsidian's own reloader compares the files with its config and fires config-changed
+// per key (theme, accent, fonts, base font size, cssTheme…). The enabled CSS snippets are read only at start, so they
+// are applied here.
+async function applyAppConfig(app) {
+  const vault = app.vault, applied = [];
+  if (has(vault, "reloadConfig")) { vault.reloadConfig(); await wait(800); applied.push("config"); }
+  const css = app.customCss;
+  if (css && css.enabledSnippets instanceof Set) {
+    const wanted = vault.getConfig?.("enabledCssSnippets");
+    const next = Array.isArray(wanted) ? wanted : [];
+    if (next.length !== css.enabledSnippets.size || next.some(name => !css.enabledSnippets.has(name))) {
+      css.enabledSnippets = new Set(next);
+      if (has(css, "readSnippets")) await css.readSnippets(true); else css.requestLoadSnippets?.();
+      applied.push("snippets");
+    }
+    const theme = vault.getConfig?.("cssTheme") || "";
+    if (css.theme !== theme && has(css, "setTheme")) { css.setTheme(theme); applied.push("theme"); }
+  }
+  return applied;
+}
+
+// The leaves a plugin owns, found by what its unload removed: leaves that disappeared or changed type while their
+// view type is no longer registered.
+// Every leaf, background tabs included: workspace.iterateAllLeaves visits only the selected tab of each tab group.
+function allLeaves(app) {
+  const out = [], ws = app.workspace;
+  const walk = item => { if (!item) return; if (Array.isArray(item.children)) item.children.forEach(walk); else if (typeof item.getViewState === "function") out.push(item); };
+  for (const split of [ws.rootSplit, ws.leftSplit, ws.rightSplit, ws.floatingSplit]) walk(split);
+  return out;
+}
+function snapshotLeaves(app) {
+  const leaves = [];
+  allLeaves(app).forEach(leaf => {
+    const parent = leaf.parent;
+    leaves.push({ leaf, state: leaf.getViewState(), parent, index: parent?.children?.indexOf(leaf) ?? -1, side: sideOf(app, leaf), active: app.workspace.activeLeaf === leaf });
+  });
+  return leaves;
+}
+function sideOf(app, leaf) {
+  const root = leaf.getRoot?.();
+  return root === app.workspace.rightSplit ? "right" : root === app.workspace.leftSplit ? "left" : "tab";
+}
+const attached = (app, leaf) => allLeaves(app).includes(leaf);
+const registered = (app, type) => !!app.viewRegistry?.getViewCreatorByType?.(type) || !!app.viewRegistry?.viewByType?.[type];
+
+// Reloads a community plugin (new main.js and styles.css) and puts its open views back where they were. between()
+// runs while the plugin is unloaded.
+async function reloadPlugin(app, id, between = null) {
+  const plugins = app.plugins;
+  if (!plugins?.plugins?.[id]) return { reloaded: false };
+  const before = snapshotLeaves(app);
+  await plugins.disablePlugin(id);
+  if (between) await between();
+  const lost = before.filter(item => item.state?.type && !registered(app, item.state.type)
+    && (!attached(app, item.leaf) || item.leaf.getViewState().type !== item.state.type));
+  if (has(plugins, "loadManifests")) await plugins.loadManifests();
+  const ok = await plugins.enablePlugin(id);
+  if (!ok) return { reloaded: false, error: "load" };
+  const restored = await restoreLeaves(app, lost);
+  return { reloaded: true, restored };
+}
+// A plugin is busy while one of its views is the active leaf or reports unsaved work (Excalidraw keeps a drawing's
+// unsaved state until its autosave), so a reload never discards it.
+function pluginBusy(app, id) {
+  const instance = app.plugins?.plugins?.[id];
+  if (!instance) return false;
+  const active = app.workspace?.activeLeaf;
+  for (const leaf of allLeaves(app)) {
+    const view = leaf.view;
+    if (!view || view.plugin !== instance) continue;
+    if (leaf === active) return true;
+    try { if (view.semaphores?.dirty || view.dirty === true || (typeof view.isDirty === "function" && view.isDirty())) return true; } catch { return true; }
+  }
+  return false;
+}
+
+async function restoreLeaves(app, lost) {
+  let restored = 0;
+  for (const item of lost) {
+    if (!registered(app, item.state.type)) continue;
+    try {
+      let leaf = item.leaf;
+      if (!attached(app, leaf)) {
+        const parentAlive = item.parent && item.parent.containerEl?.isConnected && has(app.workspace, "createLeafInParent");
+        leaf = parentAlive ? app.workspace.createLeafInParent(item.parent, Math.max(0, Math.min(item.index, item.parent.children.length)))
+          : item.side === "right" ? app.workspace.getRightLeaf(false) : item.side === "left" ? app.workspace.getLeftLeaf(false) : app.workspace.getLeaf("tab");
+      }
+      if (!leaf) continue;
+      await leaf.setViewState({ ...item.state, active: false });
+      restored++;
+    } catch (error) { console.error("Orbit Sync: restoring a view", error); }
+  }
+  return restored;
+}
+
+// Identity-based startup: open what is missing, never close or move the user's tabs.
+async function runStartup(app, steps) {
+  const done = [];
+  for (const step of steps) {
+    try {
+      const place = step.place || "tab";
+      if (step.view) {
+        if (!registered(app, step.view) || app.workspace.getLeavesOfType(step.view).length) continue;
+        const leaf = place === "right" ? app.workspace.getRightLeaf(false) : place === "left" ? app.workspace.getLeftLeaf(false) : app.workspace.getLeaf("tab");
+        if (!leaf) continue;
+        await leaf.setViewState({ type: step.view, active: false, ...(step.state ? { state: step.state } : {}) });
+        done.push(step.view);
+      } else if (step.file) {
+        const file = app.vault.getFileByPath?.(step.file) ?? app.vault.getAbstractFileByPath(step.file);
+        if (!file || file.children) continue;
+        let open = false;
+        for (const leaf of allLeaves(app)) if (leaf.getViewState()?.state?.file === step.file) open = true;
+        if (open) continue;
+        const leaf = place === "right" ? app.workspace.getRightLeaf(false) : place === "left" ? app.workspace.getLeftLeaf(false) : app.workspace.getLeaf("tab");
+        await leaf?.openFile(file, { active: false });
+        done.push(step.file);
+      }
+    } catch (error) { console.error("Orbit Sync: startup step", error); }
+  }
+  return done;
+}
+
+module.exports = { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup, wait };
+
+},
+"orbit-sync/src/config-policy.js": (module, exports) => {
+"use strict";
+
+// Pure rules of the shared Obsidian configuration: which repository paths are team configuration, what `sync.json`
+// says, and how a plugin's shared settings merge into its device-local data.json. No Obsidian imports, so a Node script
+// can check them.
+
+const SCHEMA = 1;
+const SHARED_ROOT = "tools/obsidian";
+const SYNC_FILE = `${SHARED_ROOT}/sync.json`;
+const SHARED_PLUGINS = `${SHARED_ROOT}/plugins`;
+// The team layout (the maintainer's sidebars, layout-sync.js).
+const LAYOUT_FILE = `${SHARED_ROOT}/layout.json`;
+const DEFAULT_MAINTAINERS = Object.freeze(["yhyfhgs"]);
+// Files Obsidian reads at startup that hold team configuration. bookmarks.json (personal), graph.json and
+// workspace*.json (view state that changes with every click) stay on the device.
+const CONFIG_FILES = Object.freeze(["app.json", "appearance.json", "core-plugins.json", "community-plugins.json", "hotkeys.json", "types.json",
+  "daily-notes.json", "page-preview.json", "canvas.json", "backlink.json", "switcher.json", "note-composer.json"]);
+const PLUGIN_BUILD = Object.freeze(["main.js", "manifest.json", "styles.css"]);
+const THEME_FILES = Object.freeze(["theme.css", "manifest.json"]);
+const POLICIES = Object.freeze(["shared", "keys", "local"]);
+const UNSAFE_SEGMENT = new Set(["__proto__", "prototype", "constructor"]);
+const PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+// Classifies one repository-relative path. kind: "config" (an Obsidian file), "build" (a plugin's main.js, manifest.json
+// or styles.css; id names the plugin folder), "theme", "snippet", "managed" (sync.json and the shared plugin settings),
+// or null for everything else.
+function classify(path, configDir = ".obsidian") {
+  if (typeof path !== "string" || !path) return null;
+  if (path === SYNC_FILE) return { kind: "managed", file: "sync" };
+  if (path === LAYOUT_FILE) return { kind: "managed", file: "layout" };
+  if (path.startsWith(`${SHARED_PLUGINS}/`)) {
+    const name = path.slice(SHARED_PLUGINS.length + 1);
+    return /^[^/]+\.json$/.test(name) && PLUGIN_ID.test(name.slice(0, -5)) ? { kind: "managed", file: "plugin", id: name.slice(0, -5) } : null;
+  }
+  if (!path.startsWith(`${configDir}/`)) return null;
+  const parts = path.slice(configDir.length + 1).split("/");
+  if (parts.length === 1) return CONFIG_FILES.includes(parts[0]) ? { kind: "config", name: parts[0] } : null;
+  if (parts[0] === "plugins" && parts.length === 3 && PLUGIN_ID.test(parts[1]) && PLUGIN_BUILD.includes(parts[2])) return { kind: "build", id: parts[1], name: parts[2] };
+  if (parts[0] === "themes" && parts.length === 3 && !parts[1].startsWith(".") && THEME_FILES.includes(parts[2])) return { kind: "theme", name: parts[1] };
+  if (parts[0] === "snippets" && parts.length === 2 && !parts[1].startsWith(".") && parts[1].endsWith(".css")) return { kind: "snippet", name: parts[1].slice(0, -4) };
+  return null;
+}
+
+// sync.json → a normalized description, or { error, schema } when it cannot be used. A newer schema is not an error
+// of the file: this build is too old to read it.
+function parseSync(text) {
+  let raw;
+  try { raw = JSON.parse(text); } catch (error) { return { error: "invalid", detail: error.message }; }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "invalid", detail: "not an object" };
+  if (raw.schema !== SCHEMA) return Number.isInteger(raw.schema) && raw.schema > SCHEMA ? { error: "newer", schema: raw.schema } : { error: "invalid", detail: "schema" };
+  const maintainers = raw.maintainers === undefined ? [...DEFAULT_MAINTAINERS]
+    : Array.isArray(raw.maintainers) && raw.maintainers.every(login => typeof login === "string" && /^[a-z0-9-]{1,39}$/i.test(login)) ? raw.maintainers.map(login => login.toLowerCase()) : null;
+  if (!maintainers) return { error: "invalid", detail: "maintainers" };
+  const plugins = {};
+  for (const [id, entry] of Object.entries(raw.plugins || {})) {
+    if (!PLUGIN_ID.test(id) || !entry || typeof entry !== "object") return { error: "invalid", detail: `plugins.${id}` };
+    const policy = entry.policy;
+    if (!POLICIES.includes(policy)) return { error: "invalid", detail: `plugins.${id}.policy` };
+    const keys = policy === "keys" ? entry.keys : undefined, local = entry.local || [];
+    if (policy === "keys" && (!Array.isArray(keys) || !keys.every(validPath))) return { error: "invalid", detail: `plugins.${id}.keys` };
+    if (!Array.isArray(local) || !local.every(validPath)) return { error: "invalid", detail: `plugins.${id}.local` };
+    const defaults = entry.defaults === undefined ? {} : entry.defaults;
+    if (!defaults || typeof defaults !== "object" || Array.isArray(defaults) || Object.keys(defaults).some(key => UNSAFE_SEGMENT.has(key))) return { error: "invalid", detail: `plugins.${id}.defaults` };
+    plugins[id] = Object.freeze({ policy, keys: keys ? [...keys] : undefined, local: [...local], defaults });
+  }
+  const startup = Array.isArray(raw.startup) ? raw.startup.filter(validStartup) : [];
+  return { schema: SCHEMA, maintainers, plugins, startup };
+}
+
+function validPath(path) {
+  return typeof path === "string" && path.length > 0 && path.length <= 200 && path.split(".").every(part => part && !UNSAFE_SEGMENT.has(part));
+}
+function validStartup(step) {
+  if (!step || typeof step !== "object") return false;
+  if (!["right", "left", "tab"].includes(step.place || "tab")) return false;
+  if (step.view !== undefined) return typeof step.view === "string" && /^[A-Za-z0-9._-]{1,100}$/.test(step.view) && (step.state === undefined || (step.state && typeof step.state === "object"));
+  return typeof step.file === "string" && step.file.length <= 500 && !step.file.startsWith("/") && !step.file.split("/").includes("..");
+}
+
+const policyOf = (sync, id) => sync?.plugins?.[id] || { policy: "local", local: [], defaults: {} };
+const split = path => path.split(".");
+function getPath(object, path) {
+  let value = object;
+  for (const part of split(path)) { if (!value || typeof value !== "object" || !Object.prototype.hasOwnProperty.call(value, part)) return undefined; value = value[part]; }
+  return value;
+}
+function setPath(object, path, value) {
+  const parts = split(path); let target = object;
+  for (const part of parts.slice(0, -1)) {
+    if (!target[part] || typeof target[part] !== "object" || Array.isArray(target[part])) target[part] = {};
+    target = target[part];
+  }
+  target[parts.at(-1)] = value;
+}
+function deletePath(object, path) {
+  const parts = split(path); let target = object;
+  for (const part of parts.slice(0, -1)) { if (!target || typeof target !== "object") return; target = target[part]; }
+  if (target && typeof target === "object") delete target[parts.at(-1)];
+}
+const clone = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+
+// The shared part of a plugin's settings: every key (policy "shared") or the listed paths ("keys"), minus "local" paths.
+function project(data, entry) {
+  const out = {};
+  if (!data || typeof data !== "object" || Array.isArray(data) || entry.policy === "local") return out;
+  const roots = entry.policy === "keys" ? entry.keys : Object.keys(data).filter(key => !UNSAFE_SEGMENT.has(key));
+  for (const path of roots) { const value = getPath(data, path); if (value !== undefined) setPath(out, path, clone(value)); }
+  for (const path of entry.local) deletePath(out, path);
+  return out;
+}
+
+// Local data.json with the shared values applied: shared paths take the shared value, local paths inside them keep this
+// device's value, every other key stays. Missing keys listed in `defaults` are filled in.
+function merge(local, shared, entry) {
+  const base = local && typeof local === "object" && !Array.isArray(local) ? clone(local) : {};
+  if (entry.policy === "local") return applyDefaults(base, entry);
+  const values = project(shared, entry);
+  const roots = entry.policy === "keys" ? entry.keys.filter(path => getPath(values, path) !== undefined) : Object.keys(values);
+  for (const root of roots) {
+    const next = clone(getPath(values, root));
+    for (const path of entry.local.filter(path => path.startsWith(`${root}.`))) {
+      const inner = path.slice(root.length + 1), kept = getPath(local, path);
+      if (next && typeof next === "object" && !Array.isArray(next)) { if (kept === undefined) deletePath(next, inner); else setPath(next, inner, clone(kept)); }
+    }
+    setPath(base, root, next);
+  }
+  return applyDefaults(base, entry);
+}
+function applyDefaults(base, entry) {
+  for (const [key, value] of Object.entries(entry.defaults || {})) if (!Object.prototype.hasOwnProperty.call(base, key)) base[key] = clone(value);
+  return base;
+}
+
+// Three-way choice per top-level key of the shared projection: what this device changed since the last agreed state
+// wins on a maintainer's device; remote changes win otherwise. Without an agreed state (a second maintainer device, lost
+// state) the shared file wins: only later changes on this device are captured.
+function threeWay(base, local, remote, preferLocal) {
+  if (!preferLocal || !base) return clone(remote);
+  const out = {};
+  for (const key of new Set([...Object.keys(remote), ...Object.keys(local)])) {
+    const value = same(local[key], base?.[key]) ? remote[key] : local[key];
+    if (value !== undefined) out[key] = clone(value);
+  }
+  return out;
+}
+
+// Canonical JSON: sorted keys, for comparisons that ignore key order.
+function stable(value) {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (value && typeof value === "object") return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
+  return JSON.stringify(value ?? null);
+}
+const same = (a, b) => stable(a) === stable(b);
+// JSON with two-space indent and LF. Obsidian writes its own files without a final newline; files in the repository's
+// folders end with one.
+const formatJson = (value, newline = true) => `${JSON.stringify(value, null, 2)}${newline ? "\n" : ""}`;
+
+// Values that must never reach the shared repository: device paths, secrets and tokens. Returns the offending leaf
+// paths. Numbers and booleans are never secrets.
+const SECRET_KEY = /(?:api[-_]?key|token|secret|password|passphrase|credential|cookie|session)/i;
+const DEVICE_PATH = /^(?:\/(?:Users|home|private|var|tmp|opt|Volumes)\/|[A-Za-z]:[\\/]|\\\\|~\/)/;
+const secretValue = item => typeof item === "string" ? item !== "" && !/^\d+(?:\.\d+)?$/.test(item) : item !== null && typeof item === "object" ? JSON.stringify(item) !== "{}" && JSON.stringify(item) !== "[]" : false;
+function unsafePaths(value, prefix = "") {
+  const found = [];
+  if (Array.isArray(value)) value.forEach((item, index) => found.push(...unsafePaths(item, `${prefix}[${index}]`)));
+  else if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) {
+      const path = prefix ? `${prefix}.${key}` : key;
+      if (SECRET_KEY.test(key) && secretValue(item)) found.push(path);
+      else found.push(...unsafePaths(item, path));
+    }
+  } else if (typeof value === "string" && DEVICE_PATH.test(value)) found.push(prefix);
+  return found;
+}
+// The projection without unsafe values: only the offending leaf (object key or array item) is left out.
+function scrub(projection) {
+  const removed = [];
+  const walk = (value, prefix) => {
+    if (Array.isArray(value)) {
+      const out = [];
+      value.forEach((item, index) => { const path = `${prefix}[${index}]`; if (typeof item === "string" && DEVICE_PATH.test(item)) removed.push(path); else out.push(walk(item, path)); });
+      return out;
+    }
+    if (value && typeof value === "object") {
+      const out = {};
+      for (const [key, item] of Object.entries(value)) {
+        const path = prefix ? `${prefix}.${key}` : key;
+        if ((SECRET_KEY.test(key) && secretValue(item)) || (typeof item === "string" && DEVICE_PATH.test(item))) { removed.push(path); continue; }
+        out[key] = walk(item, path);
+      }
+      return out;
+    }
+    return value;
+  };
+  const value = walk(projection, "");
+  return { value: removed.length ? value : projection, removed };
+}
+
+// Splits the engine's changed paths for commit. entries: strings, or porcelain entries { path, x, y, untracked } /
+// { path, status }. untracked: optional Set of untracked paths for plain strings; an unknown state counts as tracked.
+// Members may change types.json (property types are team content); every other shared file is the maintainers'. A
+// maintainer shares plugin builds only for plugins in the shared enabled list (and Orbit Sync itself).
+// holdRevert: paths that keep coming back; they are held instead of being undone again.
+function filterPaths(entries, { configDir = ".obsidian", maintainer, enabled = null, untracked = null, self = "orbit-sync", holdRevert = null } = {}) {
+  const stage = [], revert = [], held = [];
+  for (const entry of entries || []) {
+    const path = typeof entry === "string" ? entry : entry?.path;
+    if (typeof path !== "string") continue;
+    const status = typeof entry === "object" && entry ? String(entry.status ?? `${entry.x ?? ""}${entry.y ?? ""}`) : "";
+    const isUntracked = status === "??" || (typeof entry === "object" && entry?.untracked === true) || !!untracked?.has?.(path);
+    const kind = classify(path, configDir);
+    if (!kind) {
+      // Other files inside the configuration folder (data.json, workspace.json, caches) never leave the device.
+      if (path.startsWith(`${configDir}/`)) held.push(path); else stage.push(path);
+      continue;
+    }
+    if (maintainer) {
+      // Builds of plugins outside the shared list stay on the device, unless a tracked build is being deleted.
+      const deleted = typeof entry === "object" && entry && (entry.x === "D" || entry.y === "D" || /D/.test(String(entry.status || "")));
+      if (kind.kind === "build" && kind.id !== self && enabled && !enabled.has(kind.id) && !(deleted && !isUntracked)) held.push(path); else stage.push(path);
+    } else if (kind.kind === "config" && kind.name === "types.json") stage.push(path);
+    else if (isUntracked || holdRevert?.has?.(path)) held.push(path);
+    else revert.push(path);
+  }
+  return { stage, revert, held };
+}
+
+function compareVersions(a, b) {
+  const pa = String(a || "0").split(/[.-]/).map(n => parseInt(n, 10) || 0), pb = String(b || "0").split(/[.-]/).map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) { const d = (pa[i] || 0) - (pb[i] || 0); if (d) return d > 0 ? 1 : -1; }
+  return 0;
+}
+
+// The managed block of the vault's .gitignore: named exceptions for the shared Obsidian files, so a plugin, theme or
+// snippet the maintainers turn on is shared without wildcards (devices on Obsidian Git commit every file that is not
+// ignored). It assumes the usual `.obsidian/*` rules above it and re-ignores everything else inside a named folder.
+// Deterministic: sorted, built from the shared lists, so two maintainer devices write the same text.
+const GITIGNORE_BEGIN = "# BEGIN Orbit Sync: shared Obsidian files (written by Orbit Sync on maintainer devices; edit outside this block)";
+const GITIGNORE_END = "# END Orbit Sync";
+// The Obsidian files the team shares as they are (decision D-20261022-5). hotkeys.json, backlink.json, switcher.json,
+// page-preview.json, daily-notes.json, canvas.json and note-composer.json stay personal: the block never names them.
+const GITIGNORE_CONFIG = Object.freeze(["app.json", "appearance.json", "community-plugins.json", "core-plugins.json", "types.json"]);
+const ignoreName = name => String(name).replace(/[\\*?[\]!#]/g, char => `\\${char}`).replace(/ +$/, match => match.replace(/ /g, "\\ "));
+function gitignoreBlock({ configDir = ".obsidian", plugins = [], theme = "", snippets = [] }) {
+  const dir = configDir, lines = [GITIGNORE_BEGIN];
+  for (const name of [...GITIGNORE_CONFIG].sort()) lines.push(`!${dir}/${name}`);
+  const ids = [...new Set(plugins)].filter(id => typeof id === "string" && PLUGIN_ID.test(id)).sort();
+  // Each folder line is followed by a re-ignore of its other contents, so the block stays safe in a vault without
+  // hand-written `.obsidian/*` rules.
+  if (ids.length) lines.push(`!${dir}/plugins/`, `${dir}/plugins/*`);
+  for (const id of ids) lines.push(`!${dir}/plugins/${id}/`, `${dir}/plugins/${id}/*`, ...PLUGIN_BUILD.map(file => `!${dir}/plugins/${id}/${file}`));
+  if (typeof theme === "string" && theme && !theme.startsWith(".") && !/[/\n]/.test(theme)) {
+    const name = ignoreName(theme);
+    lines.push(`!${dir}/themes/`, `${dir}/themes/*`, `${dir}/themes/*/*`, `!${dir}/themes/${name}/`, `${dir}/themes/${name}/*`, ...THEME_FILES.map(file => `!${dir}/themes/${name}/${file}`));
+  }
+  const names = [...new Set(snippets)].filter(name => typeof name === "string" && name && !name.startsWith(".") && !/[/\n]/.test(name)).sort();
+  if (names.length) lines.push(`!${dir}/snippets/`, `${dir}/snippets/*`, ...names.map(name => `!${dir}/snippets/${ignoreName(name)}.css`));
+  lines.push(GITIGNORE_END);
+  return lines.join("\n");
+}
+// { before, block, after } of a .gitignore text; block is "" when it has none.
+function splitGitignore(text) {
+  const value = String(text || ""), start = value.indexOf(GITIGNORE_BEGIN);
+  if (start < 0) return { before: value, block: "", after: "" };
+  const endAt = value.indexOf(GITIGNORE_END, start);
+  if (endAt < 0) return { before: value, block: "", after: "" };
+  const end = endAt + GITIGNORE_END.length;
+  return { before: value.slice(0, start), block: value.slice(start, end), after: value.slice(end) };
+}
+// The .gitignore text with the block replaced (or appended after one blank line).
+function withGitignoreBlock(text, block) {
+  const parts = splitGitignore(text);
+  if (parts.block) return `${parts.before}${block}${parts.after}`;
+  const base = parts.before.replace(/\n*$/, "");
+  return `${base}${base ? "\n\n" : ""}${block}\n`;
+}
+
+// Startup steps with {login} and {alias} resolved; steps that need an unknown value are dropped.
+function resolveStartup(steps, values) {
+  const fill = text => text.replace(/\{(login|alias)\}/g, (match, key) => values[key] ?? "\u0000");
+  const deep = value => typeof value === "string" ? fill(value) : Array.isArray(value) ? value.map(deep)
+    : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, deep(item)])) : value;
+  return steps.map(step => deep(step)).filter(step => !JSON.stringify(step).includes("\\u0000"));
+}
+
+module.exports = {
+  SCHEMA, SYNC_FILE, SHARED_PLUGINS, LAYOUT_FILE, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
+  gitignoreBlock, splitGitignore, withGitignoreBlock, GITIGNORE_BEGIN, GITIGNORE_END, GITIGNORE_CONFIG,
+  classify, parseSync, policyOf, project, merge, threeWay, stable, same, formatJson, unsafePaths, scrub, filterPaths,
+  compareVersions, resolveStartup, clone,
+};
+
+},
+"orbit-sync/src/conflicts.js": (module, exports) => {
+"use strict";
+
+// Conflict records and the resolver. A record is a small JSON file in the store's conflicts folder that the merge commit
+// carries to everyone; the file keeps the local text, the record holds the other side's text. Resolving changes the note
+// (or not) and deletes the record, which is an ordinary synced change. Old Orbit builds ignore the folder.
+const { Modal } = require("obsidian");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { resolveAnchor, normalized } = __orbitUse("orbit-collab-core/comment-anchor.js");
+const { formatJson, matches, tokens } = __orbitUse("orbit-sync/src/merge.js");
+
+// text, frontmatter, json: a passage or value; binary: the other version is a copy file; deleted: one side deleted a file
+// the other changed or renamed (deletedBy names who deleted it); moved: a file was set aside as copyPath because the other
+// side made its name a folder; special: a symbolic link or submodule both changed, ours kept.
+const KINDS = new Set(["text", "frontmatter", "json", "binary", "deleted", "moved", "special"]);
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const str = value => (typeof value === "string" ? value : "");
+function validRecord(value) {
+  if (!value || typeof value !== "object" || value.schema !== 1 || !ID.test(value.id) || typeof value.path !== "string" || !value.path || !KINDS.has(value.kind)) return null;
+  const number = key => (Number.isInteger(value[key]) && value[key] >= 0 ? value[key] : 0);
+  return { schema: 1, id: value.id, path: value.path, kind: value.kind, at: Number(value.at) || 0, line: number("line"), from: number("from"), to: Math.max(number("from"), number("to")),
+    quote: str(value.quote), prefix: str(value.prefix), suffix: str(value.suffix), base: str(value.base), ours: str(value.ours), theirs: str(value.theirs),
+    oursLogin: str(value.oursLogin), theirsLogin: str(value.theirsLogin), copyPath: str(value.copyPath), pointer: Array.isArray(value.pointer) ? value.pointer : null,
+    deletedBy: value.deletedBy === "ours" ? "ours" : "theirs" };
+}
+// The kept passage in the note's current text: Comments' strict anchor rule (exact context; text is written there, so
+// nothing is ever found by similarity), then a unique quote, then the unique place between prefix and suffix for a
+// passage that is empty on this side.
+function locatePassage(raw, record) {
+  const text = normalized(raw);
+  if (record.quote.trim() && record.quote.length <= 4000) {
+    try {
+      const found = resolveAnchor({ kind: "range", path: record.path, documentKey: "", documentHash: "0".repeat(64), textHash: "0".repeat(64),
+        from: record.from, to: record.to, quote: record.quote, prefix: record.prefix.slice(-64), suffix: record.suffix.slice(0, 64) }, raw, [], { strict: true });
+      if (found.status === "attached") return { from: found.from, to: found.to };
+    } catch { /* Fall through to the plain search. */ }
+  }
+  const unique = needle => { const at = text.indexOf(needle); return at >= 0 && text.indexOf(needle, at + 1) < 0 ? at : -1; };
+  if (record.quote) { const at = unique(record.quote); return at >= 0 ? { from: at, to: at + record.quote.length } : null; }
+  if (record.prefix || record.suffix) { const at = unique(record.prefix + record.suffix); return at >= 0 ? { from: at + record.prefix.length, to: at + record.prefix.length } : null; }
+  return null;
+}
+function setAt(root, pointer, value) {
+  let parent = root;
+  for (let index = 0; index < pointer.length; index++) {
+    const step = pointer[index], last = index === pointer.length - 1;
+    const key = step && typeof step === "object" ? (Array.isArray(parent) ? parent.findIndex(item => String(item?.id) === String(step.id)) : -1) : step;
+    if (key === -1 || parent === null || typeof parent !== "object" || !(key in parent)) throw new Error(t("The changed value is no longer in the file. Open it and edit it by hand."));
+    if (last) parent[key] = value; else parent = parent[key];
+  }
+  return root;
+}
+
+class ConflictStore {
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.records = new Map(); this.files = new Map(); this.loaded = false; }
+  get folder() { return this.plugin.conflictFolder(); }
+  // Records from the active layout's folder and, while legacy ones remain after the store moved, the other layout's.
+  async load() {
+    const adapter = this.app.vault.adapter, next = new Map(), files = new Map();
+    const folders = this.plugin.conflictFolders?.() || [this.folder];
+    for (const folder of [this.folder, ...folders.filter(item => item !== this.folder)]) {
+      try {
+        if (!await adapter.exists(folder)) continue;
+        for (const file of (await adapter.list(folder)).files) {
+          if (!file.endsWith(".json")) continue;
+          try { const record = validRecord(JSON.parse(await adapter.read(file))); if (record && !next.has(record.id)) { next.set(record.id, record); files.set(record.id, file); } } catch { /* A half-synced record is read next time. */ }
+        }
+      } catch { /* No folder: no conflicts. */ }
+    }
+    const changed = next.size !== this.records.size || [...next.keys()].some(id => !this.records.has(id));
+    this.records = next; this.files = files; this.loaded = true;
+    return changed;
+  }
+  list() { return [...this.records.values()].sort((a, b) => b.at - a.at); }
+  get(id) { return this.records.get(id) || null; }
+  summary(record) {
+    return { id: record.id, path: record.path, line: record.line, from: record.from, to: record.to, quote: record.quote,
+      logins: [...new Set([record.oursLogin, record.theirsLogin].filter(Boolean))], at: record.at, kind: record.kind, copyPath: record.copyPath };
+  }
+  async remove(record) {
+    const path = this.files.get(record.id) || `${this.folder}/${record.id}.json`, file = this.app.vault.getAbstractFileByPath(path);
+    if (file) await this.app.vault.delete(file); else if (await this.app.vault.adapter.exists(path)) await this.app.vault.adapter.remove(path);
+    this.records.delete(record.id);
+  }
+  async removeCopy(record) {
+    const copy = record.copyPath && this.app.vault.getAbstractFileByPath(record.copyPath);
+    if (copy) await this.app.vault.delete(copy);
+  }
+  // choice: "keep" (the file stays as it is), "theirs" (the other version replaces the kept passage), "both" (the other
+  // version goes below the kept passage as its own paragraph).
+  async resolve(id, choice) {
+    const record = this.get(id);
+    if (!record) throw new Error(t("This conflict was already resolved."));
+    if (!["keep", "theirs", "both"].includes(choice)) throw new Error(t("Choose keep, theirs or both."));
+    if (choice !== "keep") {
+      const file = this.app.vault.getAbstractFileByPath(record.path);
+      if (record.kind === "moved" || record.kind === "special") throw new Error(t("Only one version of this file can stay."));
+      if (record.kind === "deleted") {
+        if (choice !== "theirs") throw new Error(t("Only one version of this file can stay."));
+        if (file && file.extension !== undefined) await this.app.vault.delete(file);
+        await this.remove(record); return;
+      }
+      if (record.kind === "binary") {
+        const copy = record.copyPath && this.app.vault.getAbstractFileByPath(record.copyPath);
+        if (!copy) throw new Error(t("The other version's copy is gone."));
+        if (choice === "theirs") {
+          const data = await this.app.vault.readBinary(copy);
+          if (file) await this.app.vault.modifyBinary(file, data); else await this.app.vault.createBinary(record.path, data);
+          await this.app.vault.delete(copy);
+        }
+        await this.remove(record); return;
+      }
+      if (!file || file.extension === undefined) throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path: record.path }));
+      if (record.kind === "json") {
+        if (choice !== "theirs" || !record.pointer) throw new Error(t("Only one version of a setting can stay."));
+        await this.app.vault.process(file, raw => formatJson(setAt(JSON.parse(raw), record.pointer, JSON.parse(record.theirs)), raw));
+      } else {
+        if (!record.theirs && !record.copyPath && choice === "both") throw new Error(t("The other version is empty."));
+        if (!record.theirs && record.copyPath) throw new Error(t("The other version is too long to insert here. Compare it with the copy {path}.", { path: record.copyPath }));
+        await this.edit(file, record, (text, at) => {
+          if (choice === "theirs") return { from: at.from, to: at.to, insert: record.theirs };
+          const kept = text.slice(at.from, at.to), gap = kept.endsWith("\n\n") ? "" : kept.endsWith("\n") ? "\n" : "\n\n";
+          return { from: at.to, to: at.to, insert: gap + record.theirs + (record.theirs.endsWith("\n") || text.slice(at.to).startsWith("\n") ? "" : "\n") };
+        });
+      }
+    } else if (record.kind === "binary") await this.removeCopy(record);
+    await this.remove(record);
+  }
+  // Applies a change through the open editor when the note is open (cursor and undo history kept), else through the vault.
+  async edit(file, record, change) {
+    const view = this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).find(item => item?.file?.path === file.path && item.editor);
+    const apply = raw => {
+      const text = normalized(raw), at = locatePassage(raw, record);
+      if (!at) throw new Error(t("The passage changed since the conflict. Open the note and edit it by hand."));
+      return { text, ...change(text, at) };
+    };
+    if (view) {
+      const editor = view.editor, result = apply(editor.getValue());
+      // Offsets are in LF text; CodeMirror's document is LF too.
+      editor.replaceRange(result.insert, editor.offsetToPos(result.from), editor.offsetToPos(result.to));
+      await view.save?.();
+      return;
+    }
+    await this.app.vault.process(file, raw => {
+      const crlf = /\r\n/.test(raw), result = apply(raw), next = result.text.slice(0, result.from) + result.insert + result.text.slice(result.to);
+      return crlf ? next.replace(/\n/g, "\r\n") : next;
+    });
+  }
+}
+
+// Words that differ between the two versions (kept for scripts that used it; the card uses conflict-card.diffSegments).
+function changedRuns(a, b) {
+  const ta = tokens(a), tb = tokens(b), pairs = matches(ta, tb), runs = [[], []];
+  let i = 0, j = 0;
+  const flush = (side, from, to, list) => { const text = list.slice(from, to).join("").trim(); if (text) runs[side].push(text); };
+  for (const [x, y] of [...pairs, [ta.length, tb.length]]) { if (x > i) flush(0, i, x, ta); if (y > j) flush(1, j, y, tb); i = x + 1; j = y + 1; }
+  return runs;
+}
+
+// The resolver: the shared conflict card (conflict-card.js) at full size in a modal.
+class ConflictModal extends Modal {
+  constructor(plugin, record) { super(plugin.app); this.plugin = plugin; this.record = record; }
+  onOpen() {
+    this.modalEl.classList.add("orbit-ui-modal", "orbit-sync-resolver");
+    this.modalEl.setAttribute("aria-label", t("Sync conflict"));
+    this.plugin.renderConflictInto(this.contentEl, this.record, { compact: false, onDone: () => window.setTimeout(() => this.close(), 600), onOpen: async () => { this.close(); await this.plugin.revealConflict(this.record); } });
+  }
+  onClose() { this.contentEl.replaceChildren(); }
+}
+module.exports = { ConflictStore, ConflictModal, validRecord, locatePassage, changedRuns };
+
+},
+"orbit-sync/src/merge.js": (module, exports) => {
+"use strict";
+
+// Three-way file merge for Orbit Sync. Pure: no Obsidian, no Git, no file system. Inputs are Buffers (or null for a missing
+// side); the result keeps the local side ("ours") wherever both sides changed the same thing, so nobody who is typing sees
+// their text replaced, and every such place becomes a conflict record carrying the other side's text.
+const MAX_D = 1500, CONTEXT = 64;
+const CODE = new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx", "css", "scss", "less", "py", "sh", "bash", "zsh", "ps1", "bat", "cmd", "rb", "go", "rs",
+  "java", "kt", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "php", "pl", "lua", "r", "sql", "yml", "yaml", "toml", "ini", "cfg", "conf", "html", "htm", "xml", "svg",
+  "vue", "svelte", "lock", "gitignore", "gitattributes", "editorconfig", "env"]);
+const JSON_EXT = new Set(["json", "canvas"]);
+const LFS = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/;
+// Front matter keys merged as sets (contributor lists such as Author, tags) and keys merged to the later date (`updated`):
+// the suite's property model (properties.js SET_KEYS / LATEST_KEYS) plus older spellings. Compared in lowercase.
+const properties = __orbitUse("orbit-collab-core/properties.js");
+const LIST_KEYS = new Set(["tags", "tag", "aliases", "alias", "cssclasses", "cssclass", ...properties.SET_KEYS].map(key => key.toLowerCase()));
+const DATE_KEY = /^(updated|modified|last_?modified|lastmod|date_?modified|date_?updated|updated_?at|modified_?at|mtime)$/i;
+const LATEST = new Set(properties.LATEST_KEYS.map(key => key.toLowerCase()));
+const latestKey = key => DATE_KEY.test(key) || LATEST.has(key.toLowerCase());
+// Tokens for the word-level merge: one token per CJK character, runs of letters and digits, runs of spaces, each newline,
+// and every other character on its own.
+const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uffef";
+const TOKEN = new RegExp(`\\n|[^\\S\\n]+|[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}\\p{M}_])+|[\\s\\S]`, "gu");
+
+const tokens = text => text.match(TOKEN) || [];
+const lines = text => text.match(/[^\n]*\n|[^\n]+$/g) || [];
+const join = parts => parts.join("");
+const same = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
+const extension = path => {
+  const name = String(path).split("/").at(-1).toLowerCase();
+  if (name.endsWith(".excalidraw.md")) return "excalidraw.md";
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1) : dot === 0 ? name.slice(1) : "";
+};
+
+// Myers' O(ND) difference algorithm; returns the matched index pairs in order. Common ends are trimmed first; a middle that
+// needs more than MAX_D edits counts as replaced as a whole, which only makes the merge more cautious, never wrong.
+function matches(a, b) {
+  const pairs = [];
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) { pairs.push([start, start]); start++; }
+  let endA = a.length, endB = b.length;
+  const tail = [];
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; tail.push([endA, endB]); }
+  const middle = myers(a.slice(start, endA), b.slice(start, endB));
+  if (middle) for (const [x, y] of middle) pairs.push([x + start, y + start]);
+  return pairs.concat(tail.reverse());
+}
+function myers(a, b) {
+  const n = a.length, m = b.length, max = n + m;
+  if (!n || !m) return [];
+  const off = max + 1, v = new Int32Array(2 * max + 3), trace = [];
+  for (let d = 0; d <= max; d++) {
+    if (d > MAX_D) return null;
+    trace.push(v.slice(off - d, off + d + 1));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1, y = x - k;
+      while (x < n && y < m && a[x] === b[y]) { x++; y++; }
+      v[off + k] = x;
+      if (x >= n && y >= m) return backtrack(trace, d, n, m);
+    }
+  }
+  return [];
+}
+function backtrack(trace, depth, n, m) {
+  const pairs = [];
+  let x = n, y = m;
+  for (let d = depth; d > 0; d--) {
+    const snapshot = trace[d], get = k => snapshot[k + d], k = x - y;
+    const prevK = k === -d || (k !== d && get(k - 1) < get(k + 1)) ? k + 1 : k - 1, prevX = get(prevK), prevY = prevX - prevK;
+    while (x > prevX && y > prevY) { pairs.push([x - 1, y - 1]); x--; y--; }
+    x = prevX; y = prevY;
+  }
+  while (x > 0 && y > 0) { pairs.push([x - 1, y - 1]); x--; y--; }
+  return pairs.reverse();
+}
+
+// diff3: splits the three sequences into stable runs (equal everywhere) and unstable chunks between them.
+function chunks(base, ours, theirs) {
+  const mo = new Array(base.length), mt = new Array(base.length), result = [];
+  for (const [i, j] of matches(base, ours)) mo[i] = j;
+  for (const [i, k] of matches(base, theirs)) mt[i] = k;
+  let i = 0, j = 0, k = 0;
+  for (;;) {
+    if (i < base.length && mo[i] === j && mt[i] === k) {
+      const last = result.at(-1);
+      if (last?.stable) last.items.push(base[i]); else result.push({ stable: true, items: [base[i]] });
+      i++; j++; k++; continue;
+    }
+    let next = i;
+    while (next < base.length && (mo[next] === undefined || mt[next] === undefined)) next++;
+    const endJ = next < base.length ? mo[next] : ours.length, endK = next < base.length ? mt[next] : theirs.length;
+    if (next > i || endJ > j || endK > k) result.push({ stable: false, base: base.slice(i, next), ours: ours.slice(j, endJ), theirs: theirs.slice(k, endK) });
+    if (next >= base.length) break;
+    i = next; j = endJ; k = endK;
+  }
+  return result;
+}
+// One chunk's outcome: the side that changed, the same change once, or null for a true conflict.
+function settle(chunk) {
+  if (same(chunk.ours, chunk.base) || same(chunk.ours, chunk.theirs)) return chunk.theirs;
+  if (same(chunk.theirs, chunk.base)) return chunk.ours;
+  return null;
+}
+// Word-level merge of one conflicting passage. Places where the same tokens changed differently keep ours.
+function mergeTokens(base, ours, theirs) {
+  let text = "", clean = true;
+  for (const chunk of chunks(tokens(base), tokens(ours), tokens(theirs))) {
+    if (chunk.stable) { text += join(chunk.items); continue; }
+    const settled = settle(chunk);
+    if (settled) text += join(settled); else { clean = false; text += join(chunk.ours); }
+  }
+  return { text, clean };
+}
+// Line-level three-way merge with an optional word-level pass over conflicting hunks. Offsets refer to the merged text.
+function mergeText(base, ours, theirs, { words = true } = {}) {
+  let text = "";
+  const conflicts = [];
+  for (const chunk of chunks(lines(base), lines(ours), lines(theirs))) {
+    if (chunk.stable) { text += join(chunk.items); continue; }
+    const settled = settle(chunk);
+    if (settled) { text += join(settled); continue; }
+    const hunk = { base: join(chunk.base), ours: join(chunk.ours), theirs: join(chunk.theirs) };
+    // Both sides added different lines at the same place (two people appending to a note): keep both, ours first.
+    if (words && !chunk.base.length && hunk.ours.endsWith("\n") && hunk.theirs.endsWith("\n")) { text += hunk.ours + hunk.theirs; continue; }
+    if (words) {
+      const merged = mergeTokens(hunk.base, hunk.ours, hunk.theirs);
+      if (merged.clean) { text += merged.text; continue; }
+      conflicts.push({ from: text.length, to: text.length + merged.text.length, ...hunk });
+      text += merged.text; continue;
+    }
+    conflicts.push({ from: text.length, to: text.length + hunk.ours.length, ...hunk });
+    text += hunk.ours;
+  }
+  return { text, conflicts };
+}
+// Two files added on both sides: their common lines act as the base, so additions on either side are both kept.
+function syntheticBase(ours, theirs) {
+  const a = lines(ours), b = lines(theirs);
+  return join(matches(a, b).map(([i]) => a[i]));
+}
+
+// Front matter: a leading YAML block between --- lines, merged per top-level key.
+function splitFrontMatter(text) {
+  const match = /^---[ \t]*\n([\s\S]*?\n)?---[ \t]*(?:\n|$)/.exec(text);
+  return match ? { yaml: match[1] || "", body: text.slice(match[0].length) } : null;
+}
+const KEY_LINE = /^(?:"([^"]+)"|'([^']+)'|([^\s#:'"\-[{][^:]*?|-[^\s:][^:]*?))[ \t]*:(?=[ \t\r\n]|$)/;
+function yamlBlocks(yaml) {
+  const blocks = [];
+  for (const line of lines(yaml)) {
+    const match = KEY_LINE.exec(line);
+    if (match) blocks.push({ key: (match[1] ?? match[2] ?? match[3]).trim(), text: line });
+    else if (blocks.length) blocks.at(-1).text += line;
+    else blocks.push({ key: "\u0000preamble", text: line });
+  }
+  return blocks;
+}
+const unquote = value => value.trim().replace(/^(["'])([\s\S]*)\1$/, "$2");
+function listItems(block) {
+  const value = lines(block)[0].slice(block.indexOf(":") + 1).trim();
+  if (value.startsWith("[")) {
+    if (!value.endsWith("]")) return null;
+    const inner = value.slice(1, -1).trim();
+    return { flow: true, items: inner ? inner.split(",").map(item => item.trim()).filter(Boolean) : [] };
+  }
+  if (value && !value.startsWith("#")) return { flow: false, items: [value], scalar: true };
+  const items = [];
+  let indent = "  ";
+  for (const line of lines(block).slice(1)) {
+    const match = /^([ \t]*)-[ \t]+(.*?)[ \t]*\n?$/.exec(line);
+    if (match) { indent = match[1]; items.push(match[2]); } else if (line.trim()) return null;
+  }
+  return { flow: false, items, indent };
+}
+function mergeList(key, base, ours, theirs) {
+  const b = base ? listItems(base) : { items: [] }, o = listItems(ours), th = listItems(theirs);
+  if (!b || !o || !th) return null;
+  const known = item => unquote(item), inBase = new Set(b.items.map(known)), inTheirs = new Set(th.items.map(known));
+  // Ours' items without those theirs removed, then theirs' additions in their order.
+  const result = o.items.filter(item => !(inBase.has(known(item)) && !inTheirs.has(known(item))));
+  const present = new Set(result.map(known));
+  for (const item of th.items) if (!inBase.has(known(item)) && !present.has(known(item))) { result.push(item); present.add(known(item)); }
+  const head = ours.slice(0, ours.indexOf(":") + 1), newline = ours.endsWith("\n") ? "\n" : "";
+  if (o.flow || (o.scalar && th.flow)) return `${head} [${result.join(", ")}]${newline}`;
+  if (!result.length) return `${head} []${newline}`;
+  const indent = o.indent ?? th.indent ?? "  ";
+  return `${head}\n${result.map(item => `${indent}- ${item}`).join("\n")}${newline}`;
+}
+function scalar(block) { return block.slice(block.indexOf(":") + 1).trim(); }
+function later(ours, theirs) {
+  const a = unquote(scalar(ours)), b = unquote(scalar(theirs)), x = Date.parse(a), y = Date.parse(b);
+  if (Number.isFinite(x) && Number.isFinite(y)) return y > x ? theirs : ours;
+  return b > a ? theirs : ours;
+}
+// Where a key that leads theirs' front matter goes: after a leading preamble (comments before the first key), if any.
+const firstKey = out => (out[0]?.key === "\u0000preamble" ? 1 : 0);
+function mergeFrontMatter(base, ours, theirs) {
+  const map = blocks => new Map(blocks.map(block => [block.key, block.text]));
+  const b = map(yamlBlocks(base)), o = yamlBlocks(ours), om = map(o), th = yamlBlocks(theirs), tm = map(th);
+  const out = [], conflicts = [];
+  const pick = key => {
+    const bv = b.get(key), ov = om.get(key), tv = tm.get(key);
+    if (ov === tv) return ov;
+    // A date that merges to the later one (`updated`) takes the later side even when the other side kept the base: a
+    // contribution taken back on one device never undoes a change that another device made that day or later.
+    if (latestKey(key) && ov !== undefined && tv !== undefined) return later(ov, tv);
+    if (ov === bv) return tv;
+    if (tv === bv) return ov;
+    // A list that one side deleted and the other changed merges as sets: the deleting side removed every value it had,
+    // so a contributor taken back (the whole Author key, when it came with them) stays gone. Nothing left: the key goes.
+    if (bv !== undefined && (ov === undefined) !== (tv === undefined) && LIST_KEYS.has(key.toLowerCase())) {
+      const empty = `${(ov ?? tv).slice(0, (ov ?? tv).indexOf(":"))}: []\n`, merged = mergeList(key, bv, ov ?? empty, tv ?? empty);
+      if (merged !== null) return listItems(merged)?.items.length ? merged : undefined;
+    }
+    // Deleted on one side and changed on the other: keep the changed value.
+    if (ov === undefined) return tv;
+    if (tv === undefined) return ov;
+    if (latestKey(key)) return later(ov, tv);
+    if (LIST_KEYS.has(key.toLowerCase())) { const merged = mergeList(key, bv, ov, tv); if (merged !== null) return merged; }
+    const trim = text => (text ?? "").replace(/\n$/, "");
+    conflicts.push({ key, base: trim(bv), ours: trim(ov), theirs: trim(tv) });
+    return ov;
+  };
+  const seen = new Set();
+  for (const block of o) { if (seen.has(block.key)) continue; seen.add(block.key); const value = pick(block.key); if (value !== undefined) out.push({ key: block.key, text: value }); }
+  // A key only theirs has goes after the key it follows on their side (not at the end), so the canonical property order
+  // that both sides write survives the merge.
+  let previous = null;
+  for (const block of th) {
+    if (!seen.has(block.key)) {
+      seen.add(block.key);
+      const value = pick(block.key);
+      if (value !== undefined) { const at = previous === null ? -1 : out.findIndex(entry => entry.key === previous); out.splice(at >= 0 ? at + 1 : firstKey(out), 0, { key: block.key, text: value }); }
+    }
+    if (out.some(entry => entry.key === block.key)) previous = block.key;
+  }
+  let yaml = "";
+  for (const block of out) {
+    if (yaml && !yaml.endsWith("\n")) yaml += "\n";
+    const conflict = conflicts.find(item => item.key === block.key);
+    if (conflict) { conflict.from = yaml.length; conflict.to = yaml.length + block.text.replace(/\n$/, "").length; }
+    yaml += block.text;
+  }
+  if (yaml && !yaml.endsWith("\n")) yaml += "\n";
+  return { yaml, conflicts };
+}
+
+// JSON and Canvas: structural three-way merge. Objects by key, arrays of objects with an id by id, everything else whole.
+const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const equal = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+const byId = list => Array.isArray(list) && list.every(item => isObject(item) && (typeof item.id === "string" || typeof item.id === "number"));
+const MISSING = Symbol("missing");
+function mergeValue(base, ours, theirs, pointer, conflicts) {
+  if (equal(ours, theirs)) return ours;
+  if (base !== MISSING && equal(base, ours)) return theirs;
+  if (base !== MISSING && equal(base, theirs)) return ours;
+  if (ours === MISSING) return theirs;
+  if (theirs === MISSING) return ours;
+  if (isObject(ours) && isObject(theirs) && (base === MISSING || isObject(base))) {
+    const b = base === MISSING ? {} : base, result = {};
+    for (const key of [...Object.keys(ours), ...Object.keys(theirs).filter(key => !Object.hasOwn(ours, key))]) {
+      const value = mergeValue(Object.hasOwn(b, key) ? b[key] : MISSING, Object.hasOwn(ours, key) ? ours[key] : MISSING,
+        Object.hasOwn(theirs, key) ? theirs[key] : MISSING, [...pointer, key], conflicts);
+      if (value !== MISSING) result[key] = value;
+    }
+    return result;
+  }
+  if (byId(ours) && byId(theirs) && (base === MISSING || byId(base))) {
+    const index = list => new Map(list.map(item => [String(item.id), item]));
+    const b = base === MISSING ? new Map() : index(base), o = index(ours), th = index(theirs), result = [];
+    const merged = id => mergeValue(b.has(id) ? b.get(id) : MISSING, o.has(id) ? o.get(id) : MISSING, th.has(id) ? th.get(id) : MISSING, [...pointer, { id }], conflicts);
+    for (const item of ours) { const value = merged(String(item.id)); if (value !== MISSING) result.push(value); }
+    // Theirs' new items go after the item they followed on their side, so a group of nodes stays together.
+    let previous = null;
+    for (const item of theirs) {
+      const id = String(item.id);
+      if (!o.has(id)) {
+        const value = merged(id);
+        if (value !== MISSING) {
+          const at = previous === null ? -1 : result.findIndex(entry => String(entry.id) === previous);
+          if (at >= 0) result.splice(at + 1, 0, value); else result.push(value);
+        }
+      }
+      if (result.some(entry => String(entry.id) === id)) previous = id;
+    }
+    return result;
+  }
+  conflicts.push({ pointer, base: base === MISSING ? undefined : base, ours, theirs });
+  return ours;
+}
+function jsonIndent(text) {
+  const match = /\n([ \t]+)\S/.exec(text);
+  if (!match) return /\n/.test(text.trim()) ? 2 : 0;
+  return match[1].startsWith("\t") ? "\t" : match[1].length;
+}
+// Obsidian writes Canvas files with one node or edge per line; keep that layout so the next save does not rewrite the file.
+function canvasText(value) {
+  if (!isObject(value)) return null;
+  const entry = ([key, item]) => Array.isArray(item)
+    ? `\t${JSON.stringify(key)}:[${item.length ? `\n${item.map(element => `\t\t${JSON.stringify(element)}`).join(",\n")}\n\t` : ""}]`
+    : `\t${JSON.stringify(key)}:${JSON.stringify(item)}`;
+  return `{\n${Object.entries(value).map(entry).join(",\n")}\n}`;
+}
+// JSON text in the layout of an existing file: Canvas lines, tabs or spaces, compact, and its final newline.
+function formatJson(value, like) {
+  const indent = jsonIndent(like);
+  const layout = /^\{\n\t"[^"\n]+":\[\n\t\t\{/m.test(like) || /^\{\n\t"[^"\n]+":\[\]/.test(like) ? canvasText(value) : null;
+  return (layout ?? (indent ? JSON.stringify(value, null, indent) : JSON.stringify(value))) + (like.endsWith("\n") ? "\n" : "");
+}
+// Numbers whose text JSON.parse cannot give back (1.0, 1e3, integers past 2^53): a structural merge would rewrite them.
+function unsafeNumbers(text) {
+  const bare = String(text ?? "").replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  return (bare.match(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) || []).some(token => String(Number(token)) !== token);
+}
+function mergeJson(base, ours, theirs) {
+  if ([base, ours, theirs].some(unsafeNumbers)) return null;
+  let b, o, th;
+  try { b = base === null ? MISSING : JSON.parse(base); o = JSON.parse(ours); th = JSON.parse(theirs); } catch { return null; }
+  const conflicts = [], value = mergeValue(b, o, th, [], conflicts), text = formatJson(value, ours);
+  return { text, conflicts: conflicts.map(item => ({ pointer: item.pointer, base: item.base === undefined ? "" : JSON.stringify(item.base, null, 2),
+    ours: JSON.stringify(item.ours, null, 2), theirs: JSON.stringify(item.theirs, null, 2) })) };
+}
+
+function decode(buffer) {
+  if (buffer === null) return null;
+  if (buffer.subarray(0, 8000).includes(0)) return undefined;
+  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buffer); } catch { return undefined; }
+}
+const pad = value => String(value).padStart(2, "0");
+// `<name> (conflict <login> <YYYY-MM-DD HHmm>).<ext>`; the stamp is local time and never holds a colon (Windows).
+function copyPath(path, login, now = new Date()) {
+  const slash = path.lastIndexOf("/"), folder = path.slice(0, slash + 1), name = path.slice(slash + 1), ext = extension(path);
+  const cut = ext && name.toLowerCase().endsWith(`.${ext}`) ? name.slice(0, name.length - ext.length - 1) : name, stem = cut || name;
+  const who = String(login || "unknown").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-");
+  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}${pad(now.getMinutes())}`;
+  return `${folder}${stem} (conflict ${who} ${stamp})${ext && stem !== name ? `.${name.slice(stem.length + 1)}` : ""}`;
+}
+// Where a passage sits in the merged text, with the context the resolver uses to find it again after later edits.
+function locate(text, from, to) {
+  from = Math.min(from, text.length); to = Math.min(Math.max(from, to), text.length);
+  return { line: text.slice(0, from).split("\n").length - 1, from, to, quote: text.slice(from, to),
+    prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT) };
+}
+
+// mergeFile({ path, base, ours, theirs, theirsLogin?, now? }) → { content: Buffer|null, conflicts: [...], copies: [...] }.
+// content null deletes the file. Conflict entries hold kind, line, from, to, quote, prefix, suffix, base, ours, theirs (and
+// pointer for JSON); offsets refer to the merged text with LF line endings.
+function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin = "", now = new Date() }) {
+  if (ours === null && theirs === null) return { content: null, conflicts: [], copies: [] };
+  if (ours === null) return { content: base !== null && theirs.equals(base) ? null : theirs, conflicts: [], copies: [] };
+  if (theirs === null) return { content: base !== null && ours.equals(base) ? null : ours, conflicts: [], copies: [] };
+  if (ours.equals(theirs)) return { content: ours, conflicts: [], copies: [] };
+  if (base !== null && base.equals(ours)) return { content: theirs, conflicts: [], copies: [] };
+  if (base !== null && base.equals(theirs)) return { content: ours, conflicts: [], copies: [] };
+  const ext = extension(path), b = decode(base), o = decode(ours), th = decode(theirs);
+  const binary = () => {
+    const copy = copyPath(path, theirsLogin, now);
+    return { content: ours, copies: [{ path: copy, content: theirs }],
+      conflicts: [{ kind: "binary", line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "", copyPath: copy }] };
+  };
+  // Git LFS pointers are binary in effect: a merged pointer names an object that does not exist.
+  if (ext === "excalidraw.md" || o === undefined || th === undefined || b === undefined || [ours, theirs].some(buffer => LFS.test(buffer.subarray(0, 64).toString("latin1")))) return binary();
+  // Line endings and a byte-order mark follow ours; the merge itself runs on LF text.
+  const crlf = /\r\n/.test(o), bom = o.startsWith("﻿");
+  const clean = text => text === null ? null : text.replace(/^﻿/, "").replace(/\r\n/g, "\n");
+  // A missing final newline (Obsidian's default) would make two appends one conflicting line: merge with one on every
+  // side and take it away again when ours had none.
+  const finalNewline = clean(o).endsWith("\n") || clean(o) === "", withNewline = text => (text === null || text === "" || text.endsWith("\n") ? text : `${text}\n`);
+  const cb = withNewline(clean(b)), co = withNewline(clean(o)), ct = withNewline(clean(th));
+  const trim = text => (!finalNewline && text.endsWith("\n") ? text.slice(0, -1) : text);
+  const finish = (text, conflicts) => {
+    const output = (bom ? "﻿" : "") + (crlf ? text.replace(/\n/g, "\r\n") : text);
+    return { content: Buffer.from(output, "utf8"), conflicts, copies: [] };
+  };
+  if (JSON_EXT.has(ext)) {
+    const merged = mergeJson(cb, co, ct);
+    if (merged) return finish(trim(merged.text), merged.conflicts.map(item => ({ kind: "json", line: 0, from: 0, to: 0, quote: item.ours, prefix: "", suffix: "", ...item })));
+    // Line merge keeps every number's text; a result that is no longer JSON keeps ours whole and records theirs.
+    const lined = mergeText(cb ?? syntheticBase(co, ct), co, ct, { words: false }), text = trim(lined.text);
+    let valid = true;
+    try { JSON.parse(text); } catch { valid = false; }
+    if (valid) return finish(text, lined.conflicts.map(item => ({ kind: "json", pointer: null, ...locate(text, item.from, item.to), base: item.base, ours: item.ours, theirs: item.theirs })));
+    return finish(trim(co), [{ kind: "json", pointer: null, line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: cb ?? "", ours: trim(co), theirs: trim(ct) }]);
+  }
+  const words = !CODE.has(ext) && !JSON_EXT.has(ext);
+  const baseText = cb ?? syntheticBase(co, ct);
+  const fo = words && splitFrontMatter(co), ft = words && splitFrontMatter(ct);
+  if (fo && ft) {
+    const fb = splitFrontMatter(baseText) ?? { yaml: "", body: baseText };
+    const head = mergeFrontMatter(fb.yaml, fo.yaml, ft.yaml), body = mergeText(fb.body, fo.body, ft.body, { words });
+    const prefix = `---\n${head.yaml}---\n`, text = trim(prefix + body.text);
+    const conflicts = [
+      ...head.conflicts.map(item => ({ kind: "frontmatter", ...locate(text, 4 + item.from, 4 + item.to), base: item.base, ours: item.ours, theirs: item.theirs })),
+      ...body.conflicts.map(item => ({ kind: "text", ...locate(text, prefix.length + item.from, prefix.length + item.to), base: item.base, ours: item.ours, theirs: item.theirs })),
+    ];
+    return finish(text, conflicts);
+  }
+  const merged = mergeText(baseText, co, ct, { words }), text = trim(merged.text);
+  return finish(text, merged.conflicts.map(item => ({ kind: "text", ...locate(text, item.from, item.to), base: item.base, ours: item.ours, theirs: item.theirs })));
+}
+
+module.exports = { mergeFile, mergeText, mergeTokens, mergeJson, formatJson, mergeFrontMatter, copyPath, matches, tokens, extension };
+
+},
+"orbit-collab-core/properties.js": (module, exports) => {
+"use strict";
+// Document properties (front matter): one model for the whole suite, the same one that TeamHub's
+// materials/document-metadata.md describes for people and agents. ORDER is the canonical order; keys that it does not
+// list keep their relative order after it. TYPES are the Obsidian property types (`.obsidian/types.json` stores them under
+// lowercase keys). LEGACY_KEYS are keys that older builds and workflows wrote and that the model replaces; migrate()
+// folds them into the canonical keys. Pure functions only: callers decide when to write.
+
+const ORDER = Object.freeze([
+  "added", "updated",
+  "Author", "Agent",
+  "origin", "status",
+  "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
+  "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
+  "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision",
+  "orbit_document_id",
+  "workspace",
+  "aliases", "tags", "cssclasses",
+  "sources",
+]);
+const TYPES = Object.freeze({
+  added: "date", updated: "date", author: "multitext", agent: "multitext", origin: "text", status: "text",
+  orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
+  orbit_kind: "text", orbit_owner: "text", orbit_member: "text", orbit_folder_token: "text",
+  orbit_permission: "text", orbit_editors: "multitext", orbit_assignees: "multitext", orbit_status: "text", orbit_priority: "text",
+  orbit_due: "date", orbit_decision: "text", orbit_document_id: "text", workspace: "text",
+  aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
+});
+// Keys whose lists merge as sets across devices (Orbit Sync's front matter merge): a value one side added stays, a value
+// one side removed goes. `updated` merges to the later date. Every other key merges as a whole value.
+const SET_KEYS = Object.freeze(["Author", "Agent", "orbit_reviewers", "orbit_assignees", "orbit_editors", "aliases", "tags", "cssclasses", "sources"]);
+const LATEST_KEYS = Object.freeze(["updated"]);
+// The fields each kind of document carries. `required` are written when a note of that kind is created or normalized;
+// `optional` may appear. Agent files take only dates (memory facts add `sources`).
+const KINDS = Object.freeze({
+  human: { required: ["added", "updated", "Author"], optional: ["orbit_owner", "Agent", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision", "orbit_document_id", "workspace", "aliases", "tags", "cssclasses", "created"] },
+  "agent-page": { required: ["added", "updated", "Author", "Agent", "origin", "orbit_reviewers"], optional: ["status", "orbit_review", "orbit_review_round", "orbit_review_decision", "orbit_owner", "orbit_document_id", "workspace", "aliases", "tags", "cssclasses", "sources"] },
+  "member-board": { required: ["added", "updated", "Author", "orbit_kind", "orbit_owner", "orbit_member"], optional: ["orbit_folder_token"] },
+  "agent-file": { required: ["added", "updated"], optional: ["sources", "status", "workspace", "name", "description"] },
+});
+// Keys that the model replaces. Attribution variants fold into Author / Agent; the review trail of older agent workflows
+// (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
+// page carries no status (other values, such as review or draft, stay).
+const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
+const listOf = value => Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
+function login(value) {
+  if (typeof value !== "string") return null;
+  const id = value.trim().replace(/^@/, "").toLowerCase();
+  return LOGIN.test(id) ? id : null;
+}
+// The canonical position of a key: its index in ORDER, or after every listed key (stable for unlisted keys).
+const rank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
+// A new object with the same entries in canonical order. Unlisted keys keep their relative order after the listed ones.
+function ordered(frontmatter) {
+  const keys = Object.keys(frontmatter || {});
+  const sorted = keys.map((key, index) => ({ key, index })).sort((a, b) => rank(a.key) - rank(b.key) || a.index - b.index).map(item => item.key);
+  const result = {};
+  for (const key of sorted) result[key] = frontmatter[key];
+  return result;
+}
+// Reorders the object that Obsidian's processFrontMatter passes in place (it serializes in insertion order). Returns true
+// when the order changed.
+function reorder(frontmatter) {
+  if (!frontmatter || typeof frontmatter !== "object") return false;
+  const before = Object.keys(frontmatter), next = ordered(frontmatter), after = Object.keys(next);
+  if (before.every((key, index) => key === after[index])) return false;
+  for (const key of before) delete frontmatter[key];
+  for (const key of after) frontmatter[key] = next[key];
+  return true;
+}
+// The kind of a note from its path and front matter. `section` is Split Explorer's section of the note ("human",
+// "agent" or null when unknown); a note in the Agent section is an agent file unless it is a member board page.
+function kindOf(frontmatter = {}, { section = null } = {}) {
+  if (["personal-tasks", "personal-board"].includes(frontmatter?.orbit_kind)) return "member-board";
+  if (section === "agent") return "agent-file";
+  if (frontmatter?.origin === "agent") return "agent-page";
+  return "human";
+}
+// Folds legacy keys into the model. Returns { frontmatter, changes, kept }: `changes` names each key that was added,
+// changed or removed, `kept` the legacy keys left in place because their values are not valid logins. The input is not
+// modified. Never guesses: valid legacy values join the canonical list (deduplicated, the canonical list's order first),
+// invalid ones keep every legacy key in place. Agent files carry no people: their legacy attribution and empty
+// contributor lists go.
+function migrate(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
+  const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
+  const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
+  const fold = (target, sources, valid) => {
+    const present = sources.filter(key => has(fm, key));
+    if (!present.length) return;
+    const values = present.flatMap(key => listOf(fm[key]));
+    if (values.some(value => !valid(value))) { kept.push(...present); return; }
+    const existing = has(fm, target) ? listOf(fm[target]) : null;
+    const merged = [...new Set([...(existing || []), ...values.map(value => target === "Author" ? login(value) : String(value).trim())])];
+    if (!existing || merged.length !== existing.length) { fm[target] = merged; changes.push(target); }
+    for (const key of present) drop(key);
+  };
+  if (kind === "agent-file") {
+    for (const key of ["orbit_author", "author", "authors"]) drop(key);
+    for (const key of ["Author", "orbit_owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
+  } else {
+    // Legacy scalar ownership survives as orbit_owner when nothing else names an owner.
+    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "orbit_owner") && login(fm.orbit_author)) { fm.orbit_owner = login(fm.orbit_author); changes.push("orbit_owner"); }
+    fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)));
+  }
+  fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()));
+  for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
+  // Member board pages are Orbit-managed Board data: older builds marked some `origin: agent`, which they never carry.
+  if (kind === "member-board") drop("origin");
+  if (has(fm, "status") && fm.status === "approved" && kind !== "agent-file") drop("status");
+  // People tags (`people/<login>`) were written by early builds; Orbit never adds them now.
+  if (has(fm, "tags")) {
+    const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
+    if (rest.length !== tags.length) { if (rest.length) fm.tags = rest; else delete fm.tags; changes.push("tags"); }
+  }
+  return { frontmatter: fm, changes: [...new Set(changes)], kept: [...new Set(kept)] };
+}
+// The required keys a note of `kind` lacks.
+function missing(frontmatter = {}, kind = kindOf(frontmatter)) { return (KINDS[kind]?.required || []).filter(key => !has(frontmatter, key)); }
+
+module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, ordered, reorder, kindOf, migrate, missing, login };
+
+},
 "orbit-sync/src/layout-sync.js": (module, exports) => {
 "use strict";
 
@@ -9454,295 +9763,6 @@ class LayoutSync {
 }
 
 module.exports = { LayoutSync, LAYOUT_FILE, sidebarsOf, sidebarKey, stripMain, validLayoutFile, stripNode };
-
-},
-"orbit-collab-core/account-state.js": (module, exports) => {
-"use strict";
-
-// Account state: what one member's devices must agree on (read marks, archived to-dos, snoozes, delivered banners, the
-// start of the activity feed, the last workspace), shared through Git like every collaboration record. Each account,
-// plugin namespace and device writes one file, `Agent/collaboration/accounts/<login>/<namespace>--<device>.json`, so no
-// two devices ever write the same file and Git never conflicts on it. Reading folds the files of one account and
-// namespace key by key: the newest write wins, a tie goes to the greater device ID, and `null` deletes a key (the
-// tombstone stays until it expires, so an older value elsewhere cannot come back). Values are content-free by contract:
-// IDs, logins, paths, times and small flags, never note or comment text. Other members can read these files; they are
-// collaboration records, not secrets.
-const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
-const { place } = __orbitUse("orbit-collab-core/store-layout.js");
-
-const ACCOUNTS_ROOT_OF = () => place("accounts");
-const SCHEMA = 1;
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const NAMESPACE = /^[a-z][a-z0-9-]{0,31}$/;
-const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
-const FILE = /^([a-z][a-z0-9-]{0,31})--([0-9a-f-]{36})\.json$/;
-// A file stays below FIT_BYTES: when entries would not fit, the oldest go first (reported through onError), so a busy
-// account never reaches MAX_BYTES, where readers would ignore the file.
-const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
-
-const accountFolder = login => `${ACCOUNTS_ROOT_OF()}/${login}`;
-const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
-const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-// JSON values only (no undefined, functions, NaN or Infinity), small enough to keep the files small.
-function validValue(value) {
-  if (value === null) return true;
-  try {
-    const text = JSON.stringify(value);
-    return typeof text === "string" && text.length <= MAX_VALUE && JSON.stringify(JSON.parse(text)) === text;
-  } catch { return false; }
-}
-
-// Strict: the file's own login, namespace and device (also in its name), and entries `key: [value, atMs]`.
-function validateFile(value, name = "") {
-  const fail = () => { throw new Error("Invalid account state file."); };
-  if (!isObject(value) || value.schema !== SCHEMA || !LOGIN.test(value.login) || !NAMESPACE.test(value.namespace) || !DEVICE.test(value.device) || !isObject(value.entries)) fail();
-  if (Object.keys(value).sort().join(",") !== "device,entries,login,namespace,schema") fail();
-  if (name) { const match = FILE.exec(name); if (!match || match[1] !== value.namespace || match[2] !== value.device) fail(); }
-  const entries = Object.entries(value.entries);
-  if (entries.length > MAX_ENTRIES) fail();
-  for (const [key, entry] of entries) {
-    if (!KEY.test(key) || !Array.isArray(entry) || entry.length !== 2 || !Number.isSafeInteger(entry[1]) || entry[1] <= 0 || !validValue(entry[0])) fail();
-  }
-  return value;
-}
-
-// Newest write wins; the same millisecond goes to the greater device ID, so every device folds to the same value.
-function newer(a, b) { return !b || a.at > b.at || (a.at === b.at && a.device > b.device); }
-
-class AccountState {
-  // app: Obsidian's App. login, namespace: this store's account and plugin namespace. device: this device's ID (Orbit
-  // Identity's `api.deviceId()`, a UUID). onChange(keys) runs after other devices' files changed merged values; this
-  // device's own writes never call it. retentionDays: entries older than this are dropped from this device's file and
-  // ignored in other files (call `touch` to keep a long-lived key); a number, or { default, prefixes: { "r:": 30 } } for
-  // shorter lives of busy keys. keep: key prefixes that trimming never drops (long-lived marks such as "feed:").
-  // onError(error) hears about a write that failed or a file that had to drop old entries; `lastError` keeps the latest
-  // until a write succeeds.
-  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, keep = [], clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
-    if (!LOGIN.test(login || "")) throw new Error("Account state needs a valid login.");
-    if (!NAMESPACE.test(namespace || "")) throw new Error("Account state needs a valid namespace.");
-    if (!DEVICE.test(device || "")) throw new Error("Account state needs this device's ID.");
-    Object.assign(this, { app, login, namespace, device, onChange, onError, clock, debounce });
-    const days = isObject(retentionDays) ? retentionDays : { default: retentionDays };
-    this.retention = Math.max(1, Number(days.default) || 180) * DAY;
-    this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {}).filter(([prefix, value]) => prefix && Number(value) > 0)
-      .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY]).sort((a, b) => b[0].length - a[0].length);
-    this.keep = Array.isArray(keep) ? keep.filter(prefix => typeof prefix === "string" && prefix) : [];
-    this.lastError = null; this.trimmed = false;
-    this.own = new Map();      // key -> { value, at } written by this device
-    this.others = new Map();   // file name -> Map(key -> { value, at, device })
-    this.merged = new Map();   // key -> { value, at, device }
-    this.generations = new Map();
-    this.loading = null; this.timer = null; this.writing = Promise.resolve(); this.dirty = false; this.disposed = false; this.refs = [];
-  }
-  get adapter() { return this.app.vault.adapter; }
-  get folder() { return accountFolder(this.login); }
-  get path() { return accountPath(this.login, this.namespace, this.device); }
-  get fileName() { return `${this.namespace}--${this.device}.json`; }
-  name(path) {
-    const prefix = `${this.folder}/`;
-    if (typeof path !== "string" || !path.startsWith(prefix)) return "";
-    const name = path.slice(prefix.length), match = FILE.exec(name);
-    return match && match[1] === this.namespace ? name : "";
-  }
-  retentionFor(key) { for (const [prefix, ms] of this.prefixes) if (key.startsWith(prefix)) return ms; return this.retention; }
-  expired(key, at) { return at < this.clock() - this.retentionFor(key) || at > this.clock() + FUTURE; }
-
-  // Reads this account's files of this namespace once (this device's own file seeds its entries) and starts watching
-  // the folder through vault events. Safe to call again: it returns the same promise.
-  load() {
-    if (!this.loading) this.loading = (async () => {
-      this.watch();
-      if (this.disposed || !await this.adapter.exists(this.folder)) return;
-      const files = ((await this.adapter.list(this.folder)).files || []).filter(path => this.name(path));
-      for (let index = 0; index < files.length && !this.disposed; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
-      this.fold();
-    })().catch(() => { this.loading = null; });
-    return this.loading;
-  }
-  watch() {
-    if (this.refs.length || typeof this.app.vault?.on !== "function") return;
-    const changed = (file, oldPath) => {
-      if (this.disposed) return;
-      if (oldPath && this.name(oldPath)) void this.forget(oldPath);
-      if (file?.path && this.name(file.path)) void this.read(file.path);
-    };
-    for (const event of ["create", "modify", "rename"]) this.refs.push(this.app.vault.on(event, changed));
-    this.refs.push(this.app.vault.on("delete", file => { if (!this.disposed && file?.path && this.name(file.path)) void this.forget(file.path); }));
-  }
-  // An unreadable, oversized or invalid file counts as empty; it never breaks the consumer.
-  async read(path, notify = true) {
-    const name = this.name(path);
-    if (!name || this.disposed) return;
-    const generation = (this.generations.get(name) || 0) + 1;
-    this.generations.set(name, generation);
-    let file = null;
-    try {
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
-      if (stat && !(stat.size <= MAX_BYTES)) throw new Error("Account state file too large.");
-      const raw = await this.adapter.read(path);
-      if (raw.length > MAX_BYTES) throw new Error("Account state file too large.");
-      file = validateFile(JSON.parse(raw), name);
-      if (file.login !== this.login) file = null;
-    } catch { file = null; }
-    if (this.disposed || this.generations.get(name) !== generation) return;
-    const entries = new Map();
-    for (const [key, [value, at]] of Object.entries(file?.entries || {})) if (!this.expired(key, at)) entries.set(key, { value, at, device: file.device });
-    if (name === this.fileName) {
-      // This device's own file: its entries seed the in-memory copy once; later this device is the only writer.
-      for (const [key, entry] of entries) if (newer(entry, this.own.get(key) && { ...this.own.get(key), device: this.device })) this.own.set(key, { value: entry.value, at: entry.at });
-      if (notify) this.fold(); return;
-    }
-    this.others.set(name, entries);
-    if (notify) this.fold(true);
-  }
-  async forget(path) {
-    const name = this.name(path);
-    if (!name || name === this.fileName) return;
-    this.generations.set(name, (this.generations.get(name) || 0) + 1);
-    if (this.others.delete(name)) this.fold(true);
-  }
-  // Recomputes the merged view; reports the keys whose value changed when other files caused it.
-  fold(remote = false) {
-    const next = new Map();
-    const offer = (key, entry) => { if (!this.expired(key, entry.at) && newer(entry, next.get(key))) next.set(key, entry); };
-    for (const [key, entry] of this.own) offer(key, { ...entry, device: this.device });
-    for (const entries of this.others.values()) for (const [key, entry] of entries) offer(key, entry);
-    const changed = new Set();
-    for (const key of new Set([...this.merged.keys(), ...next.keys()])) {
-      const a = this.merged.get(key), b = next.get(key);
-      if (JSON.stringify(a?.value ?? null) !== JSON.stringify(b?.value ?? null)) changed.add(key);
-    }
-    this.merged = next;
-    if (remote && changed.size && !this.disposed) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
-    return changed;
-  }
-
-  // Merged reads. A deleted key reads as undefined.
-  get(key) { const entry = this.merged.get(key); return entry && entry.value !== null ? entry.value : undefined; }
-  has(key) { return this.get(key) !== undefined; }
-  stamp(key) { return this.merged.get(key)?.at || 0; }
-  // Map(key -> { value, at, device }) of the live keys that start with `prefix`.
-  entries(prefix = "") {
-    const out = new Map();
-    for (const [key, entry] of this.merged) if (entry.value !== null && key.startsWith(prefix)) out.set(key, entry);
-    return out;
-  }
-
-  // Writes. null deletes. Without `at` a write is the member's action now: it wins over every value seen so far, even one
-  // stamped by a device whose clock runs ahead. With an explicit `at` (a migration copying old times) a write older than
-  // the merged value is ignored, so the newer one stays.
-  set(key, value, at) { return this.setMany({ [key]: value }, at); }
-  delete(key, at) { return this.setMany({ [key]: null }, at); }
-  // Refreshes the time of a live key so retention keeps it (at most once a day).
-  touch(key) { const value = this.get(key); return value === undefined ? false : this.setMany({ [key]: value }); }
-  setMany(values, at) {
-    if (this.disposed || !isObject(values)) return false;
-    const explicit = at !== undefined && at !== null, now = this.clock();
-    let changed = false;
-    for (const [key, value] of Object.entries(values)) {
-      if (!KEY.test(key)) throw new Error(`Invalid account state key: ${key}`);
-      if (value === undefined || !validValue(value)) throw new Error(`Invalid account state value for ${key}.`);
-      const current = this.merged.get(key), own = this.own.get(key)?.at || 0;
-      const stamp = explicit ? Math.max(Math.floor(at), own + 1) : Math.max(now, own + 1, (current?.at || 0) + 1);
-      if (explicit && current && current.at > stamp) continue;
-      if (current && JSON.stringify(current.value) === JSON.stringify(value)) {
-        // Same value: only a refresh when asked through touch (a later stamp), never a rewrite on every call.
-        if (stamp - current.at < DAY) continue;
-      }
-      this.own.set(key, { value, at: stamp }); changed = true;
-    }
-    if (!changed) return false;
-    this.fold();
-    this.schedule();
-    return true;
-  }
-  schedule() {
-    this.dirty = true;
-    if (this.timer || this.disposed) return;
-    this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, this.debounce);
-  }
-  // Writes this device's file now if anything changed. The text goes to a temporary name first (`*.tmp` stays out of
-  // Git), then replaces the file in one rename, so a reader never sees half a file.
-  flush() {
-    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    this.writing = this.writing.then(async () => {
-      if (!this.dirty) return;
-      this.dirty = false;
-      const now = this.clock();
-      for (const [key, entry] of this.own) if (this.expired(key, entry.at) && entry.at < now) this.own.delete(key);
-      // When the file would hold too many entries or grow too large, the shortest-lived keys go first (busy read marks
-      // before archive marks), oldest first within them; keys under a `keep` prefix never go. The member hears about it
-      // once per session through onError, and the newest marks always stay.
-      const kept = key => this.keep.some(prefix => key.startsWith(prefix));
-      const byAge = [...this.own].filter(([key]) => !kept(key))
-        .sort((a, b) => this.retentionFor(a[0]) - this.retentionFor(b[0]) || a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
-      const line = ([key, { value, at }]) => `    ${JSON.stringify(key)}: ${JSON.stringify([value, at])}`;
-      let size = [...this.own].reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0, count = this.own.size;
-      while (byAge.length && (count > MAX_ENTRIES || size > FIT_BYTES)) {
-        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++; count--;
-      }
-      const keys = [...this.own.keys()].sort(), entries = {};
-      for (const key of keys) { const { value, at } = this.own.get(key); entries[key] = [value, at]; }
-      const file = validateFile({ schema: SCHEMA, login: this.login, namespace: this.namespace, device: this.device, entries });
-      // One entry per line, keys sorted: a change touches only its own lines in Git.
-      const lines = keys.map(key => line([key, this.own.get(key)]));
-      const text = `{\n  "schema": ${file.schema},\n  "login": ${JSON.stringify(file.login)},\n  "namespace": ${JSON.stringify(file.namespace)},\n  "device": ${JSON.stringify(file.device)},\n  "entries": {${lines.length ? `\n${lines.join(",\n")}\n  ` : ""}}\n}\n`;
-      if (text.length > MAX_BYTES) throw new Error("Account state file too large.");
-      await this.writeText(text);
-      if (dropped) this.fold();
-      // Trimming is reported once per session (the file then stays full and drops one old entry per new one).
-      if (dropped && !this.trimmed) { this.trimmed = true; this.report(new Error(`Orbit kept only the newest ${keys.length} entries of ${this.namespace}: ${dropped} older ones were dropped to keep the file small.`), "warn"); }
-      this.lastError = null;
-    }).catch(error => { this.dirty = true; this.lastError = error; this.report(error); });
-    return this.writing;
-  }
-  report(error, level = "error") {
-    console[level]("Orbit account state", error);
-    try { this.onError(error); } catch { /* A consumer's handler must not break writes. */ }
-  }
-  async writeText(text) {
-    const adapter = this.adapter, path = this.path, base = adapter.getBasePath?.();
-    assertPhysicalPath(base, path);
-    for (const folder of [ACCOUNTS_ROOT_OF(), this.folder]) if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
-    try { if (await adapter.exists(path) && await adapter.read(path) === text) return; } catch { /* Rewritten below. */ }
-    let written = false;
-    if (base) {
-      // Obsidian's adapter.rename refuses an existing target; the file system replaces it atomically (also on Windows).
-      try {
-        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/")), temporary = `${target}.tmp`;
-        await fs.promises.writeFile(temporary, text, "utf8");
-        try { await fs.promises.rename(temporary, target); written = true; }
-        finally { if (!written) await fs.promises.rm(temporary, { force: true }).catch(() => {}); }
-      } catch { written = false; }
-    }
-    if (!written) await adapter.write(path, text);
-    this.generations.set(this.fileName, (this.generations.get(this.fileName) || 0) + 1);
-  }
-  // Writes what is pending, then stops watching. A consumer calls it on unload and when the actor changes.
-  async dispose() {
-    if (this.disposed) return;
-    try { if (this.dirty) await this.flush(); else await this.writing; } catch { /* Reported by flush. */ }
-    this.disposed = true;
-    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    for (const ref of this.refs) { try { this.app.vault.offref(ref); } catch { /* Already gone. */ } }
-    this.refs = []; this.others.clear(); this.merged.clear();
-  }
-}
-
-// This device's ID: Orbit Identity's (it also names the device readiness record), else the same local-storage key.
-function deviceIdOf(app) {
-  try { const id = app?.plugins?.plugins?.["orbit-identity"]?.api?.deviceId?.(); if (DEVICE.test(id || "")) return id; } catch { /* Identity not ready. */ }
-  try {
-    const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage("orbit-identity-device") : null;
-    return DEVICE.test(stored || "") ? stored : null;
-  } catch { return null; }
-}
-
-module.exports = { AccountState, accountFolder, accountPath, validateFile, deviceIdOf };
-// Read at access time: the place follows the vault's store layout.
-Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, enumerable: true });
 
 },
 "orbit-sync/src/conflict-card.js": (module, exports) => {
@@ -10628,7 +10648,10 @@ class SyncEngine {
   // Returns the merge commit.
   async mergeInMemory(repo, before) {
     const theirs = await this.git.trimmed(["rev-parse", repo.tracking]);
-    const result = await this.git.run(["merge-tree", "--write-tree", "-z", "--no-messages", before, theirs], { ok: [0, 1] });
+    // No directory-rename detection: when one side moved the Orbit store, a file the other side added to a legacy folder
+    // would follow the folder's majority into whichever month folder got most files. It stays at its legacy path, and
+    // Orbit Identity's tidy pass files it by its own time. File rename detection stays on.
+    const result = await this.git.run(["-c", "merge.directoryRenames=false", "merge-tree", "--write-tree", "-z", "--no-messages", before, theirs], { ok: [0, 1] });
     const fields = result.stdout.toString("utf8").split("\0"), tree = fields[0];
     const mergeBase = (await this.git.run(["merge-base", before, theirs], { ok: [0, 1] })).stdout.toString("utf8").trim();
     if (!mergeBase) throw new Error("The local and remote histories share no commit.");
@@ -10699,7 +10722,7 @@ class SyncEngine {
     };
     // A merge where either side has moved the store treats the legacy root as derived, also on a device whose own layout
     // switches only after this merge.
-    const moved = await this.present(ours, MARKER) || await this.present(theirs, MARKER);
+    const markerOurs = await this.present(ours, MARKER), markerTheirs = await this.present(theirs, MARKER), moved = markerOurs || markerTheirs;
     const derived = (path, base) => { try { return (moved && inLayout(path, 1)) || Boolean(this.settings.derived?.(path, base)); } catch { return false; } };
     const merge = async (path, base, mine, other, mode) => {
       const theirsLogin = await author(theirs, path);
@@ -10742,6 +10765,12 @@ class SyncEngine {
       }
       // Deleted on one side and changed or renamed on the other: the file stays as that side has it, and the record says
       // who deleted it, so the deleter can still delete it on purpose.
+      // One side moved the store and the other deleted the legacy file before it knew of the move (an unarchive, a
+      // restore, a resolved conflict, a removed hint): the deletion wins, without a record.
+      if (base && !mine !== !other && markerOurs !== markerTheirs && inLayout(path, 2) && (mine ? markerOurs : markerTheirs)) {
+        await drop(path);
+        continue;
+      }
       if (base && !mine !== !other) {
         const keep = mine || other;
         await putEntry(path, fileMode(keep.mode), keep.sha);

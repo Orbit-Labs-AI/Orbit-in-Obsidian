@@ -31,6 +31,7 @@ const { Plugin, PluginSettingTab, Setting, Modal, Notice, TFolder, AbstractInput
 const { Journal, readIdentity, validLogin, safeNotePath, newId, validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT } = __orbitUse("orbit-collab-core/core.js");
 const { LEGACY_ROOT, ROOT: STORE_ROOT, MARKER, place, currentLayout, setLayout, layoutOf, watchLayout, inLayout } = __orbitUse("orbit-collab-core/store-layout.js");
 const { moveStore, tidyLegacy, walk } = __orbitUse("orbit-collab-core/store-move.js");
+const { reloadAccountStates } = __orbitUse("orbit-collab-core/account-state.js");
 const { WorkspaceService, localDate } = __orbitUse("orbit-collab-core/workspace.js");
 const { IdentityExtension } = __orbitUse("orbit-collab-core/identity-extension.js");
 const { ReminderService } = __orbitUse("orbit-collab-core/reminders.js");
@@ -804,13 +805,20 @@ class OrbitIdentityPlugin extends Plugin {
 
   // ---- Store layout (store-layout.js, store-move.js) ----
 
-  // Members with a device on a suite build that reads layout 2 (0.0.6 or later, from the device records' `build`), and
-  // those still waiting.
-  storeReadiness() {
-    const devices = [...this.devices.values()].map(entry => entry.record).filter(Boolean);
-    const members = this.getMembers().map(member => member.id), ready = new Set(devices.filter(item => readsLayout2(item.build)).map(item => item.login));
-    return { ready: members.filter(login => ready.has(login)), waiting: members.filter(login => !ready.has(login)),
-      members: members.map(login => ({ login, ready: ready.has(login), builds: [...new Set(devices.filter(item => item.login === login).map(item => item.build))] })) };
+  // Readiness for layout 2, per device: a member is ready when every device of theirs recorded in the last 30 days (the
+  // device records' `at`) runs a suite build that reads layout 2 (0.0.6 or later), and they have at least one such
+  // device. `waiting` lists the members who are not ready (Notify's Task updates hold reads it too); `devices` lists the
+  // devices that hold them back ({ login, device: the first 8 characters of its ID, build, at }).
+  storeReadiness(now = Date.now()) {
+    const recent = [...this.devices.values()].map(entry => entry.record).filter(Boolean)
+      .filter(item => now - Date.parse(item.at) <= 30 * 86400000);
+    const blocking = recent.filter(item => !readsLayout2(item.build));
+    const members = this.getMembers().map(member => member.id);
+    const ready = new Set(members.filter(login => recent.some(item => item.login === login && readsLayout2(item.build)) && !blocking.some(item => item.login === login)));
+    const devices = blocking.map(item => ({ login: item.login, device: item.device.slice(0, 8), build: item.build, at: item.at })).sort((a, b) => a.login.localeCompare(b.login) || a.device.localeCompare(b.device));
+    return { ready: members.filter(login => ready.has(login)), waiting: members.filter(login => !ready.has(login)), devices,
+      members: members.map(login => ({ login, ready: ready.has(login), builds: [...new Set(recent.filter(item => item.login === login).map(item => item.build))],
+        waiting: devices.filter(item => item.login === login) })) };
   }
 
   // { layout, ready, waiting, legacy, tieBreaker, moving, progress, movedBy, movedAt, last }: `legacy` counts the files
@@ -818,7 +826,7 @@ class OrbitIdentityPlugin extends Plugin {
   async storeStatus() {
     this.assertActive();
     if (!this.storeMoving) { await this.readTeam(); await this.readDevices(); }
-    const adapter = this.app.vault.adapter, layout = currentLayout(), { ready, waiting, members } = this.storeReadiness();
+    const adapter = this.app.vault.adapter, layout = currentLayout(), { ready, waiting, members, devices } = this.storeReadiness();
     let legacy = 0, marker = null;
     // While moving, the progress counts instead of listing the folder again.
     if (this.storeMoving) legacy = Math.max(0, this.storeState.total - this.storeState.done);
@@ -828,7 +836,7 @@ class OrbitIdentityPlugin extends Plugin {
     // Layout 1 with store files already in collaboration/: a move that stopped half way (Orbit Sync stays paused).
     let unfinished = false;
     if (layout === 1 && !this.storeMoving) { try { unfinished = (await walk(adapter, STORE_ROOT)).files.length > 0; } catch { unfinished = false; } }
-    return { layout, ready, waiting, legacy, members, unfinished, tieBreaker: this.team().tieBreaker, moving: this.storeMoving,
+    return { layout, ready, waiting, waitingDevices: devices, legacy, members, unfinished, tieBreaker: this.team().tieBreaker, moving: this.storeMoving,
       progress: this.storeMoving ? { done: state.done, total: state.total } : null, movedBy: marker?.movedBy || "", movedAt: marker?.movedAt || "",
       last: state.result ? { ...state.result, kept: state.result.kept.slice(0, 50), failed: (state.result.failed || []).slice(0, 50) } : null, error: state.error };
   }
@@ -850,16 +858,21 @@ class OrbitIdentityPlugin extends Plugin {
     }
     if (this.storeMoving) throw new Error(t("The store is already moving. Please wait."));
     if (currentLayout() === 2) throw new Error(t("The shared records are already in {path}.", { path: `${STORE_ROOT}/` }));
-    await this.refresh();
+    // A move that stopped half way leaves records whose first events already moved, so the journal reports them: finishing
+    // skips the diagnostics and readiness checks (the journal is read again after the switch).
+    let unfinished = false;
+    try { unfinished = (await walk(this.app.vault.adapter, STORE_ROOT)).files.length > 0; } catch { unfinished = false; }
+    if (unfinished) { try { await this.refresh(); } catch { /* Diagnostics are expected half way through a move. */ } }
+    else await this.refresh();
     this.assertActive();
     const actor = this.getActor(), team = this.team();
     if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     if (!team.tieBreaker) throw new Error(t("Choose the team's tie-breaker first: only the tie-breaker moves the store."));
     if (actor !== team.tieBreaker) throw new Error(t("Only the tie-breaker @{login} can move the store.", { login: team.tieBreaker }));
-    if (this.journal.errors().length) throw new Error(t("Fix the collaboration journal's diagnostics before moving the store."));
-    if (!this.getMembers().length) throw new Error(t("Orbit knows no team members yet, so it cannot check that everyone is ready. The store stays where it is."));
+    if (!unfinished && this.journal.errors().length) throw new Error(t("Fix the collaboration journal's diagnostics before moving the store."));
+    if (!unfinished && !this.getMembers().length) throw new Error(t("Orbit knows no team members yet, so it cannot check that everyone is ready. The store stays where it is."));
     const { waiting } = this.storeReadiness();
-    if (waiting.length && args.force !== true) throw new Error(t("Not every member runs Orbit Collab 0.0.6 or later yet: {members}. Wait until they update Orbit, or pass force: true.", { members: waiting.map(login => `@${login}`).join(", ") }));
+    if (!unfinished && waiting.length && args.force !== true) throw new Error(t("Not every member runs Orbit Collab 0.0.6 or later yet: {members}. Wait until they update Orbit, or pass force: true.", { members: waiting.map(login => `@${login}`).join(", ") }));
     const sync = this.app.plugins?.plugins?.["orbit-sync"]?.api;
     if (typeof sync?.pause !== "function" || typeof sync?.resume !== "function") throw new Error(t("Orbit Sync must sync this device to move the store, so the team receives the move as one commit."));
     this.storeMoving = true;
@@ -877,10 +890,16 @@ class OrbitIdentityPlugin extends Plugin {
       const notice = new Notice(t("Moving Orbit's shared records to {path}…", { path: `${STORE_ROOT}/` }), 0);
       let last = 0;
       started = true;
-      const result = await this.withJournal(() => moveStore(this.app, { actor, progress: ({ done, total }) => {
-        Object.assign(this.storeState, { done, total });
-        if (Date.now() - last > 500 || done === total) { last = Date.now(); notice.setMessage?.(t("Moving Orbit's shared records: {done} of {total} files…", { done, total })); this.storeChanged(); }
-      } }));
+      // The layout switches inside the same journal operation, right after the marker: a journal write queued during the
+      // move then runs against layout 2's paths.
+      const result = await this.withJournal(async () => {
+        const moved = await moveStore(this.app, { actor, progress: ({ done, total }) => {
+          Object.assign(this.storeState, { done, total });
+          if (Date.now() - last > 500 || done === total) { last = Date.now(); notice.setMessage?.(t("Moving Orbit's shared records: {done} of {total} files…", { done, total })); this.storeChanged(); }
+        } });
+        if (moved.marker) setLayout(2);
+        return moved;
+      });
       notice.hide();
       this.storeState.result = result;
       if (!result.marker) {
@@ -888,8 +907,8 @@ class OrbitIdentityPlugin extends Plugin {
         throw new Error(t("{count} file(s) could not be moved, so the store keeps its old layout and Orbit Sync stays paused: {files}. Fix them, then move the store again.", { count: result.failed.length, files: failed }));
       }
       resume = true;
-      // The marker is in place: switch this device now instead of waiting for the vault event.
-      await this.layoutCheck?.();
+      // This device's layout already switched with the marker; refresh what the services cached.
+      await this.layoutSwitched(2);
       new Notice(result.kept.length
         ? t("Orbit moved its shared records to {path}. {count} file(s) kept both copies because of a name clash; see Identity's settings.", { path: `${STORE_ROOT}/`, count: result.kept.length })
         : t("Orbit moved its shared records to {path}.", { path: `${STORE_ROOT}/` }), 10000);
@@ -917,6 +936,8 @@ class OrbitIdentityPlugin extends Plugin {
     this.teamState = { ...this.teamState, stat: undefined };
     this.devices.clear();
     this.workspaceService.persisted = null;
+    // Account state (the reminder store and every other one in this bundle) reads the new folder again.
+    await reloadAccountStates();
     try { await this.workspaceService.loadScope(); } catch { /* The scope problem shows as a diagnostic. */ }
     // The new layout's README pages and task Bases file, so the store explains itself right after the move or pull.
     if (this.getActor() && !this.storeMoving) { try { await this.workspaceService.ensureStore(); } catch { /* Written with the next store write. */ } }
@@ -2460,6 +2481,7 @@ class IdentitySettingsTab extends PluginSettingTab {
           personTag(head, member.login, members);
           chip(head, t(member.ready ? "Ready" : "Needs an update"), member.ready ? "green" : "orange");
           row.createDiv({ cls: "orbit-identity-readiness-meta", text: member.builds.length ? member.builds.join(" · ") : t("No device has recorded its build yet.") });
+          for (const device of member.waiting || []) row.createDiv({ cls: "orbit-identity-readiness-meta", text: t("Device {device} still runs {build}.", { device: device.device, build: device.build }) });
         }
         if (!status.members.length) list.createDiv({ cls: "orbit-identity-readiness-meta", text: t("No members yet. Teammates appear here after they join and sync.") });
         const breaker = status.tieBreaker, allowed = actor && breaker && actor === breaker;
@@ -6365,6 +6387,7 @@ module.exports = {
   "The tie-breaker moves the store again to finish it.": "拍板成员再次迁移存储即可完成。",
   "{count} file(s) kept both copies because of a name clash:": "{count} 个文件因重名而保留了两份副本：",
   "Members ready for layout 2": "可使用结构 2 的成员",
+  "Device {device} still runs {build}.": "设备 {device} 仍在运行 {build}。",
   "No device has recorded its build yet.": "还没有设备记录它的版本。",
   "Move the store": "迁移存储",
   "Finish the move": "完成迁移",
@@ -10561,6 +10584,21 @@ class AccountState {
     this.merged = new Map();   // key -> { value, at, device }
     this.generations = new Map();
     this.loading = null; this.timer = null; this.writing = Promise.resolve(); this.dirty = false; this.disposed = false; this.refs = [];
+    LIVE.add(this);
+  }
+  // The store layout switched: Git deleted the legacy files (so `others` lost them) and wrote the new ones before the
+  // marker, while name() still matched layout 1. Every file of the account is read again from the current folder, and
+  // keys whose merged value changed are reported like remote changes.
+  async reload() {
+    if (this.disposed) return;
+    for (const name of this.others.keys()) this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    const before = this.merged;
+    this.others.clear(); this.loading = null;
+    await this.load();
+    if (this.disposed) return;
+    const changed = new Set();
+    for (const key of new Set([...before.keys(), ...this.merged.keys()])) if (JSON.stringify(before.get(key)?.value ?? null) !== JSON.stringify(this.merged.get(key)?.value ?? null)) changed.add(key);
+    if (changed.size) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
   }
   get adapter() { return this.app.vault.adapter; }
   get folder() { return accountFolder(this.login); }
@@ -10751,7 +10789,7 @@ class AccountState {
   async dispose() {
     if (this.disposed) return;
     try { if (this.dirty) await this.flush(); else await this.writing; } catch { /* Reported by flush. */ }
-    this.disposed = true;
+    this.disposed = true; LIVE.delete(this);
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     for (const ref of this.refs) { try { this.app.vault.offref(ref); } catch { /* Already gone. */ } }
     this.refs = []; this.others.clear(); this.merged.clear();
@@ -10767,7 +10805,10 @@ function deviceIdOf(app) {
   } catch { return null; }
 }
 
-module.exports = { AccountState, accountFolder, accountPath, validateFile, deviceIdOf };
+// Every live account state of this bundle, so a store layout switch reloads them all (reloadAccountStates).
+const LIVE = new Set();
+function reloadAccountStates() { return Promise.all([...LIVE].map(state => state.reload().catch(() => {}))); }
+module.exports = { AccountState, reloadAccountStates, accountFolder, accountPath, validateFile, deviceIdOf };
 // Read at access time: the place follows the vault's store layout.
 Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, enumerable: true });
 
@@ -14284,8 +14325,11 @@ const nodePath = require("node:path");
 
 // Files every device writes when missing (README pages and the task Bases file): layout 2 has its own, so legacy copies go.
 const SEED = new Set(["readme", "tasksBase"]);
-// Per-device state and derived files: the layout 2 copy wins, a legacy copy goes (or moves when layout 2 has none yet).
-const DERIVED = new Set(["accounts", "devices", "anchors", "index", "members", "memberFolders"]);
+// Per-device state: one device writes each file, so the newer copy (by modification time) wins; an older device that
+// still writes the legacy folder keeps its marks. Derived files: the layout 2 copy wins, a later scan rewrites it. Either
+// moves when layout 2 has no copy yet.
+const PER_DEVICE = new Set(["accounts", "devices", "anchors"]);
+const DERIVED = new Set(["index", "members", "memberFolders"]);
 const IGNORED = new Set([".DS_Store", "Thumbs.db"]);
 const FOLLOW_LINKS = /\.(?:md|canvas|base)$/i;
 const MAX_JSON = 8 * 1048576;
@@ -14336,6 +14380,11 @@ async function same(adapter, a, b) {
     }
     return await adapter.read(a) === await adapter.read(b);
   } catch { return false; }
+}
+
+// Whether file `a` was modified after file `b` (false when either has no time).
+async function newerThan(adapter, a, b) {
+  try { const [x, y] = await Promise.all([adapter.stat(a), adapter.stat(b)]); return Number(x?.mtime) > Number(y?.mtime); } catch { return false; }
 }
 
 async function ensureFolder(adapter, folder) {
@@ -14460,7 +14509,8 @@ async function tidyLegacy(app) {
       const found = await targetOf(adapter, path);
       if (found.problem) { result.kept.push({ path, target: "", reason: found.problem }); continue; }
       if (await adapter.exists(found.target)) {
-        if (DERIVED.has(key) || await same(adapter, path, found.target)) { await removeFile(app, path); result.removed++; }
+        if (await same(adapter, path, found.target) || DERIVED.has(key) || (PER_DEVICE.has(key) && !await newerThan(adapter, path, found.target))) { await removeFile(app, path); result.removed++; }
+        else if (PER_DEVICE.has(key)) { await removeFile(app, found.target); await moveFile(app, path, found.target); result.moved++; }
         else result.kept.push({ path, target: found.target, reason: "clash" });
         continue;
       }

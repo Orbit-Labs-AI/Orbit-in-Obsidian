@@ -8,7 +8,7 @@ const { archivedPath, protectedPath, safePath, mentionSpans } = require("../../o
 const { validLogin } = require("../../orbit-collab-core/core");
 const { digest } = require("../../orbit-collab-core/markdown");
 const { place, inStore, recordFile, followLayout } = require("../../orbit-collab-core/store-layout");
-const { AccountState, deviceIdOf } = require("../../orbit-collab-core/account-state");
+const { AccountState, deviceIdOf, reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { revealInNote } = require("../../orbit-collab-core/reveal");
 const { isPersonalTaskPath, parsePersonalTasks } = require("../../orbit-collab-core/personal-tasks");
 const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
@@ -942,7 +942,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.active = true; this.lastError = ""; this.device = this.loadDevice();
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
     // Account state, release records and event files follow the vault's store layout; a switch redraws the views.
-    await followLayout(this, () => { this.releaseCache?.clear(); this.changed(); });
+    await followLayout(this, async () => { this.releaseCache?.clear(); await reloadAccountStates(); this.changed(); });
     this.notifier = createNotifier({ Notification: globalThis.Notification, onError: result => { if (this.active) { this.lastError = result.message; this.changed(); } } });
     try {
       const saved = await this.loadData();
