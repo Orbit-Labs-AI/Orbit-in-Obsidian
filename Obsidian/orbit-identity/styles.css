@@ -827,3 +827,41 @@ body button.orbit-trajectory-page:focus-visible { outline: none; box-shadow: var
 .orbit-identity-team-check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.45; cursor: pointer; }
 .orbit-identity-team-check > input { flex: none; margin: 2px 0 0; }
 .orbit-identity-team-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+/* ==========================================================================
+   Panes (W3 Notify, Orbit Collab 0.0.6): sections that share a view's height, one above the other.
+   .orbit-ui-panes > (.orbit-ui-pane | .orbit-ui-pane-divider)*. A pane is a header (chevron, chip or title, count; role
+   button with aria-expanded) and a body that scrolls by itself. Open panes share the height by their flex-grow (1 each
+   by default, so equal); a folded or empty pane keeps only its header. A divider between two panes resizes the nearest
+   open panes above and below it (role separator; the plugin moves the shares).
+   ========================================================================== */
+.orbit-ui-panes { display: flex; flex-direction: column; min-height: 0; }
+.orbit-ui-pane { display: flex; flex: 1 1 0px; flex-direction: column; min-height: 104px; }
+.orbit-ui-pane.is-folded { flex: 0 0 auto; min-height: 0; }
+.orbit-ui-pane-header {
+  display: flex; flex: none; align-items: center; gap: 8px; min-height: 34px; padding: 4px 8px 4px 0; border-radius: var(--orbit-ui-radius-s);
+  color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; cursor: pointer; user-select: none;
+}
+/* The chevron inks on the column edge, like a section header's; the chip or title starts on the inset. */
+.orbit-ui-pane-header::before {
+  content: ""; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);
+  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint); transform: rotate(-45deg); transition: transform 120ms ease;
+}
+.orbit-ui-pane-header[aria-expanded="true"]::before { transform: translateX(1.5px) rotate(45deg); }
+.orbit-ui-pane-header:hover { color: var(--text-normal); }
+.orbit-ui-pane-header:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+.orbit-ui-pane-header[aria-disabled="true"] { cursor: default; opacity: .55; }
+.orbit-ui-pane-header[aria-disabled="true"]:hover { color: var(--text-muted); }
+.orbit-ui-pane-header[aria-disabled="true"]::before { opacity: .5; }
+.orbit-ui-pane-title { color: inherit; }
+.orbit-ui-pane-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.orbit-ui-pane.is-folded > .orbit-ui-pane-body { display: none; }
+/* The divider: a hairline between panes with a taller grab area; accent while hovered, focused or dragged. */
+.orbit-ui-pane-divider { position: relative; z-index: 2; flex: none; height: 9px; margin: -4px 0; cursor: row-resize; touch-action: none; }
+.orbit-ui-pane-divider::after { content: ""; position: absolute; inset-inline: 0; top: 4px; height: 1px; background: var(--orbit-ui-border); transition: background-color 120ms ease, box-shadow 120ms ease; }
+.orbit-ui-pane-divider:not(.is-inert):hover::after, .orbit-ui-pane-divider.is-dragging::after, .orbit-ui-pane-divider:focus-visible::after { background: var(--interactive-accent); box-shadow: 0 0 0 .5px var(--interactive-accent); }
+.orbit-ui-pane-divider:focus-visible { outline: none; }
+.orbit-ui-pane-divider.is-inert { cursor: default; }
+.orbit-ui-panes.is-resizing { cursor: row-resize; user-select: none; }
+.orbit-ui-panes.is-resizing .orbit-ui-pane-body { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .orbit-ui-pane-header::before, .orbit-ui-pane-divider::after { transition: none; } }
