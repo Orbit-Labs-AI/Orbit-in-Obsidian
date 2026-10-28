@@ -40,8 +40,10 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   // Agent pages under review: reviewers act on pending and revised pages, the page's authors on requested changes.
   const reviews = pages.filter(page => typeof page?.path === "string").map(page => ({ page, info: reviewState(page.frontmatter) })).filter(({ info }) => info);
   const reviewed = new Set(reviews.filter(({ info }) => info.reviewers.includes(actor)).map(({ page }) => page.path));
-  // A mention or request already turned into a task (sourceId) or a decision (taskId) is one to-do: the result's.
-  const converted = new Set([...tasks.map(r => r.values?.sourceId), ...decisions.map(r => r.values?.taskId)].filter(Boolean));
+  // A mention or request already turned into a task (sourceId), linked to an existing task (mentions) or turned into a
+  // decision (taskId) is one to-do: the result's.
+  const converted = new Set([...tasks.flatMap(r => [r.values?.sourceId, ...(Array.isArray(r.values?.mentions) ? r.values.mentions : [])]),
+    ...decisions.map(r => r.values?.taskId)].filter(Boolean));
   // A page's review decision is that review's vote: the page's review row is its one to-do. A page links it through
   // orbit_review_decision; an approved or out-of-scope page is recognized by the decision's own shape.
   const reviewDecisions = new Set(reviews.map(({ info }) => info.decisionId).filter(Boolean));
