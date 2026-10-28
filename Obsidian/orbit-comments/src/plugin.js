@@ -137,10 +137,13 @@ class OrbitCommentsPlugin extends Plugin {
       if (!this.active || cache.get(path)?.loading !== token) return;
       cache.set(path, { value, stale: false, loading: null });
       this.changesShown(path);
+      // A note shown in Reading view without comments gets its rail once Git says others changed it.
+      if (value?.all?.length && !this.readingRailFor(path)) this.syncReadingRails();
     };
     void listChanges(this.app, path).then(all => settle({ all }), () => settle(entry.value || { all: [] }));
     return answer(entry.value);
   }
+  readingRailFor(path) { for (const [view, rail] of this.readingRails || []) if (rail.alive && view.file?.path === path) return rail; return null; }
   changesShown(path) { for (const rail of this.rails || []) if (rail.alive && rail.path === path) { rail.syncChanges(path); rail.applyState(); rail.place(); } }
   changesMoved() {
     if (!this.active) return;
@@ -495,10 +498,14 @@ class OrbitCommentsPlugin extends Plugin {
     return [...(this.readingSections.get(path) || [])].filter(entry => entry.el.isConnected && scroller.contains(entry.el) && same(entry.info.text));
   }
   sectionTop(entry, snapshot, from) { return sectionTop(entry.el, entry.info, snapshot, from); }
-  syncReadingRails(allowed) {
+  // Reading views get a rail on comment documents and on any other note that other members changed (its changes button);
+  // editing views have one on every note.
+  syncReadingRails(allowed = this.readingAllowed || new Set()) {
+    this.readingAllowed = allowed;
     const wanted = new Set();
     if (this.active && this.settings.margin) for (const { view } of this.app.workspace.getLeavesOfType("markdown")) {
-      if (view?.getMode?.() !== "preview" || !allowed.has(view.file?.path)) continue;
+      const path = view?.file?.path;
+      if (view?.getMode?.() !== "preview" || !(allowed.has(path) || this.changesOf(path)?.others?.length)) continue;
       const scroller = view.contentEl?.querySelector?.(".markdown-reading-view .markdown-preview-view, .markdown-preview-view");
       if (!scroller) continue;
       wanted.add(view);
