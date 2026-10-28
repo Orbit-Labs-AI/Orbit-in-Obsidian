@@ -13,6 +13,8 @@ const { normalize, blocks, widenLines } = require("./excerpt");
 const { t } = require("./i18n");
 
 const FLASH_MS = 1800, STYLE_ID = "orbit-reveal-style", FLASH = "orbit-reveal-flash";
+// The highlight of a document change: longer, in green, lines and words (changes.js).
+const CHANGE_MS = 6000, CHANGE = "orbit-change-flash";
 const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-[\s\S]*?-->/g;
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 const KEY = /^[0-9a-f]{16}$/;
@@ -137,7 +139,10 @@ function resolveTarget(text, target = {}) {
 
 // The flash style, once per document (popout windows have their own).
 function ensureStyle(doc) {
-  if (!doc || doc.getElementById?.(STYLE_ID)) return;
+  // A bundle from before the change highlight may have added the style first: its copy lacks the change rules.
+  const existing = doc?.getElementById?.(STYLE_ID);
+  if (!doc || (existing && existing.textContent.includes(CHANGE))) return;
+  existing?.remove?.();
   const style = doc.createElement("style");
   style.id = STYLE_ID;
   style.textContent = `@keyframes orbit-reveal-fade {
@@ -146,7 +151,20 @@ function ensureStyle(doc) {
 }
 .${FLASH} { animation: orbit-reveal-fade var(--orbit-reveal-ms, ${FLASH_MS}ms) ease-out forwards; border-radius: var(--radius-s, 4px); }
 .cm-line.${FLASH} { border-radius: 0; }
+/* Document changes (changes.js): what another member added or changed, in green, for a few seconds. */
+@keyframes orbit-change-fade {
+  0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }
+  100% { background-color: transparent; }
+}
+.${CHANGE} { animation: orbit-change-fade var(--orbit-reveal-ms, ${CHANGE_MS}ms) ease-out forwards; border-radius: 3px; }
+.cm-line.${CHANGE} { border-radius: 0; box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }
+.${CHANGE}.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }
+@keyframes orbit-change-word {
+  0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }
+  100% { background-color: transparent; }
+}
 @media (prefers-reduced-motion: reduce) {
+  .${CHANGE}, .${CHANGE}.is-word { animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22); }
   .${FLASH} { animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent); outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
   .cm-line.${FLASH} { outline: none; }
 }`;
@@ -154,16 +172,16 @@ function ensureStyle(doc) {
 }
 
 // Flashes an element (row, card, comment): scrolls it into view and adds the shared flash class for flashMs.
-function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center" } = {}) {
+function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center", className = FLASH } = {}) {
   if (!element?.classList) return false;
   ensureStyle(element.ownerDocument);
   try { if (scroll) element.scrollIntoView?.({ block, behavior: "auto" }); } catch { /* Detached element. */ }
-  element.classList.remove(FLASH);
+  element.classList.remove(className);
   void element.offsetWidth; // Restart the animation when the same element flashes twice.
   element.style?.setProperty?.("--orbit-reveal-ms", `${flashMs}ms`);
-  element.classList.add(FLASH);
+  element.classList.add(className);
   clearTimeout(element.__orbitRevealTimer);
-  element.__orbitRevealTimer = setTimeout(() => { element.classList.remove(FLASH); element.style?.removeProperty?.("--orbit-reveal-ms"); }, flashMs);
+  element.__orbitRevealTimer = setTimeout(() => { element.classList.remove(className); element.style?.removeProperty?.("--orbit-reveal-ms"); }, flashMs);
   return true;
 }
 
@@ -215,6 +233,59 @@ function flashEditor(cm, { from, to, line, endLine, range }, flashMs, center = t
   cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
 }
 
+// Change highlights in Source and Live Preview: whole lines ({ lines: [0-based] }) and word ranges ({ marks: [{ line,
+// from, to }] with columns in that line), fading over flashMs; the first one is scrolled into the middle. Returns how many
+// decorations were placed.
+function flashChanges(cm, { lines = [], marks = [] } = {}, flashMs = CHANGE_MS, center = true) {
+  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
+  ensureStyle(cm.dom?.ownerDocument);
+  if (!kit.installed.has(cm)) {
+    if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
+    kit.installed.add(cm);
+  }
+  const style = { attributes: { style: `--orbit-reveal-ms: ${flashMs}ms` } }, decorations = [], starts = [];
+  for (const line of new Set(lines)) {
+    if (!Number.isInteger(line) || line < 0 || line >= doc.lines) continue;
+    const from = doc.line(line + 1).from;
+    decorations.push(kit.Decoration.line({ class: CHANGE, ...style }).range(from)); starts.push(from);
+  }
+  for (const mark of marks) {
+    if (!Number.isInteger(mark?.line) || mark.line < 0 || mark.line >= doc.lines) continue;
+    const info = doc.line(mark.line + 1), lead = mark.line === 0 ? shift : 0;
+    const from = Math.min(info.to, info.from + lead + mark.from), to = Math.min(info.to, info.from + lead + mark.to);
+    if (to > from) { decorations.push(kit.Decoration.mark({ class: `${CHANGE} is-word`, ...style }).range(from, to)); starts.push(from); }
+  }
+  if (!decorations.length) return 0;
+  const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
+  if (center) effects.push(kit.EditorView.scrollIntoView(Math.min(...starts), { y: "center" }));
+  cm.dispatch({ effects });
+  clearTimeout(cm.__orbitRevealTimer);
+  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
+  return decorations.length;
+}
+// Change highlights in Reading view: the rendered sections that hold any of the lines (0-based), the first one scrolled
+// into view. Sections render lazily, so the first line is scrolled to first and the rest are found as they appear.
+async function flashSections(view, lines, flashMs = CHANGE_MS) {
+  const wanted = [...new Set(lines)].filter(Number.isInteger).sort((a, b) => a - b);
+  if (!wanted.length) return 0;
+  const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
+  const frame = () => new Promise(resolve => (win.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
+  try { view.previewMode?.applyScroll?.(wanted[0]); } catch { /* Older hosts scroll through eState only. */ }
+  ensureStyle(view.containerEl?.ownerDocument);
+  const started = Date.now(), done = new Set();
+  let first = true;
+  while (Date.now() - started < 1000) {
+    await frame();
+    for (const section of view.previewMode?.renderer?.sections || []) {
+      const span = sectionLines(section), el = section?.el;
+      if (!span || !el || done.has(el) || !el.isConnected || !el.offsetHeight || !wanted.some(line => line >= span.start && line <= span.end)) continue;
+      done.add(el);
+      flashElement(el, { flashMs, scroll: first, block: "center", className: CHANGE }); first = false;
+    }
+    if (done.size && Date.now() - started > 300) break;
+  }
+  return done.size;
+}
 // A rendered section's lines: hosts expose lineStart/lineEnd or start/end positions ({ line }), depending on the version.
 const sectionLines = section => {
   const start = Number.isInteger(section?.lineStart) ? section.lineStart : section?.start?.line, end = Number.isInteger(section?.lineEnd) ? section.lineEnd : section?.end?.line;
@@ -293,4 +364,4 @@ async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey
   return { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
 }
 
-module.exports = { revealInNote, flashElement, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH };
+module.exports = { revealInNote, flashElement, flashChanges, flashSections, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH, CHANGE, CHANGE_MS };
