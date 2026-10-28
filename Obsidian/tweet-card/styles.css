@@ -834,3 +834,33 @@
     box-shadow: none;
   }
 }
+
+/* Settings the team shares through Orbit Sync: a quiet chip after the name, in the Orbit suite's
+   pill style when it is loaded, a note on who manages them, and dimmed controls for members. */
+
+.tweet-card-settings__team {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: var(--size-4-2);
+  padding: 0 var(--size-4-2);
+  border-radius: var(--orbit-ui-radius-s, var(--radius-s));
+  background-color: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+  color: var(--text-accent);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+  line-height: 1.6;
+  vertical-align: middle;
+}
+
+.tweet-card-settings__team-note {
+  margin-bottom: var(--size-4-3);
+  padding-bottom: var(--size-4-2);
+  border-bottom: var(--border-width) solid var(--orbit-ui-border, var(--background-modifier-border));
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: var(--line-height-tight);
+}
+
+.tweet-card-settings__locked .setting-item-control {
+  opacity: 0.6;
+}

@@ -7,7 +7,7 @@
 
 **把 X 帖子链接单独粘贴成一行，Obsidian 就把它显示成一张卡片。**
 
-Tweet Card 是一个 Obsidian 插件。它把 X（Twitter）帖子链接显示为卡片，展示作者、正文、图片、视频、引用帖、链接预览、投票、X 文章和社区笔记，实时预览与阅读视图都支持。图片绝不裁切。插件没有依赖，也没有构建步骤：`main.js` 就是源码。
+Tweet Card 是一个 Obsidian 插件。它把 X（Twitter）帖子链接显示为卡片，展示作者、正文、图片、视频、引用帖、链接预览、投票、X 文章和社区笔记，实时预览与阅读视图都支持。图片绝不裁切。插件没有依赖，也没有构建步骤：`main.js` 就是源码。从套件 0.0.6 起，它属于 Orbit 协作套件 [Orbit Collab](../orbit-collab-core/README.zh-CN.md)；也可以单独使用。
 
 - [功能](#功能)
 - [环境要求](#环境要求)
@@ -36,6 +36,8 @@ Tweet Card 是一个 Obsidian 插件。它把 X（Twitter）帖子链接显示�
 - 卡片首次加载时需要能访问 X。
 
 ## 安装
+
+在运行 Orbit 协作套件的团队仓库（例如 TeamHub）中，Tweet Card 由套件安装：它随其他套件插件一起安装和更新（[构建、安装与分发](../orbit-collab-core/README.zh-CN.md#构建安装与分发)），Orbit Sync 把它的构建文件共享给每位成员。在其他仓库中，可以单独安装：
 
 把 `main.js`、`manifest.json` 和 `styles.css` 复制到 `<库>/.obsidian/plugins/orbit-tweet-card/`，或者用脚本完成：
 
@@ -74,7 +76,7 @@ cd orbit-tools/Obsidian/tweet-card
 | 对齐 | 左对齐，或在笔记中居中 | 左对齐 |
 | 配色 | 跟随主题、始终浅色或始终深色 | 跟随主题 |
 | 密度 | 舒适，或边距更小、字号更小的紧凑模式 | 舒适 |
-| 语言 | 跟随 Obsidian、English 或简体中文 | 简体中文 |
+| 语言 | 跟随 Obsidian、English 或简体中文；Orbit Identity 运行时跟随套件的语言 | 简体中文 |
 | 日期 | 日期和时间，或仅日期 | 日期和时间 |
 | **内容** | | |
 | 图片和视频 | 显示媒体 | 开 |
@@ -95,16 +97,18 @@ cd orbit-tools/Obsidian/tweet-card
 
 宽度、对齐、配色和密度设置会同时作用于所有卡片，包括悬停预览和白板中的卡片。需要超出滑块范围时，可以用 CSS 片段在卡片上设置变量，例如 `.tweet-card-host { --tweet-card-width: 600px; }`，或 `--tweet-card-media-height`；片段的优先级高于设置。
 
+**在 Orbit 协作套件中。** Tweet Card 可以单独使用，其他 Orbit 插件运行时会自动适配：卡片和设置页的语言跟随 Orbit Identity（修改后立即生效；这里的语言设置会注明这一点并变为不可修改）；当 Orbit Sync 与团队共享本插件的设置时（例如在 TeamHub 中），这些设置就是团队设置。设置页说明由谁管理，并用 **团队** 标出每项设置；在成员的设备上不能在这里修改，新的团队设置无需重新加载插件即可立即生效。帖子缓存始终留在各自的设备上：**清除** 只清空本设备的缓存。
+
 ## 数据与隐私
 
 - 帖子数据来自 `cdn.syndication.twimg.com`，即 X 官方嵌入所用的公开接口；失败时退回 X 的 oEmbed 接口 `publish.x.com`，它只提供文字。整个过程不需要账号、令牌或 API 密钥。
 - 显示卡片会向 X 请求帖子及其图片，与在网页里嵌入帖子相同，不会发送到其他地方。
-- 设置和不超过设定数量（默认 300）的帖子保存在本设备的 `.obsidian/plugins/orbit-tweet-card/data.json` 中，所以缓存帖子的文字离线时也能显示。笔记里始终只保存链接本身。
+- 设置和不超过设定数量（默认 300）的帖子保存在本设备的 `.obsidian/plugins/orbit-tweet-card/data.json` 中，所以缓存帖子的文字离线时也能显示。当 Orbit Sync 共享这些设置时，它会把设置的值（该文件中的 `settings` 部分）与团队同步；缓存的帖子不会离开本设备。Tweet Card 不写入任何 Orbit 协作记录。笔记里始终只保存链接本身。
 - 读不到 X 的数据时，卡片会说明情况并链接到原帖，不会改动笔记。
 
 ## 开发与测试
 
-Tweet Card 在 `tweet-card` 分支上开发，只通过发布 pull request 进入 `main`；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。测试需要 Node.js 22.19 或更高版本，使用合成的 fixture，从不访问 X：
+从套件 0.0.6 起，Tweet Card 在 `orbit-collab` 分支上开发，随 Orbit Collab 一起发布，标签为 `orbit-collab-v<套件版本>`，遵循套件的[开发规范（英文）](../orbit-collab-core/docs/development.md)和[发布流程（英文）](../../docs/releases.md)。`tweet-card` 分支承载了到 `tweet-card-v0.0.4` 为止的版本，现在保留但不再接收新工作；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。测试需要 Node.js 22.19 或更高版本，使用合成的 fixture，从不访问 X：
 
 ```sh
 cd Obsidian/tweet-card

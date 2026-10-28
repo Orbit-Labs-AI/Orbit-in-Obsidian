@@ -4,9 +4,9 @@ How Tweet Card came about and how it changed, newest first: what was asked, what
 
 ## Process
 
-- Tweet Card is developed on the long-lived `tweet-card` branch, apart from the branches of other tools. `main` receives it only through release pull requests, merged with a merge commit; the merge commit is tagged `tweet-card-v<version>`.
-- A routine release raises only the last number, for example 0.0.1 → 0.0.2, and may happen often. Raising the middle number (0.x.0) is a periodic milestone that needs `yhyfhgs`'s explicit approval; 1.0.0 is never released on anyone's initiative.
-- The Orbit Labs team vault (`team-hub`) carries a copy of each released version in `.obsidian/plugins/orbit-tweet-card/`, byte for byte the tagged files, and team members receive it through their Git sync.
+- From suite 0.0.6 on, Tweet Card is a plugin of the Orbit collaboration suite, Orbit Collab. It is developed on the `orbit-collab` branch by the suite's [development conventions](../../orbit-collab-core/docs/development.md) and released with the suite (tag `orbit-collab-v<suite version>`); its own version rises by one patch in a suite release whose shipped files changed ([Orbit Collab versions](../../../docs/releases.md#orbit-collab-versions)). Up to `tweet-card-v0.0.4` it was developed on the long-lived `tweet-card` branch and released on its own; that branch is kept but takes no new work, and no new `tweet-card-v*` tags are made.
+- A routine release raises only the last number, for example 0.0.4 → 0.0.5. Raising the middle number (0.x.0) is a periodic milestone that needs `yhyfhgs`'s explicit approval; 1.0.0 is never released on anyone's initiative.
+- The Orbit Labs team vault (TeamHub) carries the build in `.obsidian/plugins/orbit-tweet-card/`; the suite installs and updates it with the other suite plugins, and Orbit Sync shares the build with every member.
 
 ## Versions
 
@@ -16,6 +16,18 @@ How Tweet Card came about and how it changed, newest first: what was asked, what
 | 0.0.3 | 2026-10-14 | [#33](https://github.com/Orbit-Labs-AI/orbit-tools/pull/33) | `tweet-card-v0.0.3` | Simpler code, the same cards; letter avatars get their accent background |
 | 0.0.2 | 2026-10-09 | [#7](https://github.com/Orbit-Labs-AI/orbit-tools/pull/7) | `tweet-card-v0.0.2` | Uncropped media, more post types, a settings page |
 | 0.0.1 | 2026-10-09 | [#6](https://github.com/Orbit-Labs-AI/orbit-tools/pull/6) | `tweet-card-v0.0.1` | First version; first copied into `team-hub` (`collab` c38af17) under the provisional label 1.0.0 |
+
+## Unreleased — joining Orbit Collab
+
+**Request (`yhyfhgs`, 2026-10-29).** Add Tweet Card to the collaboration suite, as Diagrams joined it in suite 0.0.5.
+
+**Decisions.**
+
+- *The same integration as Diagrams.* While Orbit Identity runs, `api.preferences().language` decides the words on cards and in the settings (live on `orbit-identity:preferences`, `orbit-language:changed`, `orbit-identity:loaded` and `orbit-identity:changed`), and the plugin's own language setting is disabled with a note. While Orbit Sync runs, `api.teamSettings("orbit-tweet-card")` and `orbit-sync:team-settings` decide which settings are the team's; the settings page says who manages them, marks them **Team** and, on a member's device, disables them. `main.js` stays its own source and shares no core module.
+- *Settings and cache in one file.* `data.json` holds `{ settings, cache }`. A policy therefore names the settings as `settings` or `settings.<key>`; `local: ["cache"]` keeps each device's posts on that device (the e2e fixture uses `{ policy: "shared", local: ["cache"] }`). A `keys` policy is honoured as well.
+- *Live team values.* `onExternalSettingsChange()` reads `data.json` again and applies changed settings at once (styles, open notes and the settings page), keeping the in-memory cache; without a change it does nothing. Orbit Sync therefore no longer needs to reload the plugin when the device is idle.
+
+**Verification.** `npm test`: 41 passed. The team-settings mapping and the language choice were exercised with stubs outside Obsidian. Not loaded in Obsidian for this change.
 
 ## 0.0.4 — 2026-10-22
 

@@ -10,6 +10,7 @@
     "orbit-notify": "0.0.4",
     "orbit-sync": "0.0.4",
     "orbit-split-explorer": "0.0.6",
-    "orbit-diagrams": "0.0.2"
+    "orbit-diagrams": "0.0.2",
+    "orbit-tweet-card": "0.0.4"
   }
 }
