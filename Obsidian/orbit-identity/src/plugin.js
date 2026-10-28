@@ -876,6 +876,8 @@ class OrbitIdentityPlugin extends Plugin {
       throw error;
     } finally {
       this.storeMoving = false; this.storeState.phase = "";
+      // The switch ran while writes still waited: write layout 2's README pages and tasks.base now, before the sync resumes.
+      if (this.storeState.result?.marker) { try { await this.workspaceService.ensureStore(); } catch { /* Written with the next store write. */ } }
       if (resume) { try { await sync.resume(); } catch (error) { this.setIssue("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: messageOf(error) }))); } }
       this.storeChanged();
     }
@@ -889,6 +891,8 @@ class OrbitIdentityPlugin extends Plugin {
     this.devices.clear();
     this.workspaceService.persisted = null;
     try { await this.workspaceService.loadScope(); } catch { /* The scope problem shows as a diagnostic. */ }
+    // The new layout's README pages and task Bases file, so the store explains itself right after the move or pull.
+    if (this.getActor() && !this.storeMoving) { try { await this.workspaceService.ensureStore(); } catch { /* Written with the next store write. */ } }
     this.workspaceService.schedule();
     try { await this.refresh(); } catch { /* Problems stay in the status bar. */ }
     this.app.workspace.trigger("orbit-workspace:changed");

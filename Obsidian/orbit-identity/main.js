@@ -903,6 +903,8 @@ class OrbitIdentityPlugin extends Plugin {
       throw error;
     } finally {
       this.storeMoving = false; this.storeState.phase = "";
+      // The switch ran while writes still waited: write layout 2's README pages and tasks.base now, before the sync resumes.
+      if (this.storeState.result?.marker) { try { await this.workspaceService.ensureStore(); } catch { /* Written with the next store write. */ } }
       if (resume) { try { await sync.resume(); } catch (error) { this.setIssue("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: messageOf(error) }))); } }
       this.storeChanged();
     }
@@ -916,6 +918,8 @@ class OrbitIdentityPlugin extends Plugin {
     this.devices.clear();
     this.workspaceService.persisted = null;
     try { await this.workspaceService.loadScope(); } catch { /* The scope problem shows as a diagnostic. */ }
+    // The new layout's README pages and task Bases file, so the store explains itself right after the move or pull.
+    if (this.getActor() && !this.storeMoving) { try { await this.workspaceService.ensureStore(); } catch { /* Written with the next store write. */ } }
     this.workspaceService.schedule();
     try { await this.refresh(); } catch { /* Problems stay in the status bar. */ }
     this.app.workspace.trigger("orbit-workspace:changed");
@@ -13942,6 +13946,9 @@ const FOLLOW_LINKS = /\.(?:md|canvas|base)$/i;
 const MAX_JSON = 8 * 1048576;
 
 const parentOf = path => path.slice(0, path.lastIndexOf("/"));
+// The folders around a store file must resolve inside the vault; the file's own name may be a dot file (a .gitkeep that
+// keeps an empty folder in Git), which the note-path rules would refuse.
+const checkPlace = (base, path) => assertPhysicalPath(base, parentOf(path));
 const nameOf = path => path.slice(path.lastIndexOf("/") + 1);
 
 // Every file below a folder (adapter listing, so files Obsidian does not index are included), deepest folders listed too.
@@ -13998,7 +14005,7 @@ async function ensureFolder(adapter, folder) {
 // Moves one file; Markdown, canvas and Bases files through the file manager so links follow.
 async function moveFile(app, from, to) {
   const adapter = app.vault.adapter, base = adapter.getBasePath?.();
-  assertPhysicalPath(base, from); assertPhysicalPath(base, to);
+  checkPlace(base, from); checkPlace(base, to);
   await ensureFolder(adapter, parentOf(to));
   const file = FOLLOW_LINKS.test(from) ? app.vault.getAbstractFileByPath(from) : null;
   if (file && !Array.isArray(file.children) && typeof app.fileManager?.renameFile === "function") await app.fileManager.renameFile(file, to);
@@ -14007,7 +14014,7 @@ async function moveFile(app, from, to) {
 
 async function removeFile(app, path) {
   const adapter = app.vault.adapter;
-  assertPhysicalPath(adapter.getBasePath?.(), path);
+  checkPlace(adapter.getBasePath?.(), path);
   const file = app.vault.getAbstractFileByPath(path);
   // Git keeps the history of every removed copy; the vault's trash setting decides where Obsidian puts indexed ones.
   if (file && !Array.isArray(file.children) && typeof app.fileManager?.trashFile === "function") await app.fileManager.trashFile(file);
@@ -14055,6 +14062,7 @@ async function moveStore(app, { actor, at = new Date().toISOString(), progress =
   for (const path of work) {
     if (path === storePath(1, "readme")) continue;
     const place = await targetOf(adapter, path);
+    if (!place.problem) { try { checkPlace(adapter.getBasePath?.(), path); checkPlace(adapter.getBasePath?.(), place.target); } catch (error) { place.problem = error.message; } }
     if (place.problem) result.failed.push({ path, reason: place.problem }); else places.set(path, place);
   }
   if (result.failed.length) return result;
