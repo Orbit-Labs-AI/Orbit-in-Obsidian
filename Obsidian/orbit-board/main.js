@@ -4652,6 +4652,13 @@ module.exports = {
   // Discussions: every topic kind resolves when each of its conversations is resolved.
   "Resolve my comments": "解决我的评论",
   "Resolve your comments; the others' comments stay open until their authors resolve them.": "解决你发起的评论；其他人发起的评论在他们解决之前保持未解决。",
+  // Drag a task onto another to make it a subtask.
+  "Make subtask": "成为子任务",
+  "Make subtask of…": "设为子任务…",
+  "Make top-level task": "设为顶层任务",
+  "This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.": "这条待办行的父任务由它在笔记中的列表缩进决定。请在笔记中调整缩进，或先把它转为任务。",
+  "Only a formal task can hold subtasks.": "只有正式任务才能包含子任务。",
+  "A task cannot become a subtask of itself or of one of its own subtasks.": "任务不能成为它自己或它的子任务的子任务。",
 };
 
 },
@@ -11457,9 +11464,10 @@ const { STATUSES } = __orbitUse("orbit-collab-core/core.js");
 const {
   DRAG_TYPE, OTHER_ASSIGNEES, CORE_STATUSES, element, button, input, titleCase, conflicted, same, copy, taskTitle, richText,
   renderMarkdown, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, between, isOverdue, dueLabel, hierarchy,
-  subtaskProgress, taskLocation, openTaskLocation, pickAssignees, iconLabel, chip, openMenu, selectionWithin, fieldValue,
+  subtaskProgress, taskLocation, openTaskLocation, pickAssignees, iconLabel, chip, openMenu, selectionWithin, fieldValue, rank, nextRank,
 } = __orbitUse("orbit-board/src/ui.js");
 const { TaskEditorModal, documentLinks, noteName } = __orbitUse("orbit-board/src/task-modals.js");
+const { pickTasks, taskItem } = __orbitUse("orbit-collab-core/pickers.js");
 const { warmRecord, linkedDecisions } = __orbitUse("orbit-board/src/decisions-panel.js");
 
 // Status lanes sit side by side from about 880px of leaf width; the lower bound avoids flipping at the scrollbar edge.
@@ -11469,6 +11477,21 @@ const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "
 const STATUS_TONES = { backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "purple", done: "green", canceled: "gray" };
 // Clicks on these keep their own behavior and never open the source.
 const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
+
+// A drop on the middle of a card (this share of its height, centred) makes the dragged task its subtask; nearer the
+// edges it reorders.
+const INTO = 0.5;
+// Inline todo lines take their parent from their list indentation in the note; a task patch cannot set it.
+const inlineTask = task => Boolean(task?.source && !task.source.managed && !task.source.documentTask);
+// A task's subtasks at any depth; dropping a task onto one of them would close a cycle.
+function descendantsOf(id, tasks) {
+  const found = new Set(), pending = [id];
+  while (pending.length) {
+    const parent = pending.pop();
+    for (const task of tasks) if (task.values.parentId === parent && task.id !== id && !found.has(task.id)) { found.add(task.id); pending.push(task.id); }
+  }
+  return found;
+}
 
 // Group membership as rendered: a member group lists every task that names the member; other groups compare one field.
 function inGroup(task, field, key) {
@@ -11631,6 +11654,7 @@ const tasksPanel = {
       this.plugin.dragHeads = null;
       card.classList.remove("is-dragging");
       this.dropLine?.remove();
+      this.clearDropInto();
       for (const target of this.board.querySelectorAll(".is-drop-target")) target.classList.remove("is-drop-target");
       this.plugin.notify();
     });
@@ -11739,6 +11763,9 @@ const tasksPanel = {
       "separator",
       { title: "Edit task", icon: "pencil", disabled: !writable, action: () => this.openEditor(task) },
       { title: "Add subtask", icon: "list-plus", disabled: !writable, action: () => this.openEditor(null, { parentId: task.id, assignee: assigneesOf(task)[0] || "", assignees: assigneesOf(task) }) },
+      // The keyboard way to what dropping a card on another card (or on a group's free space) does.
+      !["mention", "request"].includes(task.nativeKind) && { title: "Make subtask of…", icon: "list-tree", disabled: !writable || inlineTask(task), action: () => this.chooseParent(task) },
+      value.parentId && { title: "Make top-level task", icon: "corner-left-up", disabled: !writable || inlineTask(task), action: () => this.unnestTask(task.id, task.heads) },
       ...decisions,
       !value.decisionId && { title: "Propose decision", icon: "vote", disabled: !writable, action: () => this.plugin.propose(task.id) },
       { title: "Copy link", icon: "link", action: () => this.copyTaskLink(task) },
@@ -11807,13 +11834,32 @@ const tasksPanel = {
     if (render) this.renderData();
   },
 
-  // Lanes and groups accept dragged cards; a line shows where the card lands among the visible cards.
+  // The card that a drop would make the dragged task's parent: shown with the kit's accent outline and a short hint.
+  markDropInto(card) {
+    if (this.dropInto === card) return;
+    this.clearDropInto();
+    if (!card) return;
+    this.dropInto = card; card.classList.add("is-drop-into"); card.dataset.dropHint = t("Make subtask");
+  },
+  clearDropInto() {
+    if (this.dropInto) { this.dropInto.classList.remove("is-drop-into"); delete this.dropInto.dataset.dropHint; }
+    this.dropInto = null;
+  },
+
+  // Lanes and groups accept dragged cards; a line shows where the card lands among the visible cards. On the middle of
+  // a card the drop makes the task its subtask instead; below the last card (the group's free space) a subtask becomes
+  // a top-level task again.
   acceptDrops(container, body, key, other, snapshot) {
     if (other) return;
     const cardsOf = () => body ? [...body.children].filter(node => node.classList?.contains("orbit-board-card") && node.dataset.taskId !== this.plugin.dragged) : [];
     const slot = (event) => {
       const cards = cardsOf(), index = cards.findIndex(card => { const box = card.getBoundingClientRect(); return event.clientY < box.top + box.height / 2; });
-      return { cards, index: index < 0 ? cards.length : index };
+      const into = cards.find(card => {
+        const box = card.getBoundingClientRect(), edge = box.height * (1 - INTO) / 2;
+        return event.clientX >= box.left && event.clientX <= box.right && event.clientY > box.top + edge && event.clientY < box.bottom - edge;
+      }) || null;
+      const last = cards.at(-1)?.getBoundingClientRect(), free = !body || !cards.length || (Boolean(last) && event.clientY > last.bottom);
+      return { cards, index: index < 0 ? cards.length : index, into, free };
     };
     container.addEventListener("dragover", (event) => {
       if (!this.plugin.dragged || !snapshot.canWrite) return;
@@ -11821,7 +11867,9 @@ const tasksPanel = {
       if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
       container.classList.add("is-drop-target");
       if (!body || !body.offsetParent) return;
-      const { cards, index } = slot(event), doc = body.ownerDocument;
+      const { cards, index, into } = slot(event), doc = body.ownerDocument;
+      this.markDropInto(into);
+      if (into) { this.dropLine?.remove(); return; }
       const line = this.dropLine ||= Object.assign(doc.createElement("div"), { className: "orbit-board-drop-line" });
       if (line.parentNode !== body) body.appendChild(line);
       const gap = parseFloat(doc.defaultView?.getComputedStyle?.(body).rowGap) || 0, below = cards[index], above = cards[index - 1];
@@ -11831,30 +11879,59 @@ const tasksPanel = {
     container.addEventListener("dragleave", (event) => {
       if (container.contains(event.relatedTarget)) return;
       container.classList.remove("is-drop-target");
+      if (body && this.dropInto && body.contains(this.dropInto)) this.clearDropInto();
       if (body && this.dropLine?.parentNode === body) this.dropLine.remove();
     });
     container.addEventListener("drop", (event) => {
       event.preventDefault();
       container.classList.remove("is-drop-target");
       this.dropLine?.remove();
+      this.clearDropInto();
       const id = this.plugin.dragged, expectedHeads = this.plugin.dragHeads;
       this.plugin.dragged = null;
       this.plugin.dragHeads = null;
       if (!id || event.dataTransfer?.getData(DRAG_TYPE) !== id) return;
-      const { cards, index } = slot(event);
-      void this.runTask("Move task", () => this.dropTask(id, key, cards[index]?.dataset.taskId || null, expectedHeads));
+      const { cards, index, into, free } = slot(event);
+      if (into) { void this.runTask("Make subtask", () => this.nestTask(id, into.dataset.taskId, expectedHeads)); return; }
+      void this.runTask("Move task", () => this.dropTask(id, key, cards[index]?.dataset.taskId || null, expectedHeads, free));
     });
   },
 
   // Within its own group a drop reorders (switching to Manual order first); into another group it changes the field.
-  dropTask(id, groupKey, beforeId, expectedHeads) {
+  // `free`: the drop landed in the group's free space, where a subtask becomes a top-level task again.
+  dropTask(id, groupKey, beforeId, expectedHeads, free = false) {
     const task = this.plugin.snapshot().tasks.find(record => record.id === id);
+    const unparent = free && Boolean(task?.values.parentId) && !inlineTask(task);
     if (task && inGroup(task, this.state.groupBy, groupKey)) {
+      if (unparent) return this.move(id, groupKey, null, expectedHeads, true, { parentId: "" });
       if (task.source && !task.source.managed) throw new Error("Inline tasks follow their source order.");
       if (this.sortFor("tasks") !== "rank") this.useManualOrder("Switched to Manual order so cards can be dragged into place.");
       return this.move(id, groupKey, beforeId, expectedHeads, true);
     }
-    return this.move(id, groupKey, beforeId, expectedHeads);
+    return this.move(id, groupKey, beforeId, expectedHeads, false, unparent ? { parentId: "" } : {});
+  },
+
+  // A drop on another card: the dragged task becomes its subtask, last among its subtasks (where ranks apply). Status
+  // and assignees stay; the card keeps its lane and names its parent there. Never onto itself or one of its own
+  // subtasks, never onto a mention, and never for an inline todo line (its parent is its list indentation).
+  async nestTask(id, parentId, expectedHeads) {
+    const api = await this.plugin.readyProvider(true), snapshot = this.plugin.snapshot();
+    if (!snapshot.canWrite) throw new Error(snapshot.reason);
+    const task = api.get("task", id), parent = api.get("task", parentId);
+    if (!task || conflicted(task)) throw new Error("The task is missing or has unresolved conflicts. Refresh and resolve it before moving.");
+    if (!canEdit(task, api.getActor())) throw new Error("You do not have permission to edit this item.");
+    if (!expectedHeads || !same(expectedHeads, task.heads)) throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
+    if (inlineTask(task)) throw new Error("This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.");
+    if (!parent || conflicted(parent) || ["mention", "request"].includes(parent.nativeKind)) throw new Error("Only a formal task can hold subtasks.");
+    if (parentId === id || descendantsOf(id, snapshot.tasks).has(parentId)) throw new Error("A task cannot become a subtask of itself or of one of its own subtasks.");
+    if (task.values.parentId === parentId) return;
+    const patch = { parentId };
+    if (!task.source || task.source.managed) {
+      const siblings = snapshot.tasks.filter(record => record.id !== id && record.values.parentId === parentId && !conflicted(record));
+      if (siblings.length && Math.max(...siblings.map(rank)) >= rank(task)) patch.rank = nextRank(siblings);
+    }
+    await api.mutate("task", id, patch, { expectedHeads });
+    this.plugin.notify();
   },
 
   // Icon control whose failures appear in this view's status line under the action's own label.
@@ -11874,7 +11951,26 @@ const tasksPanel = {
     new TaskEditorModal(this.plugin, record, defaults, { manualRank: this.state.sortBy === "rank" }).open();
   },
 
-  async move(id, groupKey, beforeId, expectedHeads, rankOnly = false) {
+  chooseParent(task) {
+    const snapshot = this.plugin.snapshot(), below = descendantsOf(task.id, snapshot.tasks);
+    const tasks = snapshot.tasks.filter(record => !["mention", "request"].includes(record.nativeKind) && !conflicted(record));
+    pickTasks(this.app, { tasks, exclude: [task.id], selected: task.values.parentId ? [task.values.parentId] : [], title: t("Make subtask of…"),
+      describe: record => below.has(record.id) ? { ...taskItem(record), disabled: true, hint: t("A task cannot become a subtask of itself or of one of its own subtasks.") } : taskItem(record),
+      onApply: id => { if (id) void this.runTask("Make subtask", () => this.nestTask(task.id, id, task.heads)); } });
+  },
+
+  async unnestTask(id, expectedHeads) {
+    const api = await this.plugin.readyProvider(true), task = api.get("task", id);
+    if (!task || conflicted(task)) throw new Error("The task is missing or has unresolved conflicts. Refresh and resolve it before moving.");
+    if (!canEdit(task, api.getActor())) throw new Error("You do not have permission to edit this item.");
+    if (!same(expectedHeads, task.heads)) throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
+    if (inlineTask(task)) throw new Error("This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.");
+    if (task.values.parentId) await api.mutate("task", id, { parentId: "" }, { expectedHeads });
+    this.plugin.notify();
+  },
+
+  // `extra`: fields the drop also changes (parentId "" when a subtask lands in a group's free space).
+  async move(id, groupKey, beforeId, expectedHeads, rankOnly = false, extra = {}) {
     if (groupKey === OTHER_ASSIGNEES) throw new Error("Other assignments is a display group, not a member. Choose a member or Unassigned.");
     const state = copy(this.state);
     const api = await this.plugin.readyProvider(true);
@@ -11888,7 +11984,7 @@ const tasksPanel = {
     const field = this.state.groupBy;
     if (field === "status" && !STATUSES.includes(groupKey)) throw new Error("Unknown status column.");
     if (rankOnly && !inGroup(task, field, groupKey)) throw new Error("The task changed columns. Reordering will not change its status or assignee.");
-    const patch = rankOnly || inGroup(task, field, groupKey) ? {} : { [field]: groupKey };
+    const patch = { ...(rankOnly || inGroup(task, field, groupKey) ? {} : { [field]: groupKey }), ...(task.values.parentId ? extra : {}) };
     if (this.state.sortBy === "rank" && (!task.source || task.source.managed)) {
       const tasks = this.visibleTasks(snapshot).filter((record) => record.id !== id && inGroup(record, field, groupKey));
       const index = beforeId ? tasks.findIndex((record) => record.id === beforeId) : tasks.length;
