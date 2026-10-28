@@ -222,9 +222,9 @@ Comments 现提供 `react(id,value,options)` 和 `reactions(id)`，以及 JSON `
 
 从 Orbit Collab 0.0.6 起，共享记录可以使用两种结构之一。**结构 1** 把所有记录平铺在 `Agent/collaboration/` 中，与之前所有版本相同；下文列出的路径是结构 1 的路径。**结构 2** 位于仓库根目录的 `collaboration/`，按记录类别分组：`team/`（`team.json`、`scope.json`、`members.json`、`folders/`）、`records/`（`tasks/`、`tasks.base`、`decisions/`、`canvases/`、`releases/`）、`log/`（`events/<YYYY-MM>/`、`history/<YYYY-MM>/`、`packs/events/`、`packs/history/`、`purged/`、`flags/`）、`state/`（`accounts/`、`devices/`、`anchors/`、`index/`、`conflicts/`）和 `reports/`，每组都有一页简短的 README。事件和历史观察记录按其 UTC 月份存放。仓库中存在 `collaboration/store.json` 后即使用结构 2；每个插件都会读取该文件，并在它出现时立即切换。
 
-- **设置。** Identity 设置的团队部分显示**存储结构**：当前结构、哪些成员有一台设备运行 0.0.6 或更高版本的套件（读取设备记录），以及拍板成员可用的**迁移存储**。仍有成员未升级时，按钮会再次确认，**仍然迁移**会继续执行。智能体通过 `api.request` 使用 `store.status` 和 `store.migrate { force? }`。
+- **设置。** Identity 设置的团队部分显示**存储结构**：当前结构、哪些成员已就绪（其最近 30 天内记录过的每台设备都运行 0.0.6 或更高版本的套件，读取设备记录；仍需更新的设备会单独列出），以及拍板成员可用的**迁移存储**。仍有成员未升级时，按钮会再次确认，**仍然迁移**会继续执行。智能体通过 `api.request` 使用 `store.status` 和 `store.migrate { force? }`。
 - **迁移。** 只有拍板成员可以迁移存储，且协作日志有诊断问题时不会迁移。Identity 先暂停 Orbit Sync，确认每个文件都有去处，再逐个移动（Markdown、白板和 Bases 文件通过 Obsidian 移动，链接随之更新），从不覆盖（重名时保留两份并列出），最后写入 `store.json`，删除已清空的 `Agent/collaboration/`（`Agent/` 为空时也删除），然后恢复同步，团队因此以一次提交收到迁移。中途停止的迁移会保持同步暂停，拍板成员再次迁移存储时继续完成。记录的字节保持不变。
-- **旧版本。** 0.0.6 之前的版本只读取结构 1，因此请在所有成员升级后再迁移。旧版本仍写入 `Agent/collaboration/` 的文件由每台 0.0.6 设备整理：位置空闲的记录会移过去，内容相同的旧副本会删除，内容不同的副本保留原处并在状态栏提示；每台设备的状态、派生文件和初始文件以结构 2 的副本为准。
+- **旧版本。** 0.0.6 之前的版本只读取结构 1，因此请在所有成员升级后再迁移。旧版本仍写入 `Agent/collaboration/` 的文件由每台 0.0.6 设备整理：位置空闲的记录会移过去，内容相同的旧副本会删除，内容不同的副本保留原处并在状态栏提示；每台设备的状态（accounts、devices、anchors）保留较新的副本，派生文件和初始文件以结构 2 的副本为准。中途停止的迁移总能完成：此时跳过诊断和就绪检查。
 
 ## 服务、存储与隐私
 
