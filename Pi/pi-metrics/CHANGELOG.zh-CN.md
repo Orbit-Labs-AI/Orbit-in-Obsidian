@@ -4,6 +4,12 @@
 
 Pi Metrics 面向用户的变化。测量 schema 版本独立于包发布版本。
 
+## 未发布
+
+### 变更
+
+- 包内 `LICENSE` 和 README 署名的版权人改为 Orbit Labs，不再是“Orbit Labs contributors”，与仓库许可证一致。MIT 许可条款不变。
+
 ## 0.0.7 — 2026-10-28
 
 为以现有 `@orbit-labs-ai/pi-metrics` 名称进行首次公开 npm 分发做好准备，并保持 Translator 收据小计与原生会话计量独立。注册表发布仍须由维护者验证；准备本次发布不会启用或更新任何安装。

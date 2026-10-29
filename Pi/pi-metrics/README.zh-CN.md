@@ -373,4 +373,4 @@ pi remove "$HOME/.local/share/orbit-tools/pi-metrics"
 
 ## 许可证
 
-[MIT](LICENSE) © 2026 Orbit Labs contributors。npm tarball 和稳定副本安装示例均在工具目录内包含仓库的 MIT 许可证。
+[MIT](LICENSE) © 2026 Orbit Labs。npm tarball 和稳定副本安装示例均在工具目录内包含仓库的 MIT 许可证。

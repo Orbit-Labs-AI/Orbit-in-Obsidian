@@ -4,6 +4,12 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
 
+## Unreleased
+
+### Changed
+
+- The package's `LICENSE` and the README credit name Orbit Labs as the copyright holder instead of "Orbit Labs contributors", matching the repository license. The MIT terms are unchanged.
+
 ## 0.0.7 — 2026-10-28
 
 Prepare the first public npm distribution under the existing `@orbit-labs-ai/pi-metrics` name and keep Translator receipt subtotals separate from native session accounting. Registry publication still requires maintainer verification; preparing this release does not activate or update any installation.

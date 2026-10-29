@@ -373,4 +373,4 @@ Use your actual registered source/path if different, then reload when idle or re
 
 ## License
 
-[MIT](LICENSE) © 2026 Orbit Labs contributors. The npm tarball and stable-copy example include the repository's MIT license alongside the tool.
+[MIT](LICENSE) © 2026 Orbit Labs. The npm tarball and stable-copy example include the repository's MIT license alongside the tool.
