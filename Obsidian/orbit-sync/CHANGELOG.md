@@ -2,6 +2,10 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+- **Members keep their own appearance.** On a member's device a change to `.obsidian/appearance.json` (snippets, theme, accent, fonts, light or dark) is no longer undone: it stays on this device as appearance overrides, is never committed, and is laid over each new team appearance (no conflict copy when the team's version changes). The team settings' **Appearance** row shows what this device keeps; **Use the team's appearance** resets it. Maintainers' devices and older builds behave as before.
+
 ## 0.0.7 — 2026-10-29
 Released with Orbit Collab 0.0.8. Front matter merges treat Notify's `orbit_notify_senders` as a set, like `Author`; the build also includes the shared translations.
 

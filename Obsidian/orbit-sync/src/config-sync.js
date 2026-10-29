@@ -6,6 +6,8 @@
 // tools/obsidian/plugins/<id>.json holds the shared values, merged into each device's data.json. Only the maintainers
 // named in sync.json change the team configuration; on other devices a local change to a tracked file is undone and
 // the shared state applied again. Everything applies live; a plugin whose build changed reloads when the user is idle.
+// Exception: a member's change to appearance.json stays on the device as appearance overrides (config-state.json),
+// laid over each team version; it is never committed.
 //
 // Author guard: a change to team configuration counts only when the last commit that touched the file was written by a
 // maintainer (login from the GitHub noreply address; Identity's members map other addresses). Other devices read the
@@ -66,7 +68,9 @@ class ConfigSync {
     this.login = null;
     this.sharedList = null;     // community-plugins.json as last read.
     this.failedPlugins = new Map();
-    this.state = { schema: 1, base: {}, reported: {}, maintainers: null };
+    this.state = { schema: 1, base: {}, reported: {}, maintainers: null, appearance: null };
+    this.appearanceRestored = false; // the engine put appearance.json back to HEAD for a pull (keepsLocal)
+    this.appearanceWrites = null;   // { team, count }: effective appearance writes for one team version
     this.problems = new Map();  // key → translated message
     this.pending = new Map();
     this.reloads = new Map();   // plugin ID → { settings: boolean }
@@ -93,6 +97,10 @@ class ConfigSync {
   // The engine's Git (run/text through execFile); null while the engine is off, and then the author guard is off too.
   get git() { const git = this.plugin.engine?.git; return git && typeof git.text === "function" && typeof git.run === "function" ? git : null; }
   get ready() { return this.running && this.role !== "unknown"; }
+  get appearancePath() { return `${this.configDir}/appearance.json`; }
+  // A member device with a managed description keeps its own appearance changes (appearance overrides).
+  // Only while Orbit Sync commits for this device: Obsidian Git would commit the effective file as the team's.
+  get keepsAppearance() { return this.role === "member" && !!this.sync && !!this.plugin.local?.enabled && !this.plugin.local?.letObsidianGit; }
 
   // Serializes every apply, capture and reload so two never touch the same files at once.
   serial(task) {
@@ -126,7 +134,11 @@ class ConfigSync {
   // Everything that needs the role: the full apply, what arrived meanwhile, builds that changed under running plugins,
   // and the startup views.
   async begin() {
+    // A maintainer's appearance is the team's: overrides kept while this device was a member's no longer apply.
+    if (this.role === "maintainer" && this.state.appearance) this.state.appearance = null;
+    const appearance = await this.ensureAppearance();
     if (this.sync) await this.applyAll({ startup: true });
+    if (appearance) await this.applyApp();
     await this.flushBuffered();
     await this.checkBuilds();
     this.scheduleReloads();
@@ -339,6 +351,12 @@ class ConfigSync {
     for (const path of result.held) {
       if (policy.classify(path, this.configDir)?.kind === "managed") this.problems.set(`held-${path}`, t("{path} stays on this device: only {maintainers} change the team settings.", { path, maintainers: this.maintainersLabel() }));
     }
+    // A member's appearance change stays on this device as overrides instead of being undone (formatting only, or an
+    // unreadable file: undone as before).
+    if (!maintainer && this.keepsAppearance && result.revert.includes(this.appearancePath) && await this.captureAppearance() === "kept") {
+      result.revert = result.revert.filter(path => path !== this.appearancePath);
+      result.held.push(this.appearancePath);
+    }
     // Convergence guard: a path undone again and again is held from now on, and reported.
     for (const path of result.revert) {
       const count = (this.reverts.get(path) || 0) + 1;
@@ -390,7 +408,102 @@ class ConfigSync {
     if (this.running && this.role === "unknown") this.resolveRole();
     if (!this.running && this.stopped) { (globalThis[HANDOFF] ||= []).push({ paths, reverted: false }); return; }
     if (!this.ready) { this.buffered.push({ paths, reverted: false }); return; }
-    await this.serial(async () => { await this.flushBuffered(); await this.applyPaths(paths, { reverted: false }); });
+    await this.serial(async () => {
+      await this.flushBuffered();
+      // A pulled team appearance (or one the engine put back for the pull) gets this device's overrides again.
+      let list = paths;
+      if (paths.includes(this.appearancePath) || this.appearanceRestored) {
+        this.appearanceRestored = false;
+        if (await this.ensureAppearance() && !list.includes(this.appearancePath)) list = [...list, this.appearancePath];
+      }
+      await this.applyPaths(list, { reverted: false });
+    });
+  }
+
+  // ---- A member's own appearance (appearance overrides) ----
+
+  // The committed appearance.json (HEAD), parsed; null when there is no Git, no such file or no valid object.
+  async headAppearance() {
+    if (!this.git) return null;
+    try {
+      const value = JSON.parse(await this.git.text(["show", `HEAD:${this.appearancePath}`], { ok: [0] }));
+      return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+    } catch { return null; }
+  }
+  // Reads this device's appearance.json against HEAD and keeps the difference as this device's overrides. Returns
+  // false when either file cannot be read (the caller keeps the old behavior), "kept" or "none" (no difference in
+  // content: the overrides are cleared).
+  async captureAppearance() {
+    const team = await this.headAppearance();
+    if (!team) return false;
+    let mine;
+    try { mine = JSON.parse(await this.adapter.read(this.appearancePath)); } catch { return false; }
+    if (!mine || typeof mine !== "object" || Array.isArray(mine)) return false;
+    const next = policy.appearanceOverrides(mine, team);
+    if (policy.stable(next) !== policy.stable(this.state.appearance)) {
+      this.state.appearance = next;
+      await this.saveState();
+      this.teamSettingsChanged();
+      this.plugin.render?.();
+    }
+    // Said once per device, in place of the undo notice.
+    if (next && !this.state.reported["appearance-kept"]) {
+      this.state.reported["appearance-kept"] = Date.now();
+      await this.saveState();
+      new Notice(t("Your appearance change stays on this device; the team's appearance still applies to everything else. Orbit Sync settings can reset it."), 10000);
+    }
+    return next ? "kept" : "none";
+  }
+  // Engine hook (setAside): a pull changes appearance.json while this member device holds it. The overrides are read
+  // again from the file first, so a change made since the commit step is kept; then the engine may put HEAD back
+  // without a conflict copy, and afterIntegrate writes the effective file.
+  async keepsLocal(path) {
+    if (path !== this.appearancePath || !this.keepsAppearance || !this.git) return false;
+    if (!(await this.captureAppearance())) return false;
+    this.appearanceRestored = true;
+    return true;
+  }
+  // Writes the effective appearance (HEAD with this device's overrides) when the file on disk differs in content.
+  // Returns whether it wrote. Convergence guard: at most MAX_ATTEMPTS writes per team version.
+  async ensureAppearance() {
+    const overrides = this.keepsAppearance ? policy.normalizeAppearance(this.state.appearance) : null;
+    if (!overrides) return false;
+    const team = await this.headAppearance();
+    if (!team) return false;
+    const next = policy.applyAppearance(team, overrides), disk = await readJson(this.adapter, this.appearancePath);
+    if (disk !== undefined && disk !== null && policy.same(disk, next)) { this.problems.delete("appearance-loop"); return false; }
+    const key = policy.stable(team);
+    if (this.appearanceWrites?.team !== key) this.appearanceWrites = { team: key, count: 0 };
+    if (++this.appearanceWrites.count > MAX_ATTEMPTS) {
+      this.problems.set("appearance-loop", t("{path} keeps changing on this device; Orbit Sync stopped writing your appearance changes until the team's appearance changes.", { path: this.appearancePath }));
+      return false;
+    }
+    try { await this.writeJson(this.appearancePath, next); return true; }
+    catch (error) { this.problems.set("appearance-write", t("Could not update {path}: {error}", { path: this.appearancePath, error: messageOf(error) })); return false; }
+  }
+  // "Use the team's appearance": drops the overrides and puts the committed file back.
+  async resetAppearance() {
+    this.state.appearance = null;
+    this.appearanceWrites = null;
+    this.problems.delete("appearance-loop"); this.problems.delete("appearance-write");
+    await this.saveState();
+    if (this.git) {
+      try { await this.adapter.write(this.appearancePath, await this.git.text(["show", `HEAD:${this.appearancePath}`], { ok: [0] })); }
+      catch (error) { this.problems.set("appearance-write", t("Could not put back {path}: {error}", { path: this.appearancePath, error: messageOf(error) })); }
+    }
+    await this.applyApp();
+    this.teamSettingsChanged();
+  }
+  // The settings row's text: whether this device follows the team's appearance or which changes it keeps.
+  appearanceSummary() {
+    const value = policy.normalizeAppearance(this.state.appearance);
+    if (!value) return t("This device follows the team's appearance.");
+    const parts = [];
+    if (value.added.length) parts.push(t("snippets turned on: {names}", { names: value.added.join(", ") }));
+    if (value.removed.length) parts.push(t("snippets turned off: {names}", { names: value.removed.join(", ") }));
+    const keys = [...Object.keys(value.set), ...value.unset];
+    if (keys.length) parts.push(t("own values for: {keys}", { keys: keys.join(", ") }));
+    return t("This device keeps its own appearance changes ({changes}); the team's appearance applies to everything else.", { changes: parts.join("; ") });
   }
 
   async flushBuffered() {
@@ -776,8 +889,9 @@ class ConfigSync {
 
   async loadState() {
     const value = await readJson(this.adapter, this.stateFile);
-    return value && value.schema === 1 ? { schema: 1, base: value.base || {}, reported: value.reported || {}, maintainers: Array.isArray(value.maintainers) ? value.maintainers : null }
-      : { schema: 1, base: {}, reported: {}, maintainers: null };
+    return value && value.schema === 1 ? { schema: 1, base: value.base || {}, reported: value.reported || {}, maintainers: Array.isArray(value.maintainers) ? value.maintainers : null,
+      appearance: policy.normalizeAppearance(value.appearance) }
+      : { schema: 1, base: {}, reported: {}, maintainers: null, appearance: null };
   }
   async saveState() {
     try { await this.writeJson(this.stateFile, this.state); } catch (error) { console.error("Orbit Sync: state", error); }
@@ -821,6 +935,14 @@ class ConfigSync {
           this.attempts.clear();
           try { await this.serial(() => this.applyAll({ startup: false })); } finally { render(); }
         }));
+      if (this.keepsAppearance) {
+        const own = !!policy.normalizeAppearance(this.state.appearance);
+        new Setting(section).setName(t("Appearance")).setDesc(this.appearanceSummary())
+          .addButton(button => button.setButtonText(t("Use the team's appearance")).setDisabled(!own).onClick(async () => {
+            button.setDisabled(true);
+            try { await this.serial(() => this.resetAppearance()); } finally { render(); }
+          }));
+      }
       if (this.role !== "maintainer") return;
       new Setting(section).setName(t("Share this device's plugin settings now")).setDesc(t("Writes the shared part of each plugin's settings to {path}.", { path: policy.SHARED_PLUGINS }))
         .addButton(button => button.setButtonText(t("Share")).onClick(async () => {
