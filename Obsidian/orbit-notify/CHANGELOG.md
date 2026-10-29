@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+Round "Feature 2", with the maintainer's review decision: overdue to-dos come first again.
+
+- **Overdue first.** Each To-do pane lists overdue to-dos first, still marked in red, then the others newest first.
+- **Build.** The build includes the shared translations of Board's **Resolve discussion** and the license notice that names Orbit Labs.
+
 ## 0.0.5 — 2026-10-29
 Round "Feature 2": To-do keeps only work, mentions move to Activity, both tabs are divided into section panes, and an edit notice arrives once per editor.
 

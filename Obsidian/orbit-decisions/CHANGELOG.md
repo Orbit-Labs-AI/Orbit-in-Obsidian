@@ -2,6 +2,9 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+Released with Orbit Collab 0.0.7. The build includes the shared discussion state (comments.js `topicState`: a discussion closed by its person in charge counts as resolved), the translations of Board's **Resolve discussion** and the license notice that names Orbit Labs; Decisions itself did not change.
+
 ## 0.0.6 — 2026-10-29
 Round "Feature 2": Decisions follows the new store layout.
 

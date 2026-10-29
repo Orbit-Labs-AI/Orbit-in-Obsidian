@@ -2,6 +2,9 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+Released with Orbit Collab 0.0.7. The build includes the shared translations of Board's **Resolve discussion** and the license notice that names Orbit Labs; Sync itself did not change.
+
 ## 0.0.5 — 2026-10-29
 Round "Feature 2": front matter merges keep real changes when a contribution is taken back.
 

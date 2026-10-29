@@ -264,4 +264,4 @@ npm audit --omit=dev
 
 ## 许可证
 
-[MIT](LICENSE) © 2026 Orbit Labs contributors。
+[MIT](LICENSE) © 2026 Orbit Labs。

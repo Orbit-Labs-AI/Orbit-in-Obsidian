@@ -2,6 +2,9 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+The build includes the shared translations of Board's **Resolve discussion** and the license notice that names Orbit Labs.
+
 ## 0.0.6 — 2026-10-29
 Carries Orbit Collab 0.0.6: device records name the suite build `0.0.6+2026.10.29`. Round "Feature 2": contributions follow the net change, every note keeps its dates, and the UI kit gains sortable lists and section panes.
 

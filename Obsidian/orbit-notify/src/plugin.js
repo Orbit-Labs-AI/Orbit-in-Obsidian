@@ -248,7 +248,9 @@ class ReminderView extends ItemView {
     // them; archived ones by when they were archived.
     const lists = error ? { open: [], archived: [] } : plugin.todoList(rows, api, actor, now);
     const seen = error ? new Map() : plugin.arrivals(actor, lists.open);
-    const todo = lists.open.map(row => ({ ...row, at: seen.get(row.id) })).sort((a, b) => b.at - a.at || urgency(a, b));
+    // Overdue to-dos come first in their pane (the maintainer's choice, 2026-10-29); otherwise newest first.
+    const late = row => !row.ended && overdue(row);
+    const todo = lists.open.map(row => ({ ...row, at: seen.get(row.id) })).sort((a, b) => Number(late(b)) - Number(late(a)) || b.at - a.at || urgency(a, b));
     const data = { actor, api, error, activity, todo, archived: lists.archived, tab: plugin.tab(), unread: activity.filter(row => !row.read).length,
       todoUnread: todo.filter(row => !plugin.todoRead(row.id)).length, roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
     this.renderHeader(shell, data); this.renderStatus(shell, data);

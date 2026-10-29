@@ -439,7 +439,7 @@ const tasksPanel = {
       this.plugin.dragHeads = null;
       if (!id || event.dataTransfer?.getData(DRAG_TYPE) !== id) return;
       const { cards, index, into, free } = slot(event);
-      if (into) { void this.runTask("Make subtask", () => this.nestTask(id, into.dataset.taskId, expectedHeads)); return; }
+      if (into) { void this.runTask("Make subtask", () => this.nestTask(id, into.dataset.taskId, expectedHeads, key)); return; }
       void this.runTask("Move task", () => this.dropTask(id, key, cards[index]?.dataset.taskId || null, expectedHeads, free));
     });
   },
@@ -458,10 +458,13 @@ const tasksPanel = {
     return this.move(id, groupKey, beforeId, expectedHeads, false, unparent ? { parentId: "" } : {});
   },
 
-  // A drop on another card: the dragged task becomes its subtask, last among its subtasks (where ranks apply). Status
-  // and assignees stay; the card keeps its lane and names its parent there. Never onto itself or one of its own
-  // subtasks, never onto a mention, and never for an inline todo line (its parent is its list indentation).
-  async nestTask(id, parentId, expectedHeads) {
+  // A drop on another card: the dragged task becomes its subtask, last among its subtasks (where ranks apply), and
+  // follows its parent into the parent's lane (the maintainer's choice, 2026-10-29): the field the view groups by takes
+  // the lane's value, as a move between lanes does. `laneKey` is the lane the card was dropped in; from the menu it is
+  // the parent's own value. An empty assignee lane and the Other assignments group never change the assignees. Never
+  // onto itself or one of its own subtasks, never onto a mention, and never for an inline todo line (its parent is its
+  // list indentation).
+  async nestTask(id, parentId, expectedHeads, laneKey = null) {
     const api = await this.plugin.readyProvider(true), snapshot = this.plugin.snapshot();
     if (!snapshot.canWrite) throw new Error(snapshot.reason);
     const task = api.get("task", id), parent = api.get("task", parentId);
@@ -471,8 +474,10 @@ const tasksPanel = {
     if (inlineTask(task)) throw new Error("This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.");
     if (!parent || conflicted(parent) || ["mention", "request"].includes(parent.nativeKind)) throw new Error("Only a formal task can hold subtasks.");
     if (parentId === id || descendantsOf(id, snapshot.tasks).has(parentId)) throw new Error("A task cannot become a subtask of itself or of one of its own subtasks.");
-    if (task.values.parentId === parentId) return;
-    const patch = { parentId };
+    const field = this.state.groupBy, lane = laneKey ?? (field === "assignee" ? assigneesOf(parent)[0] || "" : parent.values[field] || "");
+    const follow = Boolean(field) && !inGroup(task, field, lane) && (field === "status" ? STATUSES.includes(lane) : field !== "assignee" || (Boolean(lane) && lane !== OTHER_ASSIGNEES));
+    if (task.values.parentId === parentId && !follow) return;
+    const patch = { parentId, ...(follow ? { [field]: lane } : {}) };
     if (!task.source || task.source.managed) {
       const siblings = snapshot.tasks.filter(record => record.id !== id && record.values.parentId === parentId && !conflicted(record));
       if (siblings.length && Math.max(...siblings.map(rank)) >= rank(task)) patch.rank = nextRank(siblings);

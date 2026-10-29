@@ -2,7 +2,7 @@
 /*
 MIT License
 
-Copyright (c) 2026 Orbit Labs contributors
+Copyright (c) 2026 Orbit Labs
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -4972,6 +4972,10 @@ module.exports = {
   "Link up to 100 distinct mentions.": "最多关联 100 条不同的提及。",
   "Provide the mention id and the taskId.": "请提供提及的 id 和 taskId。",
   "Invalid personal task mentions.": "个人任务的关联提及无效。",
+  // Orbit Collab 0.0.7: the person in charge resolves a whole discussion.
+  "Resolve discussion": "解决讨论",
+  "Marked this discussion as resolved.": "已将这段讨论标为已解决。",
+  "You are in charge of this item: resolve the whole discussion. A closing note is added; a newer comment reopens it.": "你负责这一项，可以解决整段讨论：会添加一条结束说明；之后有新评论时会重新打开。",
 };
 
 },
@@ -10333,13 +10337,22 @@ function authorsOf(topic) {
 const resolvedOf = topic => Array.isArray(topic.roots) ? Boolean(topic.resolved) : topic.topicKind === "document" && Boolean(topic.resolved ?? topic.record?.values?.resolved);
 // The roots a click changes and who may click: Resolve takes the actor's own unresolved roots (only a comment's owner
 // writes it), Reopen the actor's own resolved roots. A topic resolves at once only when the actor owns every open
-// root; otherwise the label says that the others' comments stay open.
+// root; otherwise the label says that the others' comments stay open. The topic's person in charge (a task's owner
+// or assignee, a decision's owner) closes the whole discussion instead (`close`): their own open roots resolve and a
+// resolved closing note becomes the newest root (comments.js topicState); while their note closes it, Reopen reopens
+// that note.
 function resolveTargets(topic, actor) {
   if (!actor) return null;
   const resolved = resolvedOf(topic);
   const roots = Array.isArray(topic.roots) ? topic.roots : topic.topicKind === "document" && topic.record?.values
     ? [{ id: topic.id, owner: topic.record.values.owner, resolved: Boolean(topic.record.values.resolved), heads: topic.record.heads }] : [];
+  const charge = topic.topicKind !== "document" && Array.isArray(topic.responsible) && topic.responsible.includes(actor);
+  if (charge && resolved && topic.closedBy === actor) {
+    const note = [...roots].sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")) || a.id.localeCompare(b.id)).at(-1);
+    return note ? { resolved: true, roots: [note], partial: false, close: false } : null;
+  }
   const changing = roots.filter(root => root.resolved === resolved), own = changing.filter(root => root.owner === actor);
+  if (charge && !resolved && own.length < changing.length) return { resolved: false, roots: own, partial: false, close: true };
   if (!own.length) return null;
   return { resolved, roots: own, partial: !resolved && own.length < changing.length };
 }
@@ -10537,19 +10550,25 @@ const postsPanel = {
     // write them (a document thread's starter; in a task or decision topic each member their own conversations).
     const targets = !readOnly && typeof api?.comments?.resolve === "function" ? resolveTargets(topic, api?.getActor?.()) : null;
     if (targets) {
-      const { resolved, roots, partial } = targets;
-      const control = iconButton(this.plugin, actions, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : partial ? "Resolve my comments" : "Mark as resolved", async () => {
+      const { resolved, roots, partial, close } = targets;
+      // The topic's revision is read before each write: a document thread's root is the topic itself.
+      const revisionNow = () => { try { return api.comments.revision?.(kind, id) || {}; } catch { return {}; } };
+      const control = iconButton(this.plugin, actions, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : close ? "Resolve discussion" : partial ? "Resolve my comments" : "Mark as resolved", async () => {
         for (const root of roots) {
-          // The topic's revision is read before each write: a document thread's root is the topic itself.
-          let revision = {};
-          try { revision = api.comments.revision?.(kind, id) || {}; } catch { revision = {}; }
           const current = kind === "document" ? null : api.get?.("comment", root.id);
-          await api.comments.resolve(root.id, !resolved, { ...revision, expectedHeads: kind === "document" ? root.heads : current?.heads || root.heads });
+          await api.comments.resolve(root.id, !resolved, { ...revisionNow(), expectedHeads: kind === "document" ? root.heads : current?.heads || root.heads });
+        }
+        if (close) {
+          // The closing note: a new root of the person in charge, resolved at once, so it is the topic's newest root.
+          const note = await api.comments.add({ topicKind: kind, topicId: id, text: t("Marked this discussion as resolved."), ...revisionNow() });
+          const written = note?.id ? api.get?.("comment", note.id) || note : null;
+          if (written) await api.comments.resolve(written.id, true, { ...revisionNow(), expectedHeads: written.heads || [] });
         }
         this.plugin.notify();
       });
       control.dataset.focusKey = `${key}-resolve`;
       if (partial) control.title = t("Resolve your comments; the others' comments stay open until their authors resolve them.");
+      if (close) control.title = t("You are in charge of this item: resolve the whole discussion. A closing note is added; a newer comment reopens it.");
     }
     const navigate = this.postTarget(topic, comments);
     if (navigate) {
@@ -12441,7 +12460,7 @@ const tasksPanel = {
       this.plugin.dragHeads = null;
       if (!id || event.dataTransfer?.getData(DRAG_TYPE) !== id) return;
       const { cards, index, into, free } = slot(event);
-      if (into) { void this.runTask("Make subtask", () => this.nestTask(id, into.dataset.taskId, expectedHeads)); return; }
+      if (into) { void this.runTask("Make subtask", () => this.nestTask(id, into.dataset.taskId, expectedHeads, key)); return; }
       void this.runTask("Move task", () => this.dropTask(id, key, cards[index]?.dataset.taskId || null, expectedHeads, free));
     });
   },
@@ -12460,10 +12479,13 @@ const tasksPanel = {
     return this.move(id, groupKey, beforeId, expectedHeads, false, unparent ? { parentId: "" } : {});
   },
 
-  // A drop on another card: the dragged task becomes its subtask, last among its subtasks (where ranks apply). Status
-  // and assignees stay; the card keeps its lane and names its parent there. Never onto itself or one of its own
-  // subtasks, never onto a mention, and never for an inline todo line (its parent is its list indentation).
-  async nestTask(id, parentId, expectedHeads) {
+  // A drop on another card: the dragged task becomes its subtask, last among its subtasks (where ranks apply), and
+  // follows its parent into the parent's lane (the maintainer's choice, 2026-10-29): the field the view groups by takes
+  // the lane's value, as a move between lanes does. `laneKey` is the lane the card was dropped in; from the menu it is
+  // the parent's own value. An empty assignee lane and the Other assignments group never change the assignees. Never
+  // onto itself or one of its own subtasks, never onto a mention, and never for an inline todo line (its parent is its
+  // list indentation).
+  async nestTask(id, parentId, expectedHeads, laneKey = null) {
     const api = await this.plugin.readyProvider(true), snapshot = this.plugin.snapshot();
     if (!snapshot.canWrite) throw new Error(snapshot.reason);
     const task = api.get("task", id), parent = api.get("task", parentId);
@@ -12473,8 +12495,10 @@ const tasksPanel = {
     if (inlineTask(task)) throw new Error("This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.");
     if (!parent || conflicted(parent) || ["mention", "request"].includes(parent.nativeKind)) throw new Error("Only a formal task can hold subtasks.");
     if (parentId === id || descendantsOf(id, snapshot.tasks).has(parentId)) throw new Error("A task cannot become a subtask of itself or of one of its own subtasks.");
-    if (task.values.parentId === parentId) return;
-    const patch = { parentId };
+    const field = this.state.groupBy, lane = laneKey ?? (field === "assignee" ? assigneesOf(parent)[0] || "" : parent.values[field] || "");
+    const follow = Boolean(field) && !inGroup(task, field, lane) && (field === "status" ? STATUSES.includes(lane) : field !== "assignee" || (Boolean(lane) && lane !== OTHER_ASSIGNEES));
+    if (task.values.parentId === parentId && !follow) return;
+    const patch = { parentId, ...(follow ? { [field]: lane } : {}) };
     if (!task.source || task.source.managed) {
       const siblings = snapshot.tasks.filter(record => record.id !== id && record.values.parentId === parentId && !conflicted(record));
       if (siblings.length && Math.max(...siblings.map(rank)) >= rank(task)) patch.rank = nextRank(siblings);
