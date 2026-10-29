@@ -119,6 +119,7 @@ module.exports = {
   "No system notifications on this device": "本机不支持系统通知",
   "Checking Git activity…": "正在检查 Git 动态…",
   "Git activity up to date": "Git 动态已是最新",
+  "Waiting for Orbit Identity. The list updates when it is ready.": "正在等待 Orbit Identity，就绪后列表会更新。",
   "Git activity unavailable": "Git 动态不可用",
   "System banners need macOS to allow Obsidian to send notifications.": "系统横幅需要 macOS 允许 Obsidian 发送通知。",
   "System banners need Windows to allow Obsidian to send notifications.": "系统横幅需要 Windows 允许 Obsidian 发送通知。",

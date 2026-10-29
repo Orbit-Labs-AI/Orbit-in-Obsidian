@@ -2,6 +2,11 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+- **The inbox holds still while Orbit Sync syncs.** A refresh that changes nothing no longer redraws the list; a refresh that does keeps each pane at the row you were reading (also when new activity arrives above it in **Read**), keeps folded panes, **Show older**, expanded excerpts and keyboard focus, and shows each row's excerpt at once instead of growing the row a moment later. Refreshes wait while you scroll and run once scrolling stops. While Orbit Identity is briefly unavailable for the same account (during a Git pull) the list stays as it is; the header says so only when it lasts a few seconds. Another account's items are still never shown.
+- **Mention times for Board.** `api.mentionTimes(ids)` returns, for Board's mention and request records, when this device last notified you about each one (a page's mentions sent again count), so Board can order mentions by their latest notification.
+
 ## 0.0.7 — 2026-10-29
 Round "Bug Fix 4": mentions that are written again notify again, and a page's mentions can be sent again.
 
