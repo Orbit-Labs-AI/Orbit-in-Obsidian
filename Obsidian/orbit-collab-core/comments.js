@@ -15,6 +15,9 @@ const heads = (actual, expected) => Array.isArray(expected) && equal([...(actual
 const reviewedOptions = options => ({ ...options, ...Object.fromEntries(["expectedHeads", "expectedTopicHeads", "expectedParentHeads"].filter(key => Array.isArray(options[key])).map(key => [key, [...options[key]]])) });
 // How long a deletion stays undoable in place ("Deleted · Undo") before the row settles.
 const UNDO_MS = 8000;
+// What a thread may still change while its document is deleted, detached or ambiguous: its state, never its words,
+// replies or range (those need the located page).
+const LIFECYCLE_FIELDS = Object.freeze(["resolved", "deleted"]);
 // Position hints: an editor's mapped range is written ~2 s after it settles, at most once per thread every 10 s; a strong
 // content match the owner's device saw on two refreshes is written too, re-checked after CONFIRM_MS, unless another
 // device wrote a hint for the thread within QUIET_MS (its editor may have followed the text; that hint is on its way).
@@ -47,6 +50,8 @@ class CommentsService {
     this.hintQueue = new Map(); this.hintWritten = new Map(); this.confirmations = new Map(); this.lastLines = new Map();
     // When this device last changed each thread's range by hand: hints queued before it are of the old passage.
     this.chosen = new Map();
+    // Comment IDs whose state change (LIFECYCLE_FIELDS) is being written without a located document (journalSource).
+    this.lifecycleWrites = new Map();
   }
   get workspace() { return this.plugin.workspaceService; }
   get journal() { return this.plugin.journal; }
@@ -56,7 +61,7 @@ class CommentsService {
     if (this.started || this.disposed) return;
     this.started = true;
     // Moves (Identity's PathMoves) let threads of a renamed or moved note find it again, also after a reload.
-    this.refs = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-moves:changed"].map(event => this.app.workspace.on(event, () => this.schedule()));
+    this.refs = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-moves:changed", "orbit-identity:lifecycle"].map(event => this.app.workspace.on(event, () => this.schedule()));
     // Hints arrive from other members through Git as file changes in their own folder.
     const vault = this.app.vault;
     if (typeof vault?.on === "function") {
@@ -76,9 +81,33 @@ class CommentsService {
     clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(() => {}); }, 150);
   }
   // Identity's document moves (path-moves.js): where the note a thread was captured in lives now, or null.
+  // A page that Git's moves do not reach but the document lifecycle does (a page whose orbit_document_id lives on at
+  // another path) is followed too.
   movedPath(path) {
-    try { const moves = this.plugin.moves || this.plugin.api?.moves; const found = typeof moves?.resolve === "function" ? moves.resolve(path) : null; return typeof found === "string" && found ? found : null; }
-    catch { return null; }
+    try {
+      const moves = this.plugin.moves || this.plugin.api?.moves; const found = typeof moves?.resolve === "function" ? moves.resolve(path) : null;
+      if (typeof found === "string" && found) return found;
+      const status = this.lifecycleStatus(path);
+      return status?.state === "moved" && typeof status.path === "string" && status.path !== path ? status.path : null;
+    } catch { return null; }
+  }
+  // Identity's document lifecycle (document-lifecycle.js): { state, path, from, at, by, commit } or null without one.
+  lifecycleStatus(path) {
+    try {
+      const lifecycle = this.plugin.lifecycle || this.plugin.api?.documentLifecycle;
+      const status = typeof path === "string" && path && typeof lifecycle?.status === "function" ? lifecycle.status(path) : null;
+      return status && typeof status.state === "string" ? status : null;
+    } catch { return null; }
+  }
+  // The deletion of a detached thread's document: { path, at, by, commit } when the page it was bound to (or captured
+  // in) was deleted on the shared branch and no move explains it, else null.
+  documentDeleted(id, anchor = this.journal.get("comment", id)?.values.anchor) {
+    if (!anchor?.path) return null;
+    for (const path of [...new Set([this.bindings.get(id)?.path, anchor.path].filter(Boolean))]) {
+      const status = this.lifecycleStatus(path);
+      if (status?.state === "deleted") return { path: status.path || path, at: status.at ?? null, by: status.by || null, commit: status.commit || null };
+    }
+    return null;
   }
   healthy() { return !this.disposed && !this.plugin.disposed && !this.workspace.scopeError && !this.workspace.diagnostics.length && !this.journal.errors().length && this.plugin.settingsTrusted !== false; }
   locate(id, anchor) {
@@ -120,10 +149,23 @@ class CommentsService {
     if (!root || conflict(root)) return null;
     return this.locate(root.id, root.values.anchor).doc || null;
   }
+  // The topic the journal checks a document comment write against: the located page, or, only while this service writes
+  // a state change (LIFECYCLE_FIELDS) of a thread whose page is gone, the thread itself, editable by its owner (and
+  // admins). Every other journal check stays.
+  journalSource(values, id) {
+    const doc = this.sourceFor(values, id);
+    if (doc) return doc;
+    const owner = this.lifecycleWrites.get(id);
+    return owner ? { id: values.documentId, values: { owner, permission: "owner" }, conflicts: {} } : null;
+  }
   location(id) {
     const root = this.journal.get("comment", id);
     const found = this.locate(id, root?.values.anchor);
-    if (!found.doc) return { status: found.status };
+    if (!found.doc) {
+      // A thread whose page was deleted (not moved) says so, with when and by whom.
+      const deleted = found.status === "detached" && this.healthy() ? this.documentDeleted(id, root?.values.anchor) : null;
+      return deleted ? { status: "deleted", path: deleted.path, at: deleted.at, by: deleted.by } : { status: found.status };
+    }
     const cached = this.locations.get(id);
     if (!cached || cached.documentHash !== found.doc.source.documentHash || cached.path !== found.doc.source.path || cached.anchor !== JSON.stringify(root.values.anchor)) return { status: "pending", path: found.doc.source.path };
     const { anchor, ...result } = cached; return clone(result);
@@ -287,15 +329,17 @@ class CommentsService {
   }
   // The actor's admin role for views: { admin, ready, waiting } (adminAccess).
   admin() { return adminAccess(this.plugin.api); }
-  // A thread whose source moved into an archive (or Obsidian's Excluded files) is not surfaced in Posts, the Comments
-  // sidebar or reminders; its journal events stay untouched. Only paths are compared; archived files are never read.
+  // A thread whose source moved into an archive (or Obsidian's Excluded files), or whose page was deleted on the shared
+  // branch, is not surfaced in Posts, the Comments sidebar or reminders; its journal events stay untouched, and a
+  // restored page brings it back. Only paths are compared; archived files are never read.
   archived(kind, id) {
     if (kind === "task") return Boolean(this.workspace.archivedIds?.has(id)) && !this.plugin.api?.get("task", id);
     if (kind !== "document") return false;
     const root = this.journal.get("comment", id), anchor = root?.values.anchor;
     if (!anchor?.path || this.locate(id, anchor).status !== "detached") return false;
     const bound = this.bindings.get(id)?.file, moved = this.movedPath(anchor.path);
-    return archivedPath(anchor.path, this.app) || Boolean(moved && archivedPath(moved, this.app)) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path));
+    return archivedPath(anchor.path, this.app) || Boolean(moved && archivedPath(moved, this.app)) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path))
+      || ["archived", "deleted"].includes(this.lifecycleStatus(anchor.path)?.state) || Boolean(this.healthy() && this.documentDeleted(id, anchor));
   }
   revision(kind, id) {
     const record = kind === "document" ? this.journal.get("comment", id) : this.plugin.api.get(kind, id);
@@ -337,7 +381,11 @@ class CommentsService {
     if (previous && ["taskId", "decisionId", "documentId", "parentId"].some(field => Object.hasOwn(patch, field) && patch[field] !== (previous.values[field] || ""))) throw new Error("Comment topic and parent are immutable.");
     const values = { ...previous?.values, ...clone(patch) };
     const doc = this.sourceFor(values, id);
-    if (!doc) throw new Error("Document identity is detached or ambiguous. Explicitly reattach it before writing.");
+    if (!doc) {
+      // Resolve, reopen, delete and restore need no page: a thread whose page was deleted or lost stays manageable.
+      if (previous && Object.keys(patch).length && Object.keys(patch).every(field => LIFECYCLE_FIELDS.includes(field))) return this.mutateDetached(id, patch, options, previous, actor);
+      throw new Error("Document identity is detached or ambiguous. Explicitly reattach it before writing.");
+    }
     const raw = await this.verify(doc, actor, options.expectedSourceHash);
     if (patch.anchor) {
       validateAnchor(patch.anchor);
@@ -359,6 +407,26 @@ class CommentsService {
     await check();
     const result = await this.plugin.withJournal(() => this.journal.mutate("comment", id, patch, { ...options, beforeWrite: check }));
     this.schedule(); return result;
+  }
+  // A state change (resolve, reopen, soft delete, restore) of a document thread whose page is deleted, detached or
+  // ambiguous: the thread's owner or an admin, with the journal's revision checks, and without the page's source hash.
+  async mutateDetached(id, patch, options, previous, actor) {
+    const rootOf = values => values.parentId ? this.journal.get("comment", values.documentId) : this.journal.get("comment", id);
+    const root = rootOf(previous.values), admin = adminAccess(this.plugin.api, actor).admin;
+    if (!root || conflict(root) || !this.healthy()) throw new Error("The comment topic is unavailable or conflicted.");
+    if (root.values.owner !== actor && !admin) throw new Error("Only the thread owner or an admin can change a comment whose document is gone.");
+    const check = async () => {
+      if (this.plugin.commentsService !== this || this.disposed || this.plugin.getActor?.() !== actor) throw new Error("Comments provider changed. Review before saving.");
+      const current = rootOf(previous.values);
+      if (!current || conflict(current) || (current.values.owner !== actor && !adminAccess(this.plugin.api, actor).admin)) throw new Error("The comment topic is unavailable or conflicted.");
+      await options.beforeWrite?.();
+    };
+    await check();
+    this.lifecycleWrites.set(id, root.values.owner);
+    try {
+      const result = await this.plugin.withJournal(() => this.journal.mutate("comment", id, patch, { ...options, beforeWrite: check }));
+      this.schedule(); return result;
+    } finally { this.lifecycleWrites.delete(id); }
   }
   async add({ topicKind, topicId, text, parentId = "", anchor, ...options }) {
     validateFields("comment", { text, parentId });

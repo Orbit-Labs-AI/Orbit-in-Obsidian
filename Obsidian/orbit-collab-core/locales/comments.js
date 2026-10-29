@@ -1,6 +1,8 @@
 "use strict";
 module.exports = {
   "Document comments": "文档评论",
+  // A thread whose document was deleted or lost: only its owner or an admin resolves, reopens or deletes it.
+  "Only the thread owner or an admin can change a comment whose document is gone.": "文档已不存在，只有评论发起人或管理员可以更改这条评论。",
   "Like": "赞同",
   "Dislike": "不赞同",
   "Resolve as Like": "保留“赞同”",

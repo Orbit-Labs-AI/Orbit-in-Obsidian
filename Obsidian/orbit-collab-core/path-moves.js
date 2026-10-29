@@ -4,7 +4,7 @@
 // longer exists to where its document lives now, so task links, comment anchors, decision links and review pages follow
 // renames without rewriting their records; history(path) lists the moves that led to a document, for item histories.
 // Everything here is derived and read-only: nothing is written to the vault.
-const { GitHistory, gitBinary, watchHead } = require("./git-history");
+const { GitHistory, gitBinary, watchHead, movesOf } = require("./git-history");
 const { hiddenPath } = require("./markdown");
 
 const MAX_STEPS = 64;
@@ -19,7 +19,13 @@ class PathMoves {
     this.app = app; this.actor = actor; this.onChange = onChange; this.git = git;
     this.moves = []; this.keys = new Set(); this.head = null; this.disposed = false; this.running = null; this.again = false;
     this.gitCount = 0; this.sessionCount = 0;
+    // Readers of the same Git changes (document-lifecycle.js): one log per head change serves both.
+    this.readers = new Set();
   }
+  // Calls reader(commits, { full, base, head, git }) with the raw changes (git-history.js `changes`) of every range this
+  // instance reads, oldest first; `full` when the read started from the root (the first read, or rewritten history).
+  // Returns an unsubscribe function.
+  watch(reader) { this.readers.add(reader); return () => this.readers.delete(reader); }
   async start() {
     const root = this.app?.vault?.adapter?.getBasePath?.();
     if (!this.git && typeof root === "string" && root) this.git = new GitHistory({ root, gitPath: await gitBinary(this.app) });
@@ -57,10 +63,12 @@ class PathMoves {
           const base = this.head && await this.git.isAncestor(this.head, head) ? this.head : null;
           const session = base ? null : this.moves.filter(move => !move.sha).sort((a, b) => a.seq - b.seq);
           if (!base) { this.moves = [...session]; this.keys = new Set(this.moves.map(move => `${move.from}\0${move.to}\0`)); this.gitCount = 0; }
-          for (const move of await this.git.renames(base, head)) added = this.add(move) || added;
+          const commits = typeof this.git.changes === "function" ? await this.git.changes(base, head) : null;
+          for (const move of commits ? movesOf(commits) : await this.git.renames(base, head)) added = this.add(move) || added;
           // After a full read, this session's moves come after the history they happened on, in their order.
           if (session) session.forEach((move, index) => { move.seq = this.gitCount * SESSION_SLOTS + index + 1; });
           this.head = head;
+          if (commits) for (const reader of [...this.readers]) { try { reader(commits, { full: !base, base, head, git: this.git }); } catch { /* A reader never breaks moves. */ } }
         } catch { break; /* Moves stay as they were; the next head change retries. */ }
       } while (this.again && !this.disposed);
       if (added && !this.disposed) this.changed();
@@ -118,7 +126,7 @@ class PathMoves {
   dispose() {
     this.disposed = true; this.stopWatch?.(); this.stopWatch = null;
     if (this.ref) this.app?.vault?.offref?.(this.ref);
-    this.git?.dispose?.(); this.moves = []; this.keys.clear();
+    this.git?.dispose?.(); this.moves = []; this.keys.clear(); this.readers.clear();
   }
 }
 

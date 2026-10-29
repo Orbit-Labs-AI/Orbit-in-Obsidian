@@ -301,6 +301,7 @@ module.exports = {
   "The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}": "{path} 中的团队设置无效，Orbit 暂用默认设置（不指定拍板成员，不开启决策编辑）：{error}",
   "A device readiness record must be one small JSON file.": "设备就绪记录必须是一个较小的 JSON 文件。",
   "{count} device readiness record(s) could not be read and are ignored: {files}": "{count} 条设备就绪记录无法读取，已忽略：{files}",
+  "{count} document lifecycle record(s) could not be read and are ignored: {files}": "{count} 条文档生命周期记录无法读取，已忽略：{files}",
   "Team settings take tieBreaker (a lowercase GitHub login or an empty text), decisionFormat (1 or 2) and force (true or false).": "团队设置只接受 tieBreaker（小写 GitHub 用户名或空文本）、decisionFormat（1 或 2）和 force（true 或 false）。",
   "Team settings are already being saved. Please wait.": "正在保存团队设置，请稍候。",
   "The team settings in {path} are invalid. Repair or remove the file before changing them: {error}": "{path} 中的团队设置无效。请先修复或删除该文件，再修改团队设置：{error}",

@@ -113,6 +113,8 @@ class WorkspaceService {
     this.scopeError = ""; this.diagnostics = []; this.running = null; this.pending = false; this.disposed = false; this.persisted = null; this.queue = Promise.resolve(); this.personalPaths = new Set();
     // Record IDs seen moving into an archive (kept in this observer's index) and old paths of moves seen this session.
     this.archivedIds = new Set(); this.archivedMoves = new Set(); this.movedPaths = null;
+    // Record IDs of pages deleted on the shared branch (also in archivedIds, which hides their threads).
+    this.deletedIds = new Set();
     // History: the reader and packer, the pending flush, and tasks whose explicit action explains their next change.
     this.historyStore = new HistoryStore(this.app.vault.adapter); this.flushPlan = null; this.flushing = null; this.flushes = 0; this.explained = new Map();
     this.packTimer = null; this.packStarted = false; this.packResult = null;
@@ -210,6 +212,9 @@ class WorkspaceService {
       if (this.allowedSource(Array.isArray(file.children) ? `${file.path}/orbit-scope-probe.md` : file.path)) { this.schedule(); return; }
       if (this.dropSource(oldPath, file.path)) this.schedule();
     }));
+    // A page deleted on the shared branch (Identity's document lifecycle): the scan that already dropped its items now
+    // writes the index at once, so the observer's snapshot does not keep them.
+    this.plugin.registerEvent(this.app.workspace.on("orbit-identity:lifecycle", () => { if (!this.disposed) this.schedule(); }));
     // New moves (Git or this session) change where stored paths resolve: views re-read the records, no rescan needed.
     this.plugin.registerEvent(this.app.workspace.on("orbit-moves:changed", () => {
       if (this.disposed) return;
@@ -253,6 +258,12 @@ class WorkspaceService {
       if (root.children.some(batch => Array.isArray(batch.children) && vault.getAbstractFileByPath(`${batch.path}/${path}`))) return true;
     }
     return false;
+  }
+  // True when the page at `path` was deleted on the shared branch and no move explains it (Identity's document
+  // lifecycle). A page that is merely missing here (mid-sync, not committed yet) is not deleted.
+  sourceDeleted(path) {
+    if (typeof path !== "string" || !path || this.app.vault.getAbstractFileByPath(path)) return false;
+    try { const lifecycle = this.plugin.lifecycle || this.plugin.api?.documentLifecycle; return lifecycle?.status?.(path)?.state === "deleted"; } catch { return false; }
   }
   // Restores the IDs this observer saw moving into an archive, so Posts hides their threads from the first render.
   async loadArchived() {
@@ -464,7 +475,7 @@ class WorkspaceService {
     let baseline = this.persisted?.observer === actor ? this.persisted : null;
     if (!baseline) baseline = this.persisted = await this.storedIndex(actor);
     const items = this.list(), plan = baseline && this.observation(baseline, items);
-    if (!plan || plan.archived.length) { this.cancelFlush(); return this.commitHistory({ actor, generation, items }); }
+    if (!plan || plan.archived.length || plan.deleted.length) { this.cancelFlush(); return this.commitHistory({ actor, generation, items }); }
     if (!plan.changed.length) { this.cancelFlush(); return; } // A change and its reversal leave nothing to record.
     this.scheduleFlush(actor, generation, plan.signature);
   }
@@ -487,11 +498,15 @@ class WorkspaceService {
     const current = new Map(items.map(item => [item.id, project(item)]));
     const changed = [...new Set([...projected.keys(), ...current.keys()])].filter(id => projected.get(id) !== current.get(id));
     for (const id of Array.isArray(baseline.archived) ? baseline.archived : []) if (typeof id === "string") this.archivedIds.add(id);
-    for (const id of newItems.keys()) this.archivedIds.delete(id); // A restored source is live again.
-    const archived = changed.filter(id => !newItems.has(id) && (this.archivedIds.has(id) || this.movedToArchive(oldItems.get(id)?.source?.path)));
-    for (const id of archived) this.archivedIds.add(id);
-    const rest = changed.filter(id => !archived.includes(id));
-    return { oldItems, newItems, archived, changed: rest, signature: stable(rest.map(id => [id, current.get(id) ?? null])) };
+    for (const id of newItems.keys()) { this.archivedIds.delete(id); this.deletedIds.delete(id); } // A restored source is live again.
+    const archived = changed.filter(id => !newItems.has(id) && ((this.archivedIds.has(id) && !this.deletedIds.has(id)) || this.movedToArchive(oldItems.get(id)?.source?.path)));
+    // Items of a page deleted on the shared branch are archived with it: they leave the snapshot at once and their
+    // threads leave Posts and reminders; a restored page brings them back (above).
+    const deleted = changed.filter(id => !newItems.has(id) && !archived.includes(id) && (this.deletedIds.has(id) || this.sourceDeleted(oldItems.get(id)?.source?.path)));
+    for (const id of [...archived, ...deleted]) this.archivedIds.add(id);
+    for (const id of deleted) this.deletedIds.add(id);
+    const rest = changed.filter(id => !archived.includes(id) && !deleted.includes(id));
+    return { oldItems, newItems, archived, deleted, changed: rest, signature: stable(rest.map(id => [id, current.get(id) ?? null])) };
   }
   // Writes, for one view of the items, the observation against the baseline, then a move into an archive, then the
   // snapshot that moves the baseline. While unloading Identity has already cleared the actor, so the flush keeps the
@@ -508,8 +523,8 @@ class WorkspaceService {
     // A plugin reload on this device may have written a newer snapshot than the one in memory.
     const memory = this.persisted?.observer === actor ? this.persisted : null;
     const baseline = !memory || (stored && String(stored.observedAt) > String(memory.observedAt)) ? stored : memory;
-    const plan = baseline ? this.observation(baseline, items) : { oldItems: new Map(), newItems: new Map(items.map(item => [item.id, item])), archived: [], changed: items.map(item => item.id) };
-    if (baseline && !plan.changed.length && !plan.archived.length) { this.persisted = baseline; return; }
+    const plan = baseline ? this.observation(baseline, items) : { oldItems: new Map(), newItems: new Map(items.map(item => [item.id, item])), archived: [], deleted: [], changed: items.map(item => item.id) };
+    if (baseline && !plan.changed.length && !plan.archived.length && !plan.deleted.length) { this.persisted = baseline; return; }
     // An item without a stable identity gets a new ID when it is edited, so its appearance or removal would read as an
     // edit of another item: it is recorded only while its ID holds.
     const sameId = id => plan.oldItems.has(id) && plan.newItems.has(id), stableItem = id => (plan.oldItems.get(id) || plan.newItems.get(id))?.source?.stable !== false;
@@ -517,6 +532,7 @@ class WorkspaceService {
     if (kept.length) records.push({ action: baseline ? "source-observation" : "initial-index", actor: null, before: kept.filter(id => plan.oldItems.has(id)).map(id => observedItem(plan.oldItems.get(id))),
       after: kept.filter(id => plan.newItems.has(id)).map(id => observedItem(plan.newItems.get(id))), note: OBSERVED });
     if (plan.archived.length) records.push({ action: "moved-to-archive", actor: null, ids: plan.archived, note: "Observed sources moving into an archive; their records left the live index." });
+    if (plan.deleted.length) records.push({ action: "source-deleted", actor: null, ids: plan.deleted, note: "Observed sources deleted on the shared branch; their records left the live index and count as archived." });
     for (const record of records) { check(); await this.appendHistory(actor, record, check); }
     const snapshot = { schema: 1, observer: actor, observedAt: new Date().toISOString(), scope: this.scope, items, ...(this.archivedIds.size ? { archived: [...this.archivedIds].slice(-10000) } : {}) };
     if (await this.app.vault.adapter.exists(path)) JSON.parse(await this.app.vault.adapter.read(path));

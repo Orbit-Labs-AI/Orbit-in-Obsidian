@@ -16,6 +16,7 @@ const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
 const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy, configurePermissions } = require("../../orbit-collab-core/permissions");
 const { folderPaths } = require("../../orbit-collab-core/member-folders");
 const { PathMoves } = require("../../orbit-collab-core/path-moves");
+const { DocumentLifecycle } = require("../../orbit-collab-core/document-lifecycle");
 const properties = require("../../orbit-collab-core/properties");
 const textWidth = require("../../orbit-collab-core/text-width");
 const PRIORITY_LABELS = Object.freeze({ none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" });
@@ -251,7 +252,9 @@ class OrbitIdentityPlugin extends Plugin {
       fileStat: path => this.app.vault.getAbstractFileByPath(path)?.stat,
       externalTask: id => this.workspaceService.get(id),
       // Without a registered provider no document source is proven, so document comment writes fail closed.
-      externalDocument: (values, id) => liveComments(this)?.sourceFor(values, id) || null,
+      // A thread whose document is gone may still be resolved, reopened or deleted by its owner or an admin: the provider
+      // then vouches for the thread itself (journalSource), never for the missing page.
+      externalDocument: (values, id) => { const service = liveComments(this); return (typeof service?.journalSource === "function" ? service.journalSource(values, id) : service?.sourceFor(values, id)) || null; },
       actor: () => this.getActor(),
       // Admins write into others' records in the owner's name, with an admin receipt naming them.
       isAdmin: login => this.isAdmin(login),
@@ -265,6 +268,18 @@ class OrbitIdentityPlugin extends Plugin {
     this.reviewService = new ReviewService(this);
     // Where renamed documents went (Git renames and this session's renames): relations resolve old paths through it.
     this.moves = new PathMoves({ app: this.app, actor: () => this.getActor(), onChange: () => { if (!this.disposed) this.app.workspace.trigger("orbit-moves:changed"); } });
+    // What became of documents (live, moved, archived, deleted on the shared branch), from the same Git reads as the
+    // moves; deletions, restorations and inferred moves are recorded in the store's documents place.
+    this.lifecycle = new DocumentLifecycle({
+      app: this.app, moves: this.moves,
+      tracked: path => { try { return this.workspaceService.allowedSource(path); } catch { return false; } },
+      documents: () => this.workspaceService?.documents,
+      canWrite: () => { try { if (this.disposed || this.storeMoving || !this.layoutStarted) return false; this.workspaceService.assertWrite(); return true; } catch { return false; } },
+      ensureFolder: path => this.workspaceService.ensureFolder(path),
+      onChange: () => { if (!this.disposed) this.app.workspace.trigger("orbit-identity:lifecycle"); },
+      onNotice: problems => this.setIssue("lifecycle", problems.length ? new Error(t("{count} document lifecycle record(s) could not be read and are ignored: {files}", {
+        count: problems.length, files: problems.slice(0, 3).map(item => item.path).join(", ") })) : null),
+    });
     const api = {
       version: 1,
       getActor: () => this.getActor(),
@@ -326,6 +341,11 @@ class OrbitIdentityPlugin extends Plugin {
       // exists, null when gone), history(path) the moves that led to `path`, oldest first; "orbit-moves:changed" fires
       // when moves arrive. Derived from Git and this session; read-only.
       moves: Object.freeze({ version: 1, resolve: (path, options) => this.moves.resolve(path, options), history: path => this.moves.history(path), list: () => this.moves.list() }),
+      // Document lifecycles: status(path) → { state: live|moved|archived|deleted|unknown, path, from, at, by, commit },
+      // history(path) → [{ event: created|moved|archived|deleted|restored, path, to?, at, by, commit }] oldest first, and
+      // deletedPaths(). Synchronous, cached and never throwing; "orbit-identity:lifecycle" fires when a status changes.
+      documentLifecycle: Object.freeze({ version: 1, status: path => this.lifecycleCall(() => this.lifecycle.status(path), { state: "unknown", path, from: path, at: null, by: null, commit: null }),
+        history: path => this.lifecycleCall(() => this.lifecycle.history(path), []), deletedPaths: () => this.lifecycleCall(() => this.lifecycle.deletedPaths(), []) }),
       // The document property model (order, types, kinds, legacy keys): see orbit-collab-core/properties.js.
       properties,
     };
@@ -392,6 +412,7 @@ class OrbitIdentityPlugin extends Plugin {
       void this.bootstrapSync();
       void layoutChecked.then(() => this.announceDevice());
       void this.moves.start().catch(() => { /* Relations keep their recorded paths until Git can be read. */ });
+      void layoutChecked.then(() => this.lifecycle?.start()).catch(() => { /* Lifecycles stay unknown until the store can be read. */ });
       // Startup failures stay in the status bar and overview; background work never pops up.
       void layoutChecked.then(() => this.extension.start()).then(async () => {
         if (this.disposed) return;
@@ -590,6 +611,8 @@ class OrbitIdentityPlugin extends Plugin {
     this.backgroundDepth = (this.backgroundDepth || 0) + 1;
     try {
       await this.refresh({ identity });
+      // Lifecycle records that waited for a writable store.
+      this.lifecycle?.retry();
       // Identity refreshes and alias changes synced from elsewhere re-check the member folders.
       if (this.extension?.ready && (identity || this.extension.foldersStale?.())) await this.extension.join();
       if (this.extension?.ready && this.getActor()) {
@@ -1005,6 +1028,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.app.workspace.trigger("orbit-workspace:changed");
     this.storeChanged();
     if (layout === 2) this.scheduleTidy(2000);
+    this.lifecycle?.layoutSwitched();
   }
 
   // In layout 2, legacy files that a build before 0.0.6 wrote late move into place (or go, when layout 2 has them).
@@ -1158,6 +1182,11 @@ class OrbitIdentityPlugin extends Plugin {
         this.setIssue("sync-bootstrap", new Error(t("Orbit could not turn on Obsidian Git's sync: {error}", { error: messageOf(error) })));
       }
     });
+  }
+
+  // api.documentLifecycle never throws: a failure answers like an unknown document.
+  lifecycleCall(read, fallback) {
+    try { return this.disposed || !this.lifecycle ? fallback : read(); } catch { return fallback; }
   }
 
   // Persistent, keyed status problems (startup, attribution, projections …); null clears one.
@@ -1591,6 +1620,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.commentsService?.dispose();
     this.commentsService = null; this.commentsRegistration = null;
     this.extension?.dispose();
+    this.lifecycle?.dispose();
     this.moves?.dispose();
     this.actor = null;
     this.api = undefined;

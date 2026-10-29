@@ -113,6 +113,65 @@ function parseRaw(text) {
   return changes;
 }
 
+// Rename detection for move following and document lifecycles. Git skips inexact rename detection in a commit whose
+// added × deleted paths exceed renameLimit² (diff.renameLimit, 1000 by default for log), so a bulk move with edits would
+// read as deletions and additions; 4000 covers a store move or a vault-wide rename batch. Exact renames are found anyway.
+const RENAME_LIMIT = 4000;
+// The empty blob (SHA-1 and SHA-256): two empty notes are no evidence that one became the other.
+const EMPTY_BLOBS = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"]);
+// A deleted file whose identical bytes reappear at a new path counts as moved when the add is in the same commit or, by
+// the same author, at most this long after it in Git's order (a cut and paste that Orbit Sync committed in two halves).
+const PASTE_MS = 3600000;
+// log --raw -z output: a header (MARK, sha, email, author time), then ":<old mode> <new mode> <old> <new> <status>"
+// entries followed by one path (two for a rename or copy). Only A, D and R are kept; a copy is an add.
+function parseRawLog(text) {
+  const tokens = text.split("\0"), commits = []; let current = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (!token) continue;
+    if (token === MARK) {
+      const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+      if (!SHA.test(sha || "")) throw unexpected("log");
+      current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, changes: [] };
+      commits.push(current); continue;
+    }
+    const match = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[5]);
+    const first = tokens[++i], second = two ? tokens[++i] : "";
+    if (!match || !current || !first || second === undefined || (two && !second)) throw unexpected("log");
+    const letter = match[5] === "C" ? "A" : match[5];
+    if (!"ADR".includes(letter)) continue;
+    current.changes.push({ status: letter, path: two ? second : first, oldPath: letter === "A" ? "" : first,
+      oldBlob: letter === "A" ? "" : zero(match[3]), newBlob: letter === "D" ? "" : zero(match[4]) });
+  }
+  return commits;
+}
+// The moves in raw commits (oldest first), in order: Git's renames, plus a deletion whose identical bytes were added
+// elsewhere in the same commit or, by the same author, within PASTE_MS later (only when the match is unique, never for
+// empty files). Inferred moves carry `inferred: true` and the sha of the commit that added the new path.
+function movesOf(commits) {
+  const moves = [], open = new Map(); // blob -> [{ path, login, at, index }] deletions not yet explained
+  commits.forEach((commit, index) => {
+    const added = new Map(), deleted = new Map();
+    for (const change of commit.changes) {
+      if (change.status === "R" && change.oldPath && change.path && change.oldPath !== change.path) {
+        moves.push({ sha: commit.sha, login: commit.login, email: commit.email, at: commit.at, from: change.oldPath, to: change.path });
+      } else if (change.status === "A" && change.newBlob && !EMPTY_BLOBS.has(change.newBlob)) added.set(change.newBlob, [...(added.get(change.newBlob) || []), change.path]);
+      else if (change.status === "D" && change.oldBlob && !EMPTY_BLOBS.has(change.oldBlob)) deleted.set(change.oldBlob, [...(deleted.get(change.oldBlob) || []), change.oldPath]);
+    }
+    for (const [blob, paths] of added) {
+      const here = deleted.get(blob) || [], earlier = (open.get(blob) || []).filter(item => item.login && item.login === commit.login && commit.at - item.at <= PASTE_MS && commit.at >= item.at - 60000);
+      let from = "";
+      if (here.length === 1 && paths.length === 1) { from = here[0]; deleted.delete(blob); }
+      else if (!here.length && earlier.length === 1 && paths.length === 1) { from = earlier[0].path; open.set(blob, open.get(blob).filter(item => item !== earlier[0])); }
+      if (from && from !== paths[0]) moves.push({ sha: commit.sha, login: commit.login, email: commit.email, at: commit.at, from, to: paths[0], inferred: true });
+    }
+    for (const [blob, paths] of deleted) if (paths.length === 1) open.set(blob, [...(open.get(blob) || []), { path: paths[0], login: commit.login, at: commit.at, index }]);
+    // Old candidates expire: a paste comes soon after its cut.
+    if (index % 200 === 0) for (const [blob, items] of open) { const kept = items.filter(item => commit.at - item.at <= PASTE_MS); if (kept.length) open.set(blob, kept); else open.delete(blob); }
+  });
+  return moves;
+}
+
 class GitHistory {
   constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576 } = {}) {
     this.root = root; this.gitPath = gitPath; this.execFile = execFile; this.spawn = spawn;
@@ -197,17 +256,29 @@ class GitHistory {
     }
     return list.sort((a, b) => a.at - b.at);
   }
-  // Renames recorded by Git (non-merge commits, rename detection), oldest first: [{ sha, login, email, at, from, to }].
-  // base may be null for the whole history reachable from head.
-  async renames(base, head) {
+  // Every addition, deletion and rename of non-merge commits, oldest first in Git's topological order, with blob IDs:
+  // [{ sha, email, login, at, changes: [{ status: "A"|"D"|"R", path, oldPath, oldBlob, newBlob }] }]. Rename detection
+  // uses RENAME_LIMIT, so bulk renames pair up. base may be null for the whole history reachable from head.
+  async changes(base, head) {
     const range = base ? `${revision(base)}..${revision(head)}` : revision(head);
-    const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--diff-filter=R", "-M", "--name-status", "-z", "--no-color", "--no-show-signature",
-      `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, range, "--"], { maxBuffer: LARGE });
-    const moves = [];
-    for (const commit of parseLog(stdout.toString("utf8"))) for (const entry of commit.paths) {
-      if (entry.status === "R" && entry.oldPath && entry.path && entry.oldPath !== entry.path) moves.push({ sha: commit.sha, login: commit.login, email: commit.email, at: commit.at, from: entry.oldPath, to: entry.path });
-    }
-    return moves;
+    const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z",
+      "--no-color", "--no-show-signature", `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, range, "--"], { maxBuffer: 4 * LARGE });
+    return parseRawLog(stdout.toString("utf8"));
+  }
+  // Moves recorded by Git (non-merge commits, rename detection) and identical files deleted and added again (movesOf),
+  // oldest first: [{ sha, login, email, at, from, to, inferred? }]. base may be null for the whole history from head.
+  async renames(base, head) { return movesOf(await this.changes(base, head)); }
+  // The commit that the current branch's upstream (the shared branch) points to, or null without one.
+  async upstream() {
+    const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "@{upstream}^{commit}"], { codes: [1, 128] });
+    const sha = code ? "" : stdout.toString("utf8").trim();
+    return SHA.test(sha) ? sha : null;
+  }
+  // The non-merge commits reachable from head (and not from base), as a Set of SHAs.
+  async reachable(base, head) {
+    const range = base ? `${revision(base)}..${revision(head)}` : revision(head);
+    const { stdout } = await this.run(["rev-list", "--no-merges", range, "--"], { maxBuffer: LARGE });
+    return new Set(stdout.toString("utf8").split("\n").map(line => line.trim()).filter(sha => SHA.test(sha)));
   }
   // The newest first-parent ancestor of head committed at or before atMs (author time), or null: where a new device's
   // 30-day activity backfill starts.
@@ -431,4 +502,4 @@ function watchHead({ root, fs: files = fs, interval = 2000, onChange }) {
   return () => { stopped = true; clearInterval(timer); };
 }
 
-module.exports = { GitHistory, gitBinary, watchHead };
+module.exports = { GitHistory, gitBinary, watchHead, movesOf, parseRawLog, RENAME_LIMIT };
