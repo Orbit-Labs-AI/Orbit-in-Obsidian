@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 Observed activity latency, a reasoning-inclusive **decode-speed estimate excluding TTFT**, and a quick, real-time approximate observed-stream rate for Pi. An opt-in bridge adds separately attributed request TTFT/TPS for child SDK sessions and other agents; compatible `subagent` tool details provide usage-only reports when timing is unavailable. Numerical measurements stay in Pi's session storage. `/metrics` and details also show **Translator reported usage** separately when compatible per-attempt receipts are present; native totals remain native. The extension does not change prompts, wrap providers, make extra model calls, or attempt to recover private model reasoning.
 
-**Version:** `0.0.7`; parent measurement schema **2**, agent event contract **1**. Prepared for the **first public npm distribution** as `@orbit-labs-ai/pi-metrics`, alongside the GitHub release. Publication is not yet confirmed; the npm commands below apply only after the maintainer verifies that `0.0.7` is available. See the [changelog](CHANGELOG.md).
+**Version:** `0.0.8`; parent measurement schema **2**, agent event contract **1**. This release only names Orbit Labs as the license holder; behavior is unchanged from 0.0.7, which prepared the first public npm distribution as `@orbit-labs-ai/pi-metrics`. The npm commands below apply only after the maintainer verifies that `0.0.8` is available. See the [changelog](CHANGELOG.md).
 
 ## Requirements
 
@@ -17,13 +17,13 @@ Observed activity latency, a reasoning-inclusive **decode-speed estimate excludi
 After npm publication is confirmed, load the pinned package for one invocation without registering an installation:
 
 ```sh
-pi -e npm:@orbit-labs-ai/pi-metrics@0.0.7
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.8
 ```
 
 To record without replacing the footer:
 
 ```sh
-pi -e npm:@orbit-labs-ai/pi-metrics@0.0.7 --metrics-no-footer
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.8 --metrics-no-footer
 ```
 
 Before publication, or for source development, load from the **repository root** instead:
@@ -39,7 +39,7 @@ The source command also accepts `--metrics-no-footer`. Do not load a second copy
 After the maintainer confirms npm availability:
 
 ```sh
-pi install npm:@orbit-labs-ai/pi-metrics@0.0.7
+pi install npm:@orbit-labs-ai/pi-metrics@0.0.8
 ```
 
 Pi installs the package in its managed npm directory and registers it in your personal Pi settings. Start a new session or use `/reload` when idle. The exact version is **pinned**: `pi update --extensions` reconciles it but does not advance it to a newer version. Updating requires an explicit new version specification; do not replace files used by active sessions or load two copies.
@@ -349,6 +349,8 @@ npm --prefix Pi/pi-metrics run typecheck
 
 `PI_SDK_PATH` points to a file, not a directory. `PI_TSC_PATH` points to the compiler's JavaScript entry, not a shell wrapper. Neither setting is required at runtime. Type checking emits no build output.
 
+**0.0.8 release verification (2026-10-29):** on macOS with the **unmodified official Pi 1.4.0** SDK, Node.js 26.12.1 and tmux 3.8, the unfiltered `npm test` passed **95 tests, zero failures/skips**, including the install/remove CLI, terminal and package cases. Strict SDK type checking passed with the existing TypeScript **5.9.3** compiler. Only the license holder changed since 0.0.7.
+
 **0.0.7 release-candidate verification (2026-10-28):** on macOS with the **unmodified official Pi 1.4.0** SDK, Node.js 26.12.0 and tmux 3.8, the final unfiltered `npm test` passed **95 tests, zero failures/skips**, including all four install/remove CLI cases and both no-install one-run terminal cases. Strict SDK type checking passed with the existing TypeScript **5.9.3** compiler. The earlier delegated run passed 91 selected tests while reserving four installation cases for the maintainer; the full parent run supersedes that partial result. Package checks passed **2/2**, including `npm pack --dry-run`, an actual **12-file** tarball with no bundled dependencies, and isolated manifest loading plus both commands with no provider/network calls. npm/GitHub publication and live activation are separate operations. Translator receipts in this suite are synthetic fixtures, not a live-provider or producer-to-parent forwarding test.
 
 **Local release verification:** version 0.0.6 passed the full suite, **84 tests with zero skips**, including the four install-dependent CLI cases in temporary profiles, real-SDK child instrumentation/tool-details accounting and isolated tmux fullscreen/regular checks, on macOS with the Pi 1.4.0 SDK, Node.js 26.12.0 and tmux 3.8. Strict SDK type checking passed using the documented `PI_TSC_PATH` override with an existing TypeScript 5.9.3 compiler. One earlier full run, made while other test suites shared the machine, timed out in the fullscreen terminal test waiting for the collapsed footer; the full rerun and two further `test:cli` runs passed. Version 0.0.5 passed **69 tests with zero skips** and strict TypeScript checking on macOS with Pi 1.3.0 and Node.js 26.12.0, including isolated tmux mouse/keyboard/details checks. Version 0.0.4 passed 62 tests with zero skips and strict TypeScript checking on Pi 1.2.0, Node.js 26.8.2 and tmux 3.7c. Releases up to 0.0.3 were checked on Pi 1.1.0.
@@ -360,7 +362,7 @@ npm --prefix Pi/pi-metrics run typecheck
 For the pinned npm example:
 
 ```sh
-pi remove npm:@orbit-labs-ai/pi-metrics@0.0.7
+pi remove npm:@orbit-labs-ai/pi-metrics@0.0.8
 ```
 
 For the local-copy example:

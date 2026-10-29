@@ -122,12 +122,12 @@ An independent local Tencent iLink gateway using Pi's complete configured tools,
 
 A local Pi extension with activity TTFT that stays fixed across tool rounds, effective TPS estimating decode speed from reported output (including reasoning) over first-observed-token-to-completion time, excluding each request's TTFT, and a separate real-time approximate observed-stream rate. The performance-first one-line layout also shows explicitly instrumented child/other-agent TTFT/TPS. The shipped subagent details expose usage but not request clocks: those reports remain usage-only until their dispatcher uses the documented bridge; parent tool wall time is never substituted. Versioned session records retain individual requests, activity/tool timings and all sampled observations without downsampling or extra model calls. Its footer shows context, cache and native whole-session usage/cost; performance follows the current branch. Unobservable hidden-thinking details remain unknown: these are client-observed estimates, not exact server TTFT or decode-speed measurements.
 
-Version **0.0.7** clarifies native whole-session accounting (reported child tool usage is already included) and adds separate **Translator reported usage** subtotals from compatible per-attempt receipts. Missing receipts or unreported usage are not zero-cost proof; no combined bill is shown and performance/native totals stay unchanged.
+Version **0.0.8** names Orbit Labs as the license holder and is otherwise unchanged from **0.0.7**, which clarifies native whole-session accounting (reported child tool usage is already included) and adds separate **Translator reported usage** subtotals from compatible per-attempt receipts. Missing receipts or unreported usage are not zero-cost proof; no combined bill is shown and performance/native totals stay unchanged.
 
 Requires Pi 1.1.0+ and Node.js 22.19+; the candidate is checked on the unmodified official Pi 1.4.0 SDK. Host peers come from Pi, with no bundled Pi, separate dependency installation or build. **First public npm distribution is prepared** under `@orbit-labs-ai/pi-metrics`, alongside GitHub; publication is not yet confirmed. After the maintainer verifies npm availability:
 
 ```sh
-pi install npm:@orbit-labs-ai/pi-metrics@0.0.7
+pi install npm:@orbit-labs-ai/pi-metrics@0.0.8
 ```
 
 The version is pinned. Before publication, or to try the source for one invocation from the repository root:

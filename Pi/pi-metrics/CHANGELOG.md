@@ -4,11 +4,15 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
 
-## Unreleased
+## 0.0.8 — 2026-10-29
 
 ### Changed
 
 - The package's `LICENSE` and the README credit name Orbit Labs as the copyright holder instead of "Orbit Labs contributors", matching the repository license. The MIT terms are unchanged.
+
+### Notes
+
+- Runtime code, measurement schemas and settings are unchanged; upgrading from 0.0.7 is optional. On the unmodified official Pi 1.4.0 SDK, the unfiltered 95-test suite and the strict typecheck passed, zero failures/skips.
 
 ## 0.0.7 — 2026-10-28
 
