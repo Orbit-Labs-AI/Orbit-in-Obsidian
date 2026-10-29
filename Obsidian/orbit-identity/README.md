@@ -69,6 +69,8 @@ When the vault ships Orbit Sync (`<config>/plugins/orbit-sync/manifest.json` exi
 | `Show my reminders` | Open the current actor's local inbox; open items or acknowledge reminders on this device. With Orbit Notify enabled, it opens Notify's inbox instead. |
 | `Set document priority and permission` | For the active note, open **Document priority and permission**: priority for anyone allowed to edit it, permission and editors for its owner only. Also **Set priority and permission** in the file and editor menus, and the status-bar badge. |
 | `Normalize document properties` | For the active note: fold legacy fields (valid logins in `orbit_author`, `author` and `authors` join `Author`; `reviewed_by`, `reviewed_at`, `review_basis`, `status: approved` and `people/<login>` tags go) into the standard ones, fill `updated` from `added` (and `Author: []` on agent pages), and put the properties in the standard order. A notice says whether anything changed and names required properties still missing; it never guesses dates or people. Excalidraw drawings are left alone, and while Split Explorer is still loading it asks you to try again. |
+| `Make text wider` / `Make text narrower` | Change this device's [text width](#text-width) by 5 steps (50 px), within 0–100. |
+| `Reset text width` | Return this device to the team's default [text width](#text-width). |
 
 ## People and note attribution
 
@@ -156,6 +158,19 @@ Invalid shared scope remains blocking until the settings are repaired and succes
 Watched/excluded folders use vault-relative paths, not wildcards; the empty include prefix means the whole safe vault. Managed member task documents and earlier task notes under `Agent/collaboration/tasks/` are included independently of watched folders, still subject to protected paths and Identity/Obsidian exclusions. Other collaboration storage is not scanned as task input. The limits are fixed at 5,000 notes and 1 MiB per source file. Scanning recognizes Markdown checkboxes, mentions and request markers through deterministic rules, **not model/AI reasoning**. Candidates do not become tasks automatically. Explicit promotion creates a separate task in the canonical member document; the mention source keeps its text and only gains a stable block ID. Structural headings/lists and unambiguous aliases supply context, not inferred obligations.
 
 To offer a shared roster, set `rosterSource` to an allowed Markdown path such as `People/Roster.md`. Only valid **backtick-quoted GitHub logins in the first table column** are read, for example ``| `example-login` | ... |``. Other columns, including any roles, are ignored. This produces roster suggestions and a derived `members.json`; it does **not** write self-join events on behalf of those logins. An absent source disables this feature; an invalid/missing/conflicted configured source is a diagnostic, not permission to guess members.
+
+## Text width
+
+Identity sets how wide notes are, on the scale 0–100: the width is 700 px plus 10 px per step (0 is Obsidian's own 700 px, 100 is 1700 px). It sets Obsidian's readable-line-length variables, so it shows only while **Settings → Editor → Readable line length** is on.
+
+- **Status bar:** a compact slider and its value, left of the Orbit chip. Moving the slider changes this device's width at once; clicking the value (or double-clicking the slider) returns this device to the team default. The tooltip states the width.
+- **Each device keeps its own width** in Obsidian's local storage for the vault (`orbit-identity-text-width`), never in `data.json`, Git or Orbit Sync, because screens differ. A device that never moved its slider follows the team default; while that default is 0 nothing is set at all, so installing this build changes nobody's layout.
+- **A note's own width:** the property `editor-width` (a number from 0 to 100, same scale) sets the width of the panes that show that note, so split panes with different notes each keep their own width. It applies when the note opens and when the property changes; invalid values are ignored without a message. While the active note has its own width, the status-bar value shows it in the accent color and its tooltip says so; the slider still sets this device's width for other notes. The property model lists `editor-width` as an optional number, so **Normalize document properties** keeps it.
+- **Team settings** (section **Text width** in the settings; `data.json`, shared by Orbit Sync where it manages Identity's settings): `textWidthSlider` shows the status-bar slider (default `true`), `textWidthDefault` is the team default (0–100, default `0`), `textWidthSliderLength` is the slider's length in pixels (60–240, default `100`). Changes apply at once, also when Orbit Sync brings them.
+- **Commands:** **Make text wider**, **Make text narrower** (5 steps each) and **Reset text width**.
+- Orbit Diagrams fits diagrams to the new width on its own: it watches the width of each note's text column.
+
+Inspired by [Editor Width Slider](https://github.com/MugishoMp/obsidian-editor-width-slider) by MugishoMp (MIT); written anew for the suite. Notes that already carry Editor Width Slider's `editor-width` keep their width on the scale above.
 
 ## Local reminders
 

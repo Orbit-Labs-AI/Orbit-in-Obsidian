@@ -17,6 +17,7 @@ const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy, configurePermissions 
 const { folderPaths } = require("../../orbit-collab-core/member-folders");
 const { PathMoves } = require("../../orbit-collab-core/path-moves");
 const properties = require("../../orbit-collab-core/properties");
+const textWidth = require("../../orbit-collab-core/text-width");
 const PRIORITY_LABELS = Object.freeze({ none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" });
 const PERMISSION_LABELS = Object.freeze({ team: "Team can edit", participants: "Participants only", owner: "Only the owner" });
 
@@ -73,6 +74,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   defaultFolder: "",
   excludedFolders: [],
   language: "zh-CN",
+  // Text width (orbit-collab-core/text-width.js): the status-bar slider, the team default and the slider's length.
+  ...textWidth.DEFAULTS,
 });
 const PROTECTED_FOLDER = /^(?:private|archive|archives|archived|私有|私人|归档)$/i;
 // Orbit Comments owns the comment service and registers it here; Identity keeps only the provider slot.
@@ -116,7 +119,8 @@ function settingsFrom(data) {
   if (typeof data !== "object" || Array.isArray(data)) throw new Error(t("Local settings are invalid. Review and save the settings to reset them safely."));
   const settings = { ...DEFAULT_SETTINGS, ...data };
   if (typeof settings.autoAttributeNewNotes !== "boolean" || typeof settings.enableFolderAttribution !== "boolean" || typeof settings.remindersEnabled !== "boolean" || typeof settings.defaultFolder !== "string"
-    || !Array.isArray(settings.excludedFolders) || settings.excludedFolders.length > 100 || !["zh-CN", "en"].includes(settings.language)) {
+    || !Array.isArray(settings.excludedFolders) || settings.excludedFolders.length > 100 || !["zh-CN", "en"].includes(settings.language)
+    || !textWidth.validSettings(settings)) {
     throw new Error(t("Local settings are invalid. Review and save the settings to reset them safely."));
   }
   relativeSegments(settings.defaultFolder, true);
@@ -128,6 +132,9 @@ function settingsFrom(data) {
     defaultFolder: settings.defaultFolder,
     excludedFolders: [...new Set(settings.excludedFolders)],
     language: settings.language,
+    textWidthSlider: settings.textWidthSlider,
+    textWidthDefault: settings.textWidthDefault,
+    textWidthSliderLength: settings.textWidthSliderLength,
   };
 }
 
@@ -348,6 +355,10 @@ class OrbitIdentityPlugin extends Plugin {
       }
     });
 
+    // Text width: this device's width applies now; per-note widths follow the open notes from layout-ready.
+    this.textWidth = new textWidth.TextWidth(this);
+    this.textWidth.load();
+
     this.settingTab = new IdentitySettingsTab(this.app, this);
     this.addSettingTab(this.settingTab);
     this.registerIdentityCommands();
@@ -374,6 +385,7 @@ class OrbitIdentityPlugin extends Plugin {
       this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => { this.settingTab?.settingsChanged?.(); void this.refreshAdmins(); }));
       this.watchAdmins();
       this.startDocumentUi();
+      this.textWidth?.start();
       this.watchTeamFiles();
       // Vault hooks wait for layout readiness; the first check reads the layout from the disk (a switch that happened
       // meanwhile included) before anything writes to the store.
@@ -414,6 +426,10 @@ class OrbitIdentityPlugin extends Plugin {
       if (!checking) void this.normalizeFromCommand(file);
       return true;
     } });
+    // Text width of this device (0–100), in steps of 5.
+    this.addCommand({ id: "text-width-wider", name: t("Make text wider"), callback: () => this.textWidth?.step(textWidth.STEP) });
+    this.addCommand({ id: "text-width-narrower", name: t("Make text narrower"), callback: () => this.textWidth?.step(-textWidth.STEP) });
+    this.addCommand({ id: "text-width-reset", name: t("Reset text width"), callback: () => this.textWidth?.reset() });
     this.commandsRegistered = true;
   }
 
@@ -1556,6 +1572,8 @@ class OrbitIdentityPlugin extends Plugin {
     }
     if (old.remindersEnabled !== next.remindersEnabled) identity = true;
     if (this.extension?.ready) this.workspaceService.schedule();
+    // Text width team settings apply at once, after a save here or from Orbit Sync (onExternalSettingsChange).
+    this.textWidth?.settingsChanged();
     this.settingTab?.settingsChanged?.();
     if (identity) this.changed(true);
   }
@@ -1594,6 +1612,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.listeners?.clear();
     this.statusEl?.remove();
     this.badgeEl?.remove();
+    this.textWidth?.dispose();
     // Consumers must reacquire app.plugins.plugins["orbit-identity"]?.api.
     this.app.workspace.trigger("orbit-identity:changed");
   }
@@ -2321,6 +2340,21 @@ class IdentitySettingsTab extends PluginSettingTab {
       .setDesc(t("Show reminders from the collaboration records on this device. Acknowledging a reminder archives it on all your devices; it confirms delivery to no one."))
       .addToggle(toggle => lock("remindersEnabled", toggle.setValue(draft.remindersEnabled).onChange(value => { draft.remindersEnabled = value; edited(); })));
 
+    // Text width: team settings; each device's own width stays in its local storage (orbit-collab-core/text-width.js).
+    heading(t("Text width"));
+    new Setting(container).setName(t("Show the text width slider"))
+      .setDesc(t("A slider and its value in the status bar set how wide notes are on this device. Each device keeps its own width; clicking the value goes back to the team default."))
+      .addToggle(toggle => lock("textWidthSlider", toggle.setValue(draft.textWidthSlider).onChange(value => { draft.textWidthSlider = value; edited(); })));
+    new Setting(container).setName(t("Team default width"))
+      .setDesc(t("The width of devices that have not chosen their own: 0 is Obsidian's 700 px, each step adds 10 px, 100 is 1700 px."))
+      .addSlider(slider => lock("textWidthDefault", slider.setLimits(textWidth.MIN, textWidth.MAX, 1).setValue(draft.textWidthDefault).setDynamicTooltip()
+        .onChange(value => { draft.textWidthDefault = value; edited(); })));
+    new Setting(container).setName(t("Slider length"))
+      .setDesc(t("Length of the status-bar slider in pixels (60–240)."))
+      .addSlider(slider => lock("textWidthSliderLength", slider.setLimits(textWidth.SLIDER_LENGTH.min, textWidth.SLIDER_LENGTH.max, 1).setValue(draft.textWidthSliderLength).setDynamicTooltip()
+        .onChange(value => { draft.textWidthSliderLength = value; edited(); })));
+    container.createEl("p", { cls: "orbit-identity-settings-note", text: t("The width applies only while Obsidian's “Readable line length” is on (Settings → Editor). A note can set its own width with the property editor-width (0–100).") });
+
     heading(t("Privacy"));
     new Setting(container).setName(t("Additional excluded folders"))
       .setDesc(t("One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too."))
@@ -2332,7 +2366,7 @@ class IdentitySettingsTab extends PluginSettingTab {
 
     const save = new Setting(container).setName(t("Save settings"))
       .setDesc(t("Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own."));
-    const allLocked = ["language", "autoAttributeNewNotes", "enableFolderAttribution", "defaultFolder", "remindersEnabled", "excludedFolders"].every(lockedKey);
+    const allLocked = ["language", "autoAttributeNewNotes", "enableFolderAttribution", "defaultFolder", "remindersEnabled", "excludedFolders", ...textWidth.KEYS].every(lockedKey);
     save.addButton((control) => control.setButtonText(t("Save")).setCta().setDisabled(allLocked).onClick(async () => {
       control.setDisabled(true);
       statusEl.setText(""); delete statusEl.dataset.state;

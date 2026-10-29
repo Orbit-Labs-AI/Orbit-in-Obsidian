@@ -3,7 +3,8 @@
 // materials/document-metadata.md describes for people and agents. ORDER is the canonical order; keys that it does not
 // list keep their relative order after it. TYPES are the Obsidian property types (`.obsidian/types.json` stores them under
 // lowercase keys). LEGACY_KEYS are keys that older builds and workflows wrote and that the model replaces; migrate()
-// folds them into the canonical keys. Pure functions only: callers decide when to write.
+// folds them into the canonical keys. Pure functions only: callers decide when to write. `editor-width` (a note's own
+// text width, 0–100, read by Identity's text width) sits last, where older builds already keep unlisted keys.
 
 const ORDER = Object.freeze([
   "added", "updated",
@@ -17,6 +18,7 @@ const ORDER = Object.freeze([
   "workspace",
   "aliases", "tags", "cssclasses",
   "sources",
+  "editor-width",
 ]);
 const TYPES = Object.freeze({
   added: "date", updated: "date", author: "multitext", agent: "multitext", origin: "text", status: "text",
@@ -26,6 +28,7 @@ const TYPES = Object.freeze({
   orbit_due: "date", orbit_decision: "text", orbit_document_id: "text",
   orbit_notify_round: "number", orbit_notify_senders: "multitext", orbit_notify_rewrites: "checkbox", workspace: "text",
   aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
+  "editor-width": "number",
 });
 // Keys whose lists merge as sets across devices (Orbit Sync's front matter merge): a value one side added stays, a value
 // one side removed goes. `updated` merges to the later date. Every other key merges as a whole value.
@@ -34,8 +37,8 @@ const LATEST_KEYS = Object.freeze(["updated"]);
 // The fields each kind of document carries. `required` are written when a note of that kind is created or normalized;
 // `optional` may appear. Agent files take only dates (memory facts add `sources`).
 const KINDS = Object.freeze({
-  human: { required: ["added", "updated", "Author"], optional: ["orbit_owner", "Agent", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "created"] },
-  "agent-page": { required: ["added", "updated", "Author", "Agent", "origin", "orbit_reviewers"], optional: ["status", "orbit_review", "orbit_review_round", "orbit_review_decision", "orbit_owner", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources"] },
+  human: { required: ["added", "updated", "Author"], optional: ["orbit_owner", "Agent", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "created", "editor-width"] },
+  "agent-page": { required: ["added", "updated", "Author", "Agent", "origin", "orbit_reviewers"], optional: ["status", "orbit_review", "orbit_review_round", "orbit_review_decision", "orbit_owner", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width"] },
   "member-board": { required: ["added", "updated", "Author", "orbit_kind", "orbit_owner", "orbit_member"], optional: ["orbit_folder_token"] },
   "agent-file": { required: ["added", "updated"], optional: ["sources", "status", "workspace", "name", "description"] },
 });

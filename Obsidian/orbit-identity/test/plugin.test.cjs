@@ -481,7 +481,7 @@ test("settings stay local, validate exclusions, and fail visibly without enablin
   assert.equal(plugin.settingsError, "");
   assert.equal(state.settingsWrites.length, 1);
   assert.equal(state.writes.length, 0);
-  assert.deepEqual(Object.keys(state.settingsWrites[0]).sort(), ["autoAttributeNewNotes", "defaultFolder", "enableFolderAttribution", "excludedFolders", "language", "remindersEnabled"]);
+  assert.deepEqual(Object.keys(state.settingsWrites[0]).sort(), ["autoAttributeNewNotes", "defaultFolder", "enableFolderAttribution", "excludedFolders", "language", "remindersEnabled", "textWidthDefault", "textWidthSlider", "textWidthSliderLength"]);
 });
 
 test("guarded missing native task updates never turn into creates", async (t) => {

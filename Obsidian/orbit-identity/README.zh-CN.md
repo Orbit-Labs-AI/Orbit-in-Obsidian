@@ -69,6 +69,8 @@ bash install.sh /absolute/path/to/test-vault .custom-obsidian
 | **查看我的提醒**（`Show my reminders`） | 打开当前操作者的本地收件箱；打开相关项或在本机确认提醒。启用 Orbit Notify 后改为打开 Notify 的收件箱。 |
 | **设置文档优先级与权限**（`Set document priority and permission`） | 针对当前笔记打开**文档优先级与权限**：有编辑权限的人可设置优先级，只有所有者可设置权限和编辑者。文件菜单和编辑器菜单中的**设置优先级与权限**以及状态栏标记也能打开它。 |
 | **规范文档属性**（`Normalize document properties`） | 针对当前笔记：把遗留字段并入标准字段（`orbit_author`、`author`、`authors` 中的有效登录名并入 `Author`；移除 `reviewed_by`、`reviewed_at`、`review_basis`、`status: approved` 和 `people/<login>` 标签），用 `added` 补上 `updated`（Agent 页面另补 `Author: []`），并按统一顺序排列属性。通知会说明是否有改动，并列出仍缺少的必需属性；绝不猜测日期或人员。Excalidraw 绘图保持不变；Split Explorer 仍在加载时会提示稍后再试。 |
+| **加宽正文** / **收窄正文**（`Make text wider` / `Make text narrower`） | 把本机的[正文宽度](#正文宽度)调宽或调窄 5 级（50 px），范围 0–100。 |
+| **恢复默认正文宽度**（`Reset text width`） | 让本机恢复为团队默认的[正文宽度](#正文宽度)。 |
 
 ## 人员与笔记署名
 
@@ -156,6 +158,19 @@ Agent `document.create` 接受 `content` 中的 frontmatter，保留明确的规
 包含／排除文件夹使用仓库相对路径，不使用通配符；空包含前缀表示整个安全仓库。受管理成员任务文档及 `Agent/collaboration/tasks/` 中的早期任务笔记独立于扫描范围被纳入，但仍遵守受保护路径及 Identity／Obsidian 排除设置。其他协作存储不作为任务输入扫描。上限固定为 5,000 篇笔记、每个源文件 1 MiB。扫描通过确定性规则识别 Markdown 复选框、提及和请求标记，**不是模型／AI 推理**。候选项不会自动变成任务。显式提升会在作为权威来源的成员文档中创建独立任务；提及的原文保留原有文字，只多一个稳定的块 ID。结构化标题／列表和无歧义别名只提供上下文，不推断义务。
 
 如需共享名册，将 `rosterSource` 设置为允许的 Markdown 路径，例如 `People/Roster.md`。只读取**表格第一列中用反引号括起的有效 GitHub 登录名**，例如 ``| `example-login` | ... |``。其他列，包括角色，全部忽略。它生成名册建议与派生的 `members.json`，**不会**代替这些登录名写入自行加入事件。未配置来源时关闭此功能；配置的来源无效、缺失或冲突时报告诊断，不会猜测成员。
+
+## 正文宽度
+
+Identity 设置笔记正文的显示宽度，刻度为 0–100：宽度为 700 px 加每级 10 px（0 即 Obsidian 默认的 700 px，100 为 1700 px）。它设置的是 Obsidian 的可读行宽变量，因此只有在 **设置 → 编辑器 → 缩减栏宽** 开启时才会生效。
+
+- **状态栏：** 在 Orbit 状态标签左侧显示一个紧凑的滑块和数值。拖动滑块立即改变本机宽度；点击数值（或双击滑块）让本机恢复为团队默认值。悬停提示会显示当前宽度。
+- **每台设备各自保存宽度**，存放在 Obsidian 针对此仓库的本地存储中（`orbit-identity-text-width`），不写入 `data.json`、Git 或 Orbit Sync，因为各设备屏幕不同。从未拖动过滑块的设备跟随团队默认值；默认值为 0 时不设置任何样式，因此安装此版本不会改变任何人的排版。
+- **笔记自己的宽度：** 属性 `editor-width`（0 到 100 的数字，刻度同上）设置显示这篇笔记的窗格宽度，因此分屏中不同笔记各自保持自己的宽度。笔记打开时和属性变化时生效；无效的值会被忽略，不弹出提示。当前笔记设置了自己的宽度时，状态栏数值以强调色显示该值，悬停提示也会说明；滑块仍会调整本机其他笔记的宽度。属性模型把 `editor-width` 列为可选的数字属性，**规范文档属性** 会保留它。
+- **团队设置**（设置中的 **正文宽度** 一节；保存在 `data.json` 中，由 Orbit Sync 管理 Identity 设置时会共享）：`textWidthSlider` 控制是否显示状态栏滑块（默认 `true`），`textWidthDefault` 为团队默认宽度（0–100，默认 `0`），`textWidthSliderLength` 为滑块长度，单位为像素（60–240，默认 `100`）。修改会立即生效，Orbit Sync 带来的修改也一样。
+- **命令：** **加宽正文**、**收窄正文**（每次 5 级）和 **恢复默认正文宽度**。
+- Orbit Diagrams 会自动让图表适应新的宽度：它会监测每篇笔记正文栏的宽度。
+
+灵感来自 MugishoMp 的 [Editor Width Slider](https://github.com/MugishoMp/obsidian-editor-width-slider)（MIT）；为本套件重新编写。已经带有 Editor Width Slider 的 `editor-width` 属性的笔记，会按上述刻度保持自己的宽度。
 
 ## 本地提醒
 
