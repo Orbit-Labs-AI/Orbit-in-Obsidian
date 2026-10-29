@@ -1531,7 +1531,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     // The feed announces what it reads (delivery's rule for quiet reminders): every comment mention while it works, and a
     // mention in a page it reads while it works or while another member is still editing that page (it holds the change
     // until the session ends). Those reminders wait for the feed's row instead of showing early.
-    const healthy = this.feed?.healthy?.(actor) === true;
+    // Until the feed has finished its first run for this reader in this session (right after a load or a plugin update),
+    // it has not said whether it works: those reminders wait for that run instead of showing unread for a moment.
+    const status = this.feed?.status, starting = Boolean(this.feed) && (status?.actor !== actor || status?.state === "idle");
+    const healthy = starting || this.feed?.healthy?.(actor) === true;
     const announced = row => {
       if (row.category === "comment-mention" || (!row.category && row.commentId)) return healthy;
       const path = row.sourcePath || record(api, "task", row.targetId)?.source?.path || "";
