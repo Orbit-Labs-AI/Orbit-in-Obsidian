@@ -2,6 +2,12 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## Unreleased
+面向 Orbit Collab 0.1.0（尚未发布）。开发版在设备记录中的构建号为 `<版本>+<日期>-dev`。
+
+- **正文宽度。** 状态栏滑块设置本机笔记的显示宽度（0–100：700 px 加每级 10 px，通过 Obsidian 的“缩减栏宽”生效），点击数值恢复为团队默认值。每台设备在本地存储（`orbit-identity-text-width`）中保存自己的宽度，不进入 Git。团队设置 `textWidthSlider`、`textWidthDefault`（默认 0，不改变任何人的排版）和 `textWidthSliderLength` 控制滑块和默认值，笔记属性 `editor-width` 让显示该笔记的窗格使用自己的宽度。命令：加宽正文、收窄正文、恢复默认正文宽度。灵感来自 MugishoMp 的 Editor Width Slider（MIT）。
+- **管理员无需等待。** 管理员可以立即修改他人的评论和决策：`api.adminReadiness()` 始终返回就绪，团队设置不再列出阻碍管理员的成员。
+
 ## 0.0.9 — 2026-10-29
 携带 Orbit Collab 0.0.9：设备记录写明套件构建 `0.0.9+2026.10.29`。「Feature 3」轮：管理员身份，以及每个未结束决策的待办。
 

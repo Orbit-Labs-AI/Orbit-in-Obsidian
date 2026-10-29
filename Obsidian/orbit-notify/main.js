@@ -3764,7 +3764,7 @@ module.exports = {
   "Decision: {title}": "决策：{title}",
   // Mentions sort (stored key `activity`): the newest mention notification first.
   "Latest mention": "最新提及",
-  // Admin controls on others' items (0.0.9): wait for every member's update, named in the tooltip.
+  // Admin controls on others' items.
   "Resolve this thread as an admin.": "以管理员身份解决这条讨论。",
   "Reopen this thread as an admin.": "以管理员身份重新打开这条讨论。"
 };
@@ -4191,8 +4191,14 @@ module.exports = {
   "Team settings name who changed them last and when together (changedBy, changedAt).": "团队设置需要同时记录最后修改人和修改时间（changedBy、changedAt）。",
   "Invalid write time.": "写入时间无效。",
   "Invalid admin event.": "管理员事件无效。",
-  "Admin changes to others' items wait until every member runs Orbit Collab 0.0.9 or later (waiting: {members}).": "管理员修改他人内容需要等每位成员都用上 Orbit Collab 0.0.9 或更高版本（尚未更新：{members}）。",
-  "Admins can resolve or reopen others' comments but never change their words.": "管理员可以解决或重新打开他人的评论，但不能改动评论内容。"
+  "Admins can change others' comments but never their words.": "管理员可以处理他人的评论，但不能改动评论内容。",
+  // Admin receipts (the admin behind a change written in the owner's name).
+  "Invalid admin receipt.": "管理员回执无效。",
+  "An admin receipt was skipped; the change it names shows its owner as author.": "有一条管理员回执无法读取，已跳过；它对应的修改将显示为所有者本人所改。",
+  "Unexpected admin receipt filename.": "管理员回执的文件名不符合要求。",
+  "Admin receipt is too large.": "管理员回执过大。",
+  "Admin receipt is not filed under its event.": "管理员回执没有存放在对应事件的位置。",
+  "Unexpected nested admin receipt folder.": "管理员回执目录中有意外的子目录。"
 };
 
 },
@@ -5135,10 +5141,22 @@ module.exports = {
   "Team settings · managed by {maintainers}": "团队设置 · 由 {maintainers} 统一管理",
   "Admin": "管理员",
   "Admins": "管理员",
-  "{members} may resolve others' comments and change others' tasks, documents and decisions.": "{members} 可以解决他人的评论，并修改他人的任务、文档和决策。",
+  "{members} may resolve, delete and restore others' comments (never change their words) and change others' tasks, documents and decisions.": "{members} 可以解决、删除和恢复他人的评论（但不能改动评论内容），并修改他人的任务、文档和决策。",
   "Nobody: Orbit Sync's team file names no maintainers.": "暂无：Orbit Sync 的团队文件没有指定维护者。",
-  "Admin changes to others' comments and decisions wait until {members} run Orbit Collab 0.0.9 or later.": "管理员修改他人的评论和决策，需要等 {members} 用上 Orbit Collab 0.0.9 或更高版本。",
-  "Admin changes to others' comments and decisions wait until every member's devices record Orbit Collab 0.0.9 or later.": "管理员修改他人的评论和决策，需要等每位成员的所有设备都记录为 Orbit Collab 0.0.9 或更高版本。",
+  "Text width": "正文宽度",
+  "Text width: {px} px ({value})": "正文宽度：{px} px（{value}）",
+  "Text width: {px} px ({value}). Click the number to reset it to the team default ({team}).": "正文宽度：{px} px（{value}）。点击数值恢复为团队默认值（{team}）。",
+  "This note sets its own width: {px} px ({value}, {property}). The slider still sets this device's width for other notes; click to reset it to the team default ({team}).": "此笔记设置了自己的宽度：{px} px（{value}，{property}）。滑块仍会调整本机其他笔记的宽度；点击可恢复为团队默认值（{team}）。",
+  "Make text wider": "加宽正文",
+  "Make text narrower": "收窄正文",
+  "Reset text width": "恢复默认正文宽度",
+  "Show the text width slider": "显示正文宽度滑块",
+  "A slider and its value in the status bar set how wide notes are on this device. Each device keeps its own width; clicking the value goes back to the team default.": "状态栏中的滑块和数值设置本机笔记的显示宽度。每台设备各自保存自己的宽度；点击数值即恢复为团队默认值。",
+  "Team default width": "团队默认宽度",
+  "The width of devices that have not chosen their own: 0 is Obsidian's 700 px, each step adds 10 px, 100 is 1700 px.": "尚未自行调整的设备使用此宽度：0 即 Obsidian 默认的 700 px，每一级增加 10 px，100 为 1700 px。",
+  "Slider length": "滑块长度",
+  "Length of the status-bar slider in pixels (60–240).": "状态栏滑块的长度，单位为像素（60–240）。",
+  "The width applies only while Obsidian's “Readable line length” is on (Settings → Editor). A note can set its own width with the property editor-width (0–100).": "只有在 Obsidian 的“缩减栏宽”（设置 → 编辑器）开启时，宽度才会生效。笔记可以用属性 editor-width（0–100）设置自己的宽度。",
 };
 
 },
@@ -5551,7 +5569,7 @@ module.exports = {
 
 // Activity rows for Orbit Notify (Orbit-Tools/docs/orbit-notifications-design.md, sections 3 and 4): the net change from
 // base to head made by other members, classified for one reader. Rows hold kinds, logins, paths, lines, IDs and times, never text.
-const { validLogin, validateFields, LEGACY_ROOT, RECHECK_FIELDS } = __orbitUse("orbit-collab-core/core.js");
+const { validLogin, validateFields, adminReceiptEnvelope, LEGACY_ROOT, RECHECK_FIELDS } = __orbitUse("orbit-collab-core/core.js");
 const { storePath, recordPath, recordAt, inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { digest, safePath, protectedPath, within, mentionSpans, resolveAssignments, splitFrontmatter } = __orbitUse("orbit-collab-core/markdown.js");
 const { documentAuthors, documentOwner } = __orbitUse("orbit-collab-core/document-metadata.js");
@@ -5571,6 +5589,9 @@ const EVENT = { test: path => typeof path === "string" && (new RegExp(`^${storeP
   || new RegExp(`^${storePath(2, "events")}/\\d{4}-(?:0[1-9]|1[0-2])/[0-9a-f-]{36}\\.json$`).test(path)) };
 // Where an event's file belongs in the layout of `path`.
 const eventHome = (path, event) => path.startsWith(`${storePath(2, "events")}/`) ? recordPath(2, "events", event.id, event.at) : `${storePath(1, "events")}/${event.id}.json`;
+// Where the admin receipt of an event at `path` lives, in the same layout (core.js: the admin behind an event written in
+// the record owner's name).
+const receiptHome = (path, event) => path.startsWith(`${storePath(2, "events")}/`) ? recordPath(2, "admin", event.id, event.at) : `${storePath(1, "admin")}/${event.id}.json`;
 const BOARD = /^团队\/成员与分工\/[^/]+\/个人看板\.md$/;
 const MANAGED = new Set(["personal-tasks", "personal-board"]);
 // The scanner's decision tags (markdown.js); a tag inside inline code never marks a request.
@@ -5614,8 +5635,8 @@ function entityId(kind, id) {
   if (kind === "ballot" || kind === "reaction") return typeof id === "string" && UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
   return typeof id === "string" && UUID.test(id);
 }
-// The journal's envelope rules (core.js), applied to an event read from Git before Identity has loaded it. An admin
-// event (0.0.9) carries `admin: true`, never on a creation and only for comments, decisions and tasks.
+// The journal's envelope rules (core.js), applied to an event read from Git before Identity has loaded it. A marked admin
+// event (written by 0.0.9 only) carries `admin: true`, never on a creation and only for comments, decisions and tasks.
 function parseEvent(path, blob) {
   try {
     if (typeof blob?.text !== "string" || Buffer.byteLength(blob.text, "utf8") > MAX_EVENT) return null;
@@ -5739,6 +5760,8 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
 
   // Journal lookups: the event content comes from Git; the journal (one poll behind at most) supplies older records.
   const batch = new Map();
+  // Event ID → the admin who wrote it in the record owner's name (admin receipts, below).
+  const authors = new Map();
   const recordOf = (kind, id) => { try { return journal?.get?.(kind, id) || null; } catch { return null; } };
   // Deleting hides a comment thread or decision behind a receipt while its event files stay: hidden records announce nothing.
   const hiddenOf = (kind, id) => { try { return Boolean(id && journal?.hidden?.(kind, id)); } catch { return false; } };
@@ -5753,6 +5776,11 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     if (record?.values) return { ...record.values, ...(Array.isArray(record.assignees) ? { assignees: record.assignees } : {}), ...(record.source?.path ? { sourcePath: record.source.path } : {}) };
     const root = historyOf(kind, id).find(event => !event.parents?.length);
     return root ? { ...root.patch, owner: root.patch.owner || root.actor } : null;
+  };
+  // Who sends an event's rows: its actor, or the admin of a valid receipt when the event went out in the owner's name.
+  const senderOf = event => {
+    const by = authors.get(event.id);
+    return by && valuesOf(event.entity, event.entityId)?.owner === event.actor ? by : event.actor;
   };
   const latest = (kind, id, field) => { let value; for (const event of historyOf(kind, id)) if (has(event.patch, field)) value = event.patch[field]; return value; };
   const ancestors = (event, kind, id) => {
@@ -5815,13 +5843,30 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       try { const copy = await journal?.packedEvent?.(event.id, key, token); return Boolean(copy) && JSON.stringify(copy) === JSON.stringify(event); }
       catch { return false; }
     };
+    const paths = new Map();
     for (const { change } of fresh) {
       const event = parseEvent(change.path, bodies.get(`${head}:${change.path}`));
       if (!event) { notice("event-unreadable", change.path); continue; }
       const key = `${event.entity}/${event.entityId}`;
       if (!batch.has(key)) batch.set(key, []);
       batch.get(key).push(event);
-      if (!await packedOf(event, key)) loaded.push(event);
+      if (!await packedOf(event, key)) { loaded.push(event); paths.set(event.id, change.path); }
+    }
+    // Admin receipts at head of the new events that are not creations: an admin wrote them in the owner's name, so the
+    // admin sends their rows (a receipt is checked against its event here and against the record's owner below).
+    const candidates = loaded.filter(event => event.parents.length && event.admin !== true && ["comment", "decision", "task"].includes(event.entity));
+    if (candidates.length) {
+      let receipts = new Map();
+      try { receipts = await git.blobs(candidates.map(event => `${head}:${receiptHome(paths.get(event.id), event)}`)); } catch (error) { if (fatal(error)) throw error; }
+      for (const event of candidates) {
+        const blob = receipts.get(`${head}:${receiptHome(paths.get(event.id), event)}`);
+        if (typeof blob?.text !== "string") continue;
+        try {
+          const receipt = JSON.parse(blob.text);
+          adminReceiptEnvelope(receipt);
+          if (receipt.event === event.id && receipt.entity === event.entity && receipt.entityId === event.entityId && receipt.at === event.at && receipt.owner === event.actor) authors.set(event.id, receipt.admin);
+        } catch { /* Not a receipt of this event: the owner stays the sender. */ }
+      }
     }
     // Packed records that the new events belong to or refer to (parent, document root, decision, comment) are loaded
     // first, in one thaw, so a late reply under a packed comment still finds its parent and topic.
@@ -5900,8 +5945,9 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const context = await topicContext(topic, values, id);
     if (!context) return;
     // One sender's comments on one document fold together whatever thread they are in; task and decision topics fold per topic.
-    const group = topic.kind === "document" ? `thread:document:${context.path}:${event.actor}` : `thread:${topic.kind}:${topic.id}:${event.actor}`;
-    const row = (key, reason, line = 0) => add({ id: key, group, kind: "comment", reason, sender: event.actor, senders: [event.actor],
+    const sender = senderOf(event);
+    const group = topic.kind === "document" ? `thread:document:${context.path}:${sender}` : `thread:${topic.kind}:${topic.id}:${sender}`;
+    const row = (key, reason, line = 0) => add({ id: key, group, kind: "comment", reason, sender, senders: [sender],
       path: context.path, line, eventId: event.id, commentId: id, topicKind: topic.kind, topicId: topic.id, decisionId: topic.kind === "decision" ? topic.id : "",
       agent: false, request: false, at: Date.parse(event.at), count: 1, head });
     const mention = hit(event.patch.text);
@@ -5930,12 +5976,14 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const id = event.entityId, patch = event.patch;
     if (hiddenOf("decision", id)) return;
     const values = valuesOf("decision", id) || {};
-    // The owner's steps, and an admin's (a marked admin event, 0.0.9), count; nobody else writes a decision.
+    // The owner's steps, and an admin's (in the owner's name with an admin receipt, or a marked 0.0.9 event), count;
+    // nobody else writes a decision.
     if (!values.owner || (event.actor !== values.owner && event.admin !== true)) return;
+    const sender = senderOf(event);
     // The record as the event's ancestors left it; without them (an unknown history) nothing counts as a change.
     const prior = priorOf(event, "decision", id);
     const after = field => has(patch, field) ? patch[field] : prior[field];
-    const row = (reason, key, extra = {}) => add({ id: key, group: `decision:${id}`, kind: "decision", reason, sender: event.actor, senders: [event.actor], path: "", line: 0,
+    const row = (reason, key, extra = {}) => add({ id: key, group: `decision:${id}`, kind: "decision", reason, sender, senders: [sender], path: "", line: 0,
       eventId: event.id, commentId: "", topicKind: "decision", topicId: id, decisionId: id, agent: false, request: false, at: Date.parse(event.at), count: 1, head, ...extra });
     if (has(patch, "status") || has(patch, "outcome")) {
       const status = after("status"), outcome = after("outcome");
@@ -5959,12 +6007,13 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     if (!has(patch, "status") || patch.status !== "done" || !event.parents.length || hiddenOf("task", id)) return;
     const values = valuesOf("task", id) || {};
     if (values.owner !== actor || values.archived === true || priorOf(event, "task", id).status === "done") return;
-    add({ id: rowId(actor, "task-completed", id, event.id), group: `task-done:${id}`, kind: "task", reason: "completed-your-task", sender: event.actor, senders: [event.actor],
+    add({ id: rowId(actor, "task-completed", id, event.id), group: `task-done:${id}`, kind: "task", reason: "completed-your-task", sender: senderOf(event), senders: [senderOf(event)],
       path: typeof values.sourcePath === "string" ? values.sourcePath : "", line: 0, eventId: event.id, commentId: "", topicKind: "task", topicId: id, decisionId: "",
       agent: false, request: false, at: Date.parse(event.at), count: 1, head });
   };
   for (const event of loaded.sort(byTime)) {
-    if (event.actor === actor) continue;
+    // The reader's own changes announce nothing, also those an admin reader wrote in another member's name.
+    if (senderOf(event) === actor) continue;
     try {
       if (event.entity === "comment") await commentEvent(event);
       else if (event.entity === "decision") await decisionEvent(event);
@@ -7672,7 +7721,7 @@ module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPat
 //     team/             team settings and people: team.json, scope.json (layout 1: settings.json), members.json, folders/
 //     records/          what people open: tasks/ and tasks.base, decisions/, canvases/, releases/
 //     log/              the append-only log: events/<YYYY-MM>/, history/<YYYY-MM>/, packs/events/, packs/history/,
-//                       purged/, flags/
+//                       purged/, flags/, admin/<YYYY-MM>/ (admin receipts; layout 1: admin/)
 //     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/
 //     reports/          agent run reports
 //
@@ -7702,6 +7751,7 @@ const PLACES = Object.freeze({
   historyPacks: ["history/packs", "log/packs/history"],
   purged: ["purged", "log/purged"],
   flags: ["flags", "log/flags"],
+  admin: ["admin", "log/admin"],
   accounts: ["accounts", "state/accounts"],
   devices: ["devices", "state/devices"],
   anchors: ["anchors", "state/anchors"],
@@ -7711,8 +7761,8 @@ const PLACES = Object.freeze({
 });
 // The group folders of layout 2, each with its README, in the order the store's README lists them.
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-// Places whose records layout 2 files by month.
-const MONTHLY = Object.freeze(["events", "history"]);
+// Places whose records layout 2 files by month (admin receipts by the time of the event they name).
+const MONTHLY = Object.freeze(["events", "history", "admin"]);
 const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
 const within = (path, folder) => typeof path === "string" && (path === folder || path.startsWith(`${folder}/`));
@@ -8170,9 +8220,12 @@ const DECISION_FORMAT = 2;
 const EDITING_OFF = "Decision editing is not switched on for this team yet.";
 const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
 const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
-// Admin events (see envelope): refused while a member's device runs a build before 0.0.9, and never for comment words.
-const ADMIN_WAITING = "Admin changes to others' items wait until every member runs Orbit Collab 0.0.9 or later (waiting: {members}).";
-const ADMIN_WORDS = "Admins can resolve or reopen others' comments but never change their words.";
+// Admins change others' comments in everything but their words.
+const ADMIN_WORDS = "Admins can change others' comments but never their words.";
+// Admin receipts: content-free files naming the admin behind an event written in an owner's name (see Journal.mutate).
+// Builds before this one never read this folder; the event alone is what every build since 0.0.3 accepts.
+const ADMIN_OF = () => place("admin");
+const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
 // History packs: settled topics (decisions that are not open, resolved threads, old deletions) leave `events/` for
 // immutable pairs of a body (the events exactly as their loose files held them) and a small index. Startup reads only
 // the indexes; a body is read when something needs its records. Builds that predate packs never read this folder.
@@ -8373,9 +8426,16 @@ function validateFields(kind, values, full = false) {
 function validateRecord(kind, id, values) {
   if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
 }
-// An admin event (an admin's write into another member's record, from 0.0.9) carries `admin: true`; nothing else may
-// appear there. Builds before 0.0.9 reject the key, so writing it waits for the team (Journal adminReady).
+// A marked admin event (an admin's write into another member's record, written by 0.0.9 only) carries `admin: true`;
+// nothing else may appear there. Later builds never write the mark (builds before 0.0.9 reject it) but keep reading it.
 const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
+// An admin receipt names the admin behind an event that the journal wrote in the record owner's name. Exact keys, no
+// content: logins, IDs and the event's time.
+function adminReceiptEnvelope(receipt) {
+  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "admin,at,entity,entityId,event,owner,schema", "Invalid admin receipt.");
+  ensure(receipt.schema === VERSION && UUID.test(receipt.event) && ADMIN_KINDS.includes(receipt.entity) && validId(receipt.entity, receipt.entityId)
+    && validLogin(receipt.admin) && validLogin(receipt.owner) && receipt.admin !== receipt.owner && iso(receipt.at), "Invalid admin receipt.");
+}
 function envelope(event) {
   const keys = plain(event) && has(event, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
   ensure(plain(event) && Object.keys(event).sort().join(",") === keys && (!has(event, "admin") || event.admin === true), "Invalid event envelope.");
@@ -8852,10 +8912,12 @@ class Journal {
   constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null }) {
     this.adapter = adapter;
     this.actor = actor;
-    // The team's admins (Identity: its maintainers) and whether every member runs a build that reads admin events
-    // (`true`, or Identity's adminReadiness() shape { ready, waiting }). Without them nobody writes admin events.
+    // The team's admins (Identity: its maintainers); without them nobody is an admin. `adminReady` (0.0.9) is accepted
+    // and ignored: admin writes no longer wait for members' builds (see mutate).
     this.adminOf = typeof isAdmin === "function" ? isAdmin : () => false;
-    this.adminReadyOf = typeof adminReady === "function" ? adminReady : () => false;
+    void adminReady;
+    // Admin receipts by event ID, read on every load (never blocking: an unreadable receipt is a notice).
+    this.adminReceipts = new Map();
     // Team settings from Identity (`team.json`): the tie-breaker and the decision format. Without them: no tie-breaker,
     // format 1, so format-2 data is read but never written.
     this.team = typeof team === "function" ? team : () => null;
@@ -8903,26 +8965,35 @@ class Journal {
   }
   errors() { return clone(this.diagnostics); }
   isAdmin(login) { try { return validLogin(login) && this.adminOf(login) === true; } catch { return false; } }
-  // { ready, waiting }: whether admin events may be written now, and who still runs an older build.
-  adminGate() {
-    let value;
-    try { value = this.adminReadyOf(); } catch { value = false; }
-    const ready = value === true || (plain(value) && value.ready === true);
-    return { ready, waiting: ready || !plain(value) || !Array.isArray(value.waiting) ? [] : value.waiting.filter(validLogin) };
+  // The admin behind event `eventId`, or "" when the event is its actor's own. A receipt counts only while its event is
+  // loaded, is not a creation, matches the receipt's record and time, and was written in the name of the record's owner
+  // (the event's actor, the receipt's owner and the record's owner agree). A marked 0.0.9 event names its admin itself.
+  authorOf(eventId) {
+    const event = this.loaded.get(eventId);
+    if (!event) return "";
+    if (event.admin === true) return "";
+    const receipt = this.adminReceipts.get(eventId);
+    if (!receipt || !event.parents.length || receipt.entity !== event.entity || receipt.entityId !== event.entityId || receipt.at !== event.at
+      || receipt.owner !== event.actor) return "";
+    const key = `${event.entity}/${event.entityId}`, record = this.records.get(key) || this.hiddenRecords.get(key);
+    return record && record.values.owner === receipt.owner ? receipt.admin : "";
   }
-  // Refuses an admin write while older builds would reject its event; the message names who still has to update.
-  assertAdminReady() {
-    const gate = this.adminGate();
-    if (!gate.ready) throw Object.assign(new Error(ADMIN_WAITING), { values: { members: gate.waiting.join(", ") || "?" } });
+  // A copy of a record for callers: history entries that an admin wrote in the owner's name gain `by: <admin>` (the
+  // `actor` stays the owner). Only copies are annotated; the journal's own events, which packing and write-back compare
+  // with files, never carry `by`.
+  attributed(record) {
+    const copy = clone(record);
+    if (this.adminReceipts.size && Array.isArray(copy.history)) for (const event of copy.history) { const by = this.authorOf(event.id); if (by) event.by = by; }
+    return copy;
   }
   teamSettings() { try { return teamOf(this.team()); } catch { return teamOf(null); } }
   // Non-blocking notices ({path, message, detail?}): skipped pack files, oversized records and packing stops.
   notices() { return clone([...this.notes, ...this.passNotes]); }
-  list(kind) { return [...this.records.values()].filter((record) => record.kind === kind).map(clone); }
+  list(kind) { return [...this.records.values()].filter((record) => record.kind === kind).map((record) => this.attributed(record)); }
   // A miss on a packed record warms its topics in the background; the reload's onChange lets views render it.
   get(kind, id) {
     const key = `${kind}/${id}`, record = this.records.get(key);
-    if (record) return clone(record);
+    if (record) return this.attributed(record);
     if (this.isColdKey(key)) this.autoThaw(key);
     return null;
   }
@@ -8963,7 +9034,7 @@ class Journal {
   }
   async loadOnce() {
     const errors = [], load = ++this.loads;
-    const purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), notes = [];
+    const purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), notes = [], adminReceipts = new Map();
     // The team settings decide which tie-break flags count, so a change of them projects the flags again.
     const team = this.teamSettings(), teamKey = `${team.tieBreaker}:${team.decisionFormat}`;
     let loose = null, next = null;
@@ -8971,13 +9042,14 @@ class Journal {
       await this.readReceipts(errors, load, receipts, purged, hiddenBy);
       await this.readFlags(errors, load, flagged);
       await this.readPacks(errors, load, packs, notes);
+      await this.readAdminReceipts(load, adminReceipts, notes);
       this.sweep(this.metaFiles, load, "meta");
       loose = await this.readLoose(errors, load);
       const snapshot = this.snapshot;
       if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed
         && snapshot.team === teamKey) {
         // Nothing changed on disk or in this session: the last complete projection stands.
-        this.diagnostics = [];
+        this.diagnostics = []; this.adminReceipts = adminReceipts;
         this.notes = [...notes, ...snapshot.notes];
         if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
         return;
@@ -8991,13 +9063,13 @@ class Journal {
     if (same) for (const id of ids.keys()) if (!this.lastIds.has(id)) { same = false; break; }
     if (!same) { this.lastIds = new Set(ids.keys()); this.generations.ids++; }
     const signature = `${this.generations.ids}:${this.generations.content}:${JSON.stringify([errors.map(({ path, message }) => [path, message]), [...receipts.keys()].sort(),
-      [...flagged.values()].flat().map((flag) => flag.id).sort(), [...packs.keys()].sort(), next ? [...next.warm].sort() : [], teamKey])}`;
+      [...flagged.values()].flat().map((flag) => flag.id).sort(), [...packs.keys()].sort(), next ? [...next.warm].sort() : [], teamKey, [...adminReceipts.keys()].sort()])}`;
     this.diagnostics = errors;
     this.notes = [...notes, ...(next?.notes || this.snapshot?.notes || [])];
     // Retain the last complete snapshot on a partial Git checkout or corruption.
     // Consumers must show errors; never let a partial snapshot authorize writes.
     if (!errors.length && next) {
-      this.records = next.records; this.purged = purged; this.receipts = receipts; this.hiddenBy = hiddenBy; this.hiddenRecords = next.hidden; this.flagged = flagged;
+      this.records = next.records; this.purged = purged; this.receipts = receipts; this.adminReceipts = adminReceipts; this.hiddenBy = hiddenBy; this.hiddenRecords = next.hidden; this.flagged = flagged;
       this.groups = next.groups; this.loaded = next.events; this.loose = loose.events; this.rootPaths = loose.rootPaths; this.legacyIds = loose.legacy;
       this.packedEvents = next.packed; this.packedTopics = next.packedTopics; this.packFiles = packs; this.coldTopicInfo = next.cold.topics; this.recordTopics = next.cold.byRecord;
       this.warm = next.warm; this.stats = next.stats;
@@ -9085,6 +9157,27 @@ class Journal {
         const key = `${flag.entities[0][0]}/${flag.entities[0][1]}`;
         flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
       } catch (error) { errors.push({ path, message: error.message }); }
+    }
+  }
+  // Admin receipts by event ID. They only attribute events, so nothing about them blocks the journal: a folder or file
+  // that cannot be read is a notice and is skipped. Layout 2 files them by month, like events.
+  async readAdminReceipts(load, adminReceipts, notes) {
+    const root = ADMIN_OF(), nested = "Unexpected nested admin receipt folder.";
+    let paths = [];
+    try { paths = currentLayout() === 2 ? await this.monthListing(root, nested) : await this.listing(root, nested); }
+    catch (error) { notes.push({ path: root, message: ADMIN_RECEIPT_SKIPPED, detail: error.message }); return; }
+    for (const path of paths.sort()) {
+      try {
+        const file = path.slice(path.lastIndexOf("/") + 1);
+        ensure(/^[0-9a-f-]{36}\.json$/.test(file), "Unexpected admin receipt filename.");
+        const receipt = await this.cachedMeta(path, load, MAX_BYTES, "Admin receipt is too large.", (text) => {
+          const value = JSON.parse(text);
+          adminReceiptEnvelope(value);
+          ensure(file === `${value.event}.json` && path === recordAt("admin", value.event, value.at), "Admin receipt is not filed under its event.");
+          return value;
+        });
+        if (!adminReceipts.has(receipt.event)) adminReceipts.set(receipt.event, receipt);
+      } catch (error) { notes.push({ path, message: ADMIN_RECEIPT_SKIPPED, detail: error.message }); }
     }
   }
   // Pack indexes (bodies are only listed); a body without its index, left by a crash between the two renames, is read
@@ -9522,14 +9615,14 @@ class Journal {
       }
       const conflicts = Object.keys(previous?.conflicts || {});
       ensure(!conflicts.length || (resolve && conflicts.every((field) => has(patch, field))), "Review and explicitly resolve every conflicting field before writing.");
-      // An admin's write into another member's record carries the admin mark where builds would otherwise reject it: any
-      // change of a decision, the resolved state of a comment, a task's permission or editors. Others' tasks stay open
-      // to everyone the task allows, without a mark.
+      // An admin's write into another member's record goes out in the owner's name where builds since 0.0.3 accept only
+      // the owner: any change of a decision, of a comment (never its words), and a task's permission or editors. Every
+      // check here runs with the admin as actor; an admin receipt (below) names the admin for builds that read it.
+      // Others' tasks stay open to everyone the task allows, in the writer's own name.
       const foreign = Boolean(previous) && previous.values.owner !== actor, admin = foreign && this.isAdmin(actor);
-      const marked = admin && (kind === "task" ? ["permission", "editors"].some((field) => has(patch, field)) : ADMIN_KINDS.includes(kind));
+      const onBehalf = admin && (kind === "task" ? ["permission", "editors"].some((field) => has(patch, field)) : ADMIN_KINDS.includes(kind));
       if (previous && kind !== "task" && !(admin && ADMIN_KINDS.includes(kind))) ensure(previous.values.owner === actor, "You can edit only your own record.");
-      if (marked && kind === "comment") ensure(Object.keys(patch).every((field) => field === "resolved"), ADMIN_WORDS);
-      if (marked) this.assertAdminReady();
+      if (onBehalf && kind === "comment") ensure(!has(patch, "text"), ADMIN_WORDS);
       if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
       const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
       validateFields(kind, values, true);
@@ -9631,9 +9724,11 @@ class Journal {
         if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);
       };
       checkComment(); checkReaction();
-      const event = { schema: VERSION, id: newId(), entity: kind, entityId: id, actor, ...(marked ? { admin: true } : {}), at,
+      const event = { schema: VERSION, id: newId(), entity: kind, entityId: id, actor: onBehalf ? previous.values.owner : actor, at,
         parents: previous?.heads || [], patch: previous ? clone(patch) : values };
       envelope(event);
+      const receipt = onBehalf ? { schema: VERSION, event: event.id, entity: kind, entityId: id, admin: actor, owner: event.actor, at } : null;
+      if (receipt) adminReceiptEnvelope(receipt);
       const body = `${JSON.stringify(event, null, 2)}\n`;
       ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
       // Validate the proposed history before creating the immutable event.
@@ -9644,13 +9739,25 @@ class Journal {
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
       ensure(this.actor() === actor, "Identity changed before the journal append.");
       if (previous && kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
-      if (marked) this.assertAdminReady();
       checkComment(); checkReaction();
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the journal append.");
       checkComment(); checkReaction();
       await this.unpack(touchKeys(kind, id, values));
-      await this.adapter.write(path, body);
+      // The admin receipt goes first, so no device sees the event without it for long; a failed event write removes it.
+      let receiptPath = "";
+      if (receipt) {
+        receiptPath = recordAt("admin", event.id, at);
+        await this.ensureFolder(parentOf(receiptPath));
+        assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
+        ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
+        await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
+      }
+      try { await this.adapter.write(path, body); }
+      catch (error) {
+        if (receiptPath) { try { await this.adapter.remove(receiptPath); } catch { /* An orphan receipt names no loaded event and counts for nothing. */ } }
+        throw error;
+      }
       await this.load();
       return this.get(kind, id);
     });
@@ -9850,9 +9957,9 @@ class Journal {
       ensure(PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted.");
       const record = this.get(kind, id);
       ensure(record, "This item no longer exists. Refresh to see the current list.");
-      // Admins may delete others' decisions (a receipt, like a flag, is never checked for its writer); comments stay with
-      // their authors.
-      ensure(record.values.owner === actor || (kind === "decision" && this.isAdmin(actor)), "You can delete only your own comments and decisions.");
+      // Admins may delete others' comments and decisions: no build checks who wrote a deletion receipt (verified back
+      // to 0.0.3), so the receipt names the admin.
+      ensure(record.values.owner === actor || this.isAdmin(actor), "You can delete only your own comments and decisions.");
       ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before deleting.");
       const keys = this.purgeTargets(kind, id);
       const receipt = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), entities: keys.map((key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)]) };
@@ -10165,12 +10272,12 @@ class Journal {
 }
 
 module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision, definitionChangedAt,
-  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, LEGACY_ROOT, PURGEABLE, FLAGGABLE,
+  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, adminReceiptEnvelope, LEGACY_ROOT, PURGEABLE, FLAGGABLE,
   MAX_ACTIVE_EVENTS, gitIgnores, DEFINITION, RECHECK_FIELDS, LINK_RELATIONS, DECISION_FORMAT, TEAM_DEFAULTS, validateTeam, validateDevice,
   tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS, eventPath };
 // The store paths by the active layout, read at access time; `const { ROOT } = require(...)` keeps the value it read, so
 // code that runs after a plugin loaded calls the functions or reads these properties when it needs them.
-for (const [name, get] of Object.entries({ ROOT: ROOT_OF, PURGED_ROOT: PURGED_OF, FLAGS_ROOT: FLAGS_OF, PACKS_ROOT: PACKS_OF, TEAM_PATH: TEAM_OF, DEVICES_ROOT: DEVICES_OF })) {
+for (const [name, get] of Object.entries({ ROOT: ROOT_OF, PURGED_ROOT: PURGED_OF, FLAGS_ROOT: FLAGS_OF, PACKS_ROOT: PACKS_OF, TEAM_PATH: TEAM_OF, DEVICES_ROOT: DEVICES_OF, ADMIN_ROOT: ADMIN_OF })) {
   Object.defineProperty(module.exports, name, { get, enumerable: true });
 }
 
@@ -12923,7 +13030,10 @@ function renderTrajectory(parent, timeline, options = {}) {
     if (event.computed) row.classList.add("is-computed");
     const who = el(row, "span", "orbit-trajectory-who");
     if (event.unsynced || event.computed) who.classList.add("is-empty");
-    else if (event.actor) { api?.renderPerson?.(who, event.actor); el(who, "span", "orbit-trajectory-name", memberName(api, event.actor)); }
+    else if (event.actor) {
+      api?.renderPerson?.(who, event.actor); el(who, "span", "orbit-trajectory-name", memberName(api, event.actor));
+      if (event.admin) el(who, "span", "orbit-ui-chip orbit-trajectory-admin", t("Admin")).dataset.tone = "purple";
+    }
     else { el(who, "span", "orbit-person orbit-trajectory-unknown", "?"); el(who, "span", "orbit-trajectory-name", event.email || t("Unknown")); }
     const { action, hint, icon } = describe(row, event, context);
     const when = el(row, "time", "orbit-trajectory-when", relativeTime(event.at));
@@ -13155,7 +13265,10 @@ async function decisionTimeline(api, id) {
   const events = [], snapshots = [];
   let values = null;
   for (const event of inOrder(decision.history)) {
-    const patch = event.patch || {}, at = atOf(event.at), actor = event.actor || "";
+    // An admin's step on another member's decision: written in the owner's name with an admin receipt (`by`, from the
+    // journal) or, from 0.0.9 only, as a marked event. Its row names the admin.
+    const patch = event.patch || {}, at = atOf(event.at), actor = event.by || event.actor || "", admin = Boolean(event.by) || event.admin === true;
+    const first = events.length;
     if (!values) {
       values = { ...patch }; snapshots.push([at, values]);
       events.push({ type: "created", at, actor, open: patch.status === "open" });
@@ -13179,6 +13292,7 @@ async function decisionTimeline(api, id) {
     const settings = SETTING_FIELDS.filter(changed).map(field => ({ field, from: prior(field), to: values[field] }));
     if (settings.length) events.push({ type: "settings", at, actor, changes: settings });
     if (changed("links")) events.push({ type: "links", at, actor, changes: [{ field: "links", from: prior("links"), to: values.links || [] }] });
+    if (admin) for (const step of events.slice(first)) step.admin = true;
   }
   const definitionAt = at => { let found = snapshots[0]?.[1] || decision.values; for (const [when, snapshot] of snapshots) { if (when > at) break; found = snapshot; } return found; };
   for (const record of ballots) {

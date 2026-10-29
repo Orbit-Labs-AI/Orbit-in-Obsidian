@@ -2,6 +2,11 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+Toward Orbit Collab 0.1.0 (not released).
+
+- **Admin changes reach the owner.** A change an admin wrote in the owner's name counts as the admin's: the owner is notified, the admin is not.
+
 ## 0.0.8 — 2026-10-29
 Released with Orbit Collab 0.0.9. Round "Feature 3": the list holds still during syncs, To-do cards act on tasks, votes and reviews, and review cards show their real state and round.
 

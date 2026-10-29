@@ -2,6 +2,11 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+Toward Orbit Collab 0.1.0 (not released).
+
+- **Admins without the wait.** Admin actions on others' tasks, permissions and discussions no longer wait for members' updates; task History shows the admin, with the Admin chip, for changes written in the owner's name.
+
 ## 0.0.9 — 2026-10-29
 Released with Orbit Collab 0.0.9. Round "Feature 3": Related to me by default, folded and time-ordered Mentions and Discussions, admin controls.
 

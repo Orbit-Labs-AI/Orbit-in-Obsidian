@@ -2,6 +2,11 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+Toward Orbit Collab 0.1.0 (not released).
+
+- **Admins without the wait.** Admins edit, end, reopen and otherwise change others' decisions at once; the nine "waiting for members' updates" checks are gone. The change is written in the owner's name with an admin receipt, so every member's build reads it.
+
 ## 0.0.9 — 2026-10-29
 Released with Orbit Collab 0.0.9. Round "Feature 3": admins manage others' decisions, and `api.vote` lets Notify cast a ballot.
 

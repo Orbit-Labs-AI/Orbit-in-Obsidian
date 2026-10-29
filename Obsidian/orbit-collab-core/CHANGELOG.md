@@ -2,6 +2,15 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as a development build). Admins get every admin permission without waiting for members' updates, and Orbit Identity gains a text width slider.
+
+- **Admin writes every build reads.** `Journal.mutate()` never writes the 0.0.9 `admin: true` mark any more. An admin's change to another member's decision, comment (any field but `text`) or task `permission`/`editors` is an ordinary event in the record owner's name, the form every build since 0.0.3 accepts; every check still runs with the admin as actor. The admin gate (`adminReady`, `assertAdminReady`, "Admin changes to others' items wait until every member runs Orbit Collab 0.0.9 or later") is gone. Marked 0.0.9 events stay readable.
+- **Admin receipts.** Before such an event the journal writes `log/admin/<YYYY-MM>/<event id>.json` (layout 1: `admin/<event id>.json`): `schema`, `event`, `entity`, `entityId`, `admin`, `owner`, `at`, nothing else. A receipt counts only when it matches its loaded event and the record's owner; `Journal.authorOf(eventId)` names the admin and the copies from `get`/`list` carry `by: "<admin>"` in their history, while the journal's own events stay untouched for packing and write-back. Receipts are never packed or purged; an unreadable one is a notice, never a diagnostic. Older builds never read the folder and show the owner as author.
+- **More admin rights.** Admins delete (`purge`) others' comments and threads, soft-delete and restore them, re-select their range, and resolve or reopen any root; they still never change others' words, ballots, reactions or member cards. The thread UI (`discussion.js`) offers Delete, Delete permanently and Restore on others' comments to admins.
+- **Attribution in views and Notify.** `trajectory.js` and `review.js` show `by || actor` with the Admin chip. `activity.js` reads an event's admin receipt at the same head, so the owner is told about the admin's change and the admin is not told about their own.
+- **Text width.** New `text-width.js` (Orbit Identity's status-bar slider, see Identity's changelog). `properties.js` knows `editor-width` as an optional number property, kept last when properties are normalized.
+
 ## 0.0.9 — 2026-10-29
 Round "Feature 3": Board opens every tab on Related to me, with Mentions and Discussions folded and ordered by the latest notification or comment; the Notify list holds still during syncs; the team's maintainers become admins; members keep their own appearance; To-do cards act on tasks, votes and reviews, and every open decision has a to-do.
 

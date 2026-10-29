@@ -31,8 +31,9 @@ const CAPACITY_WARNINGS = Object.freeze({
   files: "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.",
 });
 // This device's readiness record names its build: the manifest version plus this constant. Bump it with every release,
-// so each device announces a new build once.
-const BUILD = "2026.10.29";
+// so each device announces a new build once. A development build installed between releases ends in "-dev", so device
+// records tell it apart from the release whose versions it still carries.
+const BUILD = "2026.10.30-dev";
 // The random ID of this device, per vault, in Obsidian's local storage: never in data.json (written only by Save in the
 // settings), Git or sync, so two devices never share it.
 const DEVICE_KEY = "orbit-identity-device";

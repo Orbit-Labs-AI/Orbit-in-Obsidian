@@ -2,6 +2,11 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+Toward Orbit Collab 0.1.0 (not released).
+
+- **Admins moderate comments.** Admins resolve or reopen any thread, delete, permanently delete and restore others' comments, and re-select their range, at once and for every member's build; they never change others' words.
+
 ## 0.0.8 — 2026-10-29
 Released with Orbit Collab 0.0.9. Round "Feature 3": admins close discussions, and the wheel scrolls the note over an open comment.
 
