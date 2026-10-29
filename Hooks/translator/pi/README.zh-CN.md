@@ -220,4 +220,4 @@ node --test --test-concurrency=1 test/pi-subagents.test.mjs test/pi-subagents-ho
 
 ## 许可证
 
-[MIT](../../../LICENSE) © 2026 Orbit Labs contributors。
+[MIT](../../../LICENSE) © 2026 Orbit Labs。

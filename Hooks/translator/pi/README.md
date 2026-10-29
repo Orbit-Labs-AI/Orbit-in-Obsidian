@@ -261,4 +261,4 @@ See the [main guide](../README.md), the [architecture](../docs/architecture.md) 
 
 ## License
 
-[MIT](../../../LICENSE) © 2026 Orbit Labs contributors.
+[MIT](../../../LICENSE) © 2026 Orbit Labs.

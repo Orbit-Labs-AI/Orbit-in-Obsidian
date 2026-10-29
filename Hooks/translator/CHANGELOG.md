@@ -4,6 +4,12 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## Unreleased
+
+### Changed
+
+- The package's `LICENSE` and the README credits name Orbit Labs as the copyright holder instead of "Orbit Labs contributors", matching the repository license. The MIT terms are unchanged.
+
 ## 0.7.2 — 2026-10-28
 
 ### Added

@@ -672,4 +672,4 @@ The [0.7.2 verification record](docs/testing.md#verification-record-for-072) cov
 
 ## License
 
-[MIT](../../LICENSE) © 2026 Orbit Labs contributors.
+[MIT](../../LICENSE) © 2026 Orbit Labs.

@@ -440,4 +440,4 @@ To remove the mod, delete the `translator` link under each account's `skills/` d
 
 ## License
 
-[MIT](../../../LICENSE) © 2026 Orbit Labs contributors.
+[MIT](../../../LICENSE) © 2026 Orbit Labs.

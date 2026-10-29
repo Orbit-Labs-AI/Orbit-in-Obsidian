@@ -4,6 +4,12 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
+## 未发布
+
+### 变更
+
+- 包内 `LICENSE` 和 README 署名的版权人改为 Orbit Labs，不再是“Orbit Labs contributors”，与仓库许可证一致。MIT 许可条款不变。
+
 ## 0.7.2 — 2026-10-28
 
 ### 新增

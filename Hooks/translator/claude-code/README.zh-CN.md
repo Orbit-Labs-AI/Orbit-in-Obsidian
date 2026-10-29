@@ -309,4 +309,4 @@ node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/cla
 
 ## 许可证
 
-[MIT](../../../LICENSE) © 2026 Orbit Labs contributors。
+[MIT](../../../LICENSE) © 2026 Orbit Labs。
