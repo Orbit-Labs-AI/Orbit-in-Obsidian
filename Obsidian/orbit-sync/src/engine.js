@@ -356,12 +356,17 @@ class SyncEngine {
   }
   // A held or skipped file that the pull changes: the local version is kept as a conflict copy next to it, then the
   // file returns to the committed version so the pull can proceed. Nothing of the member's is lost.
+  // hooks.keepsLocal(path) === true: the hook's owner already keeps this device's version elsewhere (a member's
+  // appearance overrides) and writes it again after the pull, so a tracked path only returns to HEAD, without a copy.
   async setAside(message) {
     const paths = overwrittenPaths(message).filter(path => this.held.has(path));
     if (!paths.length) return [];
     const inHead = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...paths], { ok: [0, 128] }));
     const login = await this.localLogin(), now = new Date(this.clock.now()), moved = [];
     for (const path of paths) {
+      let kept = false;
+      if (inHead.has(path) && this.hooks.keepsLocal) { try { kept = (await this.hooks.keepsLocal(path)) === true; } catch { kept = false; } }
+      if (kept) { await this.git.run(["checkout", "HEAD", "--", path]); this.held.delete(path); continue; }
       const copy = copyPath(path, login, now);
       try { await this.fs.copyFile(this.workFile(path), this.workFile(copy)); } catch { continue; }
       if (inHead.has(path)) await this.git.run(["checkout", "HEAD", "--", path]);

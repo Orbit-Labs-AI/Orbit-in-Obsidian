@@ -18,7 +18,7 @@ const {
   short, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, nextRank,
   changedFields, assertUnchanged, renderConflicts, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   pickAssignees, commentsApi, commentsPlaceholder, relativeTime, dateTime, localDay, options, collator, followTasks,
-  sortableList, compareTasks, between, rank,
+  sortableList, compareTasks, between, rank, adminState, adminHint,
 } = require("./ui");
 const { BoardModal, kitButton, kitField, chip } = require("./modals");
 const { breadcrumb, fileName } = require("./mentions-panel");
@@ -436,12 +436,14 @@ class TaskEditorModal extends BoardModal {
       this.renderBlocked();
     }
     this.field("blockedBy", () => [...this.blockedBy], value => { this.blockedBy = [...(value || [])]; this.renderBlocked(); });
-    // Permissions are the owner's choice; others never see a disabled control.
-    const owner = !record || record.values.owner === snapshot.actor;
-    if (this.supports("permission") && owner) {
+    // Permissions are the owner's choice (and the team's admins'); other members never see a disabled control. An
+    // admin's change to another member's task waits until every member runs 0.0.9 (older builds reject it).
+    const admin = adminState(this.app || this.plugin.app), owner = !record || record.values.owner === snapshot.actor;
+    if (this.supports("permission") && (owner || admin.admin)) {
       const permission = kitField(grid, "Permissions", wrap => select(wrap, PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), initial.permission || "team"));
       permission.classList.add("dropdown");
       permission.title = t("Local collaboration rules, not a repository access control.");
+      if (!owner && !admin.ready) { permission.disabled = true; permission.title = adminHint(admin); }
       permission.addEventListener("change", () => this.touch("permission"));
       this.field("permission", () => permission.value, value => options(permission, PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), value || "team"), permission);
     } else this.field("permission", () => initial.permission || "team", () => {});
@@ -1239,9 +1241,14 @@ class TaskDetailModal extends BoardModal {
         onApply: id => { this.pendingFocus = "prop-decision"; this.saveField("decisionId", id, null, record); } }), { icon: "vote", mods: ["quiet", "small", "flush"] }).dataset.focusKey = "prop-decision";
       kitButton(cell, "Propose decision", () => { void this.attempt("Propose decision", () => this.plugin.propose(record.id)); }, { icon: "plus", mods: ["quiet", "small"] });
     });
-    // Permissions are the owner's choice: the owner gets the control, others see a value other than the default.
-    const ownerEdits = editable && value.owner === snapshot.actor;
-    if (ownerEdits) row("permission", "Permissions", picker("permission", PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), value.permission || "team", false));
+    // Permissions are the owner's choice: the owner (and an admin) gets the control, others see a value other than the
+    // default. An admin's change to another member's task waits until every member runs 0.0.9.
+    const admin = adminState(this.app || this.plugin.app), ownTask = value.owner === snapshot.actor, ownerEdits = editable && (ownTask || admin.admin);
+    if (ownerEdits) {
+      const gated = !ownTask && !admin.ready;
+      const cell = row("permission", "Permissions", picker("permission", PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), value.permission || "team", gated));
+      if (gated) { cell.title = adminHint(admin); const control = cell.querySelector?.("select"); if (control) control.title = cell.title; }
+    }
     else if (value.permission && value.permission !== "team") row("permission", "Permissions", cell => text(cell, fieldValue("permission", value.permission)));
     if (value.owner) row("owner", "Owner", cell => { personChip(this.plugin, cell, value.owner, null); });
   }

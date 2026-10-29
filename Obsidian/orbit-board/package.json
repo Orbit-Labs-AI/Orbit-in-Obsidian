@@ -1,6 +1,6 @@
 {
   "name": "@orbit-labs-ai/orbit-board",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "private": true,
   "description": "A member-aware Markdown task workspace with compact lists, board columns, Tasks and Bases integration.",
   "main": "main.js",

@@ -108,7 +108,7 @@ The size, alignment, colour and density settings apply to every card at once, in
 
 ## Development and tests
 
-From suite 0.0.6 on, Tweet Card is developed on the `orbit-collab` branch and released with Orbit Collab under the tag `orbit-collab-v<suite version>`, following the suite's [development conventions](../orbit-collab-core/docs/development.md) and the [release workflow](../../docs/releases.md). The `tweet-card` branch, which carried it up to `tweet-card-v0.0.4`, is kept but takes no new work; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines). Node.js 22.19 or newer runs the tests, which use synthetic fixtures and never contact X:
+From suite 0.0.6 on, Tweet Card is developed on the `orbit-collab` branch and released with Orbit Collab under the tag `orbit-collab-v<suite version>`, following the suite's [development conventions](../orbit-collab-core/docs/development.md) and the [release workflow](../../docs/releases.md). The `tweet-card` branch, which carried it up to `tweet-card-v0.0.4`, was deleted on 2026-10-29; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines). Node.js 22.19 or newer runs the tests, which use synthetic fixtures and never contact X:
 
 ```sh
 cd Obsidian/tweet-card

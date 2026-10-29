@@ -4,7 +4,7 @@ How Split Explorer came about and how it changed, newest first: what was asked, 
 
 ## Process
 
-- Split Explorer is developed on the long-lived `split-explorer` branch, apart from the branches of other tools. `main` receives it only through release pull requests, merged with a merge commit; the merge commit is tagged `split-explorer-v<version>`.
+- From suite 0.0.3 on, Split Explorer is part of the Orbit collaboration suite, Orbit Collab: it is developed on the `orbit-collab` branch, and `main` receives it only through the suite's release pull requests, merged with a merge commit and tagged `orbit-collab-v<suite version>`. It was released on its own up to `split-explorer-v0.0.4`; its former `split-explorer` branch was deleted on 2026-10-29.
 - A routine release raises only the last number, for example 0.0.1 → 0.0.2, and may happen often. Raising the middle number (0.x.0) is a periodic milestone that needs `yhyfhgs`'s explicit approval; 1.0.0 is never released on anyone's initiative.
 - The Orbit Labs team vault (TeamHub) carries a copy of each released version in `.obsidian/plugins/orbit-split-explorer/`, byte for byte the tagged files, and team members receive it through their Git sync on `collab`.
 

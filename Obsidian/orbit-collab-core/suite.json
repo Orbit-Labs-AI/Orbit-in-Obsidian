@@ -1,14 +1,14 @@
 {
   "name": "Orbit Collab",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "date": "2026-10-29",
   "plugins": {
-    "orbit-identity": "0.0.8",
-    "orbit-board": "0.0.8",
-    "orbit-decisions": "0.0.8",
-    "orbit-comments": "0.0.7",
-    "orbit-notify": "0.0.7",
-    "orbit-sync": "0.0.7",
+    "orbit-identity": "0.0.9",
+    "orbit-board": "0.0.9",
+    "orbit-decisions": "0.0.9",
+    "orbit-comments": "0.0.8",
+    "orbit-notify": "0.0.8",
+    "orbit-sync": "0.0.8",
     "orbit-split-explorer": "0.0.7",
     "orbit-diagrams": "0.0.2",
     "orbit-tweet-card": "0.0.5"

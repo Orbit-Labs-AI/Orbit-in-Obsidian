@@ -4,8 +4,9 @@
 // filters by kind (all, tasks, mentions, decisions, documents), state (unresolved, resolved, all) and "this note"; the
 // Board search narrows by text. Topics are grouped by document exactly like the Mentions tab (one folding group per
 // note with file icon, name, folder, count and people; fold state kept); topics without a document (journal tasks,
-// decisions) form one group per kind. Inside a group, threads follow document order; a thread whose passage moved or
-// is gone comes last with a chip. A card shows the passage (or the mention's block) as it reads in the note, then the
+// decisions) form one group per kind. Groups start folded (an unfold in this view stays; revealPost opens its target's
+// group). Groups, and the threads inside them, follow their newest live comment (its creation, not edits or
+// resolution), newest first; the card's time is that comment's. A card shows the passage (or the mention's block) as it reads in the note, then the
 // thread folded to its latest two comments. A click on the card or its passage goes where the topic lives: a document
 // thread to its passage in the note, a task or mention to the task details, a decision to its details.
 const { setIcon } = require("obsidian");
@@ -14,7 +15,7 @@ const { quoteMarkdown } = require("../../orbit-collab-core/excerpt");
 const { flashElement } = require("../../orbit-collab-core/reveal");
 const {
   element, iconButton, conflicted, friendly, richText, sourceMarkdown, renderMarkdown, errorText, commentsPlaceholder, commentsApi,
-  relativeTime, selectionWithin, collator,
+  relativeTime, selectionWithin, collator, adminState, adminHint,
 } = require("./ui");
 const { olderRow, coldTopics, thawTopics } = require("./decisions-panel");
 
@@ -34,9 +35,12 @@ function sectionOf(topic) {
   if (["mention", "request"].includes(topic.kind) || topic.kind === "task" && ["mention", "request"].includes(topic.record?.nativeKind)) return "mention";
   return ["decision", "document"].includes(topic.kind) ? topic.kind : "task";
 }
-// Legacy deleted markers are not activity.
+// The newest live comment's creation time (edits and resolution do not count; legacy deleted markers are not comments).
+// A topic with no live comment left (deleted a moment ago) keeps the provider's last activity.
+const createdAt = record => String(record?.history?.[0]?.at || "");
 function lastActivity(topic) {
-  return String(topic.lastActivity || topic.comments.filter(comment => !comment.values.deleted).reduce((latest, comment) => stamp(comment) > latest ? stamp(comment) : latest, ""));
+  const live = (topic.comments || []).filter(comment => !comment.values?.deleted);
+  return live.length ? live.reduce((latest, comment) => createdAt(comment) > latest ? createdAt(comment) : latest, "") : String(topic.lastActivity || "");
 }
 // Avatars show who is talking, most recent first; conflicted and deleted bodies stay out of the summary.
 function authorsOf(topic) {
@@ -52,8 +56,10 @@ const resolvedOf = topic => Array.isArray(topic.roots) ? Boolean(topic.resolved)
 // or assignee, a decision's owner) closes the whole discussion instead (`close`): their own open roots resolve and,
 // unless one of them is already the topic's newest comment, a resolved closing note becomes the newest root (`note`;
 // comments.js topicState). While a closing note holds, only its author's Reopen changes the state (it reopens that
-// note); everyone else reopens the discussion by commenting.
-function resolveTargets(topic, actor) {
+// note); everyone else reopens the discussion by commenting. The team's admins are in `responsible` for task and decision
+// topics (comments.js, 0.0.9), so they close those the same way. A document thread started by someone else: an admin
+// resolves or reopens its root (`admin`, a marked admin write that waits for every member's 0.0.9).
+function resolveTargets(topic, actor, admin = false) {
   if (!actor) return null;
   const resolved = resolvedOf(topic);
   const roots = Array.isArray(topic.roots) ? topic.roots : topic.topicKind === "document" && topic.record?.values
@@ -67,7 +73,10 @@ function resolveTargets(topic, actor) {
     const latest = topic.latest, last = Boolean(latest && !latest.values?.parentId && own.some(root => root.id === latest.id));
     return { resolved: false, roots: own, partial: false, close: true, note: !last };
   }
-  if (!own.length) return null;
+  if (!own.length) {
+    if (!admin || topic.topicKind !== "document" || !changing.length) return null;
+    return { resolved, roots: changing, partial: false, close: false, note: false, admin: true };
+  }
   return { resolved, roots: own, partial: !resolved && own.length < changing.length, close: false, note: false };
 }
 // The document a topic belongs to: a thread's note, a mention's or task's source note, a journal task's linked note.
@@ -167,7 +176,7 @@ const postsPanel = {
     if (typeof win?.requestAnimationFrame === "function") win.requestAnimationFrame(measure); else setTimeout(measure, 0);
   },
 
-  // One folding group per document, newest activity first; topics without a document group by kind at the end.
+  // One folding group per document (topics without a document: one per kind), newest comment first.
   renderPostGroups(list, topics, snapshot, comments) {
     const groups = new Map();
     for (const topic of topics) {
@@ -177,14 +186,15 @@ const postsPanel = {
     }
     const names = collator();
     const ordered = [...groups.values()].map(group => ({ ...group, last: group.topics.reduce((latest, topic) => topic.last > latest ? topic.last : latest, "") }))
-      .sort((a, b) => Number(!a.path) - Number(!b.path) || newest(a.last, b.last) || names.compare(fileName(a.path), fileName(b.path)));
+      .sort((a, b) => newest(a.last, b.last) || Number(!a.path) - Number(!b.path) || names.compare(fileName(a.path), fileName(b.path)));
     for (const group of ordered) this.renderPostGroup(list, group, snapshot, comments);
   },
 
   renderPostGroup(list, group, snapshot, comments) {
     const key = `posts:${group.key}`;
     const details = element(list, "details", "orbit-board-mention-group orbit-board-group orbit-board-post-group");
-    details.open = !this.folded.get(key);
+    // Folded until the member unfolds it in this view.
+    details.open = this.folded.get(key) === false;
     details.dataset.group = group.key;
     details.addEventListener("toggle", () => this.folded.set(key, !details.open));
     const header = element(details, "summary", "orbit-board-group-header orbit-board-mention-group-header orbit-board-sticky orbit-board-post-group-header");
@@ -204,7 +214,7 @@ const postsPanel = {
     if (authors.length > GROUP_PEOPLE) element(people, "span", "orbit-board-more-people", `+${authors.length - GROUP_PEOPLE}`);
     const body = element(details, "div", "orbit-board-posts-group-body");
     const placed = group.topics.map(topic => ({ topic, place: placeOf(topic) }))
-      .sort((a, b) => group.path ? a.place.order - b.place.order || newest(a.topic.last, b.topic.last) : newest(a.topic.last, b.topic.last));
+      .sort((a, b) => newest(a.topic.last, b.topic.last) || (group.path ? a.place.order - b.place.order : 0));
     for (const { topic, place } of placed) this.renderPostTopic(body, topic, snapshot, comments, place);
   },
 
@@ -262,7 +272,8 @@ const postsPanel = {
     if (typeof thread?.compose === "function" && !readOnly) iconButton(this.plugin, actions, "message-square-plus", kind === "document" ? "Reply" : "Write a comment", () => thread.compose()).dataset.focusKey = `${key}-reply`;
     // Resolve and Reopen for every kind, as in the thread's hover actions: the owners of the roots that would change
     // write them (a document thread's starter; in a task or decision topic each member their own conversations).
-    const targets = !readOnly && typeof api?.comments?.resolve === "function" ? resolveTargets(topic, api?.getActor?.()) : null;
+    const admin = adminState(this.app || this.plugin.app);
+    const targets = !readOnly && typeof api?.comments?.resolve === "function" ? resolveTargets(topic, api?.getActor?.(), admin.admin) : null;
     if (targets) {
       const { resolved, roots, partial, close, note } = targets;
       // The topic's revision is read before each write: a document thread's root is the topic itself.
@@ -283,6 +294,11 @@ const postsPanel = {
       control.dataset.focusKey = `${key}-resolve`;
       if (partial) control.title = t("Resolve your comments; the others' comments stay open until their authors resolve them.");
       if (close) control.title = t("You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it.");
+      // An admin's change to another member's thread waits until every member runs 0.0.9 (older builds reject it).
+      if (targets.admin) {
+        control.title = admin.ready ? t(resolved ? "Reopen this thread as an admin." : "Resolve this thread as an admin.") : adminHint(admin);
+        if (!admin.ready) { control.disabled = true; control.setAttribute("aria-disabled", "true"); }
+      }
     }
     const navigate = this.postTarget(topic, comments);
     if (navigate) {

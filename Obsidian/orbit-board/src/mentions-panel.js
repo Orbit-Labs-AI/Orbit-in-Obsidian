@@ -3,6 +3,9 @@
 // Mentions & requests tab: OrbitBoardView methods applied by plugin.js. One scroll region with one sticky group per
 // source document; each mention is a card whose body is its complete rendered block. An author-declared note is one
 // document card (the whole note, collapsed to a preview). Promotion records a personal task and never rewrites the source.
+// Groups start folded (an unfold in this view stays). "Latest mention" orders groups, and the top-level entries inside
+// them, by the newest time Notify notified the reader about a mention (re-sent rounds count); groups Notify has no time
+// for follow by activity. "Title" orders groups by file name; entries keep document order.
 const { setIcon } = require("obsidian");
 const { t } = require("../../orbit-collab-core/i18n");
 const {
@@ -48,8 +51,29 @@ function documentText(record) {
   if (leading && /^#\s/.test(lines[first]) && plain(lines[first]).toLocaleLowerCase() === name) lines.splice(first, 1);
   return lines.join("\n");
 }
+// Notify's latest mention notification per record ID (api.mentionTimes, 0.0.9+), or null without it: the order then
+// falls back to activity silently.
+function notifyTimes(app, ids) {
+  try {
+    const api = app?.plugins?.plugins?.["orbit-notify"]?.api;
+    if (typeof api?.mentionTimes !== "function") return null;
+    const times = api.mentionTimes(ids);
+    return times instanceof Map ? times : null;
+  } catch { return null; }
+}
 function mentionText(record) {
   return [record.values?.title, record.source?.text, record.source?.path, ...headingTrail(record), ...assigneesOf(record)].join("\n").toLocaleLowerCase();
+}
+
+// Top-level entries (with the rows nested under them: children and deeper list items) newest first by their latest
+// notification time; a tie keeps document order (the sort is stable).
+function newestFirst(items, timeOf) {
+  const chunks = [];
+  for (const item of items) {
+    if (!chunks.length || (item.depth === 0 && !(item.record.source?.depth > 0))) chunks.push({ items: [], time: 0 });
+    const chunk = chunks.at(-1); chunk.items.push(item); chunk.time = Math.max(chunk.time, timeOf(item.record.id));
+  }
+  return chunks.sort((a, b) => b.time - a.time).flatMap(chunk => chunk.items);
 }
 
 const mentionsPanel = {
@@ -69,10 +93,31 @@ const mentionsPanel = {
       for (const id of task.values.mentions) if (!promoted.has(id)) promoted.set(id, { ...task, linkedMention: true });
     }
     const byTitle = (this.sortFor?.("mentions") || "activity") === "title", names = collator();
-    const ordered = [...groups].map(([path, records]) => ({ path, records, activity: byTitle ? 0 : this.mentionActivity(records, snapshot) }))
-      .sort((a, b) => (byTitle ? names.compare(fileName(a.path), fileName(b.path)) : b.activity - a.activity) || a.path.localeCompare(b.path));
-    for (const { path, records } of ordered) this.renderMentionGroup(path, records, snapshot, promoted);
+    const timeOf = this.mentionClock(tasks.map(record => record.id), byTitle);
+    const ordered = [...groups].map(([path, records]) => {
+      const notified = Math.max(0, ...records.map(record => timeOf(record.id)));
+      return { path, records, notified, activity: byTitle || notified ? 0 : this.mentionActivity(records, snapshot) };
+    }).sort((a, b) => (byTitle ? names.compare(fileName(a.path), fileName(b.path))
+      : Number(!a.notified) - Number(!b.notified) || b.notified - a.notified || b.activity - a.activity) || a.path.localeCompare(b.path));
+    for (const { path, records } of ordered) this.renderMentionGroup(path, records, snapshot, promoted, byTitle ? null : timeOf);
     if (!tasks.length) element(this.board, "p", "orbit-ui-empty orbit-board-empty", "No mentions match these filters. Choose All or clear the search.");
+  },
+
+  // The notification time of each shown mention (0 when Notify has none), and the key mentionTimesChanged compares.
+  mentionClock(ids, byTitle) {
+    const times = byTitle ? null : notifyTimes(this.app || this.plugin.app, ids);
+    const timeOf = id => { const value = Number(times?.get(id)); return Number.isFinite(value) && value > 0 ? value : 0; };
+    this.mentionIds = byTitle ? null : ids;
+    this.mentionTimesKey = byTitle ? "" : ids.map(id => timeOf(id)).join(",");
+    return timeOf;
+  },
+
+  // Notify's rows changed: only a Mentions tab ordered by latest mention whose times moved redraws.
+  mentionTimesChanged() {
+    if (this.mode !== "mentions" || !this.mentionIds || !this.board) return;
+    const times = notifyTimes(this.app || this.plugin.app, this.mentionIds);
+    const key = this.mentionIds.map(id => { const value = Number(times?.get(id)); return Number.isFinite(value) && value > 0 ? value : 0; }).join(",");
+    if (key !== this.mentionTimesKey) this.refreshSafely();
   },
 
   // Most recent activity: the source file's modification time or the latest comment on one of its mentions.
@@ -86,10 +131,12 @@ const mentionsPanel = {
   },
 
   // One disclosure level: the document. Header = file, folder, count, people and a quiet properties toggle.
-  renderMentionGroup(path, records, snapshot, promoted) {
+  // timeOf (Latest mention): top-level entries newest first, each with its children below in document order.
+  renderMentionGroup(path, records, snapshot, promoted, timeOf = null) {
     const key = `mentions:${path}`, propertiesKey = `mention-properties:${path}`, first = records[0];
     const group = element(this.board, "details", "orbit-board-mention-group orbit-board-group");
-    group.open = !this.folded.get(key);
+    // Folded until the member unfolds it in this view.
+    group.open = this.folded.get(key) === false;
     group.addEventListener("toggle", () => this.folded.set(key, !group.open));
     const header = element(group, "summary", "orbit-board-group-header orbit-board-mention-group-header orbit-board-sticky");
     header.dataset.focusKey = key;
@@ -121,7 +168,7 @@ const mentionsPanel = {
     } else properties.remove();
     // Rows follow the document; a block inside an author-declared document lists compactly under its document card.
     const ordered = [...records].sort((a, b) => (a.source?.line || 0) - (b.source?.line || 0)), boxes = new Map();
-    for (const { record, depth } of hierarchy(ordered)) {
+    for (const { record, depth } of timeOf ? newestFirst(hierarchy(ordered), timeOf) : hierarchy(ordered)) {
       const box = boxes.get(record.values.parentId);
       if (record.source?.structure === "document") boxes.set(record.id, this.renderDocumentCard(body, record, snapshot, promoted.get(record.id)));
       else if (box) { this.renderCompactRow(box, record, snapshot, promoted.get(record.id)); boxes.set(record.id, box); }

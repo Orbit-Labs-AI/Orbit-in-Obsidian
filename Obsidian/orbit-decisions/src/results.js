@@ -45,13 +45,15 @@ function tieBreakerOf(api) {
 // that just stopped: the tie-breaker waits the grace, `readyAt`).
 // While voting runs, ending a tie that someone else breaks stops voting under decision format 2 (`stopTie`): `stop: true`
 // with the deadline moved to `now`, so the vote ends as it is and waits for the tie-breaker's choice. After the deadline,
-// an owner who is also the tie-breaker closes a tie that waits with the option they choose.
-function endPlan(decision, state, { actor = "", tieBreaker = "", choice = "", review = false, stopTie = false, now = Date.now() } = {}) {
+// an owner who is also the tie-breaker closes a tie that waits with the option they choose. `admin` (the actor is an
+// admin, Identity 0.0.9) ends another member's vote like its owner; a tie stays the tie-breaker's (the owner when the team
+// names none), so an admin who is neither stops it or is refused, as the owner would be with another tie-breaker.
+function endPlan(decision, state, { actor = "", tieBreaker = "", choice = "", review = false, stopTie = false, admin = false, now = Date.now() } = {}) {
   const values = decision?.values || {}, refuse = (code, extra = {}) => ({ ok: false, code, ...extra });
   if (!decision || !state || state.conflicted || Object.keys(decision.conflicts || {}).length) return refuse("conflict");
   if (decision.archived) return refuse("archived");
   if (review || reviewShape(values)) return refuse("review");
-  if (!actor || values.owner !== actor) return refuse("not-owner");
+  if (!actor || (values.owner !== actor && admin !== true)) return refuse("not-owner");
   const result = state.result || voteResult(values, state.tally), tied = result?.tied || [], decider = tieBreaker || values.owner;
   if (state.phase === "ended") {
     if (state.waiting !== "tiebreak" || decider !== actor) return refuse("ended", { result, decider });

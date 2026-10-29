@@ -217,7 +217,7 @@ Commands:
 
 ## Development and tests
 
-Split Explorer is developed on the `split-explorer` branch and reaches `main` only through release pull requests; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines). Node.js 22.19 or newer runs the tests:
+From suite 0.0.3 on, Split Explorer is developed on the `orbit-collab` branch and reaches `main` only through the suite's release pull requests (tag `orbit-collab-v<suite version>`); see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines). Node.js 22.19 or newer runs the tests:
 
 ```sh
 cd Obsidian/split-explorer

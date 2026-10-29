@@ -2,6 +2,15 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.9 — 2026-10-29
+Carries Orbit Collab 0.0.9: device records name the suite build `0.0.9+2026.10.29`. Round "Feature 3": the admin role and to-dos for every open decision.
+
+- **Open decisions always have a to-do.** Changes requested on an agent page (no member in `Author`) remind the owner of its review decision, the member whose agent asked for the review, to revise it. A vote without a deadline that every eligible member answered reminds its owner to end it (`decision-close`). `reminders.list` lists that new category only when the request names it in `accept`, because older inboxes reject unknown categories.
+- **Admins.** The team's maintainers are admins: Orbit Sync's verified list where it manages Identity's settings, else the `maintainers` of `tools/obsidian/sync.json`. Member cards and profiles show an **Admin** chip, and the team settings name the admins and, until every member runs 0.0.9, who still needs the update before admins can change others' comments and decisions.
+- **What admins may do.** Admins edit others' tasks, documents (also protected ones) and their permissions, resolve or reopen others' comment threads and change others' decisions, and archive, restore and delete others' decisions or undo anyone's deletion. Changes to others' comments and decisions (and to the permission of others' legacy journal tasks) wait until every member runs Orbit Collab 0.0.9 or later.
+- **API.** `api.admins()`, `api.isAdmin(login)` and `api.adminReadiness()` (`{ready, waiting, devices}`); `orbit-identity:changed` fires when the admins change. The request `team.get` also returns `admins` and `adminReadiness`.
+- **A store move that keeps people's pages.** Moving the store keeps the README pages and `tasks.base` that someone wrote or changed, in place of the pages Orbit writes, points the relative links of moved notes where their targets went, and lists the links that resolve nowhere in the team settings, in the move's notice and in `store.status` (`last.unresolved`). The tidy pass on every device follows the same rules.
+
 ## 0.0.8 — 2026-10-29
 Carries Orbit Collab 0.0.8: device records name the suite build `0.0.8+2026.10.29`. Round "Bug Fix 4": member folders and history packing work in store layout 2.
 

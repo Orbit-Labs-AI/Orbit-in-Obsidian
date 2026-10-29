@@ -3,7 +3,8 @@
 const { Plugin, ItemView, Notice, TFile, Component, setIcon } = require("obsidian");
 const { registerBoardBase } = require("../../orbit-collab-core/bases-view");
 const { mentions } = require("../../orbit-collab-core/markdown");
-const { canEdit, PERMISSIONS } = require("../../orbit-collab-core/permissions");
+const permissions = require("../../orbit-collab-core/permissions");
+const { canEdit, PERMISSIONS } = permissions;
 const { t, configureI18n } = require("../../orbit-collab-core/i18n");
 const { STATUSES, PRIORITIES, safeNotePath, validLogin } = require("./core");
 // Some of these names are used only by the test suffixes appended to this file; keep them in scope.
@@ -24,12 +25,15 @@ const { formatFrequency, pickTasks, taskItem } = require("../../orbit-collab-cor
 const { place, followLayout } = require("../../orbit-collab-core/store-layout");
 
 const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Posts"]];
-// Mentions and Posts start on the current member; Tasks, Reviews and Decisions start on All.
-const ACTOR_TABS = ["mentions", "posts"];
+// Every tab starts on "Related to me": the symbolic @me, resolved to Identity's actor at each render, so an actor that
+// arrives late or changes applies at once (orbit-identity:changed re-renders) and no tab is left on All.
+const DEFAULT_MEMBER = "@me";
+const defaultFilters = () => ({ ...emptyFilters(), assignee: DEFAULT_MEMBER });
 // One sort key per tab, kept per device. Panels read view.sortFor(tab); saved shared views carry only rank|priority|due.
 const SORTS = {
   tasks: [["rank", "Manual order"], ["priority", "Priority"], ["due", "Due date"], ["updated", "Recently updated"], ["title", "Title"]],
-  mentions: [["activity", "Latest activity"], ["title", "Title"]],
+  // The stored key stays `activity`: groups and entries by the newest mention notification (Notify), else activity.
+  mentions: [["activity", "Latest mention"], ["title", "Title"]],
   reviews: [["updated", "Latest change"], ["title", "Title"]],
   decisions: [["priority", "Priority"], ["deadline", "Deadline"], ["updated", "Recently updated"]],
   posts: [["activity", "Latest activity"]],
@@ -45,7 +49,7 @@ function teamSettings(app, id) {
 }
 
 // View options in plugin data, never the shared journal. Orbit Sync can share them as team settings, so none of them may
-// name a member: the member filter is not stored (Mentions and Posts start on the symbolic @me, resolved per reader), and
+// name a member: the member filter is not stored (every tab starts on the symbolic @me, resolved per reader), and
 // every value is a layout, sort, group or display choice that means the same for everyone. An empty layout lets the
 // leaf width choose.
 function prefsFrom(data) {
@@ -69,7 +73,7 @@ class OrbitBoardView extends ItemView {
     this.plugin.drafts ||= new Map();
     const prefs = prefsFrom(plugin.prefs);
     // state.sortBy is the Tasks sort; the other tabs keep theirs in this.sorts.
-    this.state = { filters: emptyFilters(), groupBy: prefs.groupBy, sortBy: prefs.sorts.tasks, includeArchived: false };
+    this.state = { filters: defaultFilters(), groupBy: prefs.groupBy, sortBy: prefs.sorts.tasks, includeArchived: false };
     this.sorts = { ...prefs.sorts }; this.showSecondary = prefs.showSecondary; this.compactMentions = prefs.compactMentions;
     this.postsKind = prefs.postsKind; this.postsStatus = prefs.postsStatus; this.postsHere = false; this.archivedOpen = prefs.archivedOpen;
     this.selectedViewId = "";
@@ -123,7 +127,7 @@ class OrbitBoardView extends ItemView {
     const membersLabel = element(quickbar, "span", "orbit-board-sr-only", "Filter by member"); membersLabel.id = `${this.uid}-members`;
     this.memberBar = element(quickbar, "div", "orbit-board-memberbar");
     this.memberBar.setAttribute("role", "group"); this.memberBar.setAttribute("aria-labelledby", membersLabel.id);
-    this.myTasks = button(quickbar, "My tasks", () => {
+    this.myTasks = button(quickbar, "Related to me", () => {
       this.state.filters.assignee = this.state.filters.assignee === "@me" ? "" : "@me";
       this.renderData();
     }, "orbit-board-pill orbit-board-mine");
@@ -325,8 +329,9 @@ class OrbitBoardView extends ItemView {
     new SaveViewModal(this.plugin, { state, get selectedViewId() { return view.selectedViewId; }, set selectedViewId(id) { view.selectedViewId = id; } }).open();
   }
 
+  // Back to the default view: "Related to me" and no other filter.
   resetFilters() {
-    this.state.filters = emptyFilters();
+    this.state.filters = defaultFilters(); this.memberByTab.set(this.mode, DEFAULT_MEMBER);
     this.state.includeArchived = false;
     this.selectedViewId = "";
     this.search.value = "";
@@ -414,9 +419,8 @@ class OrbitBoardView extends ItemView {
     if (!TABS.some(([id]) => id === mode)) return;
     if (mode !== this.mode) this.memberByTab.set(this.mode, this.state.filters.assignee);
     this.mode = mode;
-    if (reset) { this.state.filters = emptyFilters(); if (this.search) this.search.value = ""; }
-    this.state.filters.assignee = member ?? (this.memberByTab.has(mode) ? this.memberByTab.get(mode)
-      : ACTOR_TABS.includes(mode) && this.plugin.snapshot().actor ? "@me" : "");
+    if (reset) { this.state.filters = defaultFilters(); if (this.search) this.search.value = ""; }
+    this.state.filters.assignee = member ?? (this.memberByTab.has(mode) ? this.memberByTab.get(mode) : DEFAULT_MEMBER);
     this.memberByTab.set(mode, this.state.filters.assignee);
     this.renderData();
   }
@@ -488,24 +492,27 @@ class OrbitBoardView extends ItemView {
     return Math.max(journal, Number(file?.stat?.mtime) || 0);
   }
 
-  // The member filter a tab uses when it is shown: its remembered choice, else @me for Mentions and Posts.
-  tabMember(tab, snapshot) {
+  // The member filter a tab uses when it is shown: its remembered choice, else "Related to me".
+  tabMember(tab) {
     if (tab === this.mode) return this.state.filters.assignee;
-    if (this.memberByTab.has(tab)) return this.memberByTab.get(tab);
-    return ACTOR_TABS.includes(tab) && snapshot.actor ? "@me" : "";
+    return this.memberByTab.has(tab) ? this.memberByTab.get(tab) : DEFAULT_MEMBER;
   }
+
+  // The member filter an opener that targets one item starts from: All when the tab is on All, else "Related to me";
+  // the opener switches to All when that filter would hide the item.
+  targetMember(tab) { return this.tabMember(tab) === "" ? "" : DEFAULT_MEMBER; }
 
   // Tab counts: open tasks, mentions, unclosed decisions and discussion topics, each for its tab's member filter and the search.
   renderCounts(snapshot) {
     const query = this.state.filters.query.trim().toLocaleLowerCase();
     const counts = {
-      tasks: () => this.visibleTasks(snapshot, "tasks", this.tabMember("tasks", snapshot)).filter(task => !["done", "canceled"].includes(task.values.status)).length,
-      mentions: () => this.visibleTasks(snapshot, "mentions", this.tabMember("mentions", snapshot)).length,
+      tasks: () => this.visibleTasks(snapshot, "tasks", this.tabMember("tasks")).filter(task => !["done", "canceled"].includes(task.values.status)).length,
+      mentions: () => this.visibleTasks(snapshot, "mentions", this.tabMember("mentions")).length,
       // Reviews waiting for the reader, whatever the member filter shows.
       reviews: () => this.reviewCount(snapshot),
       // Drafts and votes still running by the computed state: a vote past its effective deadline has ended, written or not.
       decisions: () => {
-        const member = this.tabMember("decisions", snapshot), now = Date.now();
+        const member = this.tabMember("decisions"), now = Date.now();
         let ballots = [], team = null;
         try { ballots = this.plugin.provider()?.list("ballot") || []; } catch { ballots = []; }
         try { team = this.plugin.provider()?.team?.() || null; } catch { team = null; }
@@ -517,7 +524,7 @@ class OrbitBoardView extends ItemView {
       posts: () => {
         const comments = commentsApi(this.app || this.plugin.app);
         if (typeof comments?.topics !== "function") return 0;
-        return (comments.topics({ member: this.tabMember("posts", snapshot), text: this.state.filters.query }) || [])
+        return (comments.topics({ member: this.tabMember("posts"), text: this.state.filters.query }) || [])
           .filter(topic => topic.comments?.some(comment => !comment.values.deleted)).length;
       },
     };
@@ -581,7 +588,7 @@ class OrbitBoardView extends ItemView {
     this.newTask.hidden = !tasksMode;
     this.newTask.disabled = !snapshot.canWrite;
     this.saveView.disabled = !snapshot.canWrite;
-    this.myTasks.textContent = t(tasksMode ? "My tasks" : "Related to me");
+    this.myTasks.textContent = t("Related to me");
     this.myTasks.setAttribute("aria-pressed", String(this.state.filters.assignee === "@me"));
     this.circlesButton.setAttribute("aria-pressed", String(this.compactMentions));
     // View options follow the active tab: layout, grouping and lifecycle lanes exist only for Tasks.
@@ -678,6 +685,8 @@ class OrbitBoardView extends ItemView {
     if (!member) return false;
     const participants = kind === "decision" ? [...(record.values.eligible || []), ...(record.values.editors || [])] : assigneesOf(record);
     if (member === "@unassigned") return !participants.length;
+    // A vote without a voter list is open to every member, so it concerns each of them.
+    if (kind === "decision" && !(record.values.eligible || []).length) return true;
     const members = (snapshot.members || []).map(item => ({ id: item.id, label: item.values?.label, aliases: item.values?.aliases || [] }));
     return record.values.owner === member || participants.includes(member) || comments.some(comment =>
       comment.values.owner === member || mentions(comment.values.text || "", members).includes(member));
@@ -715,6 +724,8 @@ function statusView(plugin, control) {
 class OrbitBoardPlugin extends Plugin {
   async onload() {
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
+    // Admins (Identity 0.0.9+) pass the owner-only checks; an older permissions module has no resolver to set.
+    permissions.configurePermissions?.({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
     this.active = true;
     this.drafts = new Map();
     this.subscribers = new Set();
@@ -735,6 +746,10 @@ class OrbitBoardPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("orbit-identity:changed", () => this.notify()));
     this.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.notify()));
     this.registerEvent(this.app.workspace.on("orbit-comments:changed", () => this.notify()));
+    // Notify's rows give the Mentions order (latest mention notification); only a Mentions view whose order changed redraws.
+    this.registerEvent(this.app.workspace.on("orbit-notify:changed", () => {
+      for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) leaf.view?.mentionTimesChanged?.();
+    }));
     // Renamed or moved documents: related documents and source notes show and open at their current paths.
     this.registerEvent(this.app.workspace.on("orbit-moves:changed", () => this.notify()));
     // Reviews: steps taken here, and front matter edits of review pages by agents or other devices.
@@ -779,9 +794,10 @@ class OrbitBoardPlugin extends Plugin {
       // panel: tasks (default), mentions, decisions or posts; Identity's profile opens Mentions this way.
       openForMember: (member, panel) => this.openForMember(member, panel),
       openDiscussion: (id, options) => this.openDiscussion(id, options),
-      openPosts: async ({ member = "", text = "" } = {}) => {
+      // Without a member: a search (Comments' "all comments" of a note) shows everyone's threads, else the tab's default.
+      openPosts: async ({ member, text = "" } = {}) => {
         const view = await this.openBoard();
-        if (view) { view.state.filters.query = text; if (view.search) view.search.value = text; view.selectTab("posts", member); }
+        if (view) { view.state.filters.query = text; if (view.search) view.search.value = text; view.selectTab("posts", member ?? (text ? "" : undefined)); }
       },
       // The Reviews tab; with a page path, scrolled to and highlighting that page's card.
       openReviews: path => this.openReviews(path),
@@ -922,10 +938,12 @@ class OrbitBoardPlugin extends Plugin {
     element(section, "p", "orbit-board-help", "These properties apply to the whole source document. Contributors are separate from ownership; only the explicit owner can change permissions.");
     for (const [field, entries] of [["priority", PRIORITIES.map(id => [id, titleCase(id)])], ["permission", PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]])]]) {
       const control = select(property(section, fieldLabel(field)), entries, record.values[field] || (field === "priority" ? "none" : "team"));
-      control.disabled = !this.snapshot().canWrite || !canEdit(record, api.getActor()) || (field === "permission" && record.values.owner !== api.getActor());
+      // Permissions: the owner and the team's admins (front matter, which every build reads; no journal gate).
+      const policy = item => (permissions.canChangePolicy || ((value, actor) => canEdit(value, actor) && (value.values || value).owner === actor))(item, api.getActor());
+      control.disabled = !this.snapshot().canWrite || !canEdit(record, api.getActor()) || (field === "permission" && !policy(record));
       control.addEventListener("change", () => { void this.run("Update document properties", async () => {
         const value = control.value, live = await this.readyProvider(true), current = live.get("task", record.id);
-        if (!current || !canEdit(current, live.getActor()) || (field === "permission" && current.values.owner !== live.getActor())) throw new Error("Only the explicit owner can change document permissions.");
+        if (!current || !canEdit(current, live.getActor()) || (field === "permission" && !policy(current))) throw new Error("Only the explicit owner can change document permissions.");
         if (typeof live.workspace.updateDocument !== "function") throw new Error("Update and enable Orbit Identity first.");
         await live.workspace.updateDocument(record.source.path, { [field]: value }, record.source.documentHash);
       }, control); });
@@ -952,17 +970,20 @@ class OrbitBoardPlugin extends Plugin {
     return `obsidian://orbit-board?vault=${encodeURIComponent(this.app.vault.getName())}&review=${encodeURIComponent(path)}`;
   }
 
-  // The Reviews tab; a page path is scrolled to and flashed, with the member filter and search cleared so it shows.
+  // The Reviews tab; a page path is scrolled to and flashed, with the search cleared and the member filter on @me when
+  // that lists the page, else on All, so it shows.
   async openReviews(path = "") {
     if (path && (typeof path !== "string" || !safeNotePath(path))) throw new Error("Unsafe note path. Use an existing vault-relative Markdown path.");
     const view = await this.openBoard();
     if (!view) return null;
+    let member;
     if (path) {
       view.focusReview = path;
-      view.memberByTab.set("reviews", "");
       view.state.filters.query = ""; if (view.search) view.search.value = "";
+      member = view.targetMember("reviews");
+      if (member && !view.reviewListed?.(path, member)) member = "";
     }
-    view.selectTab("reviews", path ? "" : undefined);
+    view.selectTab("reviews", member);
     return view;
   }
 
@@ -1050,7 +1071,8 @@ class OrbitBoardPlugin extends Plugin {
     new TaskDetailModal(this, id, { commentId: options?.commentId }).open();
   }
 
-  // The Posts tab on one topic: kind, member and search filters cleared so it shows, its document group opened, the card
+  // The Posts tab on one topic: kind and search filters cleared and the member filter on @me when that lists the
+  // topic, else on All, so it shows; its document group opened, the card
   // scrolled into view and flashed, and with commentId that comment flashed in the card's thread. A topic the tab
   // cannot show (Orbit Comments off, the thread gone) opens where it lives instead: a document thread in its note, a
   // task or decision in its details.
@@ -1061,10 +1083,11 @@ class OrbitBoardPlugin extends Plugin {
     if (view) {
       view.postsKind = "all"; view.postsStatus = "all"; view.postsHere = false;
       view.state.filters.query = ""; if (view.search) view.search.value = "";
-      view.memberByTab.set("posts", "");
       view.focusPost = { kind, id: topicId };
-      view.selectTab("posts", "");
-      const card = view.revealPost?.(kind, topicId, commentId);
+      const member = view.targetMember("posts");
+      view.selectTab("posts", member);
+      let card = view.revealPost?.(kind, topicId, commentId);
+      if (!card && member) { view.selectTab("posts", ""); card = view.revealPost?.(kind, topicId, commentId); }
       if (card) return true;
     }
     if (kind === "task") return this.openTask(topicId, { commentId });

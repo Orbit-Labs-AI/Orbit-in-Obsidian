@@ -10,7 +10,7 @@ const { place } = require("../../orbit-collab-core/store-layout");
 const { openTrajectory, reviewsByDecision, stateChip } = require("../../orbit-collab-core/trajectory");
 // computedState: a vote as every device computes it from its records (phase, effective deadline, counts, result).
 const { PRIORITIES, tallyDecision, decisionState: computedState } = require("./core");
-const { element, button, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, relativeTime, openMenu, errorText } = require("./ui");
+const { element, button, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, relativeTime, openMenu, errorText, adminState } = require("./ui");
 const { BoardModal, kitButton, chip } = require("./modals");
 
 // Settled decisions and threads wait in packs (Identity's storage tiers) until something needs them; lists show only
@@ -258,7 +258,7 @@ const decisionsPanel = {
     };
     if (review) icon("git-graph", "Review trajectory", "trajectory", () => openTrajectory(app, review.path));
     icon("panel-right-open", "Open details", "open", () => this.plugin.openDecision(record.id));
-    const own = Boolean(snapshot.actor) && value.owner === snapshot.actor && typeof this.plugin.provider()?.archive === "function";
+    const own = Boolean(snapshot.actor) && (value.owner === snapshot.actor || adminState(this.app || this.plugin.app).admin) && typeof this.plugin.provider()?.archive === "function";
     // Menus open straight from the click: a run's closing refresh would re-render the card and close the menu.
     if (own) {
       const more = button(actions, "", event => { event.stopPropagation(); openMenu(this.plugin, this.decisionMenu(record, review, snapshot), event, more, this); }, "orbit-ui-icon-btn mod-small");
@@ -319,10 +319,11 @@ const decisionsPanel = {
     card.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.decisionMenu(record, review, snapshot), event, card, this); });
   },
 
-  // Card menu: details, the reviewed page and its trajectory, and archiving for the decision's owner.
+  // Card menu: details, the reviewed page and its trajectory, and archiving for the decision's owner and the team's
+  // admins (archive flags are separate files every build reads, so an admin needs no readiness gate here).
   decisionMenu(record, review, snapshot) {
     const app = this.app || this.plugin.app, api = this.plugin.provider();
-    const own = Boolean(snapshot.actor) && record.values.owner === snapshot.actor && typeof api?.archive === "function";
+    const own = Boolean(snapshot.actor) && (record.values.owner === snapshot.actor || adminState(app).admin) && typeof api?.archive === "function";
     return [
       { title: "Open details", icon: "panel-right-open", action: () => this.plugin.openDecision(record.id) },
       ...(review ? [{ title: "Open document", icon: "file-text", action: () => this.plugin.openNote(review.path) },
@@ -332,7 +333,8 @@ const decisionsPanel = {
     ];
   },
 
-  // Archiving keeps the decision readable with its votes and discussion, but frozen and listed apart; only its owner can.
+  // Archiving keeps the decision readable with its votes and discussion, but frozen and listed apart; only its owner
+  // (or an admin) can.
   async archiveDecision(record, archive) {
     const api = await this.plugin.readyProvider(true);
     if (typeof api.archive !== "function") throw new Error("Update Orbit Identity to archive decisions.");

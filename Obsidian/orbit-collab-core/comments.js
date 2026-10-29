@@ -282,8 +282,10 @@ class CommentsService {
     const api = this.plugin.api;
     if (!api || this.disposed) return [];
     return discussionTopics({ tasks: api.list("task"), decisions: api.list("decision"), comments: api.list("comment"), actor: api.getActor(), members: api.getMembers(),
-      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id) }, filters);
+      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id), admins: adminsOf(api), adminReadiness: adminAccess(api).readiness }, filters);
   }
+  // The actor's admin role for views: { admin, ready, waiting } (adminAccess).
+  admin() { return adminAccess(this.plugin.api); }
   // A thread whose source moved into an archive (or Obsidian's Excluded files) is not surfaced in Posts, the Comments
   // sidebar or reminders; its journal events stay untouched. Only paths are compared; archived files are never read.
   archived(kind, id) {
@@ -328,7 +330,9 @@ class CommentsService {
     const actor = this.plugin.getActor(), previous = this.journal.get("comment", id);
     if (!Array.isArray(options.expectedHeads)) throw new Error("Provide expectedHeads for a comment write.");
     if (!heads(previous?.heads, options.expectedHeads)) throw new Error("Comment changed. Refresh and review before saving.");
-    if (previous && previous.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
+    // An admin may change another member's thread root only in its resolved state (the journal marks and gates the event).
+    const resolving = Object.keys(patch).length > 0 && Object.keys(patch).every(key => key === "resolved");
+    if (previous && previous.values.owner !== actor && !(resolving && adminAccess(this.plugin.api, actor).admin)) throw new Error("Only the comment owner can edit it.");
     if (previous && ["taskId", "decisionId", "documentId", "parentId"].some(field => Object.hasOwn(patch, field) && patch[field] !== (previous.values[field] || ""))) throw new Error("Comment topic and parent are immutable.");
     const values = { ...previous?.values, ...clone(patch) };
     const doc = this.sourceFor(values, id);
@@ -391,6 +395,8 @@ class CommentsService {
     if (!patch || Object.keys(patch).some(key => !["text", "deleted"].includes(key))) throw new Error("Comment edits support text and deleted only.");
     const record = this.journal.get("comment", id);
     if (!record || !Array.isArray(options?.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
+    // Admins resolve others' threads but never change their words.
+    if (record.values.owner !== this.plugin.api?.getActor?.()) throw new Error("Only the comment owner can edit it.");
     return this.update(id, patch, options);
   }
   async update(id, patch, options) {
@@ -415,6 +421,14 @@ class CommentsService {
   async resolve(id, resolved, options) {
     const record = this.journal.get("comment", id);
     if (!record || record.values.parentId || typeof resolved !== "boolean" || !Array.isArray(options?.expectedHeads)) throw new Error("Resolve a root comment with explicit expectedHeads.");
+    // Another member's root: only an admin, and only once every member's build reads the marked admin event (the journal
+    // refuses it too; this names the members it waits for).
+    const actor = this.plugin.api?.getActor?.();
+    if (record.values.owner !== actor) {
+      const access = adminAccess(this.plugin.api, actor);
+      if (!access.admin) throw new Error("Only the comment owner can resolve it.");
+      if (!access.ready) throw Object.assign(new Error(ADMIN_WAIT), { values: { members: access.waiting.map(login => `@${login}`).join(", ") || "-" } });
+    }
     return this.update(id, { resolved }, options);
   }
   // Full deletion of the actor's own comment through Identity: a deletion receipt hides it from every view with its
@@ -598,7 +612,9 @@ const touchedAt = record => record?.history?.at(-1)?.at || "";
 // also close the whole discussion (the maintainer's choice, 2026-10-29): the topic is resolved when its newest comment is
 // a resolved root that person wrote (`closedBy`), even while older conversations stay open; any newer comment, a reply
 // included, reopens it. Every write stays the comment owner's, so builds before 0.0.7 read the same records without errors.
-function topicState(kind, record, comments) {
+// Admins (Identity 0.0.9, `admins`) are in charge of every task and decision topic: their closing note is their own
+// record, so it needs no wait for other members' builds (older builds just keep the topic open).
+function topicState(kind, record, comments, { admins = [] } = {}) {
   if (kind === "document") {
     const root = record && !conflict(record) ? [{ id: record.id, owner: record.values.owner || "", resolved: Boolean(record.values.resolved), heads: [...(record.heads || [])], at: createdAt(record) }] : [];
     return { resolved: Boolean(record?.values.resolved), roots: root, responsible: [], closedBy: "" };
@@ -606,7 +622,8 @@ function topicState(kind, record, comments) {
   const live = comments.filter(r => !r.values.deleted && !conflict(r));
   const roots = live.filter(r => !r.values.parentId)
     .map(r => ({ id: r.id, owner: r.values.owner || "", resolved: Boolean(r.values.resolved), heads: [...(r.heads || [])], at: createdAt(r) }));
-  const responsible = [...new Set([record?.values?.owner, ...(kind === "task" ? record?.assignees || (record?.values?.assignee ? [record.values.assignee] : []) : [])].filter(Boolean))];
+  const responsible = [...new Set([record?.values?.owner, ...(kind === "task" ? record?.assignees || (record?.values?.assignee ? [record.values.assignee] : []) : []),
+    ...(Array.isArray(admins) ? admins.filter(validLogin) : [])].filter(Boolean))];
   const newest = [...roots].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).at(-1);
   const latest = live.reduce((at, r) => createdAt(r) > at ? createdAt(r) : at, "");
   const closedBy = newest?.resolved && responsible.includes(newest.owner) && newest.at >= latest && roots.some(root => !root.resolved) ? newest.owner : "";
@@ -615,9 +632,11 @@ function topicState(kind, record, comments) {
 
 // Posts data. `kind` is task | mention | request | decision | document; `topicKind` is the
 // comment topic (task | decision | document) that renderDiscussion and drafts use.
-// `archived(topicKind, id)` hides threads whose source moved into an archive.
-function discussionTopics({ tasks = [], decisions = [], comments = [], actor, members = [], location = () => ({ status: "detached" }), archived = () => false }, { member = "", text = "", path = "" } = {}) {
-  const groups = new Map(), who = member === "@me" ? actor : member;
+// `archived(topicKind, id)` hides threads whose source moved into an archive. `admins` (Identity's admins()) join the people
+// in charge of task and decision topics; `adminReadiness` ({ ready, waiting }) says whether the actor, as an admin, can
+// resolve or reopen another member's document thread now (`adminResolve: { allowed, waiting }`, else null).
+function discussionTopics({ tasks = [], decisions = [], comments = [], actor, members = [], location = () => ({ status: "detached" }), archived = () => false, admins = [], adminReadiness = null }, { member = "", text = "", path = "" } = {}) {
+  const groups = new Map(), who = member === "@me" ? actor : member, admin = Array.isArray(admins) && admins.includes(actor);
   for (const comment of comments) {
     const topic = commentTopic(comment.values); if (!topic.id) continue;
     const key = `${topic.kind}:${topic.id}`;
@@ -649,12 +668,29 @@ function discussionTopics({ tasks = [], decisions = [], comments = [], actor, me
       mentioned.has(target) && "mentioned",
     ].filter(Boolean);
     const kind = group.kind === "task" && ["mention", "request"].includes(record?.nativeKind) ? record.nativeKind : group.kind;
+    const adminResolve = group.kind === "document" && actor && admin && record && record.values.owner !== actor
+      ? { allowed: adminReadiness?.ready === true, waiting: [...(adminReadiness?.waiting || [])] } : null;
     return { ...group, kind, topicKind: group.kind, record, source, originalPath, path: source.path || originalPath || "", headings: headingsOf(group.kind === "document" ? null : record?.source),
       title: title || "Unavailable topic", people: [...people], participants, authors, mentioned: [...mentioned],
-      commentCount: live.length, lastActivity, latest: ordered.at(-1) || null, relevance, relevantTo: target || "", ...topicState(group.kind, record, group.comments) };
+      commentCount: live.length, lastActivity, latest: ordered.at(-1) || null, relevance, relevantTo: target || "", adminResolve, ...topicState(group.kind, record, group.comments, { admins }) };
   }).filter(group => (!path || (group.source.path || group.originalPath) === path)
     && (!member || (who && (member === "@unassigned" ? !group.participants.length : group.people.includes(who))))
     && (!query || [group.title, group.source.path, group.originalPath, ...group.comments.filter(r => !r.values.deleted && !conflict(r)).map(r => r.values.text)].some(value => (value || "").toLocaleLowerCase().includes(query))));
 }
-module.exports = { CommentsService, discussionTopics, topicState, recentDeletion, UNDO_MS };
+// The admin role (Identity API 0.0.9, the team's maintainers; older Identity builds name none). An admin closes any task
+// or decision discussion with a closing note and resolves or reopens another member's document thread through a marked
+// admin event, which older builds reject: `ready` (adminReadiness) is false until every member runs 0.0.9, and `waiting`
+// names them. Never throws.
+const ADMIN_WAIT = "Admin changes to others' items wait until every member runs Orbit Collab 0.0.9 or later (waiting: {members}).";
+function adminsOf(api) {
+  try { const list = typeof api?.admins === "function" ? api.admins() : []; return Array.isArray(list) ? list.filter(validLogin) : []; } catch { return []; }
+}
+function adminAccess(api, actor) {
+  let admin = false, readiness = null;
+  try { actor = actor === undefined ? api?.getActor?.() : actor; admin = Boolean(actor) && typeof api?.isAdmin === "function" && api.isAdmin(actor) === true; } catch { admin = false; }
+  if (admin) { try { readiness = typeof api.adminReadiness === "function" ? api.adminReadiness() : null; } catch { readiness = null; } }
+  const ready = admin && readiness?.ready === true, waiting = admin && Array.isArray(readiness?.waiting) ? readiness.waiting.filter(validLogin) : [];
+  return { admin, ready, waiting, readiness: admin ? { ready, waiting } : null };
+}
+module.exports = { CommentsService, discussionTopics, topicState, recentDeletion, adminAccess, adminsOf, ADMIN_WAIT, UNDO_MS };
 Object.defineProperty(module.exports, "HINTS_ROOT", { get: () => anchorHints.HINTS_ROOT, enumerable: true });

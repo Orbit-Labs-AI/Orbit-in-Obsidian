@@ -33,8 +33,10 @@ working-tree changes.
   `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, and
   `orbit-collab` (the Orbit collaboration suite: its core and nine plugins, Split
   Explorer included from suite 0.0.3, Diagrams from suite 0.0.5 and Tweet Card
-  from suite 0.0.6; the `split-explorer`, `diagrams` and `tweet-card` branches are
-  kept but take no new work). Commit focused improvements frequently; never mix unpublished
+  from suite 0.0.6; their former `split-explorer`, `diagrams` and `tweet-card`
+  branches were deleted on 2026-10-29). Keep exactly these long-lived branches and
+  delete a short-lived branch once it is merged into `main`. Commit focused
+  improvements frequently; never mix unpublished
   changes from different tools. Only tested version-release PRs enter `main`.
 - Develop, debug, fix and upgrade the Orbit collaboration suite by
   [its development conventions](Obsidian/orbit-collab-core/docs/development.md):

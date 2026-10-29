@@ -117,13 +117,27 @@ Conflicted decision records are read-only; there is no general journal repair UI
 
 ## Owner actions and task application
 
-In the decision dialog's footer and **Properties** panel, only the decision owner can:
+In the decision dialog's footer and **Properties** panel, only the decision owner (or an [admin](#admins)) can:
 
 - **Start voting** on a draft, **End voting** ([Ending a vote](#ending-a-vote)) or **Reopen voting**, which clears the outcome so that ending again computes the result anew. These never change the immutable deadline.
 - Change **Priority**, **Linked task** and **Permission** in place ("Saved."; under decision format 2 the linked task is the first task under **Links** instead), and the **Context** with **Edit context** (Markdown; **Save** or Mod+Enter saves against the displayed revision, **Cancel** or Escape keeps the decision unchanged, and an unsaved draft survives refreshes). Priority and context are mutable owner metadata, not changes to the immutable question/voting rules. The outcome is never edited by hand. Merely setting `taskId` does not change the task's reciprocal link, assignees or status.
 - After a **closed decision with a recorded outcome and linked task**, select **Apply to task**: **Apply the outcome to the task** shows the outcome, the task title and **New status**, states the change as "Status: {from} → {to}", and **Update the task** writes it. The dialog changes the status only; the Agent `decision.apply` route can apply a reviewed status/people patch, with confirmation and current decision/task revisions. This is a separate action with intent/completion history, not an automatic consequence of voting.
 - **Delete** the decision: the first click turns the red button into "Click again to remove this decision with its {items} from every view. You can restore it." ({items} names the ballots and comments that go too), and a second click within 4 seconds hides the decision, with its ballots, its discussion and their reactions, through Identity's `api.purge` (an older Identity answers "Update Orbit Identity to delete decisions."). Its generated reference note `Agent/collaboration/decisions/<uuid>.md` goes to the trash only while it still holds just the generated heading and block; a note of yours that embeds the block is never deleted and then shows "This decision was deleted." If the note cannot be moved to the trash, a notice says so and the deletion stands. A notice "Decision deleted." offers **Undo** for 10 seconds: it restores the decision, its ballots and discussion, and recreates the reference note. The events stay in the vault and in Git, so the deletion can also be undone later through Identity's `api.restore`.
 - **Archive** the decision, or **Unarchive** it: an archived decision keeps its results, ballots and discussion readable but accepts no votes, comments or owner changes, cannot be deleted, produces no reminders and is listed apart (the **Archived** group here, **Archived · {count}** at the end of Board's Closed lane). The archive flag is a content-free file in `Agent/collaboration/flags/`; Board's card menu offers the same two actions.
+
+### Admins
+
+Admins are the team's maintainers (Orbit Identity 0.0.9 or later, the `maintainers` of Orbit Sync's team settings; in
+TeamHub `yhyfhgs`). An admin has every owner action above on another member's decision: starting, ending and reopening
+the vote, the context, priority, linked task, permission and links, editing the vote under decision format 2, applying
+the result to a task, archiving, unarchiving and deleting. A quiet line in the **Properties** panel says so ("As an admin,
+you can change {name}'s decision.", while editing "You are changing {name}'s decision as an admin."). A change written
+into the owner's decision record is a marked admin event that builds before 0.0.9 cannot read, so those controls stay
+disabled, with the members still on an older build in their tooltip, until every member runs Orbit Collab 0.0.9 or later.
+Archive, unarchive, delete and **Apply to task** do not wait. Ballots stay each voter's own, a tie stays the
+tie-breaker's, and **Resolve conflicts** between the owner's devices stays the owner's. Other members keep today's
+limits. Agent requests (`decision.end`, `decision.open`, `decision.conclude`, `decision.apply`, `decision.edit`,
+`decision.link`, `decision.delete`) follow the same rules; a write that waits fails with the code `admin-wait`.
 
 ### Ending a vote
 

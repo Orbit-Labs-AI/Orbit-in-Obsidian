@@ -25,7 +25,8 @@ Each request from `yhyfhgs` is one round: **Bug Fix N** for fixes, **Feature N**
    model), 新功能 (feature), 问题修复 (bug fix) and 流程与规范 (process), and links to the round's iteration record, task
    and decisions.
 2. **Evidence.** Investigate production problems read-only: `git log` and diffs of TeamHub, conflict records in
-   `Agent/collaboration/conflicts/` (also deleted ones in history), device records in `Agent/collaboration/devices/`, the
+   `collaboration/state/conflicts/` (also deleted ones in history, under `Agent/collaboration/conflicts/` before the store
+   moved to [layout 2](../CONTRACT.md#store-layouts) on 2026-10-29), device records in `collaboration/state/devices/`, the
    shared settings in `tools/obsidian/`. Never write to TeamHub to reproduce a problem; reproduce it in the e2e
    environment.
 3. **Contracts first.** Before parallel work, the planner fixes the shared contracts in code (core modules, record
@@ -59,7 +60,8 @@ Each request from `yhyfhgs` is one round: **Bug Fix N** for fixes, **Feature N**
 
 - Every build reads the records of the previous build. A new record format or folder is ignored by old builds without
   errors. A format that old builds would misread goes behind a team switch (like decision format 2 in `team.json`) that
-  the maintainer turns on after every device record in `Agent/collaboration/devices/` shows the new build.
+  the maintainer turns on after every device record (`collaboration/state/devices/` in store layout 2,
+  `Agent/collaboration/devices/` in layout 1) shows the new build.
 - Migrations run once per device and account, keep the old data in place and never notify about old items.
 - Shared state that several devices of one account write lives in per-device files (`accounts/`, `anchors/`, `devices/`),
   never in one file that two devices rewrite. Derived files must never raise conflict to-dos.
@@ -114,7 +116,8 @@ On the maintainer's device, with the TeamHub rules (`guides/git-sync.md`, the `o
 
 After the install is read back:
 
-1. Write the release record `Agent/collaboration/releases/orbit-collab-v<suite version>.json` (fields in
+1. Write the release record `orbit-collab-v<suite version>.json` in the store's release folder,
+   `collaboration/records/releases/` in TeamHub's store layout 2 (`Agent/collaboration/releases/` in layout 1; fields in
    [CONTRACT.md](../CONTRACT.md)): `version`, `build` and `plugins` from `suite.json`, title `Orbit Collab <suite version>`.
    Orbit Notify shows every member a release row, a banner and an update to-do with **复制更新提示词**, which completes
    when that device runs the record's plugin versions.
