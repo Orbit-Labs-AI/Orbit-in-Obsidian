@@ -2,11 +2,15 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.10 — 2026-10-29
 
 ### Changed
 
 - The package-local `LICENSE` names Orbit Labs as the copyright holder instead of "Orbit Labs contributors", matching the repository license; the release-metadata checks pin the updated notice. The MIT terms are unchanged.
+
+### Verification
+
+- On macOS with Node.js 26.12.1 and the official matching Pi SDK/TUI pairs, `npm run check` and `npm test` passed: 687 tests on Pi 1.3.0 and 691 on Pi 1.4.0, zero failures/skips. Locked installation, the production audit (zero vulnerabilities), the repository-license comparison and all 31 release-policy tests passed. Rendering, commands, preferences, dependency pins and the npm file allowlist are unchanged; upgrading from 0.0.9 is optional.
 
 ## 0.0.9 — 2026-10-28
 
