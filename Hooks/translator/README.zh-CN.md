@@ -85,19 +85,19 @@ Translator 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层。提�
 ## 环境要求
 
 - **Node.js 22.19 或更高版本**，并可在 `PATH` 中以 `node` 调用。本工具没有 npm 依赖。
-- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**；这些仍是安装器对普通翻译的最低要求。**Pi 子 agent 支持要求 Pi 1.3.0 的公开工具契约。** **0.7.2** 于 **2026-10-28** 使用隔离的本地模型 fixture，在**未经修改的官方 Pi 1.4.0** 和 Claude Code CLI **2.1.311** 上验证。无需修改 Pi 核心或迁移配置。详见 [0.7.2 验证记录](docs/testing.md#verification-record-for-072)（英文），包含辅助用量收据及 Pi 原生对话框栈回归。Claude 使用官方 Mods API；远程渲染测试不等于人工 GUI 验收。
-- **历史宿主。** [0.7.0 记录](docs/testing.md#verification-record-for-070)（英文）保留完整的 Pi **1.3.0**、CLI **2.1.302** 和桌面引擎 **2.1.299** 结果（应用 **2.42304.0**）。[0.7.1 记录](docs/testing.md#verification-record-for-071)（英文）保留其 Pi 1.3.0 针对性 UI 重跑结果。0.7.2 未重新测试 Pi 1.3.0、更早最低版本或桌面引擎；辅助用量仅在 Pi 1.4.0 上验证。
+- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**；这些仍是安装器对普通翻译的最低要求。**Pi 子 agent 支持要求 Pi 1.3.0 的公开工具契约。** **0.7.3** 于 **2026-10-29** 使用隔离的本地模型 fixture，在**未经修改的官方 Pi 1.4.0** 和 Claude Code CLI **2.1.312** 上验证。无需修改 Pi 核心或迁移配置。详见 [0.7.3 验证记录](docs/testing.md#verification-record-for-073)（英文）；[0.7.2 记录](docs/testing.md#verification-record-for-072)（英文）详述辅助用量收据及 Pi 原生对话框栈回归。Claude 使用官方 Mods API；远程渲染测试不等于人工 GUI 验收。
+- **历史宿主。** [0.7.0 记录](docs/testing.md#verification-record-for-070)（英文）保留完整的 Pi **1.3.0**、CLI **2.1.302** 和桌面引擎 **2.1.299** 结果（应用 **2.42304.0**）。[0.7.1 记录](docs/testing.md#verification-record-for-071)（英文）保留其 Pi 1.3.0 针对性 UI 重跑结果。0.7.2 和 0.7.3 均未重新测试 Pi 1.3.0、更早最低版本或桌面引擎；辅助用量仅在 Pi 1.4.0 上验证。
 - **macOS 或 Linux。** 已在 macOS 上实际使用；不支持 Windows，安装器会拒绝在 Windows 上运行。不需要 `sudo`。
 - agent 中已登录可用的模型。翻译使用 agent 自己的模型，因此走你平时的账号；安装器本身从不调用模型，也不接触凭据。
 
 ## 快速开始
 
-**0.7.2 新增 Pi 辅助用量报告，不改变原生合计或你的偏好。** GitHub 与 npm 发布是独立步骤；本地验证不代表任一渠道已经可用。发布后，请使用下面的精确 npm 版本，或按[从早期版本升级](#从早期版本升级)使用对应的 GitHub 打包文件。不指定版本的 npm 安装可能选择更早版本。
+**0.7.3 将许可证版权人改为 Orbit Labs，行为与 0.7.2 相同；0.7.2 新增了 Pi 辅助用量报告，不改变原生合计或你的偏好。** GitHub 与 npm 发布是独立步骤；本地验证不代表任一渠道已经可用。发布后，请使用下面的精确 npm 版本，或按[从早期版本升级](#从早期版本升级)使用对应的 GitHub 打包文件。不指定版本的 npm 安装可能选择更早版本。
 
-1. npm 上的 0.7.2 可用后，安装本工具并运行它的安装器：
+1. npm 上的 0.7.3 可用后，安装本工具并运行它的安装器：
 
    ```sh
-   npm install -g --ignore-scripts @orbit-labs-ai/translator@0.7.2
+   npm install -g --ignore-scripts @orbit-labs-ai/translator@0.7.3
    translator install
    ```
 
@@ -522,22 +522,24 @@ npm 每次更新都会替换包目录，因此通过 npm 安装时，`config.jso
 
 ### 从早期版本升级
 
-**从 0.7.0 或 0.7.1 升级到 0.7.2。** Pi 新增 `/translator usage`，并在翻译前拒绝格式错误或超出上限的子代理批次。翻译规则、偏好、缓存契约及 Claude 运行时行为不变。无需修改 Pi 核心、重置缓存或迁移配置。新收据从重载后的实际尝试开始，不回填旧翻译记录。请阅读[收据持久化限制](#pi-辅助用量)，尤其是首次输入被拦截的情况。
+**从 0.7.2 升级到 0.7.3。** 只有许可证版权人改为 Orbit Labs；运行时代码、偏好、缓存及数据均不变，因此升级为可选。请按下面的流程使用 0.7.3。
+
+**从 0.7.0 或 0.7.1 升级到 0.7.2 或 0.7.3。** Pi 新增 `/translator usage`，并在翻译前拒绝格式错误或超出上限的子代理批次。翻译规则、偏好、缓存契约及 Claude 运行时行为不变。无需修改 Pi 核心、重置缓存或迁移配置。新收据从重载后的实际尝试开始，不回填旧翻译记录。请阅读[收据持久化限制](#pi-辅助用量)，尤其是首次输入被拦截的情况。
 
 GitHub Release 发布后，下载其打包文件（需要 GitHub CLI 访问权限），安装到全新稳定前缀，不覆盖活动副本：
 
 ```sh
-gh release download translator-v0.7.2 --repo Orbit-Labs-AI/Orbit-Tools \
-  --pattern orbit-labs-ai-translator-0.7.2.tgz --dir /path/to/downloads
-npm install -g --prefix "$HOME/.local/share/orbit-tools/translator-0.7.2" \
-  --ignore-scripts /path/to/downloads/orbit-labs-ai-translator-0.7.2.tgz
+gh release download translator-v0.7.3 --repo Orbit-Labs-AI/Orbit-Tools \
+  --pattern orbit-labs-ai-translator-0.7.3.tgz --dir /path/to/downloads
+npm install -g --prefix "$HOME/.local/share/orbit-tools/translator-0.7.3" \
+  --ignore-scripts /path/to/downloads/orbit-labs-ai-translator-0.7.3.tgz
 ```
 
 npm 发布后，等价的固定版本安装命令为：
 
 ```sh
-npm install -g --prefix "$HOME/.local/share/orbit-tools/translator-0.7.2" \
-  --ignore-scripts @orbit-labs-ai/translator@0.7.2
+npm install -g --prefix "$HOME/.local/share/orbit-tools/translator-0.7.3" \
+  --ignore-scripts @orbit-labs-ai/translator@0.7.3
 ```
 
 软件包位于该前缀的 `lib/node_modules/@orbit-labs-ai/translator`。首次安装请运行其中的 `install.sh`。已有 **npm 安装**请先完成／取消翻译，备份后仅将已有 `~/.agents/hooks/translator` 符号链接和 CLI 链接明确改指向此软件包；安装器会正确拒绝冲突的旧目标。保留 `~/.agents/translator/` 及已有 Pi／Claude 登记不变。重载 Pi 和 Claude 插件，或新建会话；只要仍有会话使用旧包，就保留旧包。本地安装打包文件不等于向 npm 发布。
@@ -660,7 +662,7 @@ bash -n install.sh
 
 `test/claude-tui.test.mjs` 和 `test/pi-tui.test.mjs` 通过 tmux 驱动真实的 Claude Code 和 Pi 终端界面；未安装 tmux 或对应 agent 时会跳过并说明原因。
 
-[0.7.2 验证记录](docs/testing.md#verification-record-for-072)（英文）覆盖未经修改的官方 Pi 1.4.0、Claude Code 2.1.311、辅助用量及打包：**1,387 项 Node 测试和 61 项原生 Claude 插件测试通过，零失败／跳过**。所有检查使用隔离的本地 fixture，不调用付费提供方。[0.7.1 记录](docs/testing.md#verification-record-for-071)（英文）保留此前兼容性证据；[0.7.0 记录](docs/testing.md#verification-record-for-070)（英文）保留 Pi 1.3.0 / CLI / 桌面引擎结果及 GUI 验收边界。0.7.2 未重新测量覆盖率。
+[0.7.3 验证记录](docs/testing.md#verification-record-for-073)（英文）覆盖未经修改的官方 Pi 1.4.0、Claude Code 2.1.312 及打包：**1,387 项 Node 测试和 61 项原生 Claude 插件测试通过，零失败／跳过**。所有检查使用隔离的本地 fixture，不调用付费提供方。[0.7.2 记录](docs/testing.md#verification-record-for-072)（英文）详述辅助用量；[0.7.1 记录](docs/testing.md#verification-record-for-071)（英文）保留此前兼容性证据；[0.7.0 记录](docs/testing.md#verification-record-for-070)（英文）保留 Pi 1.3.0 / CLI / 桌面引擎结果及 GUI 验收边界。0.7.2 和 0.7.3 均未重新测量覆盖率。
 
 ## 延伸阅读
 

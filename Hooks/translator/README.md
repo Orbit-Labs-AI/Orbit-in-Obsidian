@@ -85,19 +85,19 @@ See the [changelog](CHANGELOG.md) for what changed in each version.
 ## Requirements
 
 - **Node.js 22.19 or newer**, available as `node` on your `PATH`. The tool has no npm dependencies.
-- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; these remain the installer's minimums for ordinary translation. **Pi subagent support requires the Pi 1.3.0 public tool contract.** Version **0.7.2** is verified on the **unmodified official Pi 1.4.0** and Claude Code CLI **2.1.311** on **2026-10-28**, using isolated local model fixtures. No Pi core patch or configuration migration is required. See the [0.7.2 verification record](docs/testing.md#verification-record-for-072), including auxiliary usage receipts and native Pi dialog-stack regressions. Claude uses the official Mods API; remote-render tests do not claim manual GUI acceptance.
-- **Historical hosts.** The [0.7.0 record](docs/testing.md#verification-record-for-070) retains the full Pi **1.3.0**, CLI **2.1.302** and desktop-engine **2.1.299** results (app **2.42304.0**). The [0.7.1 record](docs/testing.md#verification-record-for-071) retains its focused Pi 1.3.0 UI rerun. Pi 1.3.0, older minimums and the desktop engine are not newly retested for 0.7.2; auxiliary usage is verified only on Pi 1.4.0.
+- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; these remain the installer's minimums for ordinary translation. **Pi subagent support requires the Pi 1.3.0 public tool contract.** Version **0.7.3** is verified on the **unmodified official Pi 1.4.0** and Claude Code CLI **2.1.312** on **2026-10-29**, using isolated local model fixtures. No Pi core patch or configuration migration is required. See the [0.7.3 verification record](docs/testing.md#verification-record-for-073); the [0.7.2 record](docs/testing.md#verification-record-for-072) details auxiliary usage receipts and native Pi dialog-stack regressions. Claude uses the official Mods API; remote-render tests do not claim manual GUI acceptance.
+- **Historical hosts.** The [0.7.0 record](docs/testing.md#verification-record-for-070) retains the full Pi **1.3.0**, CLI **2.1.302** and desktop-engine **2.1.299** results (app **2.42304.0**). The [0.7.1 record](docs/testing.md#verification-record-for-071) retains its focused Pi 1.3.0 UI rerun. Pi 1.3.0, older minimums and the desktop engine are not newly retested for 0.7.2 or 0.7.3; auxiliary usage is verified only on Pi 1.4.0.
 - **macOS or Linux.** It has been exercised on macOS; Windows is not supported, and the installer refuses to run there. No `sudo` is needed.
 - A working model login in your agent. Translations run on your agent's own model, so they use your usual account; the installer itself never calls a model or touches credentials.
 
 ## Quick start
 
-**0.7.2 adds Pi auxiliary usage reporting without changing native totals or your preferences.** GitHub and npm publication are separate steps; local verification does not establish availability in either channel. Once published, use the exact npm version below or its matching GitHub archive as described in [Upgrading from earlier versions](#upgrading-from-earlier-versions). An unversioned npm install may select an older release.
+**0.7.3 names Orbit Labs as the license holder; behavior is unchanged from 0.7.2, which added Pi auxiliary usage reporting without changing native totals or your preferences.** GitHub and npm publication are separate steps; local verification does not establish availability in either channel. Once published, use the exact npm version below or its matching GitHub archive as described in [Upgrading from earlier versions](#upgrading-from-earlier-versions). An unversioned npm install may select an older release.
 
-1. Once 0.7.2 is available on npm, install the package and run its installer:
+1. Once 0.7.3 is available on npm, install the package and run its installer:
 
    ```sh
-   npm install -g --ignore-scripts @orbit-labs-ai/translator@0.7.2
+   npm install -g --ignore-scripts @orbit-labs-ai/translator@0.7.3
    translator install
    ```
 
@@ -522,22 +522,24 @@ npm replaces the package directory on every update, so an npm install keeps `con
 
 ### Upgrading from earlier versions
 
-**From 0.7.0 or 0.7.1 to 0.7.2.** Pi gains `/translator usage` and rejects malformed/oversized subagent batches before translation. Translation rules, preferences, cache contracts and Claude runtime behavior are unchanged. No Pi core patch, cache reset or configuration migration is needed. New receipts begin with actual attempts after reload; old translation records are not backfilled. Read the [receipt persistence limits](#pi-auxiliary-usage), especially for blocked first input.
+**From 0.7.2 to 0.7.3.** Only the license holder changes, to Orbit Labs; runtime code, preferences, caches and data are unchanged, so upgrading is optional. Use the procedure below with 0.7.3.
+
+**From 0.7.0 or 0.7.1 to 0.7.2 or 0.7.3.** Pi gains `/translator usage` and rejects malformed/oversized subagent batches before translation. Translation rules, preferences, cache contracts and Claude runtime behavior are unchanged. No Pi core patch, cache reset or configuration migration is needed. New receipts begin with actual attempts after reload; old translation records are not backfilled. Read the [receipt persistence limits](#pi-auxiliary-usage), especially for blocked first input.
 
 Once the GitHub Release is published, download its packed package (requires GitHub CLI access), then install it in a fresh stable prefix, not over an active copy:
 
 ```sh
-gh release download translator-v0.7.2 --repo Orbit-Labs-AI/Orbit-Tools \
-  --pattern orbit-labs-ai-translator-0.7.2.tgz --dir /path/to/downloads
-npm install -g --prefix "$HOME/.local/share/orbit-tools/translator-0.7.2" \
-  --ignore-scripts /path/to/downloads/orbit-labs-ai-translator-0.7.2.tgz
+gh release download translator-v0.7.3 --repo Orbit-Labs-AI/Orbit-Tools \
+  --pattern orbit-labs-ai-translator-0.7.3.tgz --dir /path/to/downloads
+npm install -g --prefix "$HOME/.local/share/orbit-tools/translator-0.7.3" \
+  --ignore-scripts /path/to/downloads/orbit-labs-ai-translator-0.7.3.tgz
 ```
 
 After npm publication, the equivalent version-pinned install is:
 
 ```sh
-npm install -g --prefix "$HOME/.local/share/orbit-tools/translator-0.7.2" \
-  --ignore-scripts @orbit-labs-ai/translator@0.7.2
+npm install -g --prefix "$HOME/.local/share/orbit-tools/translator-0.7.3" \
+  --ignore-scripts @orbit-labs-ai/translator@0.7.3
 ```
 
 The package is under that prefix's `lib/node_modules/@orbit-labs-ai/translator`. For a new installation, run its `install.sh`. For an existing **npm installation**, finish/cancel translations, back up and deliberately repoint only the existing `~/.agents/hooks/translator` symlink and CLI link to that package; the installer correctly refuses a conflicting old target. Keep `~/.agents/translator/` and existing Pi/Claude registrations unchanged. Reload Pi and Claude plugins or start new sessions; retain the old package while any session uses it. This local package installation does not publish to npm.
@@ -659,7 +661,7 @@ When the Pi SDK or Claude Code is missing, the matching integration tests are sk
 
 `test/claude-tui.test.mjs` and `test/pi-tui.test.mjs` drive the real Claude Code and Pi terminals through tmux and are skipped, saying so, when tmux or that agent is not installed.
 
-The [0.7.2 verification record](docs/testing.md#verification-record-for-072) covers unmodified official Pi 1.4.0, Claude Code 2.1.311, auxiliary usage and packaging: **1,387 Node tests and 61 native Claude plugin tests passed, zero failures/skips**. All checks use isolated local fixtures, not paid providers. The [0.7.1 record](docs/testing.md#verification-record-for-071) retains its earlier compatibility evidence; the [0.7.0 record](docs/testing.md#verification-record-for-070) preserves Pi 1.3.0 / CLI / desktop-engine results and GUI acceptance boundaries. Coverage was not remeasured for 0.7.2.
+The [0.7.3 verification record](docs/testing.md#verification-record-for-073) covers unmodified official Pi 1.4.0, Claude Code 2.1.312 and packaging: **1,387 Node tests and 61 native Claude plugin tests passed, zero failures/skips**. All checks use isolated local fixtures, not paid providers. The [0.7.2 record](docs/testing.md#verification-record-for-072) details auxiliary usage; the [0.7.1 record](docs/testing.md#verification-record-for-071) retains its earlier compatibility evidence; the [0.7.0 record](docs/testing.md#verification-record-for-070) preserves Pi 1.3.0 / CLI / desktop-engine results and GUI acceptance boundaries. Coverage was not remeasured for 0.7.2 or 0.7.3.
 
 ## Further reading
 

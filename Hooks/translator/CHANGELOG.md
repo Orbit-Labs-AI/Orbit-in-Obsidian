@@ -4,11 +4,15 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
-## Unreleased
+## 0.7.3 — 2026-10-29
 
 ### Changed
 
 - The package's `LICENSE` and the README credits name Orbit Labs as the copyright holder instead of "Orbit Labs contributors", matching the repository license. The MIT terms are unchanged.
+
+### Notes
+
+- Runtime code, preferences, caches and data formats are unchanged; upgrading from 0.7.2 is optional. Verified with unmodified official Pi 1.4.0 and Claude Code CLI 2.1.312 using isolated local fixtures: 1,387 Node tests and 61 native Claude plugin tests passed, zero failures/skips. See the [0.7.3 verification record](docs/testing.md#verification-record-for-073).
 
 ## 0.7.2 — 2026-10-28
 

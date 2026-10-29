@@ -4,11 +4,15 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
-## 未发布
+## 0.7.3 — 2026-10-29
 
 ### 变更
 
 - 包内 `LICENSE` 和 README 署名的版权人改为 Orbit Labs，不再是“Orbit Labs contributors”，与仓库许可证一致。MIT 许可条款不变。
+
+### 说明
+
+- 运行时代码、偏好、缓存及数据格式均未改变；从 0.7.2 升级为可选。使用隔离的本地 fixture，在未经修改的官方 Pi 1.4.0 和 Claude Code CLI 2.1.312 上验证：1,387 项 Node 测试及 61 项原生 Claude 插件测试通过，零失败／跳过。详见 [0.7.3 验证记录](docs/testing.md#verification-record-for-073)（英文）。
 
 ## 0.7.2 — 2026-10-28
 
