@@ -7,6 +7,13 @@
 // underlined text, a marker or the count chip is used, a comment starts, a note gets keyboard focus or the toggle
 // command runs, and folds again once the pointer stays away (see holds() for what keeps it open). Where the open
 // rail needs room (reserve mode), the text column glides aside and back while the reader's line stays in place.
+// The header bar (title and count, 未解决/全部, new comment, Board, changes), the folded count chip and the changes
+// button sit in one sticky, zero-height cap at the top of the rail, so they follow the view top while the text scrolls
+// (the rail itself spans the whole document; before, only the open header was sticky, and the chip and changes button
+// were absolute at the document top). Wherever the rail shows notes or markers (not in compact mode) the bar is hidden
+// by default: it appears while the pointer moves in a band around its place at the top of the visible comment column
+// (beside the chip on a folded rail, without opening it), overlays any note under it, hides shortly after the pointer
+// leaves and at once on scroll, and stays while the pointer is on it or one of its controls has keyboard focus.
 const { Component, setIcon } = require("obsidian");
 const { liveMarkdown } = require("../../orbit-collab-core/comment-render");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/live-editor");
@@ -20,6 +27,8 @@ const GAP = 8, GUTTER = 16, COMPACT_BELOW = 640, MARKER = 24, ESTIMATE = 96, DRA
 // long the pointer stays away before it folds, how long after a scroll the header stays hidden, and how long the text
 // column glides (the CSS transition of --orbit-comments-glide; the place is kept a little longer).
 const HOT_ZONE = 40, HOT_DELAY = 150, FOLD_DELAY = 1200, SCROLL_QUIET = 600, GLIDE_MS = 220;
+// The header bar: the margin around its box that shows it, and how long it stays after the pointer left that band.
+const BAR_BAND = 20, BAR_HIDE = 350;
 const now = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
 const POST_ERRORS = ["Identity or view changed. Recapture the passage; your text is kept.", "Enter a comment first."];
 // What is still in use inside an expanded note's thread: a reply or edit composer, a delete confirmation, an armed
@@ -259,9 +268,10 @@ class MarginRail {
     this.cards = new Map(); this.lines = new Map(); this.topics = []; this.items = [];
     this.activeId = ""; this.pendingActive = ""; this.mode = ""; this.modeKey = ""; this.path = ""; this.draft = null; this.frame = null; this.syncFrame = null;
     // Folding state: opened in place, the thread under the text cursor, timers, the last pointer position (client
-    // coordinates, from pointer events) and the geometry and note boxes of the last layout, so pointer checks read no layout.
-    this.unfolded = false; this.cursorTopic = ""; this.openCount = 0; this.timers = { hot: null, fold: null }; this.pointerFrame = null; this.listeners = [];
-    this.pointer = { x: -1, y: -1, buttons: 0, inside: false, moved: false }; this.scrolledAt = 0; this.scrollTop = 0; this.geometry = null; this.placed = [];
+    // coordinates, from pointer events) and the geometry of the last layout (with the header bar's box), so pointer checks
+    // read no layout.
+    this.unfolded = false; this.cursorTopic = ""; this.openCount = 0; this.timers = { hot: null, fold: null, bar: null }; this.pointerFrame = null; this.listeners = [];
+    this.pointer = { x: -1, y: -1, buttons: 0, inside: false, moved: false }; this.scrolledAt = 0; this.scrollTop = 0; this.geometry = null;
     // A glide of the text column: requested by a fold change (applied in the next write, after the reader's place was
     // measured), then running with that place until the transition ends.
     this.pendingGlide = null; this.glide = null; this.glideFrame = null; this.afterGlide = null;
@@ -274,8 +284,11 @@ class MarginRail {
     for (const type of ["mousedown", "pointerdown", "keydown"]) el.addEventListener(type, event => event.stopPropagation());
     // Escape that no note, composer or confirmation used folds the rail and returns to the text.
     el.addEventListener("keydown", event => { if (event.key === "Escape" && !event.defaultPrevented && this.fold({ focusText: true })) event.preventDefault(); });
+    // The cap: a sticky, zero-height strip at the rail top that keeps the header bar, the folded chip and the changes
+    // button at the top of the current view (static in compact mode, where they stay at the document top).
+    const cap = this.cap = node(el, "div", "orbit-comments-margin-top");
     // Header: "评论 n", the 未解决/全部 toggle (device setting showResolved), new comment and every thread on the Board.
-    const header = this.header = node(el, "header", "orbit-comments-margin-header");
+    const header = this.header = node(cap, "header", "orbit-comments-margin-header");
     this.title = node(header, "span", "orbit-comments-margin-title");
     this.titleText = node(this.title, "span", ""); this.count = node(this.title, "span", "orbit-ui-count");
     this.filter = node(header, "div", "orbit-ui-segmented orbit-comments-margin-filter"); this.filter.setAttribute("role", "group");
@@ -294,12 +307,12 @@ class MarginRail {
     this.attention = node(header, "button", "orbit-ui-chip orbit-comments-margin-attention"); this.attention.type = "button"; this.attention.hidden = true;
     this.attention.dataset.tone = "orange"; this.attention.addEventListener("click", () => this.showLost());
     // Folded: a count chip at the top of the marker strip; resting the pointer on it or clicking it opens the rail.
-    this.chip = node(el, "button", "orbit-ui-chip orbit-comments-margin-chip"); this.chip.type = "button"; this.chip.hidden = true; this.chip.setAttribute("aria-expanded", "false");
+    this.chip = node(cap, "button", "orbit-ui-chip orbit-comments-margin-chip"); this.chip.type = "button"; this.chip.hidden = true; this.chip.setAttribute("aria-expanded", "false");
     setIcon(node(this.chip, "span", "orbit-comments-margin-chip-icon"), "message-square"); this.chipCount = node(this.chip, "span", "");
     this.chip.addEventListener("click", event => { if (this.unfold() && event.detail === 0) this.focusInside(); });
     // Folded (or compact): a round changes button directly left of the chip and as tall as it; alone at the chip's place
     // on a note without comments. A dot marks changes the member has not seen yet. A click opens the diff view.
-    this.changes = node(el, "button", "orbit-comments-margin-changes"); this.changes.type = "button"; this.changes.hidden = true;
+    this.changes = node(cap, "button", "orbit-comments-margin-changes"); this.changes.type = "button"; this.changes.hidden = true;
     setIcon(node(this.changes, "span", "orbit-comments-margin-changes-icon"), "git-compare");
     node(this.changes, "span", "orbit-comments-changes-dot").setAttribute("aria-hidden", "true");
     this.changes.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); this.openChanges(); });
@@ -430,16 +443,18 @@ class MarginRail {
     const toY = y => (y - box.top) / sy + scroller.scrollTop, toX = x => (x - box.left) / sx + scroller.scrollLeft;
     const content = this.adapter.content()?.getBoundingClientRect(), extent = this.adapter.extent()?.getBoundingClientRect();
     const tops = this.adapter.anchors(this.items, toY);
+    // The cap's place in client coordinates: sticky, it stays at the top of the view below the scroller's padding.
+    const cap = this.cap.getBoundingClientRect();
     for (const item of this.items) if (item.fixed != null && !tops.has(item.id)) tops.set(item.id, item.fixed);
     // The reader's place: before a glide, the line to keep; during it, how far that line moved on screen.
     const mark = this.pendingGlide ? this.markPlace(this.pendingGlide.keep, tops, scroller) : null;
     const drift = !this.pendingGlide && this.glide?.mark ? this.driftOf(this.glide.mark, tops, scroller) : 0;
     return { mark, drift, width: scroller.clientWidth, contentRight: content ? toX(content.right) : 0, bottom: extent ? toY(extent.bottom) : 0,
-      // The sticky header rests below the scroller's top padding; notes start under it, never beneath it.
+      // The header bar rests below the scroller's top padding; at the document top notes start under it, never beneath it.
       readable: Boolean(this.adapter.root?.classList.contains("is-readable-line-width")), header: (this.header.offsetHeight || 0) + inset,
       headerHeight: this.header.offsetHeight || 0, chip: this.chip.offsetHeight || 0, older: this.older.offsetHeight || 0, inset, scrollTop: scroller.scrollTop, scrollLeft: scroller.scrollLeft,
       // The visible text area in client coordinates (without a scrollbar) for pointer checks between layouts.
-      box: { left: box.left, top: box.top, right: box.left + scroller.clientWidth * sx, bottom: box.top + scroller.clientHeight * sy, sx },
+      box: { left: box.left, top: box.top, right: box.left + scroller.clientWidth * sx, bottom: box.top + scroller.clientHeight * sy, sx, sy, capTop: cap.top },
       tops, heights: new Map(this.items.map(item => [item.id, item.el.offsetHeight || 0])) };
   }
   // Layout writes only. Returns true when the geometry changed and must be measured again.
@@ -465,12 +480,21 @@ class MarginRail {
       if (this.mode === "reserve") this.startGlide(glide.open, m.mark, glide.open ? Math.max(0, m.contentRight + GUTTER - left) : 0);
     } else if (Math.abs(m.drift) >= 0.5) this.adapter.scroller.scrollTop += m.drift;
     if (this.glide?.last) this.endGlide();
-    this.el.style.left = `${Math.max(0, Math.round(left))}px`; this.el.style.width = `${markers ? MARKER : width}px`;
+    const railLeft = Math.max(0, Math.round(left)), railWidth = markers ? MARKER : width;
+    this.el.style.left = `${railLeft}px`; this.el.style.width = `${railWidth}px`;
     // The folded chip sits where the text starts; markers stack below it. The changes button sits left of the chip.
-    this.chip.style.top = `${Math.round(m.inset)}px`;
+    // Both live in the sticky cap, which already rests below the scroller's padding; only in compact mode (static cap)
+    // they keep the document top below that padding.
+    const capTop = this.mode === "compact" ? `${Math.round(m.inset)}px` : "0px";
+    this.chip.style.top = capTop;
     const beside = !this.chip.hidden;
-    this.changes.style.top = `${Math.round(m.inset)}px`; this.changes.classList.toggle("is-beside", beside);
+    this.changes.style.top = capTop; this.changes.classList.toggle("is-beside", beside);
     this.changes.style.height = beside && m.chip ? `${Math.round(m.chip)}px` : "";
+    // The header bar's box: the open column, or on a folded rail as wide as the open rail and ending left of the chip
+    // and the changes button (CSS reads the two variables).
+    const cluster = markers ? (!this.chip.hidden && !this.changes.hidden ? 52 : !this.chip.hidden || !this.changes.hidden ? 24 : 0) : 0;
+    const barEnd = cluster ? cluster + 4 : 0, barRight = railLeft + railWidth - barEnd, barLeft = markers ? barRight - width : railLeft;
+    this.el.style.setProperty("--orbit-comments-bar-width", `${width}px`); this.el.style.setProperty("--orbit-comments-bar-end", `${barEnd}px`);
     const placed = layoutNotes(this.items.filter(item => m.tops.has(item.id)).map(item => ({ id: item.id, anchor: m.tops.get(item.id), height: m.heights.get(item.id) || (markers ? MARKER : ESTIMATE), document: item.document, created: item.created })),
       { activeId: markers ? "" : this.draft ? DRAFT : this.activeId, gap: markers ? 2 : GAP, top: markers ? (chip ? m.inset + chip + 6 : 0) : m.header + GAP });
     const tops = new Map(placed.map(note => [note.id, note]));
@@ -488,8 +512,10 @@ class MarginRail {
       this.older.style.top = `${Math.round(top)}px`; bottom = Math.max(bottom, top + (m.older || 30) + GAP);
     }
     this.el.style.height = `${Math.ceil(Math.max(0, bottom))}px`;
-    this.placed = placed.map(note => ({ top: note.top, height: note.height })); this.scrollTop = m.scrollTop;
-    this.geometry = { ...m.box, railLeft: Math.max(0, Math.round(left)), railWidth: markers ? MARKER : width, scrollLeft: m.scrollLeft, inset: m.inset, headerHeight: m.headerHeight };
+    this.scrollTop = m.scrollTop;
+    const clientX = x => m.box.left + (x - m.scrollLeft) * m.box.sx;
+    this.geometry = { ...m.box, railLeft, railWidth, scrollLeft: m.scrollLeft, inset: m.inset, headerHeight: m.headerHeight,
+      bar: { left: clientX(barLeft), right: clientX(barRight), top: m.box.capTop, bottom: m.box.capTop + m.headerHeight * m.box.sy } };
     if (this.draft?.wantsFocus && tops.has(DRAFT)) { const draft = this.draft; draft.wantsFocus = false; this.defer(() => { if (this.draft === draft) draft.editor.focus(); }); }
     return false;
   }
@@ -579,9 +605,9 @@ class MarginRail {
     const foldable = this.foldable && this.shown, folded = foldable && !this.unfolded;
     this.el.classList.toggle("is-foldable", foldable); this.el.classList.toggle("is-folded", folded);
     if (foldable) this.el.setAttribute("aria-expanded", String(!folded)); else this.el.removeAttribute("aria-expanded");
-    if (!foldable || folded) this.el.classList.remove("is-header-shown");
     this.chip.hidden = !folded || !this.hasContent;
     this.changes.hidden = !this.changeCount || !this.markersShown;
+    if (!this.barAvailable) this.setHeader(false);
     // While folding is on, markers are buttons that name their thread.
     const buttons = this.foldable && this.markersShown;
     for (const card of this.cards.values()) { if (buttons) card.el.setAttribute("role", "button"); else card.el.removeAttribute("role"); }
@@ -592,8 +618,10 @@ class MarginRail {
     open = Boolean(open);
     if (!this.foldable || open === this.unfolded) { this.applyState(); return; }
     this.unfolded = open; this.clear("hot"); this.clear("fold");
-    // The rail's column moves with the fold state: until the next layout the pointer is over neither column.
-    if (this.geometry) this.geometry = { ...this.geometry, railWidth: 0 };
+    // The header bar moves between the chip and the open column: it shows again from the next pointer move there.
+    this.setHeader(false); this.pointer.moved = false;
+    // The rail's column moves with the fold state: until the next layout the pointer is over neither column nor bar.
+    if (this.geometry) this.geometry = { ...this.geometry, railWidth: 0, bar: null };
     if (!open) { for (const card of this.cards.values()) { card.expand(false); card.el.classList.remove("is-active"); } this.activeId = ""; }
     if (this.mode === "reserve" && this.adapter.root) this.pendingGlide = { open, keep };
     this.applyState(); this.place();
@@ -656,30 +684,35 @@ class MarginRail {
     const p = this.pointer;
     if (event.clientX !== p.x || event.clientY !== p.y) p.moved = true;
     p.x = event.clientX; p.y = event.clientY; p.buttons = event.buttons || 0; p.inside = true;
-    if (!this.foldable || this.pointerFrame !== null) return;
+    if (!this.shown || this.pointerFrame !== null) return;
     if (!this.win?.requestAnimationFrame) { this.track(); return; }
     this.pointerFrame = this.win.requestAnimationFrame(() => { this.pointerFrame = null; this.track(); });
   }
-  // Where the pointer is: in the hot zone along the right edge of the text area, or over the open rail's column.
+  // Where the pointer is: in the hot zone along the right edge of the text area, over the open rail's column, on the
+  // header bar's box, or in the band around it (from the view top to a little below and beside the bar). On a folded
+  // rail the hot zone keeps the right edge (the chip opens the rail there), except on the shown bar itself.
   near() {
     const g = this.geometry, p = this.pointer;
-    if (!g || !p.inside || p.x < g.left || p.x > g.right || p.y < g.top || p.y > g.bottom) return { hot: false, over: false };
-    const left = g.left + (g.railLeft - g.scrollLeft) * (g.sx || 1);
-    return { hot: p.x >= g.right - HOT_ZONE, over: !this.markersShown && p.x >= left && p.x <= left + g.railWidth * (g.sx || 1) };
+    if (!g || !p.inside || p.x < g.left || p.x > g.right || p.y < g.top || p.y > g.bottom) return { hot: false, over: false, band: false };
+    const left = g.left + (g.railLeft - g.scrollLeft) * (g.sx || 1), b = g.bar;
+    const onBar = Boolean(b) && this.headerShown && p.x >= b.left && p.x <= b.right && p.y >= b.top && p.y <= b.bottom;
+    const edge = p.x >= g.right - HOT_ZONE, hot = edge && !onBar;
+    const band = Boolean(b) && p.x >= b.left - BAR_BAND && p.x <= b.right + BAR_BAND && p.y <= b.bottom + BAR_BAND && (onBar || !(this.isFolded && edge));
+    return { hot, over: !this.markersShown && p.x >= left && p.x <= left + g.railWidth * (g.sx || 1), band };
   }
   // One pointer check per frame: a folded rail opens after the pointer rests in the hot zone with no button held (a
-  // text selection drag never opens it); an open rail schedules folding once the pointer is away and shows its header.
+  // text selection drag never opens it); an open rail schedules folding once the pointer is away. In every mode where
+  // the rail shows, the header bar follows the pointer's band.
   track() {
     if (!this.alive) return;
-    // While the text glides nothing opens or folds again (the pointer may sit where the text moves); endGlide() checks.
-    if (!this.foldable || !this.shown || this.glide) { this.clear("hot"); return; }
+    if (!this.shown) { this.clear("hot"); this.setHeader(false); return; }
     const near = this.near();
-    if (!this.unfolded) {
-      if (!near.hot || this.pointer.buttons || !this.hasContent) { this.clear("hot"); return; }
-      if (this.timers.hot == null) this.timers.hot = this.later(HOT_DELAY, () => { this.timers.hot = null; if (!this.unfolded && !this.glide && this.near().hot && !this.pointer.buttons) this.setOpen(true); });
-      return;
-    }
-    if (near.hot || near.over) this.clear("fold"); else this.scheduleFold();
+    // While the text glides nothing opens or folds again (the pointer may sit where the text moves); endGlide() checks.
+    if (!this.foldable || this.glide) this.clear("hot");
+    else if (!this.unfolded) {
+      if (!near.hot || this.pointer.buttons || !this.hasContent) this.clear("hot");
+      else if (this.timers.hot == null) this.timers.hot = this.later(HOT_DELAY, () => { this.timers.hot = null; if (!this.unfolded && !this.glide && this.near().hot && !this.pointer.buttons) this.setOpen(true); });
+    } else if (near.hot || near.over) this.clear("fold"); else this.scheduleFold();
     this.updateHeader(near);
   }
   scheduleFold(delay = FOLD_DELAY) {
@@ -695,19 +728,34 @@ class MarginRail {
     if (this.glide || this.cursorTopic || this.holds()) { this.scheduleFold(); return; }
     this.setOpen(false);
   }
-  // The open rail's header shows while the pointer moves over the rail, the text has not scrolled for a moment and no
-  // note lies under the header; keyboard focus on one of its controls shows it too (CSS).
+  get headerShown() { return this.el.classList.contains("is-header-shown"); }
+  setHeader(on) { if (!on) this.clear("bar"); this.el.classList.toggle("is-header-shown", Boolean(on)); }
+  // The bar can show where the rail shows notes or markers, outside a glide, and on a folded rail only while it shows
+  // its chip or changes button.
+  get barAvailable() { return this.shown && Boolean(this.geometry?.bar) && !this.glide && !this.pendingGlide && (!this.isFolded || !this.chip.hidden || !this.changes.hidden); }
+  // The header bar shows while the pointer moves in its band (after a scroll, once the text rested for a moment) and
+  // overlays any note under it; it hides BAR_HIDE ms after the pointer left the band and is not on the bar. Keyboard
+  // focus on one of its controls shows it too (CSS).
   updateHeader(near = this.near()) {
-    const g = this.geometry;
-    let show = Boolean(g) && this.foldable && this.shown && this.unfolded && near.over && this.pointer.moved && Date.now() - this.scrolledAt >= SCROLL_QUIET;
-    if (show) { const top = this.scrollTop + g.inset, bottom = top + g.headerHeight + GAP / 2; show = !this.placed.some(note => note.top < bottom && note.top + note.height > top); }
-    this.el.classList.toggle("is-header-shown", show);
+    if (!this.barAvailable) { this.setHeader(false); return; }
+    const shown = this.headerShown;
+    if (near.band || (shown && this.header.matches?.(":hover"))) {
+      if (!shown && !this.pointer.moved) return;
+      const wait = SCROLL_QUIET - (Date.now() - this.scrolledAt);
+      if (!shown && wait > 0) { if (this.timers.bar == null) this.timers.bar = this.later(wait + 16, () => { this.timers.bar = null; this.updateHeader(); }); return; }
+      this.clear("bar"); this.setHeader(true); return;
+    }
+    if (!shown) { this.clear("bar"); return; }
+    if (this.timers.bar == null) this.timers.bar = this.later(BAR_HIDE, () => {
+      this.timers.bar = null;
+      if (!this.near().band && !this.header.matches?.(":hover")) this.setHeader(false);
+    });
   }
-  // Any scroll hides the header; it returns once the text rests and the pointer moves again.
+  // Any scroll hides the header; it returns once the text rests and the pointer moves again in its band.
   scrolled() {
     this.scrolledAt = Date.now(); this.pointer.moved = false;
     try { this.scrollTop = this.adapter.scroller.scrollTop; } catch { /* Detached. */ }
-    if (this.unfolded) this.el.classList.remove("is-header-shown");
+    this.setHeader(false);
   }
   activate(id, { focus = false, keep = null } = {}) {
     const card = this.cards.get(id);
