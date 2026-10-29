@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+- Admins (the team's maintainers, Orbit Identity 0.0.9) have every owner action on other members' decisions: start, end and reopen the vote, context, priority, linked task, permission, links, editing under decision format 2, Apply to task, archive, unarchive and delete. Ballots stay the voter's own and a tie stays the tie-breaker's.
+- An admin's writes into another member's decision record are disabled, with the waiting members in the tooltip and in a quiet line in the Properties panel, until every member runs Orbit Collab 0.0.9; archive, unarchive, delete and Apply to task do not wait.
+- A quiet line in the Properties panel reads "As an admin, you can change {name}'s decision." ("You are changing {name}'s decision as an admin." while editing).
+- Agent requests follow the same rules; a write that waits fails with `admin-wait`. Decisions configures the shared permission checks with Identity's `isAdmin` on load.
+
 ## 0.0.8 — 2026-10-29
 Released with Orbit Collab 0.0.8. The build includes the shared fixes for store layout 2 (member folders, history packing), the property model's new notification properties and the shared translations; Decisions itself did not change.
 

@@ -17,6 +17,8 @@ const { CommentPopover } = require("./popover");
 const { settingsFrom, addSettingsTab } = require("./settings");
 const { t, configureI18n } = require("../../orbit-collab-core/i18n");
 const { followLayout } = require("../../orbit-collab-core/store-layout");
+// Admins (Identity 0.0.9) pass the bundle's edit checks; builds of the core before 0.0.9 have no resolver to configure.
+const permissions = require("../../orbit-collab-core/permissions");
 // The retired comments sidebar's view type: leaves a saved layout still holds are closed on start (R5).
 const RETIRED_VIEW = "orbit-comments";
 const CHANGED = "Source or identity changed. Capture the passage again.";
@@ -53,6 +55,7 @@ class OrbitCommentsPlugin extends Plugin {
     // re-select tool, also used to attach a lost thread again).
     this.popover = new CommentPopover(this); this.reattaching = null;
     this.settings = settingsFrom(null);
+    if (typeof permissions.configurePermissions === "function") permissions.configurePermissions({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
     // Anchor hints live in the store layout's anchors folder: after a switch they are read again from there.
     await followLayout(this, () => { const hints = this.service?.hints; if (hints && !hints.disposed) { hints.loading = null; void hints.load(); } });
