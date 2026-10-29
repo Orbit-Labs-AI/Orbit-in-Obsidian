@@ -32,7 +32,8 @@ const { NotificationDelivery, initialState, validRows, displayName, activityText
 const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, MENTION_REASONS, todoSection, activitySection } = __orbitUse("orbit-collab-core/notify-sections.js");
 const { revealChange } = __orbitUse("orbit-collab-core/changes.js");
 const { archivedPath, protectedPath, safePath, mentionSpans, splitFrontmatter } = __orbitUse("orbit-collab-core/markdown.js");
-const { mayResend, notifyRound } = __orbitUse("orbit-collab-core/activity.js");
+const { mayResend, notifyRound, lineKey } = __orbitUse("orbit-collab-core/activity.js");
+const { configurePermissions } = __orbitUse("orbit-collab-core/permissions.js");
 const { validLogin } = __orbitUse("orbit-collab-core/core.js");
 const { digest } = __orbitUse("orbit-collab-core/markdown.js");
 const { place, inStore, recordFile, followLayout } = __orbitUse("orbit-collab-core/store-layout.js");
@@ -61,6 +62,9 @@ function activityChip(row) {
 const isMention = row => MENTION_CATEGORIES.includes(row?.category) || (row?.category === undefined && Boolean(row?.sender && row?.commentId));
 // Rows fold away in LEAVE_MS when they change section; read marks of to-dos that are no longer listed fade after two weeks.
 const LEAVE_MS = 200;
+// Refreshes wait until the member has not scrolled a list for SETTLE_MS; a same-identity outage (a Git checkout) keeps the
+// list and retries every RETRY_MS, and names itself in the header after STALL_MS.
+const SETTLE_MS = 400, RETRY_MS = 1500, STALL_MS = 4000;
 // Archived to-dos stay 30 days; the snapshots that keep a finished to-do listed until it is archived are capped too.
 const ARCHIVE_KEEP = 30 * DAY, SNAPSHOT_MAX = 500, SNAPSHOT_TOUCH = HOUR, HASH = /^[a-f0-9]{64}$/;
 const PERMISSION = { granted: "System notifications: allowed", denied: "System notifications: blocked. Allow Obsidian in your system notification settings.",
@@ -243,9 +247,13 @@ class ReminderView extends ItemView {
     super(leaf); this.plugin = plugin; this.alive = false; this.generation = 0; this.shell = null; this.viewError = "";
     // Element IDs for aria-labelledby: Obsidian shows any aria-label, including a container's, as a hover tooltip.
     this.uid = `orbit-notify-${Math.random().toString(36).slice(2, 8)}`;
-    this.excerpts = new Map(); this.bodies = new WeakMap(); this.texts = new Map(); this.expanded = new Set(); this.limits = {};
+    // Excerpts: rendered boxes by row, text and source (`byRow`: a row's latest key, mounted at once on the next build).
+    this.excerpts = new Map(); this.byRow = new Map(); this.bodies = new WeakMap(); this.texts = new Map(); this.expanded = new Set(); this.limits = {};
     // Motion between renders: the section each shown row was in and the fold-away in progress.
     this.shown = null; this.leaving = Promise.resolve(); this.viewNote = "";
+    // What the list shows (the signature of its last build, before excerpts), when the member last scrolled it, whether a
+    // pointer or finger holds it, and since when a same-identity refresh has waited for Identity.
+    this.signature = ""; this.scrolled = 0; this.gripping = false; this.stalled = 0;
   }
   getViewType() { return VIEW; }
   getDisplayText() { return t("Orbit notifications"); }
@@ -257,18 +265,31 @@ class ReminderView extends ItemView {
     for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-reviews:changed", "orbit-notify:changed", "orbit-sync:changed", "orbit-moves:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queue()));
     await this.render();
   }
-  queue() { if (!this.alive) return; clearTimeout(this.timer); this.timer = setTimeout(() => { void this.render(); }, 60); }
-  async render() {
+  // Refreshes are batched, and wait while the member scrolls (wheel, scroll, touch or a held scrollbar) until it settles.
+  queue(delay = 60) {
+    if (!this.alive) return;
+    clearTimeout(this.timer); this.timer = setTimeout(() => { const wait = this.busy(); if (wait > 0) this.queue(wait); else void this.render(); }, delay);
+  }
+  // A hold whose release never arrived (the pointer left the window) stops counting after 10 seconds without movement.
+  busy() { const idle = Date.now() - this.scrolled; return this.gripping && idle < 10000 ? SETTLE_MS : Math.max(0, SETTLE_MS - idle); }
+  // `immediate`: the member's own step (a tab, a fold, Show older) draws at once, even right after a scroll.
+  async render(immediate = false) {
     const generation = ++this.generation;
-    // Do not leave the previous identity's rows visible during an async refresh.
-    let liveActor = null, healthy = false;
-    try { const live = this.plugin.provider(); liveActor = live?.getActor(); healthy = this.plugin.current(liveActor, live); } catch { /* Unloading provider. */ }
-    if (!healthy || liveActor !== this.actor) { this.contentEl.replaceChildren(); this.shell = null; this.forget(); }
+    // Another identity's rows never stay visible, and nothing stays once Identity is gone. The same identity's rows stay
+    // while Identity is briefly unhealthy (a Git pull reports diagnostics for a moment); the view retries instead.
+    let live = null, liveActor = null, healthy = false;
+    const read = () => { try { live = this.plugin.provider(); liveActor = live?.getActor() || null; } catch { live = null; liveActor = null; /* Unloading provider. */ } };
+    const kept = () => { read(); return Boolean(live && liveActor && liveActor === this.actor && this.shell?.list.isConnected && this.signature); };
+    read(); try { healthy = this.plugin.current(liveActor, live); } catch { healthy = false; }
+    if (!healthy && kept()) return this.stall();
+    if (!live || liveActor !== this.actor) this.wipe();
     let rows = [], error = "", actor, api;
     try { ({ rows, actor, api } = await this.plugin.snapshot()); }
     catch { error = "Enable matching Orbit Identity and resolve its diagnostics to read notifications."; }
     if (!this.alive || generation !== this.generation) return;
-    this.actor = actor;
+    if (error && kept()) return this.stall();
+    if (actor !== this.actor) this.wipe();
+    this.actor = actor; this.stalled = 0; clearTimeout(this.retryTimer);
     const shell = this.shell?.list.isConnected ? this.shell : (this.shell = this.build()), plugin = this.plugin, now = Date.now();
     // Activity: the feed's entries and the mention reminders it has no row for, newest first.
     const activity = error ? [] : plugin.activityEntries(actor, api, rows);
@@ -282,9 +303,21 @@ class ReminderView extends ItemView {
     const data = { actor, api, error, activity, todo, archived: lists.archived, tab: plugin.tab(), unread: activity.filter(row => !row.read).length,
       todoUnread: todo.filter(row => !plugin.todoRead(row.id)).length, roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
     this.renderHeader(shell, data); this.renderStatus(shell, data);
+    // A refresh that arrives while the member scrolls waits until the list settles (the header is already current).
+    if (!immediate && this.busy() > 0) { this.queue(this.busy()); return; }
     await this.depart(shell.list, data);
     if (!this.alive || generation !== this.generation) return;
     this.renderList(shell, data);
+  }
+  wipe() { this.contentEl.replaceChildren(); this.shell = null; this.forget(); }
+  // Identity is briefly unavailable for the identity shown: keep every row and its state, retry, and say so in the header
+  // only when it lasts.
+  stall() {
+    this.stalled ||= Date.now(); clearTimeout(this.retryTimer); this.retryTimer = setTimeout(() => this.queue(), RETRY_MS);
+    const status = this.shell?.status;
+    if (!status || Date.now() - this.stalled < STALL_MS || status.querySelector(".is-stalled")) return;
+    const item = node(status, "span", undefined, "orbit-notify-status-item is-warning is-stalled"); glyph(item, "loader", "");
+    node(item, "span", t("Waiting for Orbit Identity. The list updates when it is ready.")); status.hidden = false;
   }
   build() {
     const root = this.contentEl; root.replaceChildren();
@@ -317,6 +350,20 @@ class ReminderView extends ItemView {
   // Links inside rendered excerpts open in the workspace (with hover previews); arrow keys move between rows.
   wire(list) {
     const source = target => target.closest?.(".orbit-notify-row")?.dataset.source || "";
+    // Scrolling (wheel, momentum, touch, a held scrollbar) holds refreshes back until it settles (queue).
+    const moved = () => { this.scrolled = Date.now(); };
+    for (const name of ["wheel", "scroll", "touchmove"]) list.addEventListener(name, moved, { capture: true, passive: true });
+    const release = () => { if (this.gripping) { this.gripping = false; moved(); } };
+    list.addEventListener("touchstart", () => { this.gripping = true; moved(); }, { passive: true });
+    for (const name of ["touchend", "touchcancel"]) list.addEventListener(name, release, { passive: true });
+    list.addEventListener("pointerdown", event => {
+      // A press on a scrollbar: the pointer is past the pane's content box (scrollbars are not part of clientWidth).
+      const box = event.target;
+      if (typeof box?.matches !== "function" || !box.matches(".orbit-ui-pane-body, .orbit-notify-list") || event.offsetX < box.clientWidth) return;
+      this.gripping = true; moved();
+      const doc = list.ownerDocument, up = () => { doc.removeEventListener("pointerup", up, true); doc.removeEventListener("pointercancel", up, true); release(); };
+      doc.addEventListener("pointerup", up, true); doc.addEventListener("pointercancel", up, true);
+    });
     list.addEventListener("click", event => {
       const link = event.target.closest?.("a.internal-link");
       if (!link) return;
@@ -337,7 +384,7 @@ class ReminderView extends ItemView {
   }
   select(id) {
     if (this.plugin.tab() === id) return;
-    this.plugin.setTab(id); void this.render();
+    this.plugin.setTab(id); void this.render(true);
   }
   // The title counts everything unread; each tab counts its own unread items.
   renderHeader(shell, data) {
@@ -447,20 +494,59 @@ class ReminderView extends ItemView {
     else for (const row of data.activity) map.set(row.id, row.read ? "read" : activitySection(row));
     return map;
   }
+  // The list is built off-screen first. A build identical to what is shown (same rows, texts, relative times, folds, limits
+  // and the same Identity API) leaves the DOM, the menus and the excerpts as they are, so a sync that changed nothing
+  // never touches the list; only the excerpts are checked again. Otherwise each row gets its cached excerpt before the
+  // swap (heights are final), and every pane keeps its place by the first visible row.
   renderList(shell, data) {
+    const list = shell.list, doc = list.ownerDocument, menus = this.menus, holder = doc.createElement("div"), fills = [];
     this.menus = new Map();
-    const list = shell.list, doc = list.ownerDocument, active = doc.activeElement, focus = list.contains(active) ? this.focusPoint(list, active) : null;
-    const fragment = doc.createDocumentFragment(), fills = [];
-    // Each pane scrolls by itself: its position survives the refresh while the tab stays the same.
-    const scrolls = new Map(list.dataset.tab === data.tab ? [...list.querySelectorAll(".orbit-ui-pane[data-pane]")].map(pane => [pane.dataset.pane, pane.querySelector(".orbit-ui-pane-body")?.scrollTop || 0]) : []);
-    if (data.error) node(fragment, "div", t("Notifications appear here once Orbit Identity is ready."), "orbit-ui-empty");
-    else this.renderPanes(fragment, data, fills);
-    list.replaceChildren(fragment); list.dataset.tab = data.error ? "" : data.tab;
-    for (const pane of list.querySelectorAll(".orbit-ui-pane[data-pane]")) { const top = scrolls.get(pane.dataset.pane), body = pane.querySelector(".orbit-ui-pane-body"); if (top && body) body.scrollTop = top; }
+    if (data.error) node(holder, "div", t("Notifications appear here once Orbit Identity is ready."), "orbit-ui-empty");
+    else this.renderPanes(holder, data, fills);
+    const signature = `${data.tab}\u0000${data.error}\u0000${holder.innerHTML}`;
+    if (signature === this.signature && data.api === this.shownApi && list.dataset.tab === (data.error ? "" : data.tab)) {
+      this.menus = menus;
+      const live = new Map([...list.querySelectorAll(".orbit-notify-row")].map(row => [row.dataset.id, row]));
+      return this.settle(data, fills.map(fill => ({ ...fill, slot: live.get(fill.row.id)?.querySelector(".orbit-notify-excerpt-slot") || fill.slot })));
+    }
+    const active = doc.activeElement, focus = list.contains(active) ? this.focusPoint(list, active) : null;
+    // Positions are read before excerpts move into the new rows.
+    const places = list.dataset.tab === data.tab ? this.places(list) : new Map(), top = list.scrollTop;
+    for (const fill of fills) this.cached(fill.slot, fill.row.id);
+    list.replaceChildren(...holder.childNodes); list.dataset.tab = data.error ? "" : data.tab;
+    this.signature = signature; this.shownApi = data.api;
+    if (top) list.scrollTop = top;
+    this.restore(list, places);
     this.arrive(list, data.tab);
     if (focus) this.refocus(list, focus);
-    // Excerpts of this render are kept; the rest unload once every excerpt of this render has settled.
-    void Promise.allSettled(fills).then(() => { if (data.generation === this.generation) this.sweep(data.generation); });
+    this.settle(data, fills);
+  }
+  // Live excerpts resolve after the swap; a changed text renders once and replaces the cached box. Excerpts of this render
+  // are kept; the rest unload once every excerpt of this render has settled.
+  settle(data, fills) {
+    const done = fills.map(({ slot, row, todo }) => this.fill(slot, row, data, todo));
+    void Promise.allSettled(done).then(() => { if (data.generation === this.generation) this.sweep(data.generation); });
+  }
+  // Each scrolled pane's first visible row and its offset from the pane's top, with the raw scrollTop as the fallback.
+  places(list) {
+    const map = new Map();
+    for (const pane of list.querySelectorAll(".orbit-ui-pane[data-pane]")) {
+      const body = pane.querySelector(".orbit-ui-pane-body");
+      if (!body?.scrollTop) continue;
+      const edge = body.getBoundingClientRect().top;
+      const row = [...body.querySelectorAll(".orbit-notify-row")].find(item => !item.classList.contains("is-leaving") && item.getBoundingClientRect().bottom > edge + 1);
+      map.set(pane.dataset.pane, { top: body.scrollTop, id: row?.dataset.id || "", offset: row ? row.getBoundingClientRect().top - edge : 0 });
+    }
+    return map;
+  }
+  // Rows that arrive above (new activity at the top of Read) or leave there do not move what the member was reading.
+  restore(list, places) {
+    for (const pane of list.querySelectorAll(".orbit-ui-pane[data-pane]")) {
+      const place = places.get(pane.dataset.pane), body = pane.querySelector(".orbit-ui-pane-body");
+      if (!place || !body) continue;
+      const row = place.id && [...body.querySelectorAll(".orbit-notify-row")].find(item => item.dataset.id === place.id);
+      body.scrollTop = row ? row.getBoundingClientRect().top - body.getBoundingClientRect().top - place.offset : place.top;
+    }
   }
   // Rows new to their section (just marked unread, or new arrivals) fade in; a tab's first render shows all at once.
   arrive(list, tab) {
@@ -495,7 +581,7 @@ class ReminderView extends ItemView {
   more(parent, hidden, key) {
     if (hidden <= 0) return;
     const footer = node(parent, "div", undefined, "orbit-notify-footer");
-    textButton(footer, "Show {count} older", () => { this.limits[key] = this.limit(key) + PAGE; void this.render(); }, "mod-quiet").textContent = t("Show {count} older", { count: hidden });
+    textButton(footer, "Show {count} older", () => { this.limits[key] = this.limit(key) + PAGE; void this.render(true); }, "mod-quiet").textContent = t("Show {count} older", { count: hidden });
   }
   // Both tabs are a stack of section panes (notify-sections.js) above their last pane, Read in Activity and Archived in
   // To-do. A pane is a header (chip, count, chevron) and a body that scrolls by itself, newest first. Empty panes fold to
@@ -541,7 +627,7 @@ class ReminderView extends ItemView {
     node(header, "span", String(count), "orbit-ui-count");
     if (!count) { header.setAttribute("aria-disabled", "true"); header.tabIndex = -1; return header; }
     header.tabIndex = 0;
-    const toggle = () => { this.plugin.setPaneOpen(tab, id, !open); void this.render(); };
+    const toggle = () => { this.plugin.setPaneOpen(tab, id, !open); void this.render(true); };
     header.addEventListener("click", toggle);
     header.addEventListener("keydown", event => { if ((event.key === "Enter" || event.key === " ") && event.target === header) { event.preventDefault(); toggle(); } });
     return header;
@@ -664,8 +750,8 @@ class ReminderView extends ItemView {
     this.overflow(main, menu, error);
     item.classList.add("has-overflow");
     if (row.kind !== "notice") this.clickable(item, open); else item.classList.add("is-static");
-    if (reminder) fills.push(this.fill(slot, reminder, data, true));
-    else if (!gone) fills.push(this.fill(slot, row, data));
+    if (reminder) fills.push({ slot, row: reminder, todo: true });
+    else if (!gone) fills.push({ slot, row, todo: false });
   }
   // The card title of an activity row: the note (with the heading of the row's line), the task's or decision's title, a
   // release's title, or the notice itself.
@@ -756,7 +842,7 @@ class ReminderView extends ItemView {
     item.classList.add("has-overflow");
     // One click goes to the to-do's place (the navigation matrix) and clears its dot after it got there; the row stays.
     this.clickable(item, this.rowAction(actor, api, error, async () => { const result = await plugin.openReminder(actor, row.id, api, row); plugin.markTodos([row.id], true, { quiet: true }); return result; }));
-    if (row.kind === "sync" || (row.sender && row.commentId)) fills.push(this.fill(slot, row, data, true));
+    if (row.kind === "sync" || (row.sender && row.commentId)) fills.push({ slot, row, todo: true });
   }
   // The overflow button: a menu of [label, icon, run] entries.
   // The overflow button: a menu of [label, icon, run, action] entries. Each menu item carries `data-orbit-action`, and
@@ -835,7 +921,10 @@ class ReminderView extends ItemView {
   fill(slot, row, data, todo = false) {
     const generation = this.generation;
     return this.plugin.excerptOf(row, data.api, this.texts, { todo }).then(source => {
-      if (!source?.text || generation !== this.generation || !slot.isConnected) return;
+      if (generation !== this.generation || !slot.isConnected) return;
+      // No text right now (a Git checkout can hide the file or the record for a moment): the row keeps the excerpt it
+      // shows. Deleted content never gets here; its row is `gone` and is built without an excerpt.
+      if (!source?.text) { const entry = this.excerpts.get(this.byRow.get(row.id)); if (entry?.box.parentNode === slot) entry.used = generation; return; }
       const row$ = slot.closest(".orbit-notify-row"); if (row$) row$.dataset.source = source.sourcePath || "";
       return this.mount(slot, `${row.id}\u0000${source.sourcePath || ""}\u0000${source.text}\u0000${source.removed || ""}`, source, row.id, data.api);
     }).catch(() => { /* No excerpt: the row keeps its headline and meta line. */ });
@@ -851,7 +940,7 @@ class ReminderView extends ItemView {
       // Plain text shows at once; the rendered Markdown replaces it when ready.
       body.textContent = plainText(source.text, 4000);
       more.type = "button"; more.className = "orbit-ui-more"; more.hidden = true;
-      entry = { key, id, box, body, more, component, used: 0, collapsed: 0 };
+      entry = { key, id, box, body, more, component, used: 0, collapsed: 0, source: source.sourcePath || "" };
       more.addEventListener("click", event => { event.stopPropagation(); if (this.expanded.has(id)) this.expanded.delete(id); else this.expanded.add(id); this.measure(entry); });
       this.excerpts.set(key, entry); this.addChild(component); this.bodies.set(body, entry); this.observer?.observe(body);
       const target = doc.createElement("div");
@@ -860,10 +949,17 @@ class ReminderView extends ItemView {
         body.replaceChildren(...target.childNodes); this.decorate(body, api); this.measure(entry);
       }).catch(() => { /* The plain text stays. */ });
     }
-    entry.used = this.generation;
-    slot.replaceChildren(entry.box, entry.more);
+    entry.used = this.generation; this.byRow.set(id, key);
+    if (entry.box.parentNode !== slot || entry.more.parentNode !== slot) slot.replaceChildren(entry.box, entry.more);
     this.measure(entry);
     return entry.ready;
+  }
+  // A row's last excerpt goes into its new slot while the list is built, so the row has its final height before the swap.
+  cached(slot, id) {
+    const entry = this.excerpts.get(this.byRow.get(id));
+    if (!entry) return;
+    slot.replaceChildren(entry.box, entry.more);
+    const row = slot.closest(".orbit-notify-row"); if (row) row.dataset.source = entry.source;
   }
   measure(entry) {
     if (!entry?.box.isConnected) return;
@@ -899,13 +995,15 @@ class ReminderView extends ItemView {
     for (const [key, entry] of this.excerpts) {
       if (entry.used === generation) continue;
       this.observer?.unobserve(entry.body); this.removeChild(entry.component); entry.box.remove(); entry.more.remove(); this.excerpts.delete(key);
+      if (this.byRow.get(entry.id) === key) this.byRow.delete(entry.id);
     }
   }
   forget() {
     for (const entry of this.excerpts.values()) { this.observer?.unobserve(entry.body); this.removeChild(entry.component); }
-    this.excerpts.clear(); this.texts.clear(); this.expanded.clear(); this.limits = {}; this.viewError = ""; this.viewNote = ""; this.shown = null;
+    this.excerpts.clear(); this.byRow.clear(); this.texts.clear(); this.expanded.clear(); this.limits = {}; this.viewError = ""; this.viewNote = ""; this.shown = null;
+    this.signature = ""; this.shownApi = null; this.stalled = 0; this.menus = new Map();
   }
-  async onClose() { this.alive = false; this.generation++; clearTimeout(this.timer); this.observer?.disconnect(); this.forget(); this.shell = null; this.contentEl.replaceChildren(); }
+  async onClose() { this.alive = false; this.generation++; clearTimeout(this.timer); clearTimeout(this.retryTimer); this.observer?.disconnect(); this.forget(); this.shell = null; this.contentEl.replaceChildren(); }
 }
 class NotifySettings extends PluginSettingTab {
   constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
@@ -970,6 +1068,8 @@ class NotifySettings extends PluginSettingTab {
 module.exports = class OrbitNotifyPlugin extends Plugin {
   async onload() {
     this.active = true; this.lastError = ""; this.device = this.loadDevice();
+    // Admins (Identity's list) may edit others' items; the shared permission checks of this bundle ask Identity.
+    configurePermissions?.({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
     // Account state, release records and event files follow the vault's store layout; a switch redraws the views.
     await followLayout(this, async () => { this.releaseCache?.clear(); await reloadAccountStates(); this.changed(); });
@@ -1031,7 +1131,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       // Account-wide marks for the current identity (reacquired on every call): activity rows and to-dos, to-do archive.
       markRead: (ids, read = true) => this.markReadIds(ids, read), archive: ids => this.archiveIds(ids), restore: ids => this.restoreIds(ids),
       // The overflow menu of a shown to-do: [{ action, label }], and running one of its entries by action.
-      actions: id => this.menuActions(id), runAction: (id, action) => this.runMenuAction(id, action) });
+      actions: id => this.menuActions(id), runAction: (id, action) => this.runMenuAction(id, action),
+      // Board's order of mentions and requests: when this device last told the reader about each record (ms).
+      mentionTimes: ids => this.mentionTimes(ids) });
     this.startCount();
     // Identity hides its fallback reminder count while Notify runs; it listens for this.
     this.changed();
@@ -1066,6 +1168,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     await this.ensureAccount(actor, api);
     const rows = validRows(await api.request({ operation: "reminders.list" })), conflicts = await this.syncRows(actor), releases = await this.releaseRows(actor);
     if (!this.current(actor, api)) throw new Error("Identity changed while reading reminders.");
+    // Mention and request records' reminders, for mentionTimes' fallback to when a reminder arrived.
+    const reminders = rows.filter(row => CANDIDATES.has(row.category) && typeof row.targetId === "string" && row.targetId), key = `${actor}\u0000${reminders.map(row => `${row.targetId}:${row.id}`).join(",")}`;
+    if (this.reminderIds?.key !== key) { this.reminderIds = { key, actor, map: new Map(reminders.map(row => [row.targetId, row.id])) }; this.timesMemo = null; }
     // An archived decision is read-only and asks for no vote: its vote and draft reminders never show or raise a banner.
     return { api, actor, rows: [...rows.filter(row => !(row.kind === "decision" && ["vote", "draft"].includes(row.category) && record(api, "decision", row.targetId)?.archived)), ...conflicts, ...releases] };
   }
@@ -1206,7 +1311,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       modal.open();
     });
   }
-  changed() { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); }
+  // Every change of rows, marks or state ends here: views and Board (mentionTimes) redraw on `orbit-notify:changed`.
+  changed() { this.timesMemo = null; if (this.active) this.app.workspace.trigger("orbit-notify:changed"); }
   schedule() { if (!this.active) return; clearTimeout(this.timer); this.timer = setTimeout(() => { void this.run(() => this.refresh(), false); }, 1000); }
   async run(action, showError = true) {
     try { return await action(); }
@@ -1335,7 +1441,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       if (!Number.isSafeInteger(at)) { const receipt = this.delivery?.receipt(actor, row.id)?.at; at = Number.isSafeInteger(receipt) && receipt <= now ? receipt : now; added[row.id] = at; }
       times.set(row.id, at);
     }
-    if (keep && Object.keys(added).length) this.saveDevice({ seen: Object.fromEntries(Object.entries({ ...seen, ...added }).sort((a, b) => a[1] - b[1]).slice(-SEEN_MAX)) }, { quiet: true });
+    if (keep && Object.keys(added).length) { this.timesMemo = null; this.saveDevice({ seen: Object.fromEntries(Object.entries({ ...seen, ...added }).sort((a, b) => a[1] - b[1]).slice(-SEEN_MAX)) }, { quiet: true }); }
     return times;
   }
   // An activity row is read when a device of the account marked it, or when it is older than the account's feed start.
@@ -1409,6 +1515,65 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       entry.rows = [entry];
       return entry;
     });
+  }
+  // api.mentionTimes(ids): for each mention or request record (Identity task records), the newest `at` of the reader's
+  // Git-feed mention rows that cover it, matched as mentionEntries() does (the page, also its earlier paths; a line in the
+  // record's source range, or a mention row keyed by one of its lines); a re-send of the page (a row of a raised
+  // `orbit_notify_round`) covers every mention in it. Else when the record's reminder arrived on this device. IDs without
+  // a time are absent. Synchronous and never throws; results are kept until the rows change (changed()).
+  mentionTimes(ids) {
+    const times = new Map();
+    try {
+      const api = this.provider(), actor = api?.getActor?.();
+      // Times carry no content, so they stay while Identity is briefly unhealthy (Board's order does not jump during a pull).
+      if (!actor || !Array.isArray(ids) || !ids.length) return times;
+      const memo = this.timesMemo?.actor === actor && this.timesMemo.api === api ? this.timesMemo : (this.timesMemo = { actor, api, values: new Map(), index: this.mentionRows(actor) });
+      const { index, values } = memo, pages = new Map(), newest = (a, b) => (Number.isFinite(a) && a >= (b || 0) ? a : b);
+      const paths = path => [path, ...(index.origins.get(path) || [])];
+      const keys = source => (typeof source?.text === "string" ? source.text.split("\n").slice(0, 50).filter(text => text.includes("@")).map(text => lineKey(text)) : []);
+      const wanted = [...new Set(ids)].filter(id => typeof id === "string" && id && !values.has(id)), sources = new Map();
+      for (const id of wanted) { const source = record(api, "task", id)?.source; if (source?.path) sources.set(id, source); }
+      // A re-send's row is keyed like a mention line's row plus the round: try each line of the page's records, latest rounds first.
+      const resent = path => {
+        if (pages.has(path)) return pages.get(path);
+        const file = this.app.vault.getAbstractFileByPath(path), round = file ? notifyRound(this.app.metadataCache.getFileCache(file)?.frontmatter) : 0;
+        const texts = new Set([...sources.values()].filter(source => source.path === path).flatMap(keys));
+        let at;
+        for (let r = round; r > 0 && r > round - 10; r--) for (const p of paths(path)) for (const key of texts) for (let k = 0; k < 5; k++) at = newest(index.ids.get(rowId(actor, "mention", p, key, k, r)), at);
+        pages.set(path, at); return at;
+      };
+      for (const id of wanted) {
+        const source = sources.get(id);
+        let at;
+        if (source) {
+          const first = Number.isSafeInteger(source.line) ? source.line : -1, end = Number.isSafeInteger(source.endLine) ? Math.min(source.endLine, first + 50) : first;
+          for (const p of paths(source.path)) {
+            for (let line = first; line >= 0 && line <= end; line++) at = newest(index.lines.get(`${p}\u0000${line + 1}`), at);
+            for (const key of keys(source)) for (let k = 0; k < 5; k++) at = newest(index.ids.get(rowId(actor, "mention", p, key, k)), at);
+          }
+          at = newest(resent(source.path), at);
+        }
+        if (!Number.isFinite(at)) {
+          const reminder = this.reminderIds?.actor === actor ? this.reminderIds.map.get(id) : null, seen = reminder ? this.device.seen?.[reminder] : undefined;
+          const receipt = reminder ? this.delivery?.receipt(actor, reminder)?.at : undefined;
+          at = Number.isSafeInteger(seen) ? seen : Number.isSafeInteger(receipt) ? receipt : undefined;
+        }
+        values.set(id, Number.isFinite(at) ? at : null);
+      }
+      for (const id of ids) { const at = values.get(id); if (Number.isFinite(at)) times.set(id, at); }
+    } catch { /* Board falls back to its own order. */ }
+    return times;
+  }
+  // The reader's Git-feed mention rows by ID, by page line (stored and current path) and the earlier paths of moved pages.
+  mentionRows(actor) {
+    const ids = new Map(), lines = new Map(), origins = new Map(), newer = (map, key, at) => { if (!(map.get(key) >= at)) map.set(key, at); };
+    for (const row of this.activity(actor)) {
+      if (row.kind !== "mention" || !Number.isFinite(row.at)) continue;
+      newer(ids, row.id, row.at);
+      for (const path of new Set([row.path, row.origin])) if (path && row.line > 0) newer(lines, `${path}\u0000${row.line}`, row.at);
+      if (row.origin && row.origin !== row.path) { if (!origins.has(row.path)) origins.set(row.path, new Set()); origins.get(row.path).add(row.origin); }
+    }
+    return { ids, lines, origins };
   }
   // Where a page that a row names lives now: the path itself while it exists, else where Identity's moves say the document
   // went (renames and folder moves, from Git and this session), else the stored path ("no longer available").
@@ -3155,6 +3320,7 @@ module.exports = {
   "No system notifications on this device": "本机不支持系统通知",
   "Checking Git activity…": "正在检查 Git 动态…",
   "Git activity up to date": "Git 动态已是最新",
+  "Waiting for Orbit Identity. The list updates when it is ready.": "正在等待 Orbit Identity，就绪后列表会更新。",
   "Git activity unavailable": "Git 动态不可用",
   "System banners need macOS to allow Obsidian to send notifications.": "系统横幅需要 macOS 允许 Obsidian 发送通知。",
   "System banners need Windows to allow Obsidian to send notifications.": "系统横幅需要 Windows 允许 Obsidian 发送通知。",
@@ -3481,7 +3647,12 @@ module.exports = {
   "Could not load this decision": "无法加载这项决策",
   // Every decision linked to a task (task details and the card menu; decision format 2 links)
   "Linked decisions": "关联决策",
-  "Decision: {title}": "决策：{title}"
+  "Decision: {title}": "决策：{title}",
+  // Mentions sort (stored key `activity`): the newest mention notification first.
+  "Latest mention": "最新提及",
+  // Admin controls on others' items (0.0.9): wait for every member's update, named in the tooltip.
+  "Resolve this thread as an admin.": "以管理员身份解决这条讨论。",
+  "Reopen this thread as an admin.": "以管理员身份重新打开这条讨论。"
 };
 
 },
@@ -3904,7 +4075,10 @@ module.exports = {
   "Invalid device readiness record.": "设备就绪记录无效。",
   "A device readiness file must be named <login>--<device>.json.": "设备就绪记录的文件名须为 <login>--<device>.json。",
   "Team settings name who changed them last and when together (changedBy, changedAt).": "团队设置需要同时记录最后修改人和修改时间（changedBy、changedAt）。",
-  "Invalid write time.": "写入时间无效。"
+  "Invalid write time.": "写入时间无效。",
+  "Invalid admin event.": "管理员事件无效。",
+  "Admin changes to others' items wait until every member runs Orbit Collab 0.0.9 or later (waiting: {members}).": "管理员修改他人内容需要等每位成员都用上 Orbit Collab 0.0.9 或更高版本（尚未更新：{members}）。",
+  "Admins can resolve or reopen others' comments but never change their words.": "管理员可以解决或重新打开他人的评论，但不能改动评论内容。"
 };
 
 },
@@ -3951,6 +4125,8 @@ module.exports = {
   "Enable Orbit Comments to read and write comments.": "请启用 Orbit Comments 以读写评论。",
   "Enable Orbit Comments to use comments.": "请启用 Orbit Comments 以使用评论。",
   "The comment provider is incompatible. Update the collaboration plugins together.": "评论服务不兼容。请将各协作插件一起更新到最新版本。",
+  // An admin's Resolve or Reopen on another member's document thread.
+  "As an admin, you can resolve or reopen {member}'s thread.": "你是管理员，可以解决或重新打开 {member} 的讨论。",
 };
 
 },
@@ -4045,7 +4221,8 @@ module.exports = {
   "A comment on the whole document has no range to change.": "针对整篇文档的评论没有可更改的范围。",
   "Select the new passage in the thread's document.": "请在这条讨论所在的文档中选择新的文字。",
   "Only members who may edit the document can change a comment's range.": "只有可以编辑该文档的成员才能更改评论范围。",
-  "This passage is too long to keep as a comment range.": "这段文字太长，无法作为评论范围。"
+  "This passage is too long to keep as a comment range.": "这段文字太长，无法作为评论范围。",
+  "Only the comment owner can resolve it.": "只有评论作者可以解决这条讨论。"
 };
 
 },
@@ -4472,6 +4649,9 @@ module.exports = {
   "Voting reopened until {date}.": "投票已重新开始，截止到 {date}。",
   "An open vote has no result: choose Closed, or no result.": "进行中的投票没有结果：请选择“已结束”，或不选结果。",
   "Explicit confirmation, a result of an ended vote and a linked task are required.": "需要明确确认、已结束投票的结果以及关联任务。",
+  // An admin on another member's decision.
+  "As an admin, you can change {name}'s decision.": "你是管理员，可以修改 {name} 的决策。",
+  "You are changing {name}'s decision as an admin.": "你正在以管理员身份修改 {name} 的决策。",
 };
 
 },
@@ -4836,6 +5016,12 @@ module.exports = {
   "The team settings changed meanwhile. Reopen the settings to see them, or save to keep your draft.": "团队设置刚刚有变化。重新打开设置即可查看，或保存以保留你的草稿。",
   "Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own; otherwise these settings stay on this device.": "由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里；否则这些设置只保存在本机。",
   "Team settings · managed by {maintainers}": "团队设置 · 由 {maintainers} 统一管理",
+  "Admin": "管理员",
+  "Admins": "管理员",
+  "{members} may resolve others' comments and change others' tasks, documents and decisions.": "{members} 可以解决他人的评论，并修改他人的任务、文档和决策。",
+  "Nobody: Orbit Sync's team file names no maintainers.": "暂无：Orbit Sync 的团队文件没有指定维护者。",
+  "Admin changes to others' comments and decisions wait until {members} run Orbit Collab 0.0.9 or later.": "管理员修改他人的评论和决策，需要等 {members} 用上 Orbit Collab 0.0.9 或更高版本。",
+  "Admin changes to others' comments and decisions wait until every member's devices record Orbit Collab 0.0.9 or later.": "管理员修改他人的评论和决策，需要等每位成员的所有设备都记录为 Orbit Collab 0.0.9 或更高版本。",
 };
 
 },
@@ -5311,17 +5497,19 @@ function entityId(kind, id) {
   if (kind === "ballot" || kind === "reaction") return typeof id === "string" && UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
   return typeof id === "string" && UUID.test(id);
 }
-// The journal's envelope rules (core.js), applied to an event read from Git before Identity has loaded it.
+// The journal's envelope rules (core.js), applied to an event read from Git before Identity has loaded it. An admin
+// event (0.0.9) carries `admin: true`, never on a creation and only for comments, decisions and tasks.
 function parseEvent(path, blob) {
   try {
     if (typeof blob?.text !== "string" || Buffer.byteLength(blob.text, "utf8") > MAX_EVENT) return null;
-    const event = JSON.parse(blob.text);
-    if (!plain(event) || Object.keys(event).sort().join(",") !== "actor,at,entity,entityId,id,parents,patch,schema" || event.schema !== 1 || !UUID.test(event.id)
+    const event = JSON.parse(blob.text), marked = plain(event) && has(event, "admin");
+    if (!plain(event) || Object.keys(event).sort().join(",") !== (marked ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema")
+      || (marked && (event.admin !== true || !["comment", "decision", "task"].includes(event.entity))) || event.schema !== 1 || !UUID.test(event.id)
       || path !== eventHome(path, event) || !validLogin(event.actor) || !iso(event.at) || !entityId(event.entity, event.entityId) || !plain(event.patch)
       || !Array.isArray(event.parents) || event.parents.length > 1000 || new Set(event.parents).size !== event.parents.length
       || event.parents.some(id => typeof id !== "string" || !UUID.test(id) || id === event.id)) return null;
     const creation = !event.parents.length;
-    if (!Object.keys(event.patch).length || (creation ? event.patch.owner !== event.actor : has(event.patch, "owner"))) return null;
+    if (!Object.keys(event.patch).length || (creation ? marked || event.patch.owner !== event.actor : has(event.patch, "owner"))) return null;
     validateFields(event.entity, event.patch, creation);
     return event;
   } catch { return null; }
@@ -6870,26 +7058,36 @@ module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLog
 // One model for documents (orbit_permission/orbit_editors/orbit_priority), tasks and decisions.
 const PERMISSIONS = Object.freeze(["team", "participants", "owner"]);
 const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+// The team's admins (its maintainers) may edit every item. One resolver per bundle, registered by the plugin early in
+// onload; without one nobody is admin. It must be cheap and never throw; a throw counts as "not admin".
+let adminResolver = null;
+function configurePermissions({ isAdmin } = {}) { adminResolver = typeof isAdmin === "function" ? isAdmin : null; }
+function isAdmin(login) {
+  if (!adminResolver || typeof login !== "string" || !login) return false;
+  try { return adminResolver(login) === true; } catch { return false; }
+}
 function normalizePriority(value) { return PRIORITIES.includes(value) ? value : "none"; }
-function canEdit(record, actor) {
+// `admin: false` asks for the member's own rights: background work (reconciling, projecting) never acts on an admin's
+// rights alone, so an admin's device writes into others' protected items only when the admin asks it to.
+function canEdit(record, actor, { admin = true } = {}) {
   if (!actor || !record || Object.keys(record.conflicts || {}).length) return false;
   const value = record.values || record;
-  if (value.owner === actor) return true;
+  if (value.owner === actor || (admin && isAdmin(actor))) return true;
   const mode = value.permission || "team";
   if (mode === "team") return true;
   if (mode !== "participants") return false;
   return [...(record.assignees || []), value.assignee, ...(value.eligible || []), ...(value.editors || [])].includes(actor);
 }
-// Permission and editor policy changes stay owner-only.
-function canChangePolicy(record, actor) { return canEdit(record, actor) && (record.values || record).owner === actor; }
+// Permission and editor policy changes stay with the owner (and the team's admins).
+function canChangePolicy(record, actor) { return canEdit(record, actor) && ((record.values || record).owner === actor || isAdmin(actor)); }
 function assertCanEdit(record, actor, patch = {}) {
   if (!canEdit(record, actor)) throw new Error("You do not have permission to edit this item.");
   const value = record.values || record;
-  if (["permission", "editors"].some(field => Object.prototype.hasOwnProperty.call(patch, field)) && value.owner !== actor) {
+  if (["permission", "editors"].some(field => Object.prototype.hasOwnProperty.call(patch, field)) && value.owner !== actor && !isAdmin(actor)) {
     throw new Error("Only the owner can change permissions.");
   }
 }
-module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChangePolicy, assertCanEdit };
+module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChangePolicy, assertCanEdit, configurePermissions, isAdmin };
 
 },
 "orbit-collab-core/markdown.js": (module, exports) => {
@@ -7854,6 +8052,9 @@ const DECISION_FORMAT = 2;
 const EDITING_OFF = "Decision editing is not switched on for this team yet.";
 const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
 const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
+// Admin events (see envelope): refused while a member's device runs a build before 0.0.9, and never for comment words.
+const ADMIN_WAITING = "Admin changes to others' items wait until every member runs Orbit Collab 0.0.9 or later (waiting: {members}).";
+const ADMIN_WORDS = "Admins can resolve or reopen others' comments but never change their words.";
 // History packs: settled topics (decisions that are not open, resolved threads, old deletions) leave `events/` for
 // immutable pairs of a body (the events exactly as their loose files held them) and a small index. Startup reads only
 // the indexes; a body is read when something needs its records. Builds that predate packs never read this folder.
@@ -8054,8 +8255,12 @@ function validateFields(kind, values, full = false) {
 function validateRecord(kind, id, values) {
   if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
 }
+// An admin event (an admin's write into another member's record, from 0.0.9) carries `admin: true`; nothing else may
+// appear there. Builds before 0.0.9 reject the key, so writing it waits for the team (Journal adminReady).
+const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
 function envelope(event) {
-  ensure(plain(event) && Object.keys(event).sort().join(",") === "actor,at,entity,entityId,id,parents,patch,schema", "Invalid event envelope.");
+  const keys = plain(event) && has(event, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
+  ensure(plain(event) && Object.keys(event).sort().join(",") === keys && (!has(event, "admin") || event.admin === true), "Invalid event envelope.");
   ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
   ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
   array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
@@ -8144,14 +8349,18 @@ function project(kind, id, events) {
   }
   ensure(order.length === events.length, "Cyclic event history.");
   for (const event of events) {
-    if (kind !== "task") ensure(event.actor === owner, `Only the owner may write ${kind} history.`);
+    // A marked event never creates a record and exists only for comments, decisions and tasks. Who is an admin is the
+    // write path's guard (Journal.mutate), as for tasks: the projection cannot know the list deterministically.
+    const admin = event.admin === true;
+    if (admin) ensure(event.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
+    if (kind !== "task") ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved"))), `Only the owner may write ${kind} history.`);
     if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
     if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
     if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
     if (event.parents.length) {
       ensure(!has(event.patch, "owner"), "Owner is immutable.");
       for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
-      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner, "Only the owner can change permissions.");
+      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner || admin, "Only the owner can change permissions.");
     }
   }
   const allParents = new Set(events.flatMap((event) => event.parents));
@@ -8522,9 +8731,13 @@ function gitIgnores(base, paths) {
 }
 
 class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null }) {
+  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null }) {
     this.adapter = adapter;
     this.actor = actor;
+    // The team's admins (Identity: its maintainers) and whether every member runs a build that reads admin events
+    // (`true`, or Identity's adminReadiness() shape { ready, waiting }). Without them nobody writes admin events.
+    this.adminOf = typeof isAdmin === "function" ? isAdmin : () => false;
+    this.adminReadyOf = typeof adminReady === "function" ? adminReady : () => false;
     // Team settings from Identity (`team.json`): the tie-breaker and the decision format. Without them: no tie-breaker,
     // format 1, so format-2 data is read but never written.
     this.team = typeof team === "function" ? team : () => null;
@@ -8571,6 +8784,19 @@ class Journal {
     return pending;
   }
   errors() { return clone(this.diagnostics); }
+  isAdmin(login) { try { return validLogin(login) && this.adminOf(login) === true; } catch { return false; } }
+  // { ready, waiting }: whether admin events may be written now, and who still runs an older build.
+  adminGate() {
+    let value;
+    try { value = this.adminReadyOf(); } catch { value = false; }
+    const ready = value === true || (plain(value) && value.ready === true);
+    return { ready, waiting: ready || !plain(value) || !Array.isArray(value.waiting) ? [] : value.waiting.filter(validLogin) };
+  }
+  // Refuses an admin write while older builds would reject its event; the message names who still has to update.
+  assertAdminReady() {
+    const gate = this.adminGate();
+    if (!gate.ready) throw Object.assign(new Error(ADMIN_WAITING), { values: { members: gate.waiting.join(", ") || "?" } });
+  }
   teamSettings() { try { return teamOf(this.team()); } catch { return teamOf(null); } }
   // Non-blocking notices ({path, message, detail?}): skipped pack files, oversized records and packing stops.
   notices() { return clone([...this.notes, ...this.passNotes]); }
@@ -9178,7 +9404,14 @@ class Journal {
       }
       const conflicts = Object.keys(previous?.conflicts || {});
       ensure(!conflicts.length || (resolve && conflicts.every((field) => has(patch, field))), "Review and explicitly resolve every conflicting field before writing.");
-      if (previous && kind !== "task") ensure(previous.values.owner === actor, "You can edit only your own record.");
+      // An admin's write into another member's record carries the admin mark where builds would otherwise reject it: any
+      // change of a decision, the resolved state of a comment, a task's permission or editors. Others' tasks stay open
+      // to everyone the task allows, without a mark.
+      const foreign = Boolean(previous) && previous.values.owner !== actor, admin = foreign && this.isAdmin(actor);
+      const marked = admin && (kind === "task" ? ["permission", "editors"].some((field) => has(patch, field)) : ADMIN_KINDS.includes(kind));
+      if (previous && kind !== "task" && !(admin && ADMIN_KINDS.includes(kind))) ensure(previous.values.owner === actor, "You can edit only your own record.");
+      if (marked && kind === "comment") ensure(Object.keys(patch).every((field) => field === "resolved"), ADMIN_WORDS);
+      if (marked) this.assertAdminReady();
       if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
       const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
       validateFields(kind, values, true);
@@ -9187,7 +9420,7 @@ class Journal {
       ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)), ARCHIVED);
       if (previous) {
         for (const field of frozenFields(kind)) if (has(patch, field)) ensure(stable(patch[field]) === stable(fieldValue(kind, previous.values, field)), `${field} is immutable. Create a new record for a revised definition.`);
-        if (kind === "task") assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
+        if (kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
       }
       if (kind === "member") {
         const tokens = [values.label, ...(values.aliases || [])].map(value => value.normalize("NFKC").toLowerCase());
@@ -9251,7 +9484,8 @@ class Journal {
         if (kind !== "comment") return;
         const type = values.decisionId ? "decision" : "task", target = values.decisionId || values.taskId;
         const topic = values.documentId ? this.externalDocument(values, id) : requireRecord(type, target);
-        assertCanEdit(topic, actor);
+        // Admins pass the topic's permission (they may edit every item), also without a permission resolver.
+        if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);
         if (values.documentId) {
           ensure(values.parentId ? values.documentId !== id : values.documentId === id, "A document topic ID must be its root comment ID.");
           if (values.parentId) {
@@ -9276,10 +9510,10 @@ class Journal {
         ensure(!comment.values.decisionId || !this.archived("decision", comment.values.decisionId), "This decision is archived. Restore it before changing it, voting or commenting.");
         const topic = comment.values.documentId ? this.externalDocument(comment.values, comment.id)
           : requireRecord(comment.values.decisionId ? "decision" : "task", comment.values.decisionId || comment.values.taskId);
-        assertCanEdit(topic, actor);
+        if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);
       };
       checkComment(); checkReaction();
-      const event = { schema: VERSION, id: newId(), entity: kind, entityId: id, actor, at,
+      const event = { schema: VERSION, id: newId(), entity: kind, entityId: id, actor, ...(marked ? { admin: true } : {}), at,
         parents: previous?.heads || [], patch: previous ? clone(patch) : values };
       envelope(event);
       const body = `${JSON.stringify(event, null, 2)}\n`;
@@ -9291,7 +9525,8 @@ class Journal {
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
       ensure(this.actor() === actor, "Identity changed before the journal append.");
-      if (previous && kind === "task") assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
+      if (previous && kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
+      if (marked) this.assertAdminReady();
       checkComment(); checkReaction();
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the journal append.");
@@ -9389,7 +9624,8 @@ class Journal {
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       const receipt = this.receipts.get(receiptId);
       ensure(receipt, "This deletion no longer exists. Refresh to see the current list.");
-      ensure(receipt.actor === actor, "Only the member who deleted these items can restore them.");
+      // Admins may undo anyone's deletion: receipts are separate files whose readers never check who wrote them.
+      ensure(receipt.actor === actor || this.isAdmin(actor), "Only the member who deleted these items can restore them.");
       ensure(receipt.entities.some(([kind, id]) => this.hiddenRecords.has(`${kind}/${id}`) || this.isColdKey(`${kind}/${id}`)), "These items' events are no longer in the vault. Restore them from Git history.");
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the restore.");
@@ -9412,7 +9648,8 @@ class Journal {
       ensure(FLAGGABLE.archived.includes(kind) && validId(kind, id), "Only decisions can be archived.");
       const record = this.get(kind, id);
       ensure(record, "This item no longer exists. Refresh to see the current list.");
-      ensure(record.values.owner === actor, "You can archive only your own decisions.");
+      // Admins archive others' decisions too: flags are separate files whose readers never check who wrote them.
+      ensure(record.values.owner === actor || this.isAdmin(actor), "You can archive only your own decisions.");
       ensure(!record.archived, "This decision is already archived.");
       ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before archiving.");
       const flag = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), flag: "archived", entities: [[kind, id]] };
@@ -9435,7 +9672,7 @@ class Journal {
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       const record = this.get(kind, id);
       ensure(record?.archived, "This decision is not archived. Refresh to see the current list.");
-      ensure(record.values.owner === actor, "You can restore only your own decisions.");
+      ensure(record.values.owner === actor || this.isAdmin(actor), "You can restore only your own decisions.");
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before restoring.");
       for (const flag of this.flagged.get(`${kind}/${id}`) || []) {
@@ -9495,7 +9732,9 @@ class Journal {
       ensure(PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted.");
       const record = this.get(kind, id);
       ensure(record, "This item no longer exists. Refresh to see the current list.");
-      ensure(record.values.owner === actor, "You can delete only your own comments and decisions.");
+      // Admins may delete others' decisions (a receipt, like a flag, is never checked for its writer); comments stay with
+      // their authors.
+      ensure(record.values.owner === actor || (kind === "decision" && this.isAdmin(actor)), "You can delete only your own comments and decisions.");
       ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before deleting.");
       const keys = this.purgeTargets(kind, id);
       const receipt = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), entities: keys.map((key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)]) };

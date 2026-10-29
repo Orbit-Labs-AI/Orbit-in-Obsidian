@@ -29,6 +29,9 @@ const __orbitModules = {
 
 const { Plugin, Modal, Component, MarkdownView, MarkdownRenderer, MarkdownRenderChild, Notice, EditorSuggest, TFile, Scope, Menu, setIcon } = require("obsidian");
 const { t, language, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
+// Admins (Identity 0.0.9) pass the bundle's edit checks; builds of the core before 0.0.9 have no resolver to configure.
+const permissions = __orbitUse("orbit-collab-core/permissions.js");
+const { adminAccess, manages, assertAdminReady, adminWaitText } = __orbitUse("orbit-decisions/src/admin.js");
 const { safePath, archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
 const { place, inStore, followLayout } = __orbitUse("orbit-collab-core/store-layout.js");
 // decisionState: the vote as every device computes it from its records (phase, effective deadline, counts, result).
@@ -755,6 +758,9 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.reopenEl = element(this.content, "section", undefined, "orbit-decisions-owner orbit-decisions-reopen");
     this.reopenEl.hidden = true;
     this.ownerStatus = feedbackLine(this.content);
+    // An admin on another member's decision reads, quietly, whose decision their changes go to (or what they wait for).
+    this.adminHint = element(this.sideEl, "p", "", "orbit-decisions-admin-hint");
+    this.adminHint.hidden = true;
     // Links to tasks, pages and other decisions, and the decisions that link here (decision format 2).
     this.linksEl = element(this.content, "section", undefined, "orbit-decisions-links");
     this.linksEl.hidden = true;
@@ -975,6 +981,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     } catch (error) {
       this.canEdit = false;
       this.canManage = false;
+      this.canManageUngated = false;
       this.bannerEl.hidden = false;
       this.bannerEl.dataset.tone = "error";
       this.bannerEl.textContent = t("Read-only: {message} Use More > Refresh after repairing the journal.", { message: errorMessage(error) });
@@ -1006,6 +1013,9 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.actor = api ? api.getActor() || null : this.actor || null;
     this.canEdit = false;
     this.canManage = false;
+    this.canManageUngated = false;
+    Object.assign(this, { manages: false, asAdmin: false, adminBlocked: false, adminWait: "" });
+    if (this.adminHint) this.adminHint.hidden = true;
     this.taskButton.hidden = !decision?.values.taskId;
     this.taskButton.title = t(boardProvider(app) ? "Open in Orbit Board" : "Requires Orbit Board with API v1");
     this.content.hidden = this.sideEl.hidden = !decision;
@@ -1092,8 +1102,17 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.archivedEl.hidden = !archived;
     if (archived) this.archivedEl.textContent = archivedText(api, decision.archived);
     this.canEdit = writable && allowed && vote?.phase === "voting" && !this.busy && !archived;
-    this.canManage = writable && values.owner === this.actor && !this.busy && !archived;
-    this.canArchive = writable && values.owner === this.actor && !this.busy && typeof api?.archive === "function";
+    // The owner's steps, also for an admin (Identity 0.0.9) on another member's decision: writes into that member's
+    // record wait until every member runs 0.0.9 (`adminBlocked`, the controls stay disabled with the waiting members as
+    // their tooltip); archive, unarchive and delete do not wait.
+    const access = adminAccess(api, this.actor);
+    this.manages = Boolean(this.actor) && (values.owner === this.actor || access.admin);
+    this.asAdmin = this.manages && values.owner !== this.actor;
+    this.adminBlocked = this.asAdmin && !access.ready;
+    this.adminWait = this.adminBlocked ? adminWaitText(access.waiting) : "";
+    this.canManage = writable && this.manages && !this.adminBlocked && !this.busy && !archived;
+    this.canManageUngated = writable && this.manages && !this.busy && !archived;
+    this.canArchive = writable && this.manages && !this.busy && typeof api?.archive === "function";
     // A review decision follows its page: options perform review steps, owner steps move to the page.
     this.review = !stale ? reviewsByDecision(app).get(this.id) || null : null;
     this.reviewWritable = writable && !archived && !this.busy;
@@ -1123,6 +1142,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.renderSuperseded(incoming);
     this.renderLinks(values, decision, api, incoming, writable && !conflict);
     this.renderEditMode(values, decision, stale || conflict);
+    this.renderAdminHint(values, api, writable);
     this.scheduleDeadline(vote?.deadline || "", vote?.phase || "");
   }
 
@@ -1162,7 +1182,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       const api = await freshIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
       const decision = api.get("decision", this.id);
-      if (!decision || decision.values.owner !== actor) throw new Error("Only the owner can update a conflict-free decision.");
+      if (!decision || !manages(api, decision, actor)) throw new Error("Only the owner can update a conflict-free decision.");
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
       if (archive) await api.archive("decision", this.id, { expectedHeads: decision.heads });
       else await api.unarchive("decision", this.id);
@@ -1210,7 +1230,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.permissionInput = pick("permission", control => { for (const [value, label] of Object.entries(PERMISSION_LABELS)) option(control, value, t(label)); });
     }
     // An archived decision shows plain values, even to its owner.
-    const cells = this.factCells, owner = Boolean(this.actor) && values.owner === this.actor && !this.archived;
+    const cells = this.factCells, owner = Boolean(this.manages) && !this.archived;
     const setText = (key, text) => { cells[key].text.textContent = text; };
     cells.owner.text.replaceChildren();
     if (values.owner) person(cells.owner.text, api, values.owner); else setText("owner", t("Unknown"));
@@ -1228,6 +1248,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       cells[key].text.hidden = owner;
       control.hidden = !owner;
       control.disabled = !this.canManage || unavailable;
+      if (control.title !== this.adminWait) control.title = this.adminWait;
     }
     // Decision format 2 lists the linked task with the other links (its first task link), not as a property.
     cells.taskId.term.hidden = cells.taskId.cell.hidden = Boolean(this.format2);
@@ -1287,11 +1308,13 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.contextBody.replaceChildren();
       if (context) renderMarkdown(this, this.contextBody, context, this.plugin.app, this.sourcePath);
     }
-    const editable = this.canManage && !explained && !this.review;
+    const editable = this.canManage && !explained && !this.review, waiting = this.adminBlocked && !this.archived && !explained && !this.review;
     if (this.editingContext && !editable && !this.busy) { this.editingContext = false; this.releaseKeys(); }
     this.contextBody.hidden = !context || this.editingContext;
     this.contextEditor.hidden = !this.editingContext;
-    this.contextButton.hidden = !editable || this.editingContext;
+    this.contextButton.hidden = !(editable || waiting) || this.editingContext;
+    this.contextButton.disabled = !editable;
+    this.contextButton.title = waiting ? this.adminWait : "";
     setLabel(this.contextButton, t(context ? "Edit context" : "Add context"));
     this.contextEl.hidden = !context && !this.editingContext && this.contextButton.hidden;
   }
@@ -1584,7 +1607,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
   // for a new one under decision format 2), Apply to task (a result to apply), Archive and Delete. Nothing is left to end
   // once the deadline passed. The context editor's draft is kept here too.
   updateOwner(values, api, unavailable, vote) {
-    const owner = Boolean(this.actor) && values.owner === this.actor;
+    // The owner, or an admin on another member's decision (Identity 0.0.9).
+    const owner = Boolean(this.manages);
     if (!this.ownerDraft || (!this.ownerDraft.dirty && this.ownerDraft.revision !== this.decisionRevision)) {
       this.ownerDraft = { rationale: values.rationale || "", dirty: false, revision: this.decisionRevision };
     }
@@ -1596,7 +1620,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     // Decision format 2: ending a running tie that someone else breaks ends voting now, and the vote waits for their
     // choice.
     const plan = owner && phase === "voting" && !unavailable && !frozen
-      ? endPlan(this.lastDecision, vote, { actor: this.actor, tieBreaker: tieBreakerOf(api), review: Boolean(this.review), stopTie: Boolean(this.format2) }) : null;
+      ? endPlan(this.lastDecision, vote, { actor: this.actor, tieBreaker: tieBreakerOf(api), review: Boolean(this.review), stopTie: Boolean(this.format2), admin: Boolean(this.asAdmin) }) : null;
     if (this.choosing && plan?.code !== "choose") this.choosing = false;
     if (this.reopening && !["ended", "closed"].includes(phase)) this.reopening = false;
     // Decision format 2: the owner edits a draft or an open vote in place (a closed one is reopened first). Before it, a
@@ -1605,12 +1629,14 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.canEditDefinition = definable && this.canManage;
     this.editButton.hidden = !definable || this.choosing || Boolean(this.editing);
     this.editButton.disabled = !this.canManage;
+    // While an admin's change to another member's decision waits, its controls say for whom.
+    for (const control of [this.editButton, this.closeButton]) control.title = this.adminWait;
     this.editHint.hidden = !(owner && !this.format2 && this.teamKnown && ["draft", "open"].includes(status) && !frozen && !unavailable);
     this.editHint.textContent = this.editHint.hidden ? "" : t("Editing the question, options and voting rules turns on with decision format 2 (Orbit Identity settings → Team decisions).");
     this.renderTieChoice(values, plan);
     if (owner && api && !this.archived) this.renderDeleteButton(armedText(cascadeCounts(api, this.id)));
     this.deleteButton.hidden = !owner || this.archived;
-    this.deleteButton.disabled = !this.canManage;
+    this.deleteButton.disabled = !this.canManageUngated;
     this.archiveButton.hidden = !owner || typeof api?.archive !== "function" || this.choosing;
     setLabel(this.archiveButton, t(this.archived ? "Unarchive" : "Archive"));
     const glyph = this.archiveButton.querySelector(".orbit-decisions-glyph");
@@ -1634,7 +1660,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
     // A result to apply: one its owner recorded, or one the votes (or a tie-break) gave at the deadline.
     this.applyButton.hidden = !owner || !["ended", "closed"].includes(phase) || !vote?.outcome || !values.taskId || frozen;
     this.applyButton.classList.toggle("mod-primary", !this.applyButton.hidden);
-    this.applyButton.disabled = !this.canManage || unavailable;
+    // Applying the result writes the task, not the decision: an admin needs no wait for it.
+    this.applyButton.disabled = !this.canManageUngated || unavailable;
     this.updateOwnerDraftLabel();
   }
 
@@ -1718,7 +1745,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
       const api = await freshIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
       const decision = api.get("decision", this.id);
-      if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
+      if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
+      assertAdminReady(api, decision, actor);
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
       const patch = withMovedLinks(api, decision.values, { status: "open", ...(mode === "reopen" && decision.values.outcome ? { outcome: "" } : {}) });
       await queued(this.plugin, () => api.mutate("decision", this.id, patch, { expectedHeads: decision.heads }));
@@ -1781,7 +1809,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
       const api = await freshIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
       const decision = api.get("decision", this.id);
-      if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
+      if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
+      assertAdminReady(api, decision, actor);
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
       if (teamOf(api).decisionFormat < 2) throw new Error(EDITING_OFF);
       const patch = withMovedLinks(api, decision.values, { ...(decision.values.status !== "open" ? { status: "open" } : {}), ...(decision.values.outcome ? { outcome: "" } : {}), closesAt });
@@ -1801,7 +1830,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (!this.canManage || this.busy || !this.lastDecision) return;
     const actor = this.actor, decision = this.lastDecision, api = provider(this.plugin.app);
     if (!choice) {
-      const plan = endPlan(decision, voteState(api, decision), { actor, tieBreaker: tieBreakerOf(api), review: Boolean(this.review), stopTie: Boolean(this.format2) });
+      const plan = endPlan(decision, voteState(api, decision), { actor, tieBreaker: tieBreakerOf(api), review: Boolean(this.review), stopTie: Boolean(this.format2), admin: Boolean(this.asAdmin) });
       if (plan.code === "choose") { this.chooseTie(); return; }
       if (!plan.ok) throw endRefusal(plan, api);
     }
@@ -1842,7 +1871,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
       const api = await freshIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
       const decision = api.get("decision", this.id);
-      if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
+      if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
+      assertAdminReady(api, decision, actor);
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
       if (text !== (decision.values.rationale || "")) await queued(this.plugin, () => api.mutate("decision", this.id, withMovedLinks(api, decision.values, { rationale: text }), { expectedHeads: decision.heads }));
       this.ownerDraft = null;
@@ -1866,7 +1896,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
       const api = await freshIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
       const decision = api.get("decision", this.id);
-      if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
+      if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
+      assertAdminReady(api, decision, actor);
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
       if (name === "taskId" && value) checkTask(api, value);
       if ((decision.values[name] || { priority: "none", permission: "team" }[name] || "") === value) return;
@@ -1880,7 +1911,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   // True deletion through Identity; the dialog closes afterwards and every view of it disappears.
   async deleteDecision() {
-    if (!this.canManage || this.busy) return;
+    if (!this.canManageUngated || this.busy) return;
     const actor = this.actor;
     const expected = this.decisionRevision;
     this.busy = true;
@@ -1889,7 +1920,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       const api = await freshIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before deleting. Nothing was deleted.");
       const decision = api.get("decision", this.id);
-      if (!decision || decision.values.owner !== actor) throw new Error("Only the owner can delete this decision.");
+      if (!decision || !manages(api, decision, actor)) throw new Error("Only the owner can delete this decision.");
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
       await this.plugin.deleteDecision(this.id, decision.heads);
       this.closeDialog?.();
@@ -2148,7 +2179,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   // (superseded by, follow-ups, related). Its owner adds links through the shared pickers and removes them with ×; the
   // other side's links are changed there.
   renderLinks(values, decision, api, incoming, writable) {
-    const editable = writable && Boolean(this.format2) && values.owner === this.actor && !this.archived && !this.review && !this.busy;
+    const editable = writable && Boolean(this.format2) && Boolean(this.manages) && !this.adminBlocked && !this.archived && !this.review && !this.busy;
     const rows = [...outgoingLinks(values).map(link => this.linkRow(link, api)),
       ...incoming.map(entry => this.linkRow({ kind: "decision", target: entry.record.id, relation: entry.relation }, api, true, entry.record))];
     const show = rows.length > 0 || editable;
@@ -2226,7 +2257,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
       const api = await freshIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
       const decision = api.get("decision", this.id);
-      if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
+      if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
+      assertAdminReady(api, decision, actor);
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
       if (teamOf(api).decisionFormat < 2) throw new Error(EDITING_OFF);
       // Against the pages' current paths, so a moved page's link is removed by its row and stored at its new path.
@@ -2482,6 +2514,17 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.renderEditEffects();
   }
 
+  // An admin on another member's decision: whose decision a change goes to, or the members an admin change waits for.
+  renderAdminHint(values, api, writable) {
+    const show = Boolean(this.asAdmin) && writable && !this.review;
+    this.adminHint.hidden = !show;
+    if (!show) return;
+    const name = personName(api, values.owner);
+    const text = this.adminBlocked ? this.adminWait : this.editing || this.editingContext ? t("You are changing {name}'s decision as an admin.", { name })
+      : t("As an admin, you can change {name}'s decision.", { name });
+    if (this.adminHint.textContent !== text) this.adminHint.textContent = text;
+  }
+
   cancelEdit() {
     if (!this.editing || this.busy) return;
     this.endEdit();
@@ -2509,7 +2552,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
       const api = await freshIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
       const decision = api.get("decision", this.id);
-      if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
+      if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
+      assertAdminReady(api, decision, actor);
       if (decision.archived) throw new Error("This decision is archived. Restore it before changing it, voting or commenting.");
       if (!["draft", "open"].includes(decision.values.status)) throw new Error("Only a draft or an open vote can change. Reopen voting first.");
       if (teamOf(api).decisionFormat < 2) throw new Error(EDITING_OFF);
@@ -3530,6 +3574,7 @@ class CreatedModal extends Modal {
 
 module.exports = class OrbitDecisionsPlugin extends Plugin {
   onload() {
+    if (typeof permissions.configurePermissions === "function") permissions.configurePermissions({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
     this.active = true;
     // Decision reference notes live in the store layout's decisions folder.
@@ -3648,11 +3693,12 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       await this.thawDecision(api, id);
       const decision = api.get("decision", id), me = api.getActor();
       if (!decision) throw coded("not-found", "Decision unavailable.");
-      if (decision.values.owner !== me) throw coded("not-owner", "Only the decision owner can end the vote.");
+      if (!manages(api, decision, me)) throw coded("not-owner", "Only the decision owner can end the vote.");
       if (!sameHeads(expectedHeads, decision.heads)) throw coded("stale", "The decision changed during this action. Review the refreshed record and try again.");
+      assertAdminReady(api, decision, me);
       const now = Date.now();
       const plan = endPlan(decision, voteState(api, decision, now), { actor: me, tieBreaker: tieBreakerOf(api), choice, review: reviewsByDecision(this.app).has(id),
-        stopTie: teamOf(api).decisionFormat >= 2, now });
+        stopTie: teamOf(api).decisionFormat >= 2, admin: decision.values.owner !== me, now });
       if (!plan.ok) throw endRefusal(plan, api);
       if (choice && !plan.choice) throw coded("stale", "The votes changed while you chose. Review them and end the vote again.");
       return api.mutate("decision", id, plan.patch, { expectedHeads: decision.heads });
@@ -3900,7 +3946,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       // an error. Only an owner who breaks a tie that waits closes it here, with `choice`.
       const record = api.get("decision", id), state = voteState(api, record);
       const breaks = Boolean(request.choice) && state?.phase === "ended" && state.waiting === "tiebreak" && (tieBreakerOf(api) || record?.values.owner) === actor;
-      if (record?.values.owner === actor && !hasConflicts(record) && ["ended", "closed"].includes(state?.phase) && !breaks) {
+      if (manages(api, record, actor) && !hasConflicts(record) && ["ended", "closed"].includes(state?.phase) && !breaks) {
         const described = this.describeDecision(api, record, { reference: (await this.locate(id))?.path || "" });
         return { decision: described, state: described.state, ended: true };
       }
@@ -3916,7 +3962,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     if (operation === "decision.delete") {
       const id = await this.resolveDecision(api, request.id), decision = api.get("decision", id);
       if (!decision) throw coded("not-found", "No decision matches {id}.", { id });
-      if (decision.values.owner !== actor) throw coded("not-owner", "Only the owner can delete this decision.");
+      if (!manages(api, decision, actor)) throw coded("not-owner", "Only the owner can delete this decision.");
       if (!sameHeads(request.expectedHeads, decision.heads)) throw coded("stale", "The decision changed. Query it again and pass its current expectedHeads.");
       const keys = await this.enqueue(() => this.deleteDecision(id, decision.heads, { notice: false }));
       let receipt = "";
@@ -3935,8 +3981,10 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     }
     if (!["decision.open", "decision.conclude", "decision.apply"].includes(operation)) throw new Error("Unknown Decisions request operation.");
     const decisionId = await this.resolveDecision(api, request.id), decision = api.get("decision", decisionId);
-    if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the decision owner can perform this action on a conflict-free record.");
+    if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the decision owner can perform this action on a conflict-free record.");
     if (!sameHeads(request.expectedHeads, decision.heads)) throw new Error("Provide the current decision expectedHeads after reviewing it.");
+    // Applying the result writes the task, not the decision: only opening and concluding wait for an admin.
+    if (operation !== "decision.apply") assertAdminReady(api, decision, actor);
     // Reopening starts a draft, or opens a closed vote again without its outcome, so its result follows from the votes
     // again. A vote whose effective deadline passed needs a new one (closesAt, decision format 2), since ballots count
     // only until the deadline; under format 1 a closed vote reopens with its ballots closed, and an ended one cannot.
@@ -3950,7 +3998,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     const beforeWrite = () => {
       if (!this.active || requireIdentity(this.app, actor) !== api) throw new Error("Decision or Identity provider changed before application.");
       const current = api.get("decision", decision.id), now = voteState(api, current);
-      if (!current || hasConflicts(current) || current.values.owner !== actor || !settled(now) || now.outcome !== state.outcome || !sameHeads(current.heads, decision.heads)) {
+      if (!current || hasConflicts(current) || !manages(api, current, actor) || !settled(now) || now.outcome !== state.outcome || !sameHeads(current.heads, decision.heads)) {
         throw new Error("Decision changed before task application. Review the current outcome again.");
       }
     };
@@ -4012,11 +4060,12 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
   ownerRecord(api, id, expectedHeads, actor) {
     const decision = api.get("decision", id);
     if (!decision) throw coded("not-found", "No decision matches {id}.", { id });
-    if (decision.values.owner !== actor) throw coded("not-owner", "Only the decision owner can change it.");
+    if (!manages(api, decision, actor)) throw coded("not-owner", "Only the decision owner can change it.");
     if (hasConflicts(decision)) throw coded("conflict", "Resolve the decision's conflicts first.");
     if (decision.archived) throw coded("archived", "This decision is archived. Unarchive it before changing it.");
     if (reviewsByDecision(this.app).has(id) || reviewShape(decision.values)) throw coded("review", "A review decision follows its page's review; it is not edited here.");
     if (!sameHeads(expectedHeads, decision.heads)) throw coded("stale", "The decision changed. Query it again and pass its current expectedHeads.");
+    assertAdminReady(api, decision, actor);
     return decision;
   }
 
@@ -4473,6 +4522,9 @@ const DECISION_FORMAT = 2;
 const EDITING_OFF = "Decision editing is not switched on for this team yet.";
 const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
 const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
+// Admin events (see envelope): refused while a member's device runs a build before 0.0.9, and never for comment words.
+const ADMIN_WAITING = "Admin changes to others' items wait until every member runs Orbit Collab 0.0.9 or later (waiting: {members}).";
+const ADMIN_WORDS = "Admins can resolve or reopen others' comments but never change their words.";
 // History packs: settled topics (decisions that are not open, resolved threads, old deletions) leave `events/` for
 // immutable pairs of a body (the events exactly as their loose files held them) and a small index. Startup reads only
 // the indexes; a body is read when something needs its records. Builds that predate packs never read this folder.
@@ -4673,8 +4725,12 @@ function validateFields(kind, values, full = false) {
 function validateRecord(kind, id, values) {
   if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
 }
+// An admin event (an admin's write into another member's record, from 0.0.9) carries `admin: true`; nothing else may
+// appear there. Builds before 0.0.9 reject the key, so writing it waits for the team (Journal adminReady).
+const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
 function envelope(event) {
-  ensure(plain(event) && Object.keys(event).sort().join(",") === "actor,at,entity,entityId,id,parents,patch,schema", "Invalid event envelope.");
+  const keys = plain(event) && has(event, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
+  ensure(plain(event) && Object.keys(event).sort().join(",") === keys && (!has(event, "admin") || event.admin === true), "Invalid event envelope.");
   ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
   ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
   array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
@@ -4763,14 +4819,18 @@ function project(kind, id, events) {
   }
   ensure(order.length === events.length, "Cyclic event history.");
   for (const event of events) {
-    if (kind !== "task") ensure(event.actor === owner, `Only the owner may write ${kind} history.`);
+    // A marked event never creates a record and exists only for comments, decisions and tasks. Who is an admin is the
+    // write path's guard (Journal.mutate), as for tasks: the projection cannot know the list deterministically.
+    const admin = event.admin === true;
+    if (admin) ensure(event.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
+    if (kind !== "task") ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved"))), `Only the owner may write ${kind} history.`);
     if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
     if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
     if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
     if (event.parents.length) {
       ensure(!has(event.patch, "owner"), "Owner is immutable.");
       for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
-      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner, "Only the owner can change permissions.");
+      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner || admin, "Only the owner can change permissions.");
     }
   }
   const allParents = new Set(events.flatMap((event) => event.parents));
@@ -5141,9 +5201,13 @@ function gitIgnores(base, paths) {
 }
 
 class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null }) {
+  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null }) {
     this.adapter = adapter;
     this.actor = actor;
+    // The team's admins (Identity: its maintainers) and whether every member runs a build that reads admin events
+    // (`true`, or Identity's adminReadiness() shape { ready, waiting }). Without them nobody writes admin events.
+    this.adminOf = typeof isAdmin === "function" ? isAdmin : () => false;
+    this.adminReadyOf = typeof adminReady === "function" ? adminReady : () => false;
     // Team settings from Identity (`team.json`): the tie-breaker and the decision format. Without them: no tie-breaker,
     // format 1, so format-2 data is read but never written.
     this.team = typeof team === "function" ? team : () => null;
@@ -5190,6 +5254,19 @@ class Journal {
     return pending;
   }
   errors() { return clone(this.diagnostics); }
+  isAdmin(login) { try { return validLogin(login) && this.adminOf(login) === true; } catch { return false; } }
+  // { ready, waiting }: whether admin events may be written now, and who still runs an older build.
+  adminGate() {
+    let value;
+    try { value = this.adminReadyOf(); } catch { value = false; }
+    const ready = value === true || (plain(value) && value.ready === true);
+    return { ready, waiting: ready || !plain(value) || !Array.isArray(value.waiting) ? [] : value.waiting.filter(validLogin) };
+  }
+  // Refuses an admin write while older builds would reject its event; the message names who still has to update.
+  assertAdminReady() {
+    const gate = this.adminGate();
+    if (!gate.ready) throw Object.assign(new Error(ADMIN_WAITING), { values: { members: gate.waiting.join(", ") || "?" } });
+  }
   teamSettings() { try { return teamOf(this.team()); } catch { return teamOf(null); } }
   // Non-blocking notices ({path, message, detail?}): skipped pack files, oversized records and packing stops.
   notices() { return clone([...this.notes, ...this.passNotes]); }
@@ -5797,7 +5874,14 @@ class Journal {
       }
       const conflicts = Object.keys(previous?.conflicts || {});
       ensure(!conflicts.length || (resolve && conflicts.every((field) => has(patch, field))), "Review and explicitly resolve every conflicting field before writing.");
-      if (previous && kind !== "task") ensure(previous.values.owner === actor, "You can edit only your own record.");
+      // An admin's write into another member's record carries the admin mark where builds would otherwise reject it: any
+      // change of a decision, the resolved state of a comment, a task's permission or editors. Others' tasks stay open
+      // to everyone the task allows, without a mark.
+      const foreign = Boolean(previous) && previous.values.owner !== actor, admin = foreign && this.isAdmin(actor);
+      const marked = admin && (kind === "task" ? ["permission", "editors"].some((field) => has(patch, field)) : ADMIN_KINDS.includes(kind));
+      if (previous && kind !== "task" && !(admin && ADMIN_KINDS.includes(kind))) ensure(previous.values.owner === actor, "You can edit only your own record.");
+      if (marked && kind === "comment") ensure(Object.keys(patch).every((field) => field === "resolved"), ADMIN_WORDS);
+      if (marked) this.assertAdminReady();
       if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
       const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
       validateFields(kind, values, true);
@@ -5806,7 +5890,7 @@ class Journal {
       ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)), ARCHIVED);
       if (previous) {
         for (const field of frozenFields(kind)) if (has(patch, field)) ensure(stable(patch[field]) === stable(fieldValue(kind, previous.values, field)), `${field} is immutable. Create a new record for a revised definition.`);
-        if (kind === "task") assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
+        if (kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
       }
       if (kind === "member") {
         const tokens = [values.label, ...(values.aliases || [])].map(value => value.normalize("NFKC").toLowerCase());
@@ -5870,7 +5954,8 @@ class Journal {
         if (kind !== "comment") return;
         const type = values.decisionId ? "decision" : "task", target = values.decisionId || values.taskId;
         const topic = values.documentId ? this.externalDocument(values, id) : requireRecord(type, target);
-        assertCanEdit(topic, actor);
+        // Admins pass the topic's permission (they may edit every item), also without a permission resolver.
+        if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);
         if (values.documentId) {
           ensure(values.parentId ? values.documentId !== id : values.documentId === id, "A document topic ID must be its root comment ID.");
           if (values.parentId) {
@@ -5895,10 +5980,10 @@ class Journal {
         ensure(!comment.values.decisionId || !this.archived("decision", comment.values.decisionId), "This decision is archived. Restore it before changing it, voting or commenting.");
         const topic = comment.values.documentId ? this.externalDocument(comment.values, comment.id)
           : requireRecord(comment.values.decisionId ? "decision" : "task", comment.values.decisionId || comment.values.taskId);
-        assertCanEdit(topic, actor);
+        if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);
       };
       checkComment(); checkReaction();
-      const event = { schema: VERSION, id: newId(), entity: kind, entityId: id, actor, at,
+      const event = { schema: VERSION, id: newId(), entity: kind, entityId: id, actor, ...(marked ? { admin: true } : {}), at,
         parents: previous?.heads || [], patch: previous ? clone(patch) : values };
       envelope(event);
       const body = `${JSON.stringify(event, null, 2)}\n`;
@@ -5910,7 +5995,8 @@ class Journal {
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
       ensure(this.actor() === actor, "Identity changed before the journal append.");
-      if (previous && kind === "task") assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
+      if (previous && kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
+      if (marked) this.assertAdminReady();
       checkComment(); checkReaction();
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the journal append.");
@@ -6008,7 +6094,8 @@ class Journal {
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       const receipt = this.receipts.get(receiptId);
       ensure(receipt, "This deletion no longer exists. Refresh to see the current list.");
-      ensure(receipt.actor === actor, "Only the member who deleted these items can restore them.");
+      // Admins may undo anyone's deletion: receipts are separate files whose readers never check who wrote them.
+      ensure(receipt.actor === actor || this.isAdmin(actor), "Only the member who deleted these items can restore them.");
       ensure(receipt.entities.some(([kind, id]) => this.hiddenRecords.has(`${kind}/${id}`) || this.isColdKey(`${kind}/${id}`)), "These items' events are no longer in the vault. Restore them from Git history.");
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the restore.");
@@ -6031,7 +6118,8 @@ class Journal {
       ensure(FLAGGABLE.archived.includes(kind) && validId(kind, id), "Only decisions can be archived.");
       const record = this.get(kind, id);
       ensure(record, "This item no longer exists. Refresh to see the current list.");
-      ensure(record.values.owner === actor, "You can archive only your own decisions.");
+      // Admins archive others' decisions too: flags are separate files whose readers never check who wrote them.
+      ensure(record.values.owner === actor || this.isAdmin(actor), "You can archive only your own decisions.");
       ensure(!record.archived, "This decision is already archived.");
       ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before archiving.");
       const flag = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), flag: "archived", entities: [[kind, id]] };
@@ -6054,7 +6142,7 @@ class Journal {
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       const record = this.get(kind, id);
       ensure(record?.archived, "This decision is not archived. Refresh to see the current list.");
-      ensure(record.values.owner === actor, "You can restore only your own decisions.");
+      ensure(record.values.owner === actor || this.isAdmin(actor), "You can restore only your own decisions.");
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before restoring.");
       for (const flag of this.flagged.get(`${kind}/${id}`) || []) {
@@ -6114,7 +6202,9 @@ class Journal {
       ensure(PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted.");
       const record = this.get(kind, id);
       ensure(record, "This item no longer exists. Refresh to see the current list.");
-      ensure(record.values.owner === actor, "You can delete only your own comments and decisions.");
+      // Admins may delete others' decisions (a receipt, like a flag, is never checked for its writer); comments stay with
+      // their authors.
+      ensure(record.values.owner === actor || (kind === "decision" && this.isAdmin(actor)), "You can delete only your own comments and decisions.");
       ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before deleting.");
       const keys = this.purgeTargets(kind, id);
       const receipt = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), entities: keys.map((key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)]) };
@@ -6747,26 +6837,36 @@ module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLog
 // One model for documents (orbit_permission/orbit_editors/orbit_priority), tasks and decisions.
 const PERMISSIONS = Object.freeze(["team", "participants", "owner"]);
 const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+// The team's admins (its maintainers) may edit every item. One resolver per bundle, registered by the plugin early in
+// onload; without one nobody is admin. It must be cheap and never throw; a throw counts as "not admin".
+let adminResolver = null;
+function configurePermissions({ isAdmin } = {}) { adminResolver = typeof isAdmin === "function" ? isAdmin : null; }
+function isAdmin(login) {
+  if (!adminResolver || typeof login !== "string" || !login) return false;
+  try { return adminResolver(login) === true; } catch { return false; }
+}
 function normalizePriority(value) { return PRIORITIES.includes(value) ? value : "none"; }
-function canEdit(record, actor) {
+// `admin: false` asks for the member's own rights: background work (reconciling, projecting) never acts on an admin's
+// rights alone, so an admin's device writes into others' protected items only when the admin asks it to.
+function canEdit(record, actor, { admin = true } = {}) {
   if (!actor || !record || Object.keys(record.conflicts || {}).length) return false;
   const value = record.values || record;
-  if (value.owner === actor) return true;
+  if (value.owner === actor || (admin && isAdmin(actor))) return true;
   const mode = value.permission || "team";
   if (mode === "team") return true;
   if (mode !== "participants") return false;
   return [...(record.assignees || []), value.assignee, ...(value.eligible || []), ...(value.editors || [])].includes(actor);
 }
-// Permission and editor policy changes stay owner-only.
-function canChangePolicy(record, actor) { return canEdit(record, actor) && (record.values || record).owner === actor; }
+// Permission and editor policy changes stay with the owner (and the team's admins).
+function canChangePolicy(record, actor) { return canEdit(record, actor) && ((record.values || record).owner === actor || isAdmin(actor)); }
 function assertCanEdit(record, actor, patch = {}) {
   if (!canEdit(record, actor)) throw new Error("You do not have permission to edit this item.");
   const value = record.values || record;
-  if (["permission", "editors"].some(field => Object.prototype.hasOwnProperty.call(patch, field)) && value.owner !== actor) {
+  if (["permission", "editors"].some(field => Object.prototype.hasOwnProperty.call(patch, field)) && value.owner !== actor && !isAdmin(actor)) {
     throw new Error("Only the owner can change permissions.");
   }
 }
-module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChangePolicy, assertCanEdit };
+module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChangePolicy, assertCanEdit, configurePermissions, isAdmin };
 
 },
 "orbit-collab-core/markdown.js": (module, exports) => {
@@ -8017,6 +8117,7 @@ module.exports = {
   "No system notifications on this device": "本机不支持系统通知",
   "Checking Git activity…": "正在检查 Git 动态…",
   "Git activity up to date": "Git 动态已是最新",
+  "Waiting for Orbit Identity. The list updates when it is ready.": "正在等待 Orbit Identity，就绪后列表会更新。",
   "Git activity unavailable": "Git 动态不可用",
   "System banners need macOS to allow Obsidian to send notifications.": "系统横幅需要 macOS 允许 Obsidian 发送通知。",
   "System banners need Windows to allow Obsidian to send notifications.": "系统横幅需要 Windows 允许 Obsidian 发送通知。",
@@ -8343,7 +8444,12 @@ module.exports = {
   "Could not load this decision": "无法加载这项决策",
   // Every decision linked to a task (task details and the card menu; decision format 2 links)
   "Linked decisions": "关联决策",
-  "Decision: {title}": "决策：{title}"
+  "Decision: {title}": "决策：{title}",
+  // Mentions sort (stored key `activity`): the newest mention notification first.
+  "Latest mention": "最新提及",
+  // Admin controls on others' items (0.0.9): wait for every member's update, named in the tooltip.
+  "Resolve this thread as an admin.": "以管理员身份解决这条讨论。",
+  "Reopen this thread as an admin.": "以管理员身份重新打开这条讨论。"
 };
 
 },
@@ -8766,7 +8872,10 @@ module.exports = {
   "Invalid device readiness record.": "设备就绪记录无效。",
   "A device readiness file must be named <login>--<device>.json.": "设备就绪记录的文件名须为 <login>--<device>.json。",
   "Team settings name who changed them last and when together (changedBy, changedAt).": "团队设置需要同时记录最后修改人和修改时间（changedBy、changedAt）。",
-  "Invalid write time.": "写入时间无效。"
+  "Invalid write time.": "写入时间无效。",
+  "Invalid admin event.": "管理员事件无效。",
+  "Admin changes to others' items wait until every member runs Orbit Collab 0.0.9 or later (waiting: {members}).": "管理员修改他人内容需要等每位成员都用上 Orbit Collab 0.0.9 或更高版本（尚未更新：{members}）。",
+  "Admins can resolve or reopen others' comments but never change their words.": "管理员可以解决或重新打开他人的评论，但不能改动评论内容。"
 };
 
 },
@@ -8813,6 +8922,8 @@ module.exports = {
   "Enable Orbit Comments to read and write comments.": "请启用 Orbit Comments 以读写评论。",
   "Enable Orbit Comments to use comments.": "请启用 Orbit Comments 以使用评论。",
   "The comment provider is incompatible. Update the collaboration plugins together.": "评论服务不兼容。请将各协作插件一起更新到最新版本。",
+  // An admin's Resolve or Reopen on another member's document thread.
+  "As an admin, you can resolve or reopen {member}'s thread.": "你是管理员，可以解决或重新打开 {member} 的讨论。",
 };
 
 },
@@ -8907,7 +9018,8 @@ module.exports = {
   "A comment on the whole document has no range to change.": "针对整篇文档的评论没有可更改的范围。",
   "Select the new passage in the thread's document.": "请在这条讨论所在的文档中选择新的文字。",
   "Only members who may edit the document can change a comment's range.": "只有可以编辑该文档的成员才能更改评论范围。",
-  "This passage is too long to keep as a comment range.": "这段文字太长，无法作为评论范围。"
+  "This passage is too long to keep as a comment range.": "这段文字太长，无法作为评论范围。",
+  "Only the comment owner can resolve it.": "只有评论作者可以解决这条讨论。"
 };
 
 },
@@ -9334,6 +9446,9 @@ module.exports = {
   "Voting reopened until {date}.": "投票已重新开始，截止到 {date}。",
   "An open vote has no result: choose Closed, or no result.": "进行中的投票没有结果：请选择“已结束”，或不选结果。",
   "Explicit confirmation, a result of an ended vote and a linked task are required.": "需要明确确认、已结束投票的结果以及关联任务。",
+  // An admin on another member's decision.
+  "As an admin, you can change {name}'s decision.": "你是管理员，可以修改 {name} 的决策。",
+  "You are changing {name}'s decision as an admin.": "你正在以管理员身份修改 {name} 的决策。",
 };
 
 },
@@ -9698,6 +9813,12 @@ module.exports = {
   "The team settings changed meanwhile. Reopen the settings to see them, or save to keep your draft.": "团队设置刚刚有变化。重新打开设置即可查看，或保存以保留你的草稿。",
   "Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own; otherwise these settings stay on this device.": "由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里；否则这些设置只保存在本机。",
   "Team settings · managed by {maintainers}": "团队设置 · 由 {maintainers} 统一管理",
+  "Admin": "管理员",
+  "Admins": "管理员",
+  "{members} may resolve others' comments and change others' tasks, documents and decisions.": "{members} 可以解决他人的评论，并修改他人的任务、文档和决策。",
+  "Nobody: Orbit Sync's team file names no maintainers.": "暂无：Orbit Sync 的团队文件没有指定维护者。",
+  "Admin changes to others' comments and decisions wait until {members} run Orbit Collab 0.0.9 or later.": "管理员修改他人的评论和决策，需要等 {members} 用上 Orbit Collab 0.0.9 或更高版本。",
+  "Admin changes to others' comments and decisions wait until every member's devices record Orbit Collab 0.0.9 or later.": "管理员修改他人的评论和决策，需要等每位成员的所有设备都记录为 Orbit Collab 0.0.9 或更高版本。",
 };
 
 },
@@ -11264,13 +11385,15 @@ function tieBreakerOf(api) {
 // that just stopped: the tie-breaker waits the grace, `readyAt`).
 // While voting runs, ending a tie that someone else breaks stops voting under decision format 2 (`stopTie`): `stop: true`
 // with the deadline moved to `now`, so the vote ends as it is and waits for the tie-breaker's choice. After the deadline,
-// an owner who is also the tie-breaker closes a tie that waits with the option they choose.
-function endPlan(decision, state, { actor = "", tieBreaker = "", choice = "", review = false, stopTie = false, now = Date.now() } = {}) {
+// an owner who is also the tie-breaker closes a tie that waits with the option they choose. `admin` (the actor is an
+// admin, Identity 0.0.9) ends another member's vote like its owner; a tie stays the tie-breaker's (the owner when the team
+// names none), so an admin who is neither stops it or is refused, as the owner would be with another tie-breaker.
+function endPlan(decision, state, { actor = "", tieBreaker = "", choice = "", review = false, stopTie = false, admin = false, now = Date.now() } = {}) {
   const values = decision?.values || {}, refuse = (code, extra = {}) => ({ ok: false, code, ...extra });
   if (!decision || !state || state.conflicted || Object.keys(decision.conflicts || {}).length) return refuse("conflict");
   if (decision.archived) return refuse("archived");
   if (review || reviewShape(values)) return refuse("review");
-  if (!actor || values.owner !== actor) return refuse("not-owner");
+  if (!actor || (values.owner !== actor && admin !== true)) return refuse("not-owner");
   const result = state.result || voteResult(values, state.tally), tied = result?.tied || [], decider = tieBreaker || values.owner;
   if (state.phase === "ended") {
     if (state.waiting !== "tiebreak" || decider !== actor) return refuse("ended", { result, decider });
@@ -13871,7 +13994,7 @@ const { liveMarkdown } = __orbitUse("orbit-collab-core/comment-render.js");
 const { createLiveEditor, SUBMIT_SHORTCUT } = __orbitUse("orbit-collab-core/live-editor.js");
 const { moveNode, reveal } = __orbitUse("orbit-collab-core/comment-panel.js");
 const { flashElement } = __orbitUse("orbit-collab-core/reveal.js");
-const { recentDeletion } = __orbitUse("orbit-collab-core/comments.js");
+const { recentDeletion, topicState, adminAccess, adminsOf, ADMIN_WAIT } = __orbitUse("orbit-collab-core/comments.js");
 const { newId } = __orbitUse("orbit-collab-core/core.js");
 const { canEdit } = __orbitUse("orbit-collab-core/permissions.js");
 const { commentTopic } = __orbitUse("orbit-collab-core/comment-anchor.js");
@@ -14038,6 +14161,13 @@ function renderDiscussion(parent, options = {}) {
   const start = node(body, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-start"); start.type = "button";
   setIcon(node(start, "span", "orbit-discussion-start-icon"), "message-square-plus");
   const startLabel = node(start, "span", "");
+  // The people in charge of a task or decision topic (its owner and assignees, a decision's owner, and every admin) close
+  // the whole discussion: their own open conversations resolve and a resolved closing note becomes its newest comment
+  // (comments.js topicState). Board's post cards hide it with the start control; they offer the same step themselves.
+  const closeAll = node(body, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-start orbit-discussion-close"); closeAll.type = "button"; closeAll.hidden = true;
+  setIcon(node(closeAll, "span", "orbit-discussion-start-icon"), "check-circle-2");
+  node(closeAll, "span", "", "Resolve discussion");
+  closeAll.title = t("You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it.");
   const slot = node(body, "div", "orbit-discussion-compose-slot");
   // The composer is a row of the same grid: the writer's avatar, then everything else in the body column.
   const editorBox = node(slot, "div", "orbit-discussion-editor");
@@ -14090,6 +14220,31 @@ function renderDiscussion(parent, options = {}) {
     return Boolean(canEdit(target, api?.getActor()) && !target?.archived && !api.errors().length && !(api.workspace?.diagnostics || []).length);
   }
   const resolvedTopic = api => topicKind === "document" && Boolean(api?.get("comment", topicId)?.values.resolved);
+  // What "Resolve discussion" does for the actor now: their own open roots, and whether a closing note is needed (unless
+  // one of those roots is already the newest comment); null when the actor is not in charge or nobody else's is open.
+  function closeTargets(api) {
+    if (topicKind === "document" || typeof api?.comments?.resolve !== "function" || typeof api?.comments?.add !== "function") return null;
+    const actor = api.getActor?.(), list = records(api);
+    if (!actor) return null;
+    const state = topicState(topicKind, api.get(topicKind, topicId), list, { admins: adminsOf(api) });
+    if (state.resolved || state.closedBy || !state.responsible.includes(actor)) return null;
+    const open = state.roots.filter(root => !root.resolved), own = open.filter(root => root.owner === actor);
+    if (!open.length || own.length === open.length) return null;
+    const latest = list.filter(record => !record.values.deleted && !conflicted(record)).sort((a, b) => createdAt(a).localeCompare(createdAt(b))).at(-1);
+    return { own, note: !(latest && !latest.values.parentId && own.some(root => root.id === latest.id)) };
+  }
+  function closeDiscussion() {
+    void write(async live => {
+      const targets = closeTargets(live);
+      if (!targets) return;
+      const revisionNow = () => { try { return topicRevision(live); } catch { return {}; } };
+      for (const root of targets.own) await live.comments.resolve(root.id, true, { ...revisionNow(), expectedHeads: live.get("comment", root.id)?.heads || root.heads });
+      if (!targets.note) return;
+      const added = await live.comments.add({ topicKind, topicId, text: t("Marked this discussion as resolved."), ...revisionNow() });
+      const written = added?.id ? live.get("comment", added.id) || added : null;
+      if (written) await live.comments.resolve(written.id, true, { ...revisionNow(), expectedHeads: written.heads || [] });
+    });
+  }
   // A draft is stale only when its captured identity/topic/parent revision no longer matches.
   function staleState(api) {
     if (!(draft.text || "").trim() || !api) return "";
@@ -14118,7 +14273,7 @@ function renderDiscussion(parent, options = {}) {
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : "";
       // Provider diagnostics may contain raw record identifiers; keep them out of ordinary UI.
-      const text = known(message) ? t(message) : t(row ? "The action failed. Refresh and try again." : "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.");
+      const text = known(message) ? t(message, failure?.values && typeof failure.values === "object" ? failure.values : {}) : t(row ? "The action failed. Refresh and try again." : "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.");
       if (row) rowError = { id: row, message: text }; else actionError = text;
       return false;
     } finally { busy = false; if (alive) refresh(); }
@@ -14422,8 +14577,8 @@ function renderDiscussion(parent, options = {}) {
     let currentTopicRevision = {};
     try { currentTopicRevision = topicRevision(api); } catch { /* Keep unavailable topic history readable. */ }
     const members = memberList(api), folded = isFolded(), { undo, ghosts } = pendingUndo(api, list);
-    const actor = api?.getActor(), writable = available(api), archived = isArchived(api);
-    const signature = JSON.stringify([list, ghosts.map(record => record.id), [...undo.keys()], renderPath(), api?.list("reaction"), actor, writable, archived, currentTopicRevision,
+    const actor = api?.getActor(), writable = available(api), archived = isArchived(api), access = adminAccess(api, actor);
+    const signature = JSON.stringify([list, ghosts.map(record => record.id), [...undo.keys()], renderPath(), api?.list("reaction"), actor, writable, archived, currentTopicRevision, access.readiness,
       draft.editId, draft.confirm, busy, folded, draft.replies || [], rowError, members.map(member => [member?.id, member?.label])]);
     if (signature === commentsSignature) { placeComposer(); return; }
     if (editingInThread()) { pendingRebuild = true; return; }
@@ -14625,6 +14780,17 @@ function renderDiscussion(parent, options = {}) {
           more.setAttribute("aria-haspopup", "menu"); moreButtons.set(record.id, more);
           if (editing) editComment(main, record, api);
           if (draft.confirm?.id === record.id) confirmPanel(main, record, replies);
+        } else if (tools && topicKind === "document" && !record.values.parentId && access.admin && typeof api?.comments?.resolve === "function") {
+          // An admin resolves or reopens another member's thread (a marked admin event, which older builds reject): disabled,
+          // naming the members it waits for, until every member runs 0.0.9. Edit and Delete stay the owner's.
+          const resolved = Boolean(record.values.resolved), contextRevision = currentTopicRevision;
+          const resolve = action(tools, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : "Mark as resolved", () => { void write(async live => {
+            await live.comments.resolve(record.id, !resolved, { ...contextRevision, expectedHeads: record.heads });
+          }, record.id); });
+          resolve.classList.add("is-admin");
+          resolve.disabled = busy || !writable || conflicted(record) || !access.ready;
+          resolve.title = access.ready ? t("As an admin, you can resolve or reopen {member}'s thread.", { member: labelOf(members, login) })
+            : t(ADMIN_WAIT, { members: access.waiting.map(name => `@${name}`).join(", ") || "-" });
         }
       }
       if (rowError?.id === record.id) { const failure = node(main, "p", "orbit-discussion-error", rowError.message); failure.setAttribute("role", "alert"); }
@@ -14702,6 +14868,9 @@ function renderDiscussion(parent, options = {}) {
     // An archived decision shows no composer; an unsent draft stays in memory until the decision is restored.
     editorBox.hidden = !(composing || (hasDraft && !writable && !archived));
     start.hidden = !editorBox.hidden || !writable || resolved;
+    let closing = null;
+    try { closing = open && writable && !archived ? closeTargets(api) : null; } catch { closing = null; }
+    closeAll.hidden = !closing; closeAll.disabled = busy;
     startLabel.textContent = t(hasDraft ? "Continue your draft" : topicKind === "document" ? "Reply" : "Write a comment");
     status.hidden = writable || (gone && !hasDraft);
     status.textContent = writable ? "" : t(archived ? "Decision archived. The discussion is read-only." : hasDraft ? "This topic is unavailable, conflicted or read-only. Your draft is kept." : "Comments are read-only here.");
@@ -14770,6 +14939,7 @@ function renderDiscussion(parent, options = {}) {
     setOpen(!expanded, { focus: true });
   });
   start.addEventListener("click", () => openComposer());
+  closeAll.addEventListener("click", () => closeDiscussion());
   fold.addEventListener("click", () => { draft.folded = !isFolded(); commentsSignature = ""; refresh(); });
 
   // Focus bookkeeping: an editor that had focus when its host re-rendered gets it back, unless
@@ -15180,8 +15350,10 @@ class CommentsService {
     const api = this.plugin.api;
     if (!api || this.disposed) return [];
     return discussionTopics({ tasks: api.list("task"), decisions: api.list("decision"), comments: api.list("comment"), actor: api.getActor(), members: api.getMembers(),
-      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id) }, filters);
+      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id), admins: adminsOf(api), adminReadiness: adminAccess(api).readiness }, filters);
   }
+  // The actor's admin role for views: { admin, ready, waiting } (adminAccess).
+  admin() { return adminAccess(this.plugin.api); }
   // A thread whose source moved into an archive (or Obsidian's Excluded files) is not surfaced in Posts, the Comments
   // sidebar or reminders; its journal events stay untouched. Only paths are compared; archived files are never read.
   archived(kind, id) {
@@ -15289,6 +15461,8 @@ class CommentsService {
     if (!patch || Object.keys(patch).some(key => !["text", "deleted"].includes(key))) throw new Error("Comment edits support text and deleted only.");
     const record = this.journal.get("comment", id);
     if (!record || !Array.isArray(options?.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
+    // Admins resolve others' threads but never change their words.
+    if (record.values.owner !== this.plugin.api?.getActor?.()) throw new Error("Only the comment owner can edit it.");
     return this.update(id, patch, options);
   }
   async update(id, patch, options) {
@@ -15313,6 +15487,14 @@ class CommentsService {
   async resolve(id, resolved, options) {
     const record = this.journal.get("comment", id);
     if (!record || record.values.parentId || typeof resolved !== "boolean" || !Array.isArray(options?.expectedHeads)) throw new Error("Resolve a root comment with explicit expectedHeads.");
+    // Another member's root: only an admin, and only once every member's build reads the marked admin event (the journal
+    // refuses it too; this names the members it waits for).
+    const actor = this.plugin.api?.getActor?.();
+    if (record.values.owner !== actor) {
+      const access = adminAccess(this.plugin.api, actor);
+      if (!access.admin) throw new Error("Only the comment owner can resolve it.");
+      if (!access.ready) throw Object.assign(new Error(ADMIN_WAIT), { values: { members: access.waiting.map(login => `@${login}`).join(", ") || "-" } });
+    }
     return this.update(id, { resolved }, options);
   }
   // Full deletion of the actor's own comment through Identity: a deletion receipt hides it from every view with its
@@ -15496,7 +15678,9 @@ const touchedAt = record => record?.history?.at(-1)?.at || "";
 // also close the whole discussion (the maintainer's choice, 2026-10-29): the topic is resolved when its newest comment is
 // a resolved root that person wrote (`closedBy`), even while older conversations stay open; any newer comment, a reply
 // included, reopens it. Every write stays the comment owner's, so builds before 0.0.7 read the same records without errors.
-function topicState(kind, record, comments) {
+// Admins (Identity 0.0.9, `admins`) are in charge of every task and decision topic: their closing note is their own
+// record, so it needs no wait for other members' builds (older builds just keep the topic open).
+function topicState(kind, record, comments, { admins = [] } = {}) {
   if (kind === "document") {
     const root = record && !conflict(record) ? [{ id: record.id, owner: record.values.owner || "", resolved: Boolean(record.values.resolved), heads: [...(record.heads || [])], at: createdAt(record) }] : [];
     return { resolved: Boolean(record?.values.resolved), roots: root, responsible: [], closedBy: "" };
@@ -15504,7 +15688,8 @@ function topicState(kind, record, comments) {
   const live = comments.filter(r => !r.values.deleted && !conflict(r));
   const roots = live.filter(r => !r.values.parentId)
     .map(r => ({ id: r.id, owner: r.values.owner || "", resolved: Boolean(r.values.resolved), heads: [...(r.heads || [])], at: createdAt(r) }));
-  const responsible = [...new Set([record?.values?.owner, ...(kind === "task" ? record?.assignees || (record?.values?.assignee ? [record.values.assignee] : []) : [])].filter(Boolean))];
+  const responsible = [...new Set([record?.values?.owner, ...(kind === "task" ? record?.assignees || (record?.values?.assignee ? [record.values.assignee] : []) : []),
+    ...(Array.isArray(admins) ? admins.filter(validLogin) : [])].filter(Boolean))];
   const newest = [...roots].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).at(-1);
   const latest = live.reduce((at, r) => createdAt(r) > at ? createdAt(r) : at, "");
   const closedBy = newest?.resolved && responsible.includes(newest.owner) && newest.at >= latest && roots.some(root => !root.resolved) ? newest.owner : "";
@@ -15513,9 +15698,11 @@ function topicState(kind, record, comments) {
 
 // Posts data. `kind` is task | mention | request | decision | document; `topicKind` is the
 // comment topic (task | decision | document) that renderDiscussion and drafts use.
-// `archived(topicKind, id)` hides threads whose source moved into an archive.
-function discussionTopics({ tasks = [], decisions = [], comments = [], actor, members = [], location = () => ({ status: "detached" }), archived = () => false }, { member = "", text = "", path = "" } = {}) {
-  const groups = new Map(), who = member === "@me" ? actor : member;
+// `archived(topicKind, id)` hides threads whose source moved into an archive. `admins` (Identity's admins()) join the people
+// in charge of task and decision topics; `adminReadiness` ({ ready, waiting }) says whether the actor, as an admin, can
+// resolve or reopen another member's document thread now (`adminResolve: { allowed, waiting }`, else null).
+function discussionTopics({ tasks = [], decisions = [], comments = [], actor, members = [], location = () => ({ status: "detached" }), archived = () => false, admins = [], adminReadiness = null }, { member = "", text = "", path = "" } = {}) {
+  const groups = new Map(), who = member === "@me" ? actor : member, admin = Array.isArray(admins) && admins.includes(actor);
   for (const comment of comments) {
     const topic = commentTopic(comment.values); if (!topic.id) continue;
     const key = `${topic.kind}:${topic.id}`;
@@ -15547,14 +15734,31 @@ function discussionTopics({ tasks = [], decisions = [], comments = [], actor, me
       mentioned.has(target) && "mentioned",
     ].filter(Boolean);
     const kind = group.kind === "task" && ["mention", "request"].includes(record?.nativeKind) ? record.nativeKind : group.kind;
+    const adminResolve = group.kind === "document" && actor && admin && record && record.values.owner !== actor
+      ? { allowed: adminReadiness?.ready === true, waiting: [...(adminReadiness?.waiting || [])] } : null;
     return { ...group, kind, topicKind: group.kind, record, source, originalPath, path: source.path || originalPath || "", headings: headingsOf(group.kind === "document" ? null : record?.source),
       title: title || "Unavailable topic", people: [...people], participants, authors, mentioned: [...mentioned],
-      commentCount: live.length, lastActivity, latest: ordered.at(-1) || null, relevance, relevantTo: target || "", ...topicState(group.kind, record, group.comments) };
+      commentCount: live.length, lastActivity, latest: ordered.at(-1) || null, relevance, relevantTo: target || "", adminResolve, ...topicState(group.kind, record, group.comments, { admins }) };
   }).filter(group => (!path || (group.source.path || group.originalPath) === path)
     && (!member || (who && (member === "@unassigned" ? !group.participants.length : group.people.includes(who))))
     && (!query || [group.title, group.source.path, group.originalPath, ...group.comments.filter(r => !r.values.deleted && !conflict(r)).map(r => r.values.text)].some(value => (value || "").toLocaleLowerCase().includes(query))));
 }
-module.exports = { CommentsService, discussionTopics, topicState, recentDeletion, UNDO_MS };
+// The admin role (Identity API 0.0.9, the team's maintainers; older Identity builds name none). An admin closes any task
+// or decision discussion with a closing note and resolves or reopens another member's document thread through a marked
+// admin event, which older builds reject: `ready` (adminReadiness) is false until every member runs 0.0.9, and `waiting`
+// names them. Never throws.
+const ADMIN_WAIT = "Admin changes to others' items wait until every member runs Orbit Collab 0.0.9 or later (waiting: {members}).";
+function adminsOf(api) {
+  try { const list = typeof api?.admins === "function" ? api.admins() : []; return Array.isArray(list) ? list.filter(validLogin) : []; } catch { return []; }
+}
+function adminAccess(api, actor) {
+  let admin = false, readiness = null;
+  try { actor = actor === undefined ? api?.getActor?.() : actor; admin = Boolean(actor) && typeof api?.isAdmin === "function" && api.isAdmin(actor) === true; } catch { admin = false; }
+  if (admin) { try { readiness = typeof api.adminReadiness === "function" ? api.adminReadiness() : null; } catch { readiness = null; } }
+  const ready = admin && readiness?.ready === true, waiting = admin && Array.isArray(readiness?.waiting) ? readiness.waiting.filter(validLogin) : [];
+  return { admin, ready, waiting, readiness: admin ? { ready, waiting } : null };
+}
+module.exports = { CommentsService, discussionTopics, topicState, recentDeletion, adminAccess, adminsOf, ADMIN_WAIT, UNDO_MS };
 Object.defineProperty(module.exports, "HINTS_ROOT", { get: () => anchorHints.HINTS_ROOT, enumerable: true });
 
 },
@@ -15826,6 +16030,40 @@ function anchoredPanel(content, { owner, anchor, label = "Discussion", onClose =
   return { show, hide, place, dispose, setAnchor(next) { anchor = next; place(); }, get opened() { return opened; }, home };
 }
 module.exports = { rectOf, moveNode, reveal, panelLayout, anchoredPanel };
+
+},
+"orbit-decisions/src/admin.js": (module, exports) => {
+"use strict";
+
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+
+// The admin role (Orbit Identity API from 0.0.9: the team's maintainers; older Identity builds name none). An admin may
+// do every owner step on another member's decision. A write into that member's decision record is a marked admin event
+// that builds before 0.0.9 reject, so it waits until every member runs 0.0.9 (Identity's adminReadiness). Archive,
+// unarchive and delete are separate records that every build reads, so they need no wait. Ballots stay the voter's own,
+// and a tie stays the tie-breaker's. Never throws.
+const ADMIN_WAIT = "Admin changes to others' items wait until every member runs Orbit Collab 0.0.9 or later (waiting: {members}).";
+const login = value => typeof value === "string" && /^[a-z0-9-]{1,39}$/.test(value);
+function adminAccess(api, actor) {
+  let admin = false, readiness = null;
+  try { admin = Boolean(actor) && typeof api?.isAdmin === "function" && api.isAdmin(actor) === true; } catch { admin = false; }
+  if (admin) { try { readiness = typeof api.adminReadiness === "function" ? api.adminReadiness() : null; } catch { readiness = null; } }
+  return { admin, ready: admin && readiness?.ready === true, waiting: admin && Array.isArray(readiness?.waiting) ? readiness.waiting.filter(login) : [] };
+}
+// The owner, or an admin on another member's decision.
+function manages(api, decision, actor) {
+  return Boolean(actor) && Boolean(decision) && (decision.values?.owner === actor || adminAccess(api, actor).admin);
+}
+const members = waiting => waiting.length ? waiting.map(name => `@${name}`).join(", ") : "-";
+// The tooltip and hint of an admin step that waits.
+function adminWaitText(waiting) { return t(ADMIN_WAIT, { members: members(waiting || []) }); }
+// Before an admin writes into another member's decision record: refused while a member's build would reject the event.
+function assertAdminReady(api, decision, actor) {
+  if (!decision || decision.values?.owner === actor) return;
+  const access = adminAccess(api, actor);
+  if (access.admin && !access.ready) throw Object.assign(new Error(ADMIN_WAIT), { code: "admin-wait", values: { members: members(access.waiting) } });
+}
+module.exports = { ADMIN_WAIT, adminAccess, manages, assertAdminReady, adminWaitText };
 
 }
 };
