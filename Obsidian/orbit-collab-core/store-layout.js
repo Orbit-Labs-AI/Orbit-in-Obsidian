@@ -7,7 +7,7 @@
 //     team/             team settings and people: team.json, scope.json (layout 1: settings.json), members.json, folders/
 //     records/          what people open: tasks/ and tasks.base, decisions/, canvases/, releases/
 //     log/              the append-only log: events/<YYYY-MM>/, history/<YYYY-MM>/, packs/events/, packs/history/,
-//                       purged/, flags/
+//                       purged/, flags/, admin/<YYYY-MM>/ (admin receipts; layout 1: admin/)
 //     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/
 //     reports/          agent run reports
 //
@@ -37,6 +37,7 @@ const PLACES = Object.freeze({
   historyPacks: ["history/packs", "log/packs/history"],
   purged: ["purged", "log/purged"],
   flags: ["flags", "log/flags"],
+  admin: ["admin", "log/admin"],
   accounts: ["accounts", "state/accounts"],
   devices: ["devices", "state/devices"],
   anchors: ["anchors", "state/anchors"],
@@ -46,8 +47,8 @@ const PLACES = Object.freeze({
 });
 // The group folders of layout 2, each with its README, in the order the store's README lists them.
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-// Places whose records layout 2 files by month.
-const MONTHLY = Object.freeze(["events", "history"]);
+// Places whose records layout 2 files by month (admin receipts by the time of the event they name).
+const MONTHLY = Object.freeze(["events", "history", "admin"]);
 const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
 const within = (path, folder) => typeof path === "string" && (path === folder || path.startsWith(`${folder}/`));

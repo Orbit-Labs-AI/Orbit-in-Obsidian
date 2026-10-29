@@ -161,10 +161,11 @@ class ReviewService {
     const decision = info?.decisionId ? api.get("decision", info.decisionId) : null;
     if (decision) {
       for (const event of decision.history || []) {
-        const patch = event.patch || {};
-        if (!event.parents?.length) events.push({ type: "decision", at: Date.parse(event.at) || 0, actor: event.actor, step: "created" });
-        else if (patch.status === "closed") events.push({ type: "decision", at: Date.parse(event.at) || 0, actor: event.actor, step: "closed", outcome: patch.outcome || decision.values.outcome || "" });
-        else if (patch.status === "open") events.push({ type: "decision", at: Date.parse(event.at) || 0, actor: event.actor, step: "reopened" });
+        // An admin's step in the owner's name names the admin (`by`, the journal's admin receipts).
+        const patch = event.patch || {}, actor = event.by || event.actor, admin = Boolean(event.by) || event.admin === true;
+        if (!event.parents?.length) events.push({ type: "decision", at: Date.parse(event.at) || 0, actor, step: "created" });
+        else if (patch.status === "closed") events.push({ type: "decision", at: Date.parse(event.at) || 0, actor, admin, step: "closed", outcome: patch.outcome || decision.values.outcome || "" });
+        else if (patch.status === "open") events.push({ type: "decision", at: Date.parse(event.at) || 0, actor, admin, step: "reopened" });
       }
       for (const ballot of api.list("ballot").filter(record => record.values.decisionId === decision.id)) {
         for (const event of ballot.history || []) {

@@ -15,7 +15,7 @@ const { quoteMarkdown } = require("../../orbit-collab-core/excerpt");
 const { flashElement } = require("../../orbit-collab-core/reveal");
 const {
   element, iconButton, conflicted, friendly, richText, sourceMarkdown, renderMarkdown, errorText, commentsPlaceholder, commentsApi,
-  relativeTime, selectionWithin, collator, adminState, adminHint,
+  relativeTime, selectionWithin, collator, adminState,
 } = require("./ui");
 const { olderRow, coldTopics, thawTopics } = require("./decisions-panel");
 
@@ -58,7 +58,7 @@ const resolvedOf = topic => Array.isArray(topic.roots) ? Boolean(topic.resolved)
 // comments.js topicState). While a closing note holds, only its author's Reopen changes the state (it reopens that
 // note); everyone else reopens the discussion by commenting. The team's admins are in `responsible` for task and decision
 // topics (comments.js, 0.0.9), so they close those the same way. A document thread started by someone else: an admin
-// resolves or reopens its root (`admin`, a marked admin write that waits for every member's 0.0.9).
+// resolves or reopens its root (`admin`; the journal writes it in the root owner's name with an admin receipt).
 function resolveTargets(topic, actor, admin = false) {
   if (!actor) return null;
   const resolved = resolvedOf(topic);
@@ -294,11 +294,7 @@ const postsPanel = {
       control.dataset.focusKey = `${key}-resolve`;
       if (partial) control.title = t("Resolve your comments; the others' comments stay open until their authors resolve them.");
       if (close) control.title = t("You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it.");
-      // An admin's change to another member's thread waits until every member runs 0.0.9 (older builds reject it).
-      if (targets.admin) {
-        control.title = admin.ready ? t(resolved ? "Reopen this thread as an admin." : "Resolve this thread as an admin.") : adminHint(admin);
-        if (!admin.ready) { control.disabled = true; control.setAttribute("aria-disabled", "true"); }
-      }
+      if (targets.admin) control.title = t(resolved ? "Reopen this thread as an admin." : "Resolve this thread as an admin.");
     }
     const navigate = this.postTarget(topic, comments);
     if (navigate) {

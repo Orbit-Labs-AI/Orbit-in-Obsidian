@@ -5,7 +5,7 @@ const { liveMarkdown } = require("./comment-render");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("./live-editor");
 const { moveNode, reveal } = require("./comment-panel");
 const { flashElement } = require("./reveal");
-const { recentDeletion, topicState, adminAccess, adminsOf, ADMIN_WAIT } = require("./comments");
+const { recentDeletion, topicState, adminAccess, adminsOf } = require("./comments");
 const { newId } = require("./core");
 const { canEdit } = require("./permissions");
 const { commentTopic } = require("./comment-anchor");
@@ -439,11 +439,12 @@ function renderDiscussion(parent, options = {}) {
     }
   }
 
-  // Soft delete and its undo: the owner's `deleted` flag, written with the reviewed comment and topic revisions.
+  // Soft delete and its undo: the owner's `deleted` flag (an admin's too, on another member's comment), written with the
+  // reviewed comment and topic revisions.
   async function setDeleted(live, actor, id, deleted, topicHeads) {
     const current = live.get("comment", id);
     if (!current) throw new Error("This item no longer exists. Refresh to see the current list.");
-    if (current.values.owner !== actor) throw new Error(deleted ? "Only the comment owner can delete it." : "Only the comment owner can edit it.");
+    if (current.values.owner !== actor && !adminAccess(live, actor).admin) throw new Error(deleted ? "Only the comment owner can delete it." : "Only the comment owner can edit it.");
     const options = { ...topicHeads, expectedHeads: current.heads };
     if (live.comments?.edit) await live.comments.edit(id, { deleted }, options);
     else await live.mutate("comment", id, { deleted }, options);
@@ -457,7 +458,8 @@ function renderDiscussion(parent, options = {}) {
       if (draft.editId === record.id) { draft.editId = ""; draft.editText = ""; }
     }, record.id).then(done => { if (done) settleFocus(record.id); });
   }
-  // Restores a soft delete (an undo row or a placeholder's Restore) or removes the actor's own deletion receipt.
+  // Restores a soft delete (an undo row or a placeholder's Restore) or removes the actor's own deletion receipt (an
+  // admin's: anyone's).
   function restoreComment(record, mode) {
     void write(async (live, actor) => {
       if (mode !== "receipt") {
@@ -467,7 +469,7 @@ function renderDiscussion(parent, options = {}) {
       }
       const hidden = hiddenOf(live, record.id);
       if (!hidden) throw new Error("This deletion no longer exists. Refresh to see the current list.");
-      if (hidden.actor !== actor) throw new Error("Only the member who deleted these items can restore them.");
+      if (hidden.actor !== actor && !adminAccess(live, actor).admin) throw new Error("Only the member who deleted these items can restore them.");
       if (typeof live.comments?.undo === "function") await live.comments.undo(record.id);
       else if (typeof live.restore === "function") await live.restore(hidden.receipt);
       else throw new Error("Update Orbit Identity to delete comments.");
@@ -477,7 +479,7 @@ function renderDiscussion(parent, options = {}) {
   function purgeComment(record) {
     void write(async (live, actor) => {
       const current = live.get("comment", record.id);
-      if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can delete it.");
+      if (!current || (current.values.owner !== actor && !adminAccess(live, actor).admin)) throw new Error("Only the comment owner can delete it.");
       if (revision(current) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
       if (typeof live.comments?.remove === "function") await live.comments.remove(current.id, { expectedHeads: current.heads });
       else if (typeof live.purge === "function") await live.purge("comment", current.id, { expectedHeads: current.heads });
@@ -692,7 +694,8 @@ function renderDiscussion(parent, options = {}) {
     for (const entry of order) {
       const { record, depth, parentRecord, kind } = entry;
       if (!record.receiptHidden) shown.set(record.id, record);
-      const login = record.values.owner, own = Boolean(login) && login === actor, placeholderRow = kind !== "live";
+      // An admin manages another member's comment like its owner, except its words: resolve, delete, restore.
+      const login = record.values.owner, own = Boolean(login) && login === actor, manage = own || (Boolean(login) && access.admin), placeholderRow = kind !== "live";
       const row = node(thread, "article", "orbit-discussion-comment");
       if (!record.receiptHidden) articles.set(record.id, row);
       row.classList.toggle("is-reply", depth > 0); row.classList.toggle("is-deep", depth > MAX_DEPTH);
@@ -714,8 +717,8 @@ function renderDiscussion(parent, options = {}) {
           restore.addEventListener("click", () => restoreComment(record, undo.get(record.id)?.mode));
           undoButtons.set(record.id, restore);
         } else node(line, "span", "orbit-discussion-deleted-text", "This comment was deleted");
-        // The owner can restore a placeholder or delete it for good, with the replies it keeps.
-        if (kind === "deleted" && own && !readOnly) {
+        // The owner (or an admin) can restore a placeholder or delete it for good, with the replies it keeps.
+        if (kind === "deleted" && manage && !readOnly) {
           const tools = node(row, "div", "orbit-discussion-actions");
           const more = action(tools, "more-horizontal", "More actions", () => openMenu(more, [
             { title: "Restore", icon: "rotate-ccw", disabled: busy || !writable || conflicted(record), action: () => restoreComment(record, "soft") },
@@ -723,7 +726,7 @@ function renderDiscussion(parent, options = {}) {
           ]));
           more.setAttribute("aria-haspopup", "menu"); moreButtons.set(record.id, more);
         }
-        if (draft.confirm?.id === record.id && own && !readOnly) confirmPanel(main, record, liveReplies(record));
+        if (draft.confirm?.id === record.id && manage && !readOnly) confirmPanel(main, record, liveReplies(record));
       } else {
         if (login) row.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
         try { api?.renderPerson?.(avatar, login, { members }); } catch { /* Avatars are optional. */ }
@@ -791,17 +794,25 @@ function renderDiscussion(parent, options = {}) {
           more.setAttribute("aria-haspopup", "menu"); moreButtons.set(record.id, more);
           if (editing) editComment(main, record, api);
           if (draft.confirm?.id === record.id) confirmPanel(main, record, replies);
-        } else if (tools && topicKind === "document" && !record.values.parentId && access.admin && typeof api?.comments?.resolve === "function") {
-          // An admin resolves or reopens another member's thread (a marked admin event, which older builds reject): disabled,
-          // naming the members it waits for, until every member runs 0.0.9. Edit and Delete stay the owner's.
-          const resolved = Boolean(record.values.resolved), contextRevision = currentTopicRevision;
-          const resolve = action(tools, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : "Mark as resolved", () => { void write(async live => {
-            await live.comments.resolve(record.id, !resolved, { ...contextRevision, expectedHeads: record.heads });
-          }, record.id); });
-          resolve.classList.add("is-admin");
-          resolve.disabled = busy || !writable || conflicted(record) || !access.ready;
-          resolve.title = access.ready ? t("As an admin, you can resolve or reopen {member}'s thread.", { member: labelOf(members, login) })
-            : t(ADMIN_WAIT, { members: access.waiting.map(name => `@${name}`).join(", ") || "-" });
+        } else if (tools && manage) {
+          // An admin changes another member's comment in everything but its words: resolve or reopen a thread root, delete
+          // (soft or permanently). The journal writes it in the owner's name with an admin receipt; Edit stays the owner's.
+          const contextRevision = currentTopicRevision;
+          if (!record.values.parentId && typeof api?.comments?.resolve === "function") {
+            const resolved = Boolean(record.values.resolved);
+            const resolve = action(tools, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : "Mark as resolved", () => { void write(async live => {
+              await live.comments.resolve(record.id, !resolved, { ...contextRevision, expectedHeads: record.heads });
+            }, record.id); });
+            resolve.classList.add("is-admin");
+            resolve.disabled = busy || !writable || conflicted(record);
+            resolve.title = t("As an admin, you can resolve or reopen {member}'s thread.", { member: labelOf(members, login) });
+          }
+          const replies = liveReplies(record), entries = [];
+          if (!cut) entries.push({ title: "Delete", icon: "trash", disabled: busy || !writable || conflicted(record), action: () => softDelete(record, contextRevision) });
+          if (!record.values.parentId || replies || cut) entries.push({ title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !writable, action: () => openConfirm(record) });
+          const more = action(tools, "more-horizontal", "More actions", () => openMenu(more, entries));
+          more.setAttribute("aria-haspopup", "menu"); moreButtons.set(record.id, more);
+          if (draft.confirm?.id === record.id) confirmPanel(main, record, replies);
         }
       }
       if (rowError?.id === record.id) { const failure = node(main, "p", "orbit-discussion-error", rowError.message); failure.setAttribute("role", "alert"); }

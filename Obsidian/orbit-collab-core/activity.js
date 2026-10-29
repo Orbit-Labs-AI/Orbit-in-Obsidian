@@ -2,7 +2,7 @@
 
 // Activity rows for Orbit Notify (Orbit-Tools/docs/orbit-notifications-design.md, sections 3 and 4): the net change from
 // base to head made by other members, classified for one reader. Rows hold kinds, logins, paths, lines, IDs and times, never text.
-const { validLogin, validateFields, LEGACY_ROOT, RECHECK_FIELDS } = require("./core");
+const { validLogin, validateFields, adminReceiptEnvelope, LEGACY_ROOT, RECHECK_FIELDS } = require("./core");
 const { storePath, recordPath, recordAt, inStore } = require("./store-layout");
 const { digest, safePath, protectedPath, within, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
 const { documentAuthors, documentOwner } = require("./document-metadata");
@@ -22,6 +22,9 @@ const EVENT = { test: path => typeof path === "string" && (new RegExp(`^${storeP
   || new RegExp(`^${storePath(2, "events")}/\\d{4}-(?:0[1-9]|1[0-2])/[0-9a-f-]{36}\\.json$`).test(path)) };
 // Where an event's file belongs in the layout of `path`.
 const eventHome = (path, event) => path.startsWith(`${storePath(2, "events")}/`) ? recordPath(2, "events", event.id, event.at) : `${storePath(1, "events")}/${event.id}.json`;
+// Where the admin receipt of an event at `path` lives, in the same layout (core.js: the admin behind an event written in
+// the record owner's name).
+const receiptHome = (path, event) => path.startsWith(`${storePath(2, "events")}/`) ? recordPath(2, "admin", event.id, event.at) : `${storePath(1, "admin")}/${event.id}.json`;
 const BOARD = /^团队\/成员与分工\/[^/]+\/个人看板\.md$/;
 const MANAGED = new Set(["personal-tasks", "personal-board"]);
 // The scanner's decision tags (markdown.js); a tag inside inline code never marks a request.
@@ -65,8 +68,8 @@ function entityId(kind, id) {
   if (kind === "ballot" || kind === "reaction") return typeof id === "string" && UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
   return typeof id === "string" && UUID.test(id);
 }
-// The journal's envelope rules (core.js), applied to an event read from Git before Identity has loaded it. An admin
-// event (0.0.9) carries `admin: true`, never on a creation and only for comments, decisions and tasks.
+// The journal's envelope rules (core.js), applied to an event read from Git before Identity has loaded it. A marked admin
+// event (written by 0.0.9 only) carries `admin: true`, never on a creation and only for comments, decisions and tasks.
 function parseEvent(path, blob) {
   try {
     if (typeof blob?.text !== "string" || Buffer.byteLength(blob.text, "utf8") > MAX_EVENT) return null;
@@ -190,6 +193,8 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
 
   // Journal lookups: the event content comes from Git; the journal (one poll behind at most) supplies older records.
   const batch = new Map();
+  // Event ID → the admin who wrote it in the record owner's name (admin receipts, below).
+  const authors = new Map();
   const recordOf = (kind, id) => { try { return journal?.get?.(kind, id) || null; } catch { return null; } };
   // Deleting hides a comment thread or decision behind a receipt while its event files stay: hidden records announce nothing.
   const hiddenOf = (kind, id) => { try { return Boolean(id && journal?.hidden?.(kind, id)); } catch { return false; } };
@@ -204,6 +209,11 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     if (record?.values) return { ...record.values, ...(Array.isArray(record.assignees) ? { assignees: record.assignees } : {}), ...(record.source?.path ? { sourcePath: record.source.path } : {}) };
     const root = historyOf(kind, id).find(event => !event.parents?.length);
     return root ? { ...root.patch, owner: root.patch.owner || root.actor } : null;
+  };
+  // Who sends an event's rows: its actor, or the admin of a valid receipt when the event went out in the owner's name.
+  const senderOf = event => {
+    const by = authors.get(event.id);
+    return by && valuesOf(event.entity, event.entityId)?.owner === event.actor ? by : event.actor;
   };
   const latest = (kind, id, field) => { let value; for (const event of historyOf(kind, id)) if (has(event.patch, field)) value = event.patch[field]; return value; };
   const ancestors = (event, kind, id) => {
@@ -266,13 +276,30 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       try { const copy = await journal?.packedEvent?.(event.id, key, token); return Boolean(copy) && JSON.stringify(copy) === JSON.stringify(event); }
       catch { return false; }
     };
+    const paths = new Map();
     for (const { change } of fresh) {
       const event = parseEvent(change.path, bodies.get(`${head}:${change.path}`));
       if (!event) { notice("event-unreadable", change.path); continue; }
       const key = `${event.entity}/${event.entityId}`;
       if (!batch.has(key)) batch.set(key, []);
       batch.get(key).push(event);
-      if (!await packedOf(event, key)) loaded.push(event);
+      if (!await packedOf(event, key)) { loaded.push(event); paths.set(event.id, change.path); }
+    }
+    // Admin receipts at head of the new events that are not creations: an admin wrote them in the owner's name, so the
+    // admin sends their rows (a receipt is checked against its event here and against the record's owner below).
+    const candidates = loaded.filter(event => event.parents.length && event.admin !== true && ["comment", "decision", "task"].includes(event.entity));
+    if (candidates.length) {
+      let receipts = new Map();
+      try { receipts = await git.blobs(candidates.map(event => `${head}:${receiptHome(paths.get(event.id), event)}`)); } catch (error) { if (fatal(error)) throw error; }
+      for (const event of candidates) {
+        const blob = receipts.get(`${head}:${receiptHome(paths.get(event.id), event)}`);
+        if (typeof blob?.text !== "string") continue;
+        try {
+          const receipt = JSON.parse(blob.text);
+          adminReceiptEnvelope(receipt);
+          if (receipt.event === event.id && receipt.entity === event.entity && receipt.entityId === event.entityId && receipt.at === event.at && receipt.owner === event.actor) authors.set(event.id, receipt.admin);
+        } catch { /* Not a receipt of this event: the owner stays the sender. */ }
+      }
     }
     // Packed records that the new events belong to or refer to (parent, document root, decision, comment) are loaded
     // first, in one thaw, so a late reply under a packed comment still finds its parent and topic.
@@ -351,8 +378,9 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const context = await topicContext(topic, values, id);
     if (!context) return;
     // One sender's comments on one document fold together whatever thread they are in; task and decision topics fold per topic.
-    const group = topic.kind === "document" ? `thread:document:${context.path}:${event.actor}` : `thread:${topic.kind}:${topic.id}:${event.actor}`;
-    const row = (key, reason, line = 0) => add({ id: key, group, kind: "comment", reason, sender: event.actor, senders: [event.actor],
+    const sender = senderOf(event);
+    const group = topic.kind === "document" ? `thread:document:${context.path}:${sender}` : `thread:${topic.kind}:${topic.id}:${sender}`;
+    const row = (key, reason, line = 0) => add({ id: key, group, kind: "comment", reason, sender, senders: [sender],
       path: context.path, line, eventId: event.id, commentId: id, topicKind: topic.kind, topicId: topic.id, decisionId: topic.kind === "decision" ? topic.id : "",
       agent: false, request: false, at: Date.parse(event.at), count: 1, head });
     const mention = hit(event.patch.text);
@@ -381,12 +409,14 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const id = event.entityId, patch = event.patch;
     if (hiddenOf("decision", id)) return;
     const values = valuesOf("decision", id) || {};
-    // The owner's steps, and an admin's (a marked admin event, 0.0.9), count; nobody else writes a decision.
+    // The owner's steps, and an admin's (in the owner's name with an admin receipt, or a marked 0.0.9 event), count;
+    // nobody else writes a decision.
     if (!values.owner || (event.actor !== values.owner && event.admin !== true)) return;
+    const sender = senderOf(event);
     // The record as the event's ancestors left it; without them (an unknown history) nothing counts as a change.
     const prior = priorOf(event, "decision", id);
     const after = field => has(patch, field) ? patch[field] : prior[field];
-    const row = (reason, key, extra = {}) => add({ id: key, group: `decision:${id}`, kind: "decision", reason, sender: event.actor, senders: [event.actor], path: "", line: 0,
+    const row = (reason, key, extra = {}) => add({ id: key, group: `decision:${id}`, kind: "decision", reason, sender, senders: [sender], path: "", line: 0,
       eventId: event.id, commentId: "", topicKind: "decision", topicId: id, decisionId: id, agent: false, request: false, at: Date.parse(event.at), count: 1, head, ...extra });
     if (has(patch, "status") || has(patch, "outcome")) {
       const status = after("status"), outcome = after("outcome");
@@ -410,12 +440,13 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     if (!has(patch, "status") || patch.status !== "done" || !event.parents.length || hiddenOf("task", id)) return;
     const values = valuesOf("task", id) || {};
     if (values.owner !== actor || values.archived === true || priorOf(event, "task", id).status === "done") return;
-    add({ id: rowId(actor, "task-completed", id, event.id), group: `task-done:${id}`, kind: "task", reason: "completed-your-task", sender: event.actor, senders: [event.actor],
+    add({ id: rowId(actor, "task-completed", id, event.id), group: `task-done:${id}`, kind: "task", reason: "completed-your-task", sender: senderOf(event), senders: [senderOf(event)],
       path: typeof values.sourcePath === "string" ? values.sourcePath : "", line: 0, eventId: event.id, commentId: "", topicKind: "task", topicId: id, decisionId: "",
       agent: false, request: false, at: Date.parse(event.at), count: 1, head });
   };
   for (const event of loaded.sort(byTime)) {
-    if (event.actor === actor) continue;
+    // The reader's own changes announce nothing, also those an admin reader wrote in another member's name.
+    if (senderOf(event) === actor) continue;
     try {
       if (event.entity === "comment") await commentEvent(event);
       else if (event.entity === "decision") await decisionEvent(event);

@@ -18,7 +18,7 @@ const {
   short, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, nextRank,
   changedFields, assertUnchanged, renderConflicts, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   pickAssignees, commentsApi, commentsPlaceholder, relativeTime, dateTime, localDay, options, collator, followTasks,
-  sortableList, compareTasks, between, rank, adminState, adminHint,
+  sortableList, compareTasks, between, rank, adminState,
 } = require("./ui");
 const { BoardModal, kitButton, kitField, chip } = require("./modals");
 const { breadcrumb, fileName } = require("./mentions-panel");
@@ -436,14 +436,12 @@ class TaskEditorModal extends BoardModal {
       this.renderBlocked();
     }
     this.field("blockedBy", () => [...this.blockedBy], value => { this.blockedBy = [...(value || [])]; this.renderBlocked(); });
-    // Permissions are the owner's choice (and the team's admins'); other members never see a disabled control. An
-    // admin's change to another member's task waits until every member runs 0.0.9 (older builds reject it).
+    // Permissions are the owner's choice (and the team's admins'); other members never see a disabled control.
     const admin = adminState(this.app || this.plugin.app), owner = !record || record.values.owner === snapshot.actor;
     if (this.supports("permission") && (owner || admin.admin)) {
       const permission = kitField(grid, "Permissions", wrap => select(wrap, PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), initial.permission || "team"));
       permission.classList.add("dropdown");
       permission.title = t("Local collaboration rules, not a repository access control.");
-      if (!owner && !admin.ready) { permission.disabled = true; permission.title = adminHint(admin); }
       permission.addEventListener("change", () => this.touch("permission"));
       this.field("permission", () => permission.value, value => options(permission, PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), value || "team"), permission);
     } else this.field("permission", () => initial.permission || "team", () => {});
@@ -1242,13 +1240,9 @@ class TaskDetailModal extends BoardModal {
       kitButton(cell, "Propose decision", () => { void this.attempt("Propose decision", () => this.plugin.propose(record.id)); }, { icon: "plus", mods: ["quiet", "small"] });
     });
     // Permissions are the owner's choice: the owner (and an admin) gets the control, others see a value other than the
-    // default. An admin's change to another member's task waits until every member runs 0.0.9.
+    // default.
     const admin = adminState(this.app || this.plugin.app), ownTask = value.owner === snapshot.actor, ownerEdits = editable && (ownTask || admin.admin);
-    if (ownerEdits) {
-      const gated = !ownTask && !admin.ready;
-      const cell = row("permission", "Permissions", picker("permission", PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), value.permission || "team", gated));
-      if (gated) { cell.title = adminHint(admin); const control = cell.querySelector?.("select"); if (control) control.title = cell.title; }
-    }
+    if (ownerEdits) row("permission", "Permissions", picker("permission", PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), value.permission || "team", false));
     else if (value.permission && value.permission !== "team") row("permission", "Permissions", cell => text(cell, fieldValue("permission", value.permission)));
     if (value.owner) row("owner", "Owner", cell => { personChip(this.plugin, cell, value.owner, null); });
   }
@@ -1317,8 +1311,10 @@ class TaskDetailModal extends BoardModal {
       const intents = new Map(audit.map(entry => [entry.id, entry]));
       entries = [...audit.filter(entry => ACTIVITY[entry.action]).map(entry => ({ at: entry.at, actor: entry.actor || entry.observedBy || "", text: ACTIVITY[entry.action],
         fields: Object.keys(intents.get(entry.intent)?.patch || {}) })), ...observedRows(audit, this.id)].sort((a, b) => b.at.localeCompare(a.at));
-      if (!entries.length) entries = (record?.history || []).map((event, index) => ({ at: event.at, actor: event.actor, text: index ? "Updated the task" : "Created the task",
-        fields: index ? Object.keys(event.patch || {}) : [] })).reverse();
+      // An admin's change in the owner's name names the admin (`by`, from the journal's admin receipts), as a marked
+      // 0.0.9 event does with its actor; both carry the Admin chip.
+      if (!entries.length) entries = (record?.history || []).map((event, index) => ({ at: event.at, actor: event.by || event.actor, admin: Boolean(event.by) || event.admin === true,
+        text: index ? "Updated the task" : "Created the task", fields: index ? Object.keys(event.patch || {}) : [] })).reverse();
       const shown = followTasks(api, [record].filter(Boolean))[0], times = [...audit.map(entry => entry.at), ...(record?.history || []).map(event => event.at)].filter(at => typeof at === "string").sort();
       entries = [...entries, ...movedRows(api, shown, times[0] || "")].sort((a, b) => b.at.localeCompare(a.at));
     } catch (error) {
@@ -1331,6 +1327,7 @@ class TaskDetailModal extends BoardModal {
       const row = element(list, "div", `orbit-board-activity-row${entry.observed ? " is-observed" : ""}`);
       if (entry.observed) observerMark(row, entry.actor, api);
       else if (entry.actor) api?.renderPerson?.(row, entry.actor);
+      if (entry.admin) element(row, "span", "orbit-ui-chip orbit-board-activity-admin", "Admin").dataset.tone = "purple";
       const text = element(row, "span", "orbit-board-activity-text");
       const known = [...new Set((entry.fields || []).filter(field => TASK_FIELDS.includes(field) || field === "assignees").map(field => field === "assignees" ? "assignee" : field))];
       text.textContent = known.length ? t(entry.observed ? "{fields} changed" : "Changed {fields}", { fields: known.map(fieldLabel).join(t(", ")) }) : t(entry.text, { name: entry.name, from: entry.from, to: entry.to });

@@ -108,7 +108,7 @@ class OrbitCommentsPlugin extends Plugin {
       displayQuote: topicId => comments().displayQuote(topicId),
       resolve: (id, resolved, options) => comments().resolve(id, resolved, options),
       reattach: (id, anchor, options) => comments().reattach(id, anchor, options),
-      // The re-select tool: changeRange(topicId, capturedAnchor) moves a thread to a new passage (owner: journal anchor;
+      // The re-select tool: changeRange(topicId, capturedAnchor) moves a thread to a new passage (owner or admin: journal anchor;
       // anyone else who may edit the note: a "selected" position hint). Silent. startRangeChange(topicId) starts it in
       // the open note: the next selection's toolbar action becomes "Use as the new range".
       changeRange: async (id, anchor, options) => { const result = await comments().changeRange(id, anchor, options); this.forgetCommentRange?.(id); return result; },

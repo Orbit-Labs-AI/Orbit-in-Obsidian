@@ -349,7 +349,7 @@ const { language } = require("../../orbit-collab-core/i18n");
 // Localized, ID-free text for an inline status line. Untranslated low-level text falls back to a generic message.
 function errorText(error) {
   const source = error instanceof Error ? error.message : "The action could not be completed.";
-  // Placeholders of a coded error (the admin gate names the members it waits for) come from error.values.
+  // Placeholders of a coded error come from error.values.
   const message = t(source, error instanceof Error && error.values && typeof error.values === "object" ? error.values : {});
   const localized = message !== source || language() === "en" || /[㐀-鿿]/u.test(message);
   return friendly(localized ? message : t("The action could not be completed. Review the current item and diagnostics before retrying; your input is kept."));
@@ -490,25 +490,17 @@ function followTasks(api, tasks) {
 }
 Object.assign(module.exports, { followPath, followTasks });
 
-// The admin role (Orbit Identity 0.0.9+, feature-detected): whether the reader is one of the team's admins and whether
-// an admin write into another member's item may run yet. Such writes are marked journal events that older builds
-// reject, so they wait until every member's devices run 0.0.9 (`adminReadiness`). Never throws.
+// The admin role (Orbit Identity 0.0.9+, feature-detected): whether the reader is one of the team's admins. An admin's
+// write into another member's item goes out in a form every build reads (the journal writes it in the owner's name with
+// an admin receipt), so it never waits for members' builds: `ready` is true for every admin. Never throws.
 function adminState(app) {
   let api = null;
   try { api = app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { api = null; }
   let admin = false;
   try { admin = api?.isAdmin?.() === true; } catch { admin = false; }
-  if (!admin) return { admin: false, ready: false, waiting: [] };
-  let readiness = null;
-  try { readiness = typeof api.adminReadiness === "function" ? api.adminReadiness() : null; } catch { readiness = null; }
-  return { admin: true, ready: readiness?.ready === true, waiting: Array.isArray(readiness?.waiting) ? readiness.waiting.filter(login => typeof login === "string") : [] };
+  return { admin, ready: admin, waiting: [] };
 }
-// The tooltip of an admin control that waits for the readiness gate.
-function adminHint(state) {
-  return t("Admin changes to others' items wait until every member runs Orbit Collab 0.0.9 or later (waiting: {members}).",
-    { members: state?.waiting?.length ? state.waiting.map(login => `@${login}`).join(t(", ")) : t("Unknown") });
-}
-Object.assign(module.exports, { adminState, adminHint });
+Object.assign(module.exports, { adminState });
 
 // Orbit list rows (kit `orbit-ui-list`, Identity's stylesheet): the related items of a task (subtasks, documents,
 // prerequisites, linked mentions) as one uniform row each, in their stored order: a grip that shows on hover, a leading

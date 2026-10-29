@@ -497,7 +497,10 @@ function renderTrajectory(parent, timeline, options = {}) {
     if (event.computed) row.classList.add("is-computed");
     const who = el(row, "span", "orbit-trajectory-who");
     if (event.unsynced || event.computed) who.classList.add("is-empty");
-    else if (event.actor) { api?.renderPerson?.(who, event.actor); el(who, "span", "orbit-trajectory-name", memberName(api, event.actor)); }
+    else if (event.actor) {
+      api?.renderPerson?.(who, event.actor); el(who, "span", "orbit-trajectory-name", memberName(api, event.actor));
+      if (event.admin) el(who, "span", "orbit-ui-chip orbit-trajectory-admin", t("Admin")).dataset.tone = "purple";
+    }
     else { el(who, "span", "orbit-person orbit-trajectory-unknown", "?"); el(who, "span", "orbit-trajectory-name", event.email || t("Unknown")); }
     const { action, hint, icon } = describe(row, event, context);
     const when = el(row, "time", "orbit-trajectory-when", relativeTime(event.at));
@@ -729,7 +732,10 @@ async function decisionTimeline(api, id) {
   const events = [], snapshots = [];
   let values = null;
   for (const event of inOrder(decision.history)) {
-    const patch = event.patch || {}, at = atOf(event.at), actor = event.actor || "";
+    // An admin's step on another member's decision: written in the owner's name with an admin receipt (`by`, from the
+    // journal) or, from 0.0.9 only, as a marked event. Its row names the admin.
+    const patch = event.patch || {}, at = atOf(event.at), actor = event.by || event.actor || "", admin = Boolean(event.by) || event.admin === true;
+    const first = events.length;
     if (!values) {
       values = { ...patch }; snapshots.push([at, values]);
       events.push({ type: "created", at, actor, open: patch.status === "open" });
@@ -753,6 +759,7 @@ async function decisionTimeline(api, id) {
     const settings = SETTING_FIELDS.filter(changed).map(field => ({ field, from: prior(field), to: values[field] }));
     if (settings.length) events.push({ type: "settings", at, actor, changes: settings });
     if (changed("links")) events.push({ type: "links", at, actor, changes: [{ field: "links", from: prior("links"), to: values.links || [] }] });
+    if (admin) for (const step of events.slice(first)) step.admin = true;
   }
   const definitionAt = at => { let found = snapshots[0]?.[1] || decision.values; for (const [when, snapshot] of snapshots) { if (when > at) break; found = snapshot; } return found; };
   for (const record of ballots) {

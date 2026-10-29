@@ -20,15 +20,16 @@ const UNDO_MS = 8000;
 // device wrote a hint for the thread within QUIET_MS (its editor may have followed the text; that hint is on its way).
 const HINT_DELAY = 2000, HINT_INTERVAL = 10000, CONFIRM_MS = 5000, QUIET_MS = 600000, DEVICE_KEY = "orbit-comments-device";
 // The actor's own deletion of one comment that is still undoable in place: a soft delete the actor wrote (the record
-// keeps `deleted: true`; its text stays in the journal) or a deletion receipt hiding it (`hidden` from
-// journal.hidden). Times come from the actor's own events or receipt. Returns { mode, until, receipt? } or null.
+// keeps `deleted: true`; its text stays in the journal; an admin's soft delete of another member's comment is written in
+// the owner's name and names the admin as `by`) or a deletion receipt hiding it (`hidden` from journal.hidden). Times
+// come from the actor's own events or receipt. Returns { mode, until, receipt? } or null.
 function recentDeletion(record, hidden, actor, now = Date.now()) {
   if (!actor) return null;
   if (record) {
-    if (!record.values?.deleted || record.values.owner !== actor) return null;
+    if (!record.values?.deleted) return null;
     const event = [...(record.history || [])].reverse().find(item => Object.hasOwn(item?.patch || {}, "deleted"));
-    const at = Date.parse(event?.at || "");
-    return event?.patch.deleted === true && event.actor === actor && at + UNDO_MS > now && at <= now + UNDO_MS ? { mode: "soft", until: at + UNDO_MS } : null;
+    const at = Date.parse(event?.at || ""), author = event?.by || event?.actor;
+    return event?.patch.deleted === true && author === actor && at + UNDO_MS > now && at <= now + UNDO_MS ? { mode: "soft", until: at + UNDO_MS } : null;
   }
   const at = Date.parse(hidden?.at || "");
   return hidden?.receipt && hidden.actor === actor && at + UNDO_MS > now && at <= now + UNDO_MS ? { mode: "receipt", until: at + UNDO_MS, receipt: hidden.receipt } : null;
@@ -282,7 +283,7 @@ class CommentsService {
     const api = this.plugin.api;
     if (!api || this.disposed) return [];
     return discussionTopics({ tasks: api.list("task"), decisions: api.list("decision"), comments: api.list("comment"), actor: api.getActor(), members: api.getMembers(),
-      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id), admins: adminsOf(api), adminReadiness: adminAccess(api).readiness }, filters);
+      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id), admins: adminsOf(api) }, filters);
   }
   // The actor's admin role for views: { admin, ready, waiting } (adminAccess).
   admin() { return adminAccess(this.plugin.api); }
@@ -330,9 +331,9 @@ class CommentsService {
     const actor = this.plugin.getActor(), previous = this.journal.get("comment", id);
     if (!Array.isArray(options.expectedHeads)) throw new Error("Provide expectedHeads for a comment write.");
     if (!heads(previous?.heads, options.expectedHeads)) throw new Error("Comment changed. Refresh and review before saving.");
-    // An admin may change another member's thread root only in its resolved state (the journal marks and gates the event).
-    const resolving = Object.keys(patch).length > 0 && Object.keys(patch).every(key => key === "resolved");
-    if (previous && previous.values.owner !== actor && !(resolving && adminAccess(this.plugin.api, actor).admin)) throw new Error("Only the comment owner can edit it.");
+    // An admin may change another member's comment in everything but its words (the journal writes it in the owner's
+    // name with an admin receipt).
+    if (previous && previous.values.owner !== actor && !(!Object.hasOwn(patch, "text") && adminAccess(this.plugin.api, actor).admin)) throw new Error("Only the comment owner can edit it.");
     if (previous && ["taskId", "decisionId", "documentId", "parentId"].some(field => Object.hasOwn(patch, field) && patch[field] !== (previous.values[field] || ""))) throw new Error("Comment topic and parent are immutable.");
     const values = { ...previous?.values, ...clone(patch) };
     const doc = this.sourceFor(values, id);
@@ -395,8 +396,8 @@ class CommentsService {
     if (!patch || Object.keys(patch).some(key => !["text", "deleted"].includes(key))) throw new Error("Comment edits support text and deleted only.");
     const record = this.journal.get("comment", id);
     if (!record || !Array.isArray(options?.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
-    // Admins resolve others' threads but never change their words.
-    if (record.values.owner !== this.plugin.api?.getActor?.()) throw new Error("Only the comment owner can edit it.");
+    // Admins delete and restore others' comments but never change their words.
+    if (record.values.owner !== this.plugin.api?.getActor?.() && (Object.hasOwn(patch, "text") || !adminAccess(this.plugin.api).admin)) throw new Error("Only the comment owner can edit it.");
     return this.update(id, patch, options);
   }
   async update(id, patch, options) {
@@ -421,17 +422,12 @@ class CommentsService {
   async resolve(id, resolved, options) {
     const record = this.journal.get("comment", id);
     if (!record || record.values.parentId || typeof resolved !== "boolean" || !Array.isArray(options?.expectedHeads)) throw new Error("Resolve a root comment with explicit expectedHeads.");
-    // Another member's root: only an admin, and only once every member's build reads the marked admin event (the journal
-    // refuses it too; this names the members it waits for).
+    // Another member's root: only an admin.
     const actor = this.plugin.api?.getActor?.();
-    if (record.values.owner !== actor) {
-      const access = adminAccess(this.plugin.api, actor);
-      if (!access.admin) throw new Error("Only the comment owner can resolve it.");
-      if (!access.ready) throw Object.assign(new Error(ADMIN_WAIT), { values: { members: access.waiting.map(login => `@${login}`).join(", ") || "-" } });
-    }
+    if (record.values.owner !== actor && !adminAccess(this.plugin.api, actor).admin) throw new Error("Only the comment owner can resolve it.");
     return this.update(id, { resolved }, options);
   }
-  // Full deletion of the actor's own comment through Identity: a deletion receipt hides it from every view with its
+  // Full deletion of the actor's own comment (an admin's: anyone's) through Identity: a deletion receipt hides it from every view with its
   // replies (a document root takes the whole thread) and their reactions. The events stay in the vault and Git, so
   // `undo(id)` or an agent can restore them. Bindings and resolved locations of hidden roots are dropped at once, so
   // margins and underlines update without waiting for the next refresh.
@@ -439,7 +435,7 @@ class CommentsService {
     const record = this.journal.get("comment", id);
     if (!record) throw new Error("This item no longer exists. Refresh to see the current list.");
     if (!Array.isArray(options.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
-    if (record.values.owner !== this.plugin.getActor()) throw new Error("Only the comment owner can delete it.");
+    if (record.values.owner !== this.plugin.getActor() && !adminAccess(this.plugin.api).admin) throw new Error("Only the comment owner can delete it.");
     if (typeof this.plugin.purge !== "function") throw new Error("Update Orbit Identity to delete comments.");
     const keys = await this.plugin.purge("comment", id, { expectedHeads: [...options.expectedHeads] });
     let moved = false;
@@ -467,19 +463,19 @@ class CommentsService {
     }
     return best;
   }
-  // Undoes the actor's own deletion of comment `id`: removes the deletion receipt that hides it (its events return),
-  // or clears the soft delete with the reviewed comment and topic revisions.
+  // Undoes the actor's own deletion of comment `id` (an admin: anyone's): removes the deletion receipt that hides it
+  // (its events return), or clears the soft delete with the reviewed comment and topic revisions.
   async undo(id) {
-    const record = this.journal.get("comment", id), actor = this.plugin.getActor();
+    const record = this.journal.get("comment", id), actor = this.plugin.getActor(), admin = adminAccess(this.plugin.api, actor).admin;
     if (!record) {
       const hidden = this.journal.hidden?.("comment", id);
       if (!hidden) throw new Error("This item no longer exists. Refresh to see the current list.");
-      if (hidden.actor !== actor) throw new Error("Only the member who deleted these items can restore them.");
+      if (hidden.actor !== actor && !admin) throw new Error("Only the member who deleted these items can restore them.");
       if (typeof this.plugin.restore !== "function") throw new Error("Update Orbit Identity to delete comments.");
       const keys = await this.plugin.restore(hidden.receipt);
       this.schedule(); return keys;
     }
-    if (record.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
+    if (record.values.owner !== actor && !admin) throw new Error("Only the comment owner can edit it.");
     if (!record.values.deleted) return record;
     const topic = commentTopic(record.values);
     return this.edit(id, { deleted: false }, { ...this.revision(topic.kind, topic.id), expectedHeads: record.heads });
@@ -490,8 +486,8 @@ class CommentsService {
     return this.mutate(id, { anchor }, options);
   }
   // The re-select tool (R7): thread `id`'s passage becomes `anchor`, a range captured in the thread's current document
-  // (capture()). The root's owner moves the journal anchor, which every build follows and which retires the old
-  // anchor's position hints; any other member who may edit the document writes a "selected" position hint, which
+  // (capture()). The root's owner, or an admin, moves the journal anchor, which every build follows and which retires the
+  // old anchor's position hints; any other member who may edit the document writes a "selected" position hint, which
   // outranks every older basis on every device and reload (builds before Comments 0.0.3 ignore it). Neither creates an
   // activity row or notification: Notify announces comment events only for new comments and new mentions.
   async changeRange(id, anchor, options = {}) {
@@ -506,7 +502,7 @@ class CommentsService {
     if (!canEdit(doc, actor)) throw new Error("Only members who may edit the document can change a comment's range.");
     // A queued position hint of the old range must never land after the choice (also one queued while this runs).
     clearTimeout(this.hintQueue.get(id)?.timer); this.hintQueue.delete(id); this.confirmations.delete(id); this.chosen.set(id, Date.now());
-    if (root.values.owner === actor) {
+    if (root.values.owner === actor || adminAccess(this.plugin.api, actor).admin) {
       const result = await this.reattach(id, anchor, { expectedSourceHash: anchor.documentHash, expectedHeads: [...root.heads], ...reviewedOptions(options) });
       this.chosen.set(id, Date.now());
       return { id, mode: "anchor", record: result };
@@ -613,7 +609,7 @@ const touchedAt = record => record?.history?.at(-1)?.at || "";
 // a resolved root that person wrote (`closedBy`), even while older conversations stay open; any newer comment, a reply
 // included, reopens it. Every write stays the comment owner's, so builds before 0.0.7 read the same records without errors.
 // Admins (Identity 0.0.9, `admins`) are in charge of every task and decision topic: their closing note is their own
-// record, so it needs no wait for other members' builds (older builds just keep the topic open).
+// record (older builds just keep the topic open).
 function topicState(kind, record, comments, { admins = [] } = {}) {
   if (kind === "document") {
     const root = record && !conflict(record) ? [{ id: record.id, owner: record.values.owner || "", resolved: Boolean(record.values.resolved), heads: [...(record.heads || [])], at: createdAt(record) }] : [];
@@ -633,9 +629,10 @@ function topicState(kind, record, comments, { admins = [] } = {}) {
 // Posts data. `kind` is task | mention | request | decision | document; `topicKind` is the
 // comment topic (task | decision | document) that renderDiscussion and drafts use.
 // `archived(topicKind, id)` hides threads whose source moved into an archive. `admins` (Identity's admins()) join the people
-// in charge of task and decision topics; `adminReadiness` ({ ready, waiting }) says whether the actor, as an admin, can
-// resolve or reopen another member's document thread now (`adminResolve: { allowed, waiting }`, else null).
-function discussionTopics({ tasks = [], decisions = [], comments = [], actor, members = [], location = () => ({ status: "detached" }), archived = () => false, admins = [], adminReadiness = null }, { member = "", text = "", path = "" } = {}) {
+// in charge of task and decision topics, and an admin may resolve or reopen another member's document thread
+// (`adminResolve: { allowed: true, waiting: [] }`, else null; the shape of 0.0.9, when it could wait for members'
+// builds). `adminReadiness` is accepted and ignored.
+function discussionTopics({ tasks = [], decisions = [], comments = [], actor, members = [], location = () => ({ status: "detached" }), archived = () => false, admins = [] }, { member = "", text = "", path = "" } = {}) {
   const groups = new Map(), who = member === "@me" ? actor : member, admin = Array.isArray(admins) && admins.includes(actor);
   for (const comment of comments) {
     const topic = commentTopic(comment.values); if (!topic.id) continue;
@@ -669,7 +666,7 @@ function discussionTopics({ tasks = [], decisions = [], comments = [], actor, me
     ].filter(Boolean);
     const kind = group.kind === "task" && ["mention", "request"].includes(record?.nativeKind) ? record.nativeKind : group.kind;
     const adminResolve = group.kind === "document" && actor && admin && record && record.values.owner !== actor
-      ? { allowed: adminReadiness?.ready === true, waiting: [...(adminReadiness?.waiting || [])] } : null;
+      ? { allowed: true, waiting: [] } : null;
     return { ...group, kind, topicKind: group.kind, record, source, originalPath, path: source.path || originalPath || "", headings: headingsOf(group.kind === "document" ? null : record?.source),
       title: title || "Unavailable topic", people: [...people], participants, authors, mentioned: [...mentioned],
       commentCount: live.length, lastActivity, latest: ordered.at(-1) || null, relevance, relevantTo: target || "", adminResolve, ...topicState(group.kind, record, group.comments, { admins }) };
@@ -678,19 +675,16 @@ function discussionTopics({ tasks = [], decisions = [], comments = [], actor, me
     && (!query || [group.title, group.source.path, group.originalPath, ...group.comments.filter(r => !r.values.deleted && !conflict(r)).map(r => r.values.text)].some(value => (value || "").toLocaleLowerCase().includes(query))));
 }
 // The admin role (Identity API 0.0.9, the team's maintainers; older Identity builds name none). An admin closes any task
-// or decision discussion with a closing note and resolves or reopens another member's document thread through a marked
-// admin event, which older builds reject: `ready` (adminReadiness) is false until every member runs 0.0.9, and `waiting`
-// names them. Never throws.
-const ADMIN_WAIT = "Admin changes to others' items wait until every member runs Orbit Collab 0.0.9 or later (waiting: {members}).";
+// or decision discussion with a closing note and changes another member's comment in everything but its words: the
+// journal writes such a change in the owner's name with an admin receipt, a form every build reads, so nothing waits
+// for members' builds (`ready` is true for every admin, `waiting` stays empty). Never throws.
 function adminsOf(api) {
   try { const list = typeof api?.admins === "function" ? api.admins() : []; return Array.isArray(list) ? list.filter(validLogin) : []; } catch { return []; }
 }
 function adminAccess(api, actor) {
-  let admin = false, readiness = null;
+  let admin = false;
   try { actor = actor === undefined ? api?.getActor?.() : actor; admin = Boolean(actor) && typeof api?.isAdmin === "function" && api.isAdmin(actor) === true; } catch { admin = false; }
-  if (admin) { try { readiness = typeof api.adminReadiness === "function" ? api.adminReadiness() : null; } catch { readiness = null; } }
-  const ready = admin && readiness?.ready === true, waiting = admin && Array.isArray(readiness?.waiting) ? readiness.waiting.filter(validLogin) : [];
-  return { admin, ready, waiting, readiness: admin ? { ready, waiting } : null };
+  return { admin, ready: admin, waiting: [], readiness: admin ? { ready: true, waiting: [] } : null };
 }
-module.exports = { CommentsService, discussionTopics, topicState, recentDeletion, adminAccess, adminsOf, ADMIN_WAIT, UNDO_MS };
+module.exports = { CommentsService, discussionTopics, topicState, recentDeletion, adminAccess, adminsOf, UNDO_MS };
 Object.defineProperty(module.exports, "HINTS_ROOT", { get: () => anchorHints.HINTS_ROOT, enumerable: true });

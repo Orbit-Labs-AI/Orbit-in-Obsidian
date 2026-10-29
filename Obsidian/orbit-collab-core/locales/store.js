@@ -344,6 +344,12 @@ module.exports = {
   "Team settings name who changed them last and when together (changedBy, changedAt).": "团队设置需要同时记录最后修改人和修改时间（changedBy、changedAt）。",
   "Invalid write time.": "写入时间无效。",
   "Invalid admin event.": "管理员事件无效。",
-  "Admin changes to others' items wait until every member runs Orbit Collab 0.0.9 or later (waiting: {members}).": "管理员修改他人内容需要等每位成员都用上 Orbit Collab 0.0.9 或更高版本（尚未更新：{members}）。",
-  "Admins can resolve or reopen others' comments but never change their words.": "管理员可以解决或重新打开他人的评论，但不能改动评论内容。"
+  "Admins can change others' comments but never their words.": "管理员可以处理他人的评论，但不能改动评论内容。",
+  // Admin receipts (the admin behind a change written in the owner's name).
+  "Invalid admin receipt.": "管理员回执无效。",
+  "An admin receipt was skipped; the change it names shows its owner as author.": "有一条管理员回执无法读取，已跳过；它对应的修改将显示为所有者本人所改。",
+  "Unexpected admin receipt filename.": "管理员回执的文件名不符合要求。",
+  "Admin receipt is too large.": "管理员回执过大。",
+  "Admin receipt is not filed under its event.": "管理员回执没有存放在对应事件的位置。",
+  "Unexpected nested admin receipt folder.": "管理员回执目录中有意外的子目录。"
 };
