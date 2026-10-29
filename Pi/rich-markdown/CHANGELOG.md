@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Changed
+
+- The package-local `LICENSE` names Orbit Labs as the copyright holder instead of "Orbit Labs contributors", matching the repository license; the release-metadata checks pin the updated notice. The MIT terms are unchanged.
+
 ## 0.0.9 — 2026-10-28
 
 ### Changed

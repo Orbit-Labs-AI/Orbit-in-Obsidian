@@ -2,6 +2,12 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## 未发布
+
+### 变更
+
+- 包内 `LICENSE` 的版权人改为 Orbit Labs，不再是“Orbit Labs contributors”，与仓库许可证一致；发布元数据检查改为固定更新后的声明。MIT 许可条款不变。
+
 ## 0.0.9 — 2026-10-28
 
 ### 变更
