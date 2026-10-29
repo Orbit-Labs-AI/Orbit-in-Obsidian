@@ -39,7 +39,7 @@ Orbit Collab, the Orbit collaboration suite, has one suite version and one versi
 
 - **Suite version.** `Obsidian/orbit-collab-core/suite.json` holds it; the core package (`package.json`) carries the same version, and the core changelog holds the suite's release notes. Every suite release raises it by exactly one patch (`0.0.4 → 0.0.5`); a minor or major suite version needs the [milestone approval](#explicit-milestone-approval) for `orbit-collab-v<version>`. The tag is `orbit-collab-v<suite version>` and the GitHub Release title is `Orbit Collab <suite version>`.
 - **Plugin versions.** Each of the nine plugins keeps its own version in its `package.json` and `manifest.json`. In a suite release, a plugin raises its version by exactly one patch when a file it ships changes against `main` (`main.js`, `styles.css`, or `manifest.json` apart from its version), with dated sections in both of its changelogs. A plugin that ships the same files keeps its version. A change to a shared core module changes the bundle of every plugin that includes it.
-- **Host plugin.** Orbit Identity carries the suite version: its version equals the suite version, and its `BUILD` constant (`Obsidian/orbit-identity/src/plugin.js`) is the release date as `YYYY.MM.DD`. Every device therefore records the suite build, `<suite version>+<YYYY.MM.DD>`, in `Agent/collaboration/devices/`.
+- **Host plugin.** Orbit Identity carries the suite version: its version equals the suite version, and its `BUILD` constant (`Obsidian/orbit-identity/src/plugin.js`) is the release date as `YYYY.MM.DD`. Every device therefore records the suite build, `<suite version>+<YYYY.MM.DD>`, in the store's device records: `collaboration/state/devices/` in [store layout 2](../Obsidian/orbit-collab-core/CONTRACT.md#store-layouts) (TeamHub since 2026-10-29), `Agent/collaboration/devices/` in layout 1.
 
 `suite.json` names one release: the suite name, the suite version, the date of the suite's dated changelog heading and every plugin by its Obsidian ID with the version it ships.
 
@@ -56,7 +56,7 @@ To prepare a suite release:
 3. Set the suite version and date in `suite.json` and `package.json`, list every plugin's version, and date the core changelog section.
 4. Rebuild with `node Obsidian/orbit-collab-core/build.mjs`, commit, and run the release checks.
 
-`scripts/release-policy.mjs` enforces these rules. Its result includes a `suite` object (name, version, date, build and plugin versions). Copy it into the release notes and the TeamHub records: the release record `Agent/collaboration/releases/orbit-collab-v<suite version>.json` (`version`, `build`, `plugins`, title `Orbit Collab <suite version>`) and the `suite` entry of `tools/obsidian/collaboration-plugins.json`.
+`scripts/release-policy.mjs` enforces these rules. Its result includes a `suite` object (name, version, date, build and plugin versions). Copy it into the release notes and the TeamHub records: the release record `orbit-collab-v<suite version>.json` in the store's release folder, `collaboration/records/releases/` in store layout 2 (TeamHub) or `Agent/collaboration/releases/` in layout 1 (`version`, `build`, `plugins`, title `Orbit Collab <suite version>`), and the `suite` entry of `tools/obsidian/collaboration-plugins.json`.
 
 ## Release checks
 
