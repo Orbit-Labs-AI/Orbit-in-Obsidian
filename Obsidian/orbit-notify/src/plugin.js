@@ -1,6 +1,7 @@
 "use strict";
 const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, Modal, Component, MarkdownRenderer, Keymap, Platform, TFile, setIcon, parseYaml } = require("obsidian");
 const { createNotifier } = require("../../orbit-collab-core/native-notification");
+const { documentLifecycle, deletedDocument, deletedThread, boundDecision } = require("../../orbit-collab-core/notifications");
 const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId, cluster, KINDS, ACCEPTANCE } = require("../../orbit-collab-core/notifications");
 const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, NEWS_CATEGORIES, MENTION_REASONS, todoSection, activitySection } = require("../../orbit-collab-core/notify-sections");
 const { revealChange } = require("../../orbit-collab-core/changes");
@@ -1153,7 +1154,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       if (!this.active || !(file instanceof TFile) || file.extension !== "md") return;
       menu.addItem(item => item.setTitle(t("Send mentions again")).setIcon("bell-ring").onClick(() => { void this.run(() => this.resendMentions(file.path)); }));
     }));
-    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-sync:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.schedule()));
+    // orbit-identity:lifecycle: a page was deleted or restored, so its rows archive or come back (0.1.0).
+    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-sync:changed", "orbit-identity:lifecycle"]) this.registerEvent(this.app.workspace.on(name, () => this.schedule()));
     // Orbit Sync says when the team settings' management changed (who may edit them); the settings tab follows.
     this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.()));
     // Review requests live in front matter, which can change before Identity rescans the page.
@@ -1208,7 +1210,16 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const reminders = rows.filter(row => CANDIDATES.has(row.category) && typeof row.targetId === "string" && row.targetId), key = `${actor}\u0000${reminders.map(row => `${row.targetId}:${row.id}`).join(",")}`;
     if (this.reminderIds?.key !== key) { this.reminderIds = { key, actor, map: new Map(reminders.map(row => [row.targetId, row.id])) }; this.timesMemo = null; }
     // An archived decision is read-only and asks for no vote: its vote and draft reminders never show or raise a banner.
-    return { api, actor, rows: [...rows.filter(row => !(row.kind === "decision" && ["vote", "draft"].includes(row.category) && record(api, "decision", row.targetId)?.archived)), ...conflicts, ...releases] };
+    // A document-bound decision of a deleted page is archived by derivation: none of its reminders shows (Identity builds
+    // with the lifecycle already leave them out).
+    const lifecycle = documentLifecycle(this.app);
+    const frozen = row => {
+      if (row.kind !== "decision") return false;
+      const decision = record(api, "decision", row.targetId);
+      if (decision?.archived && ["vote", "draft"].includes(row.category)) return true;
+      return Boolean(lifecycle && decision && !decision.archived && boundDecision(this.app, decision, lifecycle));
+    };
+    return { api, actor, rows: [...rows.filter(row => !frozen(row)), ...conflicts, ...releases] };
   }
   syncApi() { const api = this.app.plugins?.plugins?.["orbit-sync"]?.api; return api?.version === 1 ? api : null; }
   // Orbit Sync's open conflicts that involve the reader, as to-do rows of Notify's own kind "sync" (never journal records).
@@ -1482,10 +1493,34 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   // An activity row is read when a device of the account marked it, or when it is older than the account's feed start.
   activityRead(row, store = this.store()) {
+    // A row about a page that is deleted now is archived by derivation (read, out of the unread count, no banner) while
+    // the page stays deleted; a restore brings back the account's own mark.
+    if (this.deletedSubject(row)) return true;
     const mark = store.get(`r:${row.id}`);
     if (mark === 1 || mark === 0) return mark === 1;
     const before = store.get("feed:readBefore");
     return (Number.isSafeInteger(before) && row.at <= before) || row.read === true;
+  }
+  // The deleted page an Activity row is about (Identity's document lifecycle, 0.1.0): `{path, at, by}` or null. A row's
+  // page (mentions, edits, page assignments, a review's agent notice), the page of a comment thread, or a document-bound
+  // decision of a deleted page (decision rows and comments in its discussion). Moved pages are followed; a moved, archived
+  // or unknown page is never deleted. Task rows (member task files) and summaries, notices and releases never are.
+  deletedSubject(row, api = this.provider()) {
+    const lifecycle = documentLifecycle(this.app);
+    if (!lifecycle || !row || ["notice", "release", "summary", "task"].includes(row.kind) || row.reason === "assigned-task") return null;
+    try {
+      if (row.kind === "decision" || row.topicKind === "decision") {
+        const decision = record(api, "decision", row.kind === "decision" ? row.topicId || row.decisionId : row.topicId);
+        return decision && !decision.archived ? boundDecision(this.app, decision, lifecycle) : null;
+      }
+      if (row.kind === "comment" && row.topicKind === "task") return null;
+      if (row.kind === "comment" && row.topicKind === "document" && row.topicId) {
+        const thread = deletedThread(this.app, row.topicId, lifecycle);
+        if (thread) return thread;
+      }
+      const path = row.kind === "agent" && Array.isArray(row.paths) && row.paths.length ? row.paths[0] : row.origin || row.path;
+      return typeof path === "string" && path ? deletedDocument(this.app, path, lifecycle) : null;
+    } catch { return null; }
   }
   activity(actor) { const store = this.store(actor), api = this.provider(); return (this.delivery?.inbox(actor) || []).map(row => ({ ...this.liveRow(row, api), read: this.activityRead(row, store) })); }
   // The Activity tab's entries, newest first: the feed's rows, folded into entries the same way on every device (an entry
@@ -1753,7 +1788,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // Whether a removed subject is certainly gone, not just unread for a moment: a page or task note that no longer exists
   // in the vault, or a decision or comment thread hidden by its deletion receipt.
   deleteConfirmed(item, api) {
-    const missing = path => typeof path === "string" && Boolean(path) && !this.app.vault.getAbstractFileByPath(path);
+    // A page that Identity's document lifecycle records as deleted may be restored: its marks stay until they expire.
+    const missing = path => typeof path === "string" && Boolean(path) && !this.app.vault.getAbstractFileByPath(path) && !deletedDocument(this.app, path);
     if (item.kind === "page") return missing(item.targetId);
     if (item.kind === "task") return missing(item.sourcePath) || this.gone(api, "task", item.targetId, false, "");
     if (item.kind === "decision") return this.gone(api, "decision", item.targetId, false, "");
@@ -1788,6 +1824,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (item.kind === "decision") {
       const decision = record(api, "decision", id);
       if (!decision || this.gone(api, "decision", id, false, "")) return "removed";
+      // A document-bound decision of a deleted page leaves like a deleted subject; its snapshot stays (deleteConfirmed),
+      // so a restored page brings the to-do back.
+      if (!decision.archived && boundDecision(this.app, decision)) return "removed";
       if (item.category === "vote" && record(api, "ballot", `${id}--${actor}`)) return "completed";
       if (decision.values?.status === "closed" || decision.archived) return "ended";
       if (Array.isArray(decision.values?.eligible) && decision.values.eligible.length && !decision.values.eligible.includes(actor)) return "unassigned";
@@ -1796,6 +1835,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (item.kind === "document") {
       const root = record(api, "comment", id), comment = item.commentId ? record(api, "comment", item.commentId) : root;
       if (!root || !comment || comment.values?.deleted || this.gone(api, "comment", id, false, "")) return "removed";
+      // A thread on a page that is deleted now leaves too; its snapshot stays until the page comes back or it expires.
+      if (deletedThread(this.app, id)) return "removed";
       return "completed";
     }
     return "ended";
@@ -1812,7 +1853,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const open = () => { void this.run(async () => { if (this.tab() !== "todo") this.setTab("todo"); await this.openInbox(); }); };
     this.registerDomEvent(el, "click", open);
     this.registerDomEvent(el, "keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } });
-    for (const name of ["orbit-notify:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-collab:changed", "orbit-language:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queueCount()));
+    for (const name of ["orbit-notify:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-collab:changed", "orbit-language:changed", "orbit-identity:lifecycle"]) this.registerEvent(this.app.workspace.on(name, () => this.queueCount()));
   }
   queueCount() { if (!this.active || !this.countEl) return; clearTimeout(this.countTimer); this.countTimer = setTimeout(() => { void this.renderCount(); }, 250); }
   async renderCount() {
@@ -2060,6 +2101,14 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         if (found?.archived) { facts.archived = true; add({ text: t("Archived"), tone: "gray" }); }
       }
       if (row.kind === "agent") { const more = (row.paths?.length || 0) + (row.decisions?.length || 0) + (row.tasks?.length || 0) - 1; if (more > 0) add({ text: t("+{count} more", { count: more }) }); }
+      // Archived by derivation because its page was deleted: the reason, and who deleted it when known.
+      const gone = this.deletedSubject(row, api);
+      if (gone) {
+        facts.archived = true;
+        let name = gone.by;
+        try { name = api?.getMembers?.().find(member => member.id === gone.by)?.label || gone.by; } catch { name = gone.by; }
+        add({ text: name ? t("Document deleted by {name}", { name }) : t("Document deleted"), tone: "gray" });
+      }
       return facts;
     }
     const actor = api?.getActor?.(), task = row.kind === "task" ? record(api, "task", row.targetId) : null, decision = row.kind === "decision" ? record(api, "decision", row.targetId) : null;

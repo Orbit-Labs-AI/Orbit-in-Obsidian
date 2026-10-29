@@ -18,6 +18,7 @@ const {
   relativeTime, selectionWithin, collator, adminState,
 } = require("./ui");
 const { olderRow, coldTopics, thawTopics } = require("./decisions-panel");
+const { documentLifecycle, deletedThread, deletedDocument, boundDecision } = require("../../orbit-collab-core/notifications");
 
 const KINDS = [["all", "All"], ["task", "Tasks"], ["mention", "Mentions"], ["decision", "Decisions"], ["document", "Documents"]];
 const STATES = [["unresolved", "Unresolved"], ["resolved", "Resolved"], ["all", "All"]];
@@ -100,6 +101,19 @@ function headingTrail(topic, path) {
   if (parts[0] && parts[0] === file) parts.shift();
   return parts.join(" › ");
 }
+// Topics tied to a deleted page leave the tab while it stays deleted (Posts has no archived view): a document thread on
+// the page (Orbit Comments archives it; the lifecycle is checked too, for a Comments build that does not yet) and the
+// discussion of a document-bound decision of that page. A restored page brings them back. Moved pages are followed.
+function withoutDeletedPages(app, topics) {
+  const lifecycle = documentLifecycle(app);
+  if (!lifecycle || !Array.isArray(topics)) return topics || [];
+  return topics.filter(topic => {
+    const kind = topic.topicKind || (["decision", "document"].includes(topic.kind) ? topic.kind : "task");
+    if (kind === "document") return !deletedThread(app, topic.id, lifecycle) && !(topic.path && deletedDocument(app, topic.path, lifecycle));
+    if (kind === "decision") return !(topic.record && !topic.record.archived && boundDecision(app, topic.record, lifecycle));
+    return true;
+  });
+}
 // Opens a document thread at its passage through Orbit Comments (reveal takes { topicId, commentId } since 2026-10-22;
 // earlier builds take the topic ID alone and have no displayQuote).
 function revealThread(comments, topicId, commentId = "") {
@@ -114,7 +128,7 @@ const postsPanel = {
     if (typeof comments?.topics !== "function") { commentsPlaceholder(this.board); return; }
     // The provider hides threads whose source moved into an archive; their journal entries stay.
     let found;
-    try { found = comments.topics({ member: filter, text: this.state.filters.query }) || []; }
+    try { found = withoutDeletedPages(this.app || this.plugin.app, comments.topics({ member: filter, text: this.state.filters.query }) || []); }
     catch (error) { element(this.board, "p", "orbit-ui-empty", errorText(error)); return; }
     // A topic left with nothing to read (all of it deleted) is not listed, except right after the member deleted it:
     // then its card stays where it was, also when a deletion receipt hid the whole thread, and its row offers Undo.
@@ -368,4 +382,4 @@ const postsPanel = {
   },
 };
 
-module.exports = { postsPanel, revealThread };
+module.exports = { postsPanel, revealThread, withoutDeletedPages };

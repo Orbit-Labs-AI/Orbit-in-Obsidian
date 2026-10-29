@@ -246,7 +246,9 @@ const decisionsPanel = {
     card.tabIndex = 0;
     card.dataset.focusKey = `${record.id}-card`;
     const head = element(card, "div", "orbit-board-decision-head");
-    if (archived) chip(head, "Archived", "gray").classList.add("orbit-board-decision-status");
+    // A decision archived by derivation (its page was deleted) names that reason instead of Archived.
+    const pageGone = archived && record.archived?.derived === "document-deleted";
+    if (archived) chip(head, pageGone ? "Document deleted" : "Archived", "gray").classList.add("orbit-board-decision-status");
     else chip(head, state.label, state.tone).classList.add("orbit-board-decision-status");
     const title = element(head, "div", "orbit-board-row-title");
     renderMarkdown(this.app, title, friendly(value.title) || t("Unresolved decision"), record.source?.path || value.note, this.cardsOwner);
@@ -303,7 +305,10 @@ const decisionsPanel = {
     if (archived) {
       // Who archived it and when; the exact time is in the tooltip.
       const when = element(meta, "span", "orbit-board-decision-archived"), at = record.archived.at || "";
-      when.textContent = t("{name} archived {time}", { name: this.memberLabel?.(record.archived.actor) || `@${record.archived.actor || ""}`, time: relativeTime(at) });
+      const name = record.archived.actor ? this.memberLabel?.(record.archived.actor) || `@${record.archived.actor}` : "";
+      when.textContent = pageGone ? (name ? t("{name} deleted its page {time}", { name, time: relativeTime(at) }) : t("Its page was deleted {time}", { time: relativeTime(at) }))
+        : t("{name} archived {time}", { name: this.memberLabel?.(record.archived.actor) || `@${record.archived.actor || ""}`, time: relativeTime(at) });
+      if (pageGone && record.archived.path) when.dataset.path = record.archived.path;
       if (Number.isFinite(Date.parse(at))) when.title = new Date(at).toLocaleString();
     } else {
       const people = value.eligible?.length ? value.eligible : value.owner ? [value.owner] : [];
@@ -323,7 +328,9 @@ const decisionsPanel = {
   // admins (archive flags are separate files every build reads, so an admin needs no readiness gate here).
   decisionMenu(record, review, snapshot) {
     const app = this.app || this.plugin.app, api = this.plugin.provider();
-    const own = Boolean(snapshot.actor) && (record.values.owner === snapshot.actor || adminState(app).admin) && typeof api?.archive === "function";
+    // A decision archived because its page was deleted stays archived while the page is deleted: no Unarchive here.
+    const own = Boolean(snapshot.actor) && (record.values.owner === snapshot.actor || adminState(app).admin) && typeof api?.archive === "function"
+      && record.archived?.derived !== "document-deleted";
     return [
       { title: "Open details", icon: "panel-right-open", action: () => this.plugin.openDecision(record.id) },
       ...(review ? [{ title: "Open document", icon: "file-text", action: () => this.plugin.openNote(review.path) },
@@ -419,7 +426,7 @@ class DecisionSummaryModal extends BoardModal {
     this.heading.textContent = friendly(value.title) || t("Decision needs resolution");
     chip(this.chips, state.label, state.tone);
     if (state.note && !record.archived) chip(this.chips, state.note.text, state.note.tone, true);
-    if (record.archived) chip(this.chips, "Archived", "gray");
+    if (record.archived) chip(this.chips, record.archived.derived === "document-deleted" ? "Document deleted" : "Archived", "gray");
     if (review) { chip(this.chips, "Page review", "cyan"); stateChip(this.chips, review.state); }
     if (PRIORITY_TONES[value.priority] && state.key !== "closed") chip(this.chips, titleCase(value.priority), PRIORITY_TONES[value.priority]);
     if (state.key === "closed" && label) chip(this.chips, t("Outcome: {label}", { label }), "green", true);

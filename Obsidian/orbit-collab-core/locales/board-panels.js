@@ -38,5 +38,9 @@ module.exports = {
   "Latest mention": "最新提及",
   // Admin controls on others' items.
   "Resolve this thread as an admin.": "以管理员身份解决这条讨论。",
-  "Reopen this thread as an admin.": "以管理员身份重新打开这条讨论。"
+  "Reopen this thread as an admin.": "以管理员身份重新打开这条讨论。",
+  // Deleted pages (0.1.0): a decision archived because its page was deleted.
+  "Document deleted": "文档已删除",
+  "{name} deleted its page {time}": "{name} {time}删除了它的页面",
+  "Its page was deleted {time}": "它的页面已于{time}删除",
 };

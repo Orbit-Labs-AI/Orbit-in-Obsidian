@@ -11,6 +11,7 @@ const { canEdit } = require("./permissions");
 const { commentTopic } = require("./comment-anchor");
 const { personColor } = require("./person-style");
 const { t, language, configureI18n } = require("./i18n");
+const { boundDecision } = require("./notifications");
 // Only catalogued messages reach the UI: provider diagnostics may carry raw record identifiers.
 const catalogs = [require("./locales/board"), require("./locales/discussion"), require("./locales/comments"), require("./locales/store"), require("./locales/common")];
 
@@ -221,14 +222,18 @@ function renderDiscussion(parent, options = {}) {
   function records(api) {
     return (api?.list("comment") || []).filter(record => { const topic = commentTopic(record.values); return topic.kind === topicKind && topic.id === topicId; });
   }
-  // An archived decision keeps its discussion readable, but nothing in it can change.
+  // An archived decision keeps its discussion readable, but nothing in it can change; so does a document-bound decision
+  // of a deleted page, archived by derivation while the page stays deleted.
   function isArchived(api) {
-    try { return topicKind === "decision" && Boolean(api?.get("decision", topicId)?.archived); } catch { return false; }
+    try {
+      const record = topicKind === "decision" ? api?.get("decision", topicId) : null;
+      return Boolean(record?.archived || (record && boundDecision(app, record)));
+    } catch { return false; }
   }
   function available(api) {
     if (topicKind === "document") return Boolean(api?.comments?.canWrite(topicKind, topicId));
     const target = api?.get(topicKind, topicId);
-    return Boolean(canEdit(target, api?.getActor()) && !target?.archived && !api.errors().length && !(api.workspace?.diagnostics || []).length);
+    return Boolean(canEdit(target, api?.getActor()) && !target?.archived && !(topicKind === "decision" && target && boundDecision(app, target)) && !api.errors().length && !(api.workspace?.diagnostics || []).length);
   }
   const resolvedTopic = api => topicKind === "document" && Boolean(api?.get("comment", topicId)?.values.resolved);
   // What "Resolve discussion" does for the actor now: their own open roots, and whether a closing note is needed (unless

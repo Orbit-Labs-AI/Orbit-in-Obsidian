@@ -94,6 +94,10 @@ An agent session can ask its operator to review finished work through the local 
 
 A page that an agent writes for a person's review carries `origin: agent`, `status: review` and `orbit_reviewers: [<login>]` in its front matter. It appears under each reviewer's **To-do** while it waits for review, again once for each revised round, and under its authors' **To-do** while changes are requested; Identity keeps its state and red banner ([agent page reviews](../orbit-identity/README.md#agent-page-reviews)). Its review decision raises no vote, draft or deadline reminder, so the page row is the review's only to-do and reminder banner. A decision counts as a review decision when a page under review links it through `orbit_review_decision`, or when its title starts with `审阅：` and its options are exactly `approve` and `revise`, which also covers approved pages and pages outside the scope; other decisions still ask for votes. When Notify first sees such a page, it waits 2 minutes: a `notify.review` for the page within that time carries the one banner, and the page reminder joins it. Without a request, the page reminder raises its banner when the 2 minutes end. A request sent later raises a second banner, because a finished task is a separate event.
 
+## Deleted documents
+
+From Orbit Collab 0.1.0, while a page is deleted (Orbit Identity's document lifecycle), every Activity row about it (edits, mentions, page assignments, comments in its threads, its review notices, rows of a decision that belongs to it) is archived by derivation: read, out of the unread count, with "Document deleted by {name}", and never bannered. Its to-dos leave like those whose subject is gone, without losing their marks, so a restored page brings rows and to-dos back as they were. Nothing new is written and no other member's state is touched. Moved pages keep following as before. Rules: [CONTRACT.md](../orbit-collab-core/CONTRACT.md#to-do-and-activity-sections).
+
 ## API and storage
 
 Reacquire `app.plugins.plugins["orbit-notify"]?.api` for each operation; require `version === 1`:

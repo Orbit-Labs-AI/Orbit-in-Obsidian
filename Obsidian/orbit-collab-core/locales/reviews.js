@@ -65,5 +65,12 @@ module.exports = {
   "Only the page's reviewers give a verdict here.": "只有页面的审阅人可以在这里给出审阅意见。",
   "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。",
   "Related document “{from}” moved to “{to}”": "关联文档「{from}」已移动到「{to}」",
-  "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」"
+  "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」",
+  // Deleted pages (0.1.0): page lifecycle steps in review and decision histories.
+  "Document “{name}” was deleted": "文档「{name}」已删除",
+  "Document “{name}” was restored": "文档「{name}」已恢复",
+  "Document “{name}” was archived": "文档「{name}」已归档",
+  "Related document “{name}” was deleted": "关联文档「{name}」已删除",
+  "Related document “{name}” was restored": "关联文档「{name}」已恢复",
+  "Related document “{name}” was archived": "关联文档「{name}」已归档",
 };

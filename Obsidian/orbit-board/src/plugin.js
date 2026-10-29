@@ -18,11 +18,13 @@ const { TaskEditorModal, TaskDetailModal, openConvertTask } = require("./task-mo
 const { tasksPanel } = require("./tasks-panel");
 const { mentionsPanel, MENTION_KINDS, mentionText } = require("./mentions-panel");
 const { decisionsPanel, DecisionSummaryModal, decisionState } = require("./decisions-panel");
-const { postsPanel } = require("./posts-panel");
+const { postsPanel, withoutDeletedPages } = require("./posts-panel");
 const { reviewsPanel } = require("./reviews-panel");
 const { reviewState } = require("../../orbit-collab-core/review-state");
 const { formatFrequency, pickTasks, taskItem } = require("../../orbit-collab-core/pickers");
 const { place, followLayout } = require("../../orbit-collab-core/store-layout");
+// Deleted pages (0.1.0): content tied to a deleted page leaves the active tabs while the page stays deleted.
+const { boundDecision, documentArchived, documentLifecycle } = require("../../orbit-collab-core/notifications");
 
 const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Posts"]];
 // Every tab starts on "Related to me": the symbolic @me, resolved to Identity's actor at each render, so an actor that
@@ -524,7 +526,7 @@ class OrbitBoardView extends ItemView {
       posts: () => {
         const comments = commentsApi(this.app || this.plugin.app);
         if (typeof comments?.topics !== "function") return 0;
-        return (comments.topics({ member: this.tabMember("posts"), text: this.state.filters.query }) || [])
+        return withoutDeletedPages(this.app || this.plugin.app, comments.topics({ member: this.tabMember("posts"), text: this.state.filters.query }) || [])
           .filter(topic => topic.comments?.some(comment => !comment.values.deleted)).length;
       },
     };
@@ -752,6 +754,8 @@ class OrbitBoardPlugin extends Plugin {
     }));
     // Renamed or moved documents: related documents and source notes show and open at their current paths.
     this.registerEvent(this.app.workspace.on("orbit-moves:changed", () => this.notify()));
+    // A page deleted or restored (Identity's document lifecycle): what it held leaves or comes back.
+    this.registerEvent(this.app.workspace.on("orbit-identity:lifecycle", () => this.notify()));
     // Reviews: steps taken here, and front matter edits of review pages by agents or other devices.
     this.registerEvent(this.app.workspace.on("orbit-reviews:changed", () => this.notify()));
     this.reviewSignatures = new Map();
@@ -851,13 +855,23 @@ class OrbitBoardPlugin extends Plugin {
       const errors = [...api.errors(), ...(api.workspace?.diagnostics || [])];
       return {
         available: true, actor, canWrite: Boolean(actor) && errors.length === 0,
-        tasks: followTasks(api, api.list("task")), members: api.getMembers ? api.getMembers().map(member => ({ id: member.id, values: { label: member.label, aliases: member.aliases || [] }, conflicts: {} })) : api.list("member"), views: api.list("view"), decisions: api.list("decision"), comments: api.list("comment"), errors,
+        tasks: followTasks(api, api.list("task")), members: api.getMembers ? api.getMembers().map(member => ({ id: member.id, values: { label: member.label, aliases: member.aliases || [] }, conflicts: {} })) : api.list("member"), views: api.list("view"), decisions: this.liveDecisions(api.list("decision")), comments: api.list("comment"), errors,
         reason: errors.length ? "Journal diagnostics block all writes. Fix the original sync/corruption issue without deleting history, then Refresh. See diagnostics below."
           : !actor ? "Read-only: configure a GitHub noreply Git identity for this vault, refresh it in Orbit Identity, then Refresh this board." : "",
       };
     } catch (error) {
       return { ...empty, reason: "Orbit Identity could not read the journal. Refresh identity and retry.", errors: [error instanceof Error ? error.message : "Unknown error"] };
     }
+  }
+
+  // Decisions as the Board lists them: a document-bound decision of a deleted page (the review decision of a deleted
+  // agent page, or one whose block lived only in deleted pages) reads as archived, with `archived.derived`
+  // "document-deleted", so it leaves the lanes and counts for the Archived group at the end of Closed. Nothing is written,
+  // and a restored page brings it back.
+  liveDecisions(records) {
+    const lifecycle = documentLifecycle(this.app);
+    if (!lifecycle) return records;
+    return records.map(record => record?.archived ? record : documentArchived(record, boundDecision(this.app, record, lifecycle)));
   }
 
   async readyProvider(write = false) {

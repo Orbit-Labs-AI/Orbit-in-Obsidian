@@ -11,6 +11,7 @@
 const { Modal, setIcon } = require("obsidian");
 const { t, language } = require("./i18n");
 const { decisionState, voteDeadline, DECISION_FORMAT, EXTENSION_DAYS } = require("./core");
+const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = require("./notifications");
 
 // Review states: chip label and tone, and the lane title on the Board.
 const REVIEW_STATES = Object.freeze({
@@ -93,6 +94,21 @@ function moveEvents(api, paths, { since = 0, linked = false } = {}) {
     let chain = [];
     try { chain = moves.history(path) || []; } catch { chain = []; }
     for (const move of chain) if (Number(move.at) >= since) events.push({ type: "moved", at: Number(move.at), actor: move.login || "", from: move.from, to: move.to, linked });
+  }
+  return events;
+}
+// Deletions, restores and archiving of pages from Orbit Identity's document lifecycle (0.1.0), after `since` (ms): a
+// "document" event {at, actor, step: deleted | restored | archived, path, linked} in the lane of who did it. Moves come
+// from moveEvents. Without the lifecycle API there are none.
+function lifecycleEvents(app, paths, { since = 0, linked = false } = {}) {
+  const lifecycle = documentLifecycle(app), events = [], seen = new Set();
+  if (!lifecycle) return events;
+  for (const path of paths) {
+    if (typeof path !== "string" || !path || seen.has(path)) continue;
+    seen.add(path);
+    for (const entry of documentEvents(app, path, lifecycle)) {
+      if (["deleted", "restored", "archived"].includes(entry.event) && entry.at >= since) events.push({ type: "document", at: entry.at, actor: entry.by || "", step: entry.event, path: entry.path || path, linked });
+    }
   }
   return events;
 }
@@ -226,7 +242,7 @@ function edgePath(x1, y1, x2, y2) {
 // commits), ballots as diamonds (like verdicts) and computed steps (`computed`, written by nobody) as clocks.
 const DECISION_STEPS = Object.freeze({ created: "created", started: "opened", ended: "closed", outcome: "closed", reopened: "reopened", archived: "archived",
   tiebreak: "tiebreak" });
-const DECISION_EDITS = new Set(["context", "definition", "settings", "links", "moved"]);
+const DECISION_EDITS = new Set(["context", "definition", "settings", "links", "moved", "document"]);
 
 // Node shapes around (0, 0): commit dot, Agent ring with a spark, state target, verdict diamond, comment bubble with a
 // speech glyph, computed clock and decision square.
@@ -391,6 +407,13 @@ function describe(row, event, context) {
     // Names, or the folders when only the folder changed.
     const name = (path, other) => titleOf(path) !== titleOf(other) ? titleOf(path) : String(path || "").replace(/\.md$/i, "");
     verb(t(event.linked ? "Related document “{from}” moved to “{to}”" : "Document “{from}” moved to “{to}”", { from: name(event.from, event.to), to: name(event.to, event.from) }));
+    return {};
+  }
+  if (event.type === "document") {
+    const name = titleOf(event.path), texts = event.linked
+      ? { deleted: "Related document “{name}” was deleted", restored: "Related document “{name}” was restored", archived: "Related document “{name}” was archived" }
+      : { deleted: "Document “{name}” was deleted", restored: "Document “{name}” was restored", archived: "Document “{name}” was archived" };
+    verb(t(texts[event.step] || texts.deleted, { name }));
     return {};
   }
   if (DECISION_EDITS.has(event.type)) {
@@ -616,7 +639,7 @@ class TrajectoryModal extends Modal {
     catch (error) { if (!this.closed && serial === this.serial) this.report(message(error), "error"); return; }
     if (this.closed || serial !== this.serial) return;
     // The page's own moves join its history.
-    const moved = moveEvents(identity(this.app), [this.path]);
+    const moved = [...moveEvents(identity(this.app), [this.path]), ...lifecycleEvents(this.app, [this.path])];
     if (moved.length && Array.isArray(timeline?.events)) timeline = { ...timeline, events: insertEvents(timeline.events, moved) };
     const key = JSON.stringify([row, timeline, language()]);
     if (key === this.key) return;
@@ -828,6 +851,20 @@ async function decisionTimeline(api, id) {
     status: decisionStatus(decision, state, team, login => memberName(api, login)) };
 }
 
+// A decision tied to a page (a review decision's page, or a document-bound decision's last page) adds that page's
+// deletions and restores to its history; while the page stays deleted the decision reads as archived by derivation.
+function withPageEvents(app, timeline) {
+  const decision = timeline?.decision;
+  if (!decision || !documentLifecycle(app)) return timeline;
+  const bound = boundDecision(app, decision), page = bound?.path || reviewPagePath(decision.values);
+  const extra = page ? lifecycleEvents(app, [page], { since: atOf(inOrder(decision.history)[0]?.at) }) : [];
+  const next = extra.length ? { ...timeline, events: insertEvents(timeline.events, extra) } : timeline;
+  if (!bound || decision.archived) return next;
+  const lanes = [...new Set([...(next.lanes || []), ...extra.map(event => event.actor).filter(Boolean)])];
+  return { ...next, lanes, decision: { ...decision, archived: { actor: bound.by, at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } },
+    status: { label: t("Document deleted"), tone: "gray" } };
+}
+
 // The decision dialog's status chip, translated, from the computed vote (core decisionState): Archived, Conflict, Draft,
 // Voting (投票中), Tied, waiting for the tie-breaker (平票，等待 {name} 拍板) or Closed (已结束: ended at its effective
 // deadline or by its owner). Without a computed state (a malformed record) the stored status decides.
@@ -911,6 +948,7 @@ class DecisionHistoryModal extends Modal {
     try { timeline = await decisionTimeline(api, this.id); }
     catch (error) { if (!this.closed && serial === this.serial) { this.report(message(error), "error"); this.body.replaceChildren(); } return; }
     if (this.closed || serial !== this.serial) return;
+    timeline = withPageEvents(this.app, timeline);
     // The computed vote changes at its effective deadline without any write: load again then.
     clearTimeout(this.deadlineTimer);
     const due = timeline.state?.phase === "voting" ? Date.parse(timeline.state.deadline || "") - Date.now() : NaN;

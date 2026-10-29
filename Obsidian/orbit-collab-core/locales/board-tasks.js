@@ -68,4 +68,11 @@ module.exports = {
   "Change prerequisites": "更改前置任务",
   "Change permissions": "更改编辑权限",
   "Source note “{from}” moved to “{to}”": "来源文档「{from}」已移动到「{to}」",
+  // Deleted pages (0.1.0): related documents and source notes that were deleted.
+  "Source deleted": "来源已删除",
+  "{path} was deleted": "{path} 已删除",
+  "Source note “{from}” was deleted": "来源文档「{from}」已删除",
+  "Source note “{from}” was restored": "来源文档「{from}」已恢复",
+  "Related document “{from}” was deleted": "关联文档「{from}」已删除",
+  "Related document “{from}” was restored": "关联文档「{from}」已恢复",
 };

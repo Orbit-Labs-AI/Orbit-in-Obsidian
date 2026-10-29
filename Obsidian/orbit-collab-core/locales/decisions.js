@@ -424,4 +424,7 @@ module.exports = {
   // An admin on another member's decision.
   "As an admin, you can change {name}'s decision.": "你是管理员，可以修改 {name} 的决策。",
   "You are changing {name}'s decision as an admin.": "你正在以管理员身份修改 {name} 的决策。",
+  // Deleted pages (0.1.0): archived because its page was deleted.
+  "Document deleted · {name} {time}": "文档已删除 · {name} {time}",
+  "Document deleted · {time}": "文档已删除 · {time}",
 };

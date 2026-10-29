@@ -9,7 +9,7 @@ const DAY = 86400000;
 const { reviewState, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = require("./review-state");
 const { revealInNote, lineKey, blockKey } = require("./reveal");
 const { decisionState } = require("./core");
-const { dateText, ACCEPTANCE } = require("./notifications");
+const { dateText, ACCEPTANCE, documentLifecycle, boundDecision, deletedThread } = require("./notifications");
 const { AccountState } = require("./account-state");
 // Receipts live in the account state (namespace "identity"), so every device of one account agrees: acknowledging on
 // one device archives the reminder on all. Keys are `reminder.shown:<id>` and `reminder.ack:<id>`, values the time (ms).
@@ -38,7 +38,9 @@ const EDITED = "Edited after your vote: review it and vote again", VOIDED = "You
 // Reminder IDs are stable per subject (one per task assignment, vote, comment mention or review page), so a status,
 // due-date or co-assignee change never repeats a banner. Task deadline keys renew daily on purpose; a vote's end, tie,
 // unanswered deadline and deadline step are keyed by the deadline they concern.
-function collectReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, now = new Date() }) {
+// `bound(record)` names a document-bound decision of a deleted page (notifications.js boundDecision): it is archived by
+// derivation, so it reminds nobody, like an archived decision, and neither do comment mentions in its frozen discussion.
+function collectReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, bound = () => null, now = new Date() }) {
   if (!actor) return [];
   const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
   const rows = [], assignedDocuments = new Set(tasks.filter(r => r.source?.structure === "document" && r.assignees?.includes(actor)).map(r => r.source.path));
@@ -82,7 +84,7 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   }
   for (const record of decisions) {
     // An archived decision is frozen: no vote, draft or deadline reminder until its owner restores it.
-    if (!clean(record) || record.archived || reviewDecision(record)) continue;
+    if (!clean(record) || record.archived || reviewDecision(record) || bound(record)) continue;
     const value = record.values;
     if (value.status === "draft" && value.owner === actor) add("decision", record, "Draft decision needs owner action", [record.id, "draft"], "draft");
     if (value.status !== "open") continue;
@@ -121,7 +123,7 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     const decision = decisions.find(r => r.id === record.values.decisionId), task = tasks.find(r => r.id === record.values.taskId);
     const document = record.values.documentId ? documentTopic(record) : null;
     const topic = decision || task || document;
-    if (!clean(topic)) continue;
+    if (!clean(topic) || (decision && bound(decision))) continue;
     add(decision ? "decision" : document ? "document" : "task", topic, "Mentioned in a comment", [record.id, "comment-mention"], "comment-mention", topic.values.title,
       { sender: record.values.owner, commentId: record.id });
   }
@@ -238,7 +240,7 @@ class ReminderService {
     await this.readLegacy();
     if (this.disposed) return;
     this.started = true;
-    for (const event of ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed"]) this.plugin.registerEvent(this.app.workspace.on(event, () => {
+    for (const event of ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-identity:lifecycle"]) this.plugin.registerEvent(this.app.workspace.on(event, () => {
       // Immediately replace stale actor/scope content, even if the next poll fails.
       for (const modal of this.modals) modal.render();
       this.schedule();
@@ -278,15 +280,24 @@ class ReminderService {
     this.accountStore(); // Follows an actor change before receipts are read.
     const api = this.plugin.api;
     const tasks = api.list("task").filter(record => !record.source || this.plugin.workspaceService.allowedSource(record.source.path));
+    // A deleted page reminds nobody: its review rows leave with its front matter, and its threads and document-bound
+    // decisions are archived by derivation while it stays deleted (Orbit Identity's documentLifecycle).
+    const lifecycle = documentLifecycle(this.app), boundCache = new Map();
+    const bound = record => {
+      if (!lifecycle) return null;
+      if (!boundCache.has(record.id)) boundCache.set(record.id, boundDecision(this.app, record, lifecycle));
+      return boundCache.get(record.id);
+    };
     const documentTopic = record => {
       const root = api.get("comment", record.values.documentId);
       if (!clean(root) || root.values.resolved) return null;
+      if (lifecycle && (this.plugin.commentsService?.archived?.("document", root.id) === true || deletedThread(this.app, root.id, lifecycle))) return null;
       const doc = this.plugin.commentsService?.sourceFor(record.values, record.id);
       if (!doc || !this.plugin.workspaceService.allowedSource(doc.source.path)) return null;
       return { ...root, source: doc.source, values: { ...root.values, title: doc.source.path.split("/").at(-1).replace(/\.md$/i, "") } };
     };
     return collectReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages: this.reviewPages(),
-      team: api.team?.() || {} })
+      team: api.team?.() || {}, bound })
       .map(row => ({ ...row, acknowledged: Boolean(this.receipt("acknowledged", row.id)) }));
   }
   // Candidates come only from pages that the last workspace scan allowed; each match is rechecked before it becomes

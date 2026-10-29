@@ -94,6 +94,10 @@ Agent 会话可以通过本地 Agent 桥接（[`agent.mjs`](../orbit-collab-core
 
 Agent 为他人审阅撰写的页面，在 front matter 中带有 `origin: agent`、`status: review` 和 `orbit_reviewers: [<login>]`。页面待审阅时，它出现在每位审阅人的**待办**中，每轮修改完成后再出现一次；被要求修改期间，它出现在作者的**待办**中。其状态和红色横幅由 Identity 维护（见 [Agent 页面审阅](../orbit-identity/README.zh-CN.md#agent-页面审阅)）。页面的审阅决策不产生投票、草稿或到期提醒，因此页面条目就是这次审阅唯一的待办和提醒横幅。处于审阅中的页面通过 `orbit_review_decision` 关联的决策，以及标题以 `审阅：` 开头、选项恰好为 `approve` 和 `revise` 的决策，都算作审阅决策，已通过的页面和扫描范围外页面的审阅决策也包括在内；其他决策仍照常提醒投票。Notify 首次看到这类页面时等待 2 分钟：这段时间内针对该页面的 `notify.review` 负责唯一的横幅，页面提醒并入其中；没有请求时，页面提醒在 2 分钟结束时弹出横幅。之后才发送的请求会再弹出一个横幅，因为“任务完成”是另一个事件。
 
+## 已删除的文档
+
+从 Orbit Collab 0.1.0 起，页面处于删除状态期间（Orbit Identity 的文档生命周期），与它相关的每条动态（编辑、提及、页面指派、页面讨论中的评论、它的审阅通知、属于它的决策的动态）都会按推导归档：标为已读、不计入未读数、显示「{name} 删除了此文档」，也不会发出横幅。它的待办会像主体已消失的待办一样离开，但保留各自的标记，所以页面恢复后动态和待办都会原样回来。不写入任何新记录，也不改动其他成员的状态。被移动的页面照常跟随。规则见 [CONTRACT.md](../orbit-collab-core/CONTRACT.md#to-do-and-activity-sections)。
+
 ## API 与存储
 
 每次操作重新获取 `app.plugins.plugins["orbit-notify"]?.api`，要求 `version === 1`：

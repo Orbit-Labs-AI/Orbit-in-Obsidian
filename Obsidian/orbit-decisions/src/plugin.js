@@ -25,6 +25,10 @@ const { parseListSelection, checkVote, listItem } = require("./lists");
 const { placeBlock, blockedAt } = require("./placement");
 const { QuickVote, openQuickVote, localDate } = require("./quick");
 const { DEFINITION, RECHECK, RELATIONS, MAX_LINKS, OPTION_ID, assignOptionIds, definitionChanges, editEffects, historicLabel, outgoingLinks, applyLinkChanges, linkPatch, linksTo } = require("./editing");
+// Deleted pages (Orbit Collab 0.1.0): a document-bound decision of a deleted page is archived by derivation (homes.js
+// remembers where each block lives; notifications.js holds the rule every plugin shares).
+const { DecisionHomes } = require("./homes");
+const { boundDecision, documentArchived } = require("../../orbit-collab-core/notifications");
 
 const BALLOT_FIELDS = new Set(["decisionId", "choices", "otherText", "withdrawn"]);
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"];
@@ -406,9 +410,25 @@ function armedText({ ballots, comments }) {
     : t("Click again to remove this decision from every view. You can restore it.");
 }
 
-// "Archived · Alice 3 days ago": who archived the decision and when.
+// "Archived · Alice 3 days ago": who archived the decision and when. A decision archived because its page was deleted
+// says so, with who deleted the page and when ("Document deleted · Alice 3 days ago").
 function archivedText(api, archived) {
+  if (archived?.derived === "document-deleted") {
+    const time = relativeTime(Date.parse(archived.at || ""));
+    return archived.actor ? t("Document deleted · {name} {time}", { name: personName(api, archived.actor), time }) : t("Document deleted · {time}", { time });
+  }
   return t("Archived · {name} {time}", { name: personName(api, archived?.actor), time: relativeTime(Date.parse(archived?.at || "")) });
+}
+// The decision as views read it: archived by derivation while it is the document-bound decision of a deleted page.
+function effective(app, record) {
+  if (!record || record.archived) return record;
+  return documentArchived(record, boundDecision(app, record));
+}
+const pageDeleted = (app, record) => Boolean(record && !record.archived && boundDecision(app, record));
+// Agent requests: `documentDeleted: {path, at, by}` (at as an ISO time) on a document-bound decision of a deleted page.
+function deletedPage(app, record) {
+  const bound = record && !record.archived ? boundDecision(app, record) : null;
+  return bound ? { documentDeleted: { path: bound.path, at: bound.at ? new Date(bound.at).toISOString() : "", by: bound.by } } : {};
 }
 
 // Render display-only Markdown; raw HTML is text, never injected into the DOM.
@@ -641,7 +661,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.root?.remove();
     });
     this.buildShell();
-    for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-language:changed", "orbit-reviews:changed", "layout-change"]) {
+    for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-language:changed", "orbit-reviews:changed", "orbit-identity:lifecycle", "layout-change"]) {
       this.registerEvent(this.plugin.app.workspace.on(event, () => this.refresh()));
     }
     // A review decision shows its page's state, which changes with the page's front matter.
@@ -974,7 +994,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   refreshState() {
     const app = this.plugin.app, api = provider(app);
-    const liveDecision = api?.get("decision", this.id);
+    const liveDecision = effective(app, api?.get("decision", this.id));
     const decision = liveDecision || this.lastDecision;
     const stale = !api || !liveDecision;
     const diagnostics = api?.errors() || [];
@@ -1070,6 +1090,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
     // An archived decision is read-only: results, votes and the discussion stay; only its owner may unarchive it.
     const archived = Boolean(decision.archived);
     this.archived = archived;
+    // Archived because its page was deleted: frozen while the page stays deleted; nobody unarchives it here.
+    this.archivedDerived = archived && decision.archived?.derived === "document-deleted";
     this.root.dataset.archived = String(archived);
     this.archivedChip.hidden = !archived;
     this.archivedEl.hidden = !archived;
@@ -1082,7 +1104,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.asAdmin = this.manages && values.owner !== this.actor;
     this.canManage = writable && this.manages && !this.busy && !archived;
     this.canManageUngated = writable && this.manages && !this.busy && !archived;
-    this.canArchive = writable && this.manages && !this.busy && typeof api?.archive === "function";
+    this.canArchive = writable && this.manages && !this.busy && typeof api?.archive === "function" && !this.archivedDerived;
     // A review decision follows its page: options perform review steps, owner steps move to the page.
     this.review = !stale ? reviewsByDecision(app).get(this.id) || null : null;
     this.reviewWritable = writable && !archived && !this.busy;
@@ -1603,7 +1625,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (owner && api && !this.archived) this.renderDeleteButton(armedText(cascadeCounts(api, this.id)));
     this.deleteButton.hidden = !owner || this.archived;
     this.deleteButton.disabled = !this.canManageUngated;
-    this.archiveButton.hidden = !owner || typeof api?.archive !== "function" || this.choosing;
+    this.archiveButton.hidden = !owner || typeof api?.archive !== "function" || this.choosing || Boolean(this.archivedDerived);
     setLabel(this.archiveButton, t(this.archived ? "Unarchive" : "Archive"));
     const glyph = this.archiveButton.querySelector(".orbit-decisions-glyph");
     if (glyph && glyph.dataset.icon !== (this.archived ? "archive-restore" : "archive") && typeof setIcon === "function") {
@@ -2513,7 +2535,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
       const decision = api.get("decision", this.id);
       if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
-      if (decision.archived) throw new Error("This decision is archived. Restore it before changing it, voting or commenting.");
+      if (decision.archived || pageDeleted(this.plugin.app, decision)) throw new Error("This decision is archived. Restore it before changing it, voting or commenting.");
       if (!["draft", "open"].includes(decision.values.status)) throw new Error("Only a draft or an open vote can change. Reopen voting first.");
       if (teamOf(api).decisionFormat < 2) throw new Error(EDITING_OFF);
       if (!sameHeads(decision.heads, editing.heads)) throw new Error("This vote changed elsewhere since you started editing. Cancel and edit again to keep the newer version.");
@@ -2562,7 +2584,7 @@ class DecisionCardChild extends MarkdownRenderChild {
       for (const node of [this.root, this.missingEl, this.discussionEl]) node?.remove();
     });
     this.buildShell();
-    for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-language:changed"]) {
+    for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-language:changed", "orbit-identity:lifecycle"]) {
       this.registerEvent(this.plugin.app.workspace.on(event, () => this.refresh()));
     }
     this.refresh();
@@ -2626,7 +2648,7 @@ class DecisionCardChild extends MarkdownRenderChild {
     }
     const app = this.plugin.app, api = provider(app);
     let decision = null, ballots = [];
-    try { decision = api?.get("decision", this.id) || null; ballots = decision ? api.list("ballot") : []; } catch (_) { decision = null; }
+    try { decision = effective(app, api?.get("decision", this.id)) || null; ballots = decision ? api.list("ballot") : []; } catch (_) { decision = null; }
     this.root.hidden = this.discussionEl.hidden = !decision;
     this.missingEl.hidden = Boolean(decision);
     if (!decision) {
@@ -2754,7 +2776,7 @@ class OpenDecisionModal extends Modal {
       this.close();
       this.plugin.openDecision(id);
     }, this.feedback), { mods: ["small"] });
-    this.refs = ["orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed"]
+    this.refs = ["orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed", "orbit-identity:lifecycle"]
       .map((name) => this.app.workspace?.on?.(name, () => this.renderList())).filter(Boolean);
     this.renderList();
     if (this.initial) input.focus();
@@ -2766,9 +2788,9 @@ class OpenDecisionModal extends Modal {
     if (!this.listEl) return;
     const api = provider(this.app);
     let records = [];
-    try { records = api ? api.list("decision") : []; } catch (error) { report(this.feedback, errorMessage(error), "error"); }
+    try { records = api ? api.list("decision").map(record => effective(this.app, record)) : []; } catch (error) { report(this.feedback, errorMessage(error), "error"); }
     const older = olderDecisions(api);
-    const signature = JSON.stringify([language(), Boolean(api), older, Boolean(this.loadingOlder), records.map((record) => [record.id, record.heads, record.values, hasConflicts(record), Boolean(record.archived)])]);
+    const signature = JSON.stringify([language(), Boolean(api), older, Boolean(this.loadingOlder), records.map((record) => [record.id, record.heads, record.values, hasConflicts(record), Boolean(record.archived), record.archived?.derived || ""])]);
     if (signature === this.signature) return;
     this.signature = signature;
     clearMarkdown(this.markdownOwner, this.listEl);
@@ -3551,12 +3573,17 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       locate: id => this.locate(id),
       // One-click ballot outside the dialog (Notify's To-do): vote(id, choices) resolves { decisionId, choices }.
       vote: (id, choices) => this.vote(id, choices),
+      // A decision whose every block placement was in notes that are deleted now and that has no other home: {path, at,
+      // by, commit} of the newest deletion, else null (0.1.0; synchronous, never throws). Board, Notify and the reminder
+      // service archive such a decision by derivation (notifications.js boundDecision).
+      documentBound: id => { try { return this.homes?.bound(id) || null; } catch { return null; } },
       query: () => provider(this.app)?.list("decision") || [],
       request: request => this.request(request),
     };
     // A ready or unloading Comments instance replaces every rendered decision thread.
     this.registerEvent(this.app.workspace.on("orbit-comments:ready", () => this.commentsChanged(false)));
     this.registerEvent(this.app.workspace.on("orbit-comments:unload", () => this.commentsChanged(true)));
+    this.watchHomes();
     this.registerEditorSuggest(new DecisionSlashSuggest(this.app, this));
     this.registerMarkdownCodeBlockProcessor("orbit-decision", (source, container, context) => {
       try {
@@ -3608,6 +3635,21 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     });
   }
 
+  // Where decision blocks live (homes.js): built at layout ready, kept current by edits and renames; a deleted note keeps
+  // its entry. A lifecycle change reads notes deleted before this device indexed them from Git, once each, and the views
+  // follow; other plugins hear of new placements through orbit-collab:changed.
+  watchHomes() {
+    this.homes = new DecisionHomes(this);
+    const cache = this.app.metadataCache, vault = this.app.vault;
+    if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", file => { void this.homes?.index(file).then(changed => { if (changed) this.refreshViews(); }); }));
+    if (typeof vault?.on === "function") this.registerEvent(vault.on("rename", (file, previous) => this.homes?.rename(file, previous)));
+    const learn = () => {
+      void this.homes?.fromGit().then(learned => { if (!this.active) return; if (learned) this.app.workspace.trigger("orbit-collab:changed"); this.refreshViews(); });
+    };
+    this.registerEvent(this.app.workspace.on("orbit-identity:lifecycle", learn));
+    this.app.workspace.onLayoutReady?.(() => { if (this.active) void this.homes?.scan().then(learn, learn); });
+  }
+
   // One write at a time from this plugin, so two actions on the same device never race.
   enqueue(action) {
     const run = (this.writes || Promise.resolve()).then(action);
@@ -3650,7 +3692,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       if (typeof id === "string" && id) await this.thawDecision(api, id);
       const decision = typeof id === "string" && id ? api.get("decision", id) : null;
       if (!decision || hasConflicts(decision)) throw new Error("The decision is missing or conflicted. Refresh before voting.");
-      if (decision.archived) throw new Error("This decision is archived. Unarchive it to vote again.");
+      if (decision.archived || pageDeleted(this.app, decision)) throw new Error("This decision is archived. Unarchive it to vote again.");
       if (reviewsByDecision(this.app).has(id)) throw new Error("Answer a review on its page: approve it or request changes.");
       const values = decision.values, vote = voteState(api, decision);
       if (vote?.phase !== "voting") throw new Error(vote?.phase === "draft" ? "Voting has not started yet." : "Voting has ended.");
@@ -3686,7 +3728,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       if (!manages(api, decision, me)) throw coded("not-owner", "Only the decision owner can end the vote.");
       if (!sameHeads(expectedHeads, decision.heads)) throw coded("stale", "The decision changed during this action. Review the refreshed record and try again.");
       const now = Date.now();
-      const plan = endPlan(decision, voteState(api, decision, now), { actor: me, tieBreaker: tieBreakerOf(api), choice, review: reviewsByDecision(this.app).has(id),
+      const plan = endPlan(effective(this.app, decision), voteState(api, decision, now), { actor: me, tieBreaker: tieBreakerOf(api), choice, review: reviewsByDecision(this.app).has(id),
         stopTie: teamOf(api).decisionFormat >= 2, admin: decision.values.owner !== me, now });
       if (!plan.ok) throw endRefusal(plan, api);
       if (choice && !plan.choice) throw coded("stale", "The votes changed while you chose. Review them and end the vote again.");
@@ -4029,7 +4071,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       id: record.id, title: values.title, options: values.options, mode: values.mode, allowOther: values.allowOther, eligible: values.eligible, quorum: values.quorum,
       closesAt: values.closesAt, priority: priorityOf(values), owner: values.owner, status: values.status, context: values.rationale || "",
       outcome: values.outcome || "", outcomeLabel: values.outcome ? label(values.outcome) : "", taskId: values.taskId || "", links: followedLinks(api, values).links || [], reference,
-      heads: record.heads, archived: Boolean(record.archived), review: reviewsByDecision(this.app).has(record.id) || reviewShape(values),
+      heads: record.heads, archived: Boolean(record.archived) || pageDeleted(this.app, record), ...deletedPage(this.app, record), review: reviewsByDecision(this.app).has(record.id) || reviewShape(values),
       tally: tally && { counts: tally.counts, voters: tally.voters, quorumMet: tally.quorumMet, excluded: tally.excluded,
         ballots: tally.ballots.map(ballot => ({ actor: ballot.actor, choices: ballot.choices, otherText: ballot.otherText,
           at: typeof ballot.at === "number" ? new Date(ballot.at).toISOString() : ballot.at || castAt(ballot.actor), ...(ballot.preEdit !== undefined ? { preEdit: ballot.preEdit } : {}) })),
@@ -4049,7 +4091,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     if (!decision) throw coded("not-found", "No decision matches {id}.", { id });
     if (!manages(api, decision, actor)) throw coded("not-owner", "Only the decision owner can change it.");
     if (hasConflicts(decision)) throw coded("conflict", "Resolve the decision's conflicts first.");
-    if (decision.archived) throw coded("archived", "This decision is archived. Unarchive it before changing it.");
+    if (decision.archived || pageDeleted(this.app, decision)) throw coded("archived", "This decision is archived. Unarchive it before changing it.");
     if (reviewsByDecision(this.app).has(id) || reviewShape(decision.values)) throw coded("review", "A review decision follows its page's review; it is not edited here.");
     if (!sameHeads(expectedHeads, decision.heads)) throw coded("stale", "The decision changed. Query it again and pass its current expectedHeads.");
     return decision;
@@ -4120,7 +4162,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     if (!team.tieBreaker || team.tieBreaker !== actor) throw coded("not-tiebreaker", "Only the team's tie-breaker records a tie-break for another member's vote; the owner ends a tie with decision.end and choice.");
     if (decision.values.owner === actor) throw coded("owner", "This is your own vote: end it with decision.end and choice.");
     if (hasConflicts(decision)) throw coded("conflict", "Resolve the decision's conflicts first.");
-    if (decision.archived) throw coded("archived", "This decision is archived. Unarchive it before ending the vote.");
+    if (decision.archived || pageDeleted(this.app, decision)) throw coded("archived", "This decision is archived. Unarchive it before ending the vote.");
     const state = voteState(api, decision), result = state?.result || {};
     if (state?.phase === "closed" || state?.phase === "draft") throw coded("not-open", "Only an open vote can end.");
     if (state?.phase !== "ended") throw coded("running", "Voting is still running. Break the tie after its deadline, or once its owner ends voting.");
@@ -4183,7 +4225,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     const decisions = matches.slice(0, limit).map(record => {
       const values = record.values || {}, vote = votes.get(record.id);
       // `status` and `closesAt` are stored; `phase`, `deadline`, `outcome` and `waiting` are the vote as computed now.
-      const summary = { id: record.id, title: values.title, status: values.status, phase: vote?.phase || "", archived: Boolean(record.archived), owner: values.owner, mode: values.mode,
+      const summary = { id: record.id, title: values.title, status: values.status, phase: vote?.phase || "", archived: Boolean(record.archived) || pageDeleted(this.app, record), ...deletedPage(this.app, record), owner: values.owner, mode: values.mode,
         closesAt: values.closesAt, deadline: vote?.deadline ?? values.closesAt, priority: priorityOf(values), eligible: values.eligible, quorum: values.quorum,
         outcome: vote ? vote.outcome : values.outcome || "", waiting: vote?.waiting || "", taskId: values.taskId || "",
         links: followedLinks(api, values).links || [], review: reviews.has(record.id) || reviewShape(values), heads: record.heads, updated: latestAt(record) };
@@ -4314,6 +4356,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
   onunload() {
     this.active = false;
     this.api = undefined;
+    this.homes?.dispose();
     openQuickVote()?.close();
     for (const modal of [...this.modals]) modal.close();
     for (const renderer of [...this.renderers]) renderer.unload();

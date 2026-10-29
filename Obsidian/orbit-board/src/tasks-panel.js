@@ -16,6 +16,7 @@ const {
 const { TaskEditorModal, documentLinks, noteName } = require("./task-modals");
 const { pickTasks, taskItem } = require("../../orbit-collab-core/pickers");
 const { warmRecord, linkedDecisions } = require("./decisions-panel");
+const { deletedDocument } = require("../../orbit-collab-core/notifications");
 
 // Status lanes sit side by side from about 880px of leaf width; the lower bound avoids flipping at the scrollbar edge.
 const WIDE = 880, NARROW = 840, MAX_DEPTH = 3;
@@ -260,7 +261,18 @@ const tasksPanel = {
     }
     // Up to two linked documents; each opens its note without opening the card, the rest fold into "+N".
     const documents = documentLinks(task);
+    // A linked page that was deleted (Identity's document lifecycle) stays as a struck-through, muted chip with nothing to
+    // open, instead of a broken link; the task itself stays where it is.
     for (const path of documents.slice(0, 2)) {
+      const gone = deletedDocument(this.app || this.plugin.app, path);
+      if (gone) {
+        const doc = element(meta, "span", "orbit-ui-chip orbit-board-doc-chip-card is-deleted");
+        setIcon(element(doc, "span", "orbit-board-glyph"), "file-x");
+        element(doc, "del", "orbit-board-doc-name").textContent = noteName(path);
+        element(doc, "span", "orbit-board-doc-deleted", "Deleted");
+        doc.title = t("{path} was deleted", { path: path.replace(/\.md$/i, "") });
+        continue;
+      }
       const doc = button(meta, "", () => { void this.runTask("Open linked note", () => this.plugin.openNote(path), doc); }, "orbit-ui-chip orbit-board-doc-chip-card");
       setIcon(element(doc, "span", "orbit-board-glyph"), "file-text");
       element(doc, "span", "orbit-board-doc-name").textContent = noteName(path);

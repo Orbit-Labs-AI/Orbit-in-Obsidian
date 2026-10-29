@@ -22,6 +22,7 @@ const {
 } = require("./ui");
 const { BoardModal, kitButton, kitField, chip } = require("./modals");
 const { breadcrumb, fileName } = require("./mentions-panel");
+const { deletedDocument, documentEvents, documentLifecycle } = require("../../orbit-collab-core/notifications");
 const { coldRecord, retryCold, linkedDecisions, decisionState } = require("./decisions-panel");
 
 // Data-format default from Identity's member folders; shown only as the save destination hint.
@@ -97,6 +98,29 @@ function movedRows(api, record, since = "") {
   if (note && note !== record.source?.path && !links.includes(note)) add(note, "Source note “{from}” moved to “{to}”");
   return rows;
 }
+// Deletions and restores of the task's related documents and of its source note (another note than the task's own),
+// from Identity's document lifecycle (0.1.0), like movedRows; only those after `since` belong to the task.
+function lifecycleRows(app, record, since = "") {
+  const lifecycle = documentLifecycle(app), rows = [], seen = new Set();
+  if (!lifecycle || !record) return rows;
+  const add = (path, kind) => {
+    if (typeof path !== "string" || !path || seen.has(path)) return;
+    seen.add(path);
+    for (const entry of documentEvents(app, path, lifecycle)) {
+      if (!["deleted", "restored"].includes(entry.event)) continue;
+      const at = new Date(entry.at).toISOString();
+      if (since && at < since) continue;
+      const text = entry.event === "deleted" ? (kind === "source" ? "Source note “{from}” was deleted" : "Related document “{from}” was deleted")
+        : kind === "source" ? "Source note “{from}” was restored" : "Related document “{from}” was restored";
+      rows.push({ at, actor: entry.by || "", text, from: noteName(entry.path || path), lifecycle: true });
+    }
+  };
+  const links = documentLinks(record);
+  for (const path of links) add(path, "related");
+  const note = record.values?.note;
+  if (note && note !== record.source?.path && !links.includes(note)) add(note, "source");
+  return rows;
+}
 // Observation rows, newest first. One change seen by several members (equal projections, one after the other) shows
 // once, at the earliest time, with that observer; a member's first index only when nothing earlier is known.
 function observedRows(audit, id) {
@@ -129,9 +153,12 @@ function documentLinks(record) {
   return note && note !== record.source?.path ? [note] : [];
 }
 const noteName = path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""));
-// A related document as a list row: file icon, name, its folder as the meta line; the name opens it.
-function documentRow(path, open) {
+// A related document as a list row: file icon, name, its folder as the meta line; the name opens it. A deleted page
+// (Identity's document lifecycle) keeps its row, muted with a Deleted chip and nothing to open, so the link is not broken.
+function documentRow(path, open, gone = null) {
   const folder = String(path).split("/").slice(0, -1).join("/");
+  if (gone) return { id: path, icon: "file-x", title: noteName(path), meta: folder ? friendly(folder) : "", chip: { text: t("Deleted"), tone: "gray" }, unavailable: true,
+    hint: t("{path} was deleted", { path: friendly(String(path).replace(/\.md$/i, "")) }) };
   return { id: path, icon: "file-text", title: noteName(path), meta: folder ? friendly(folder) : "", hint: friendly(String(path).replace(/\.md$/i, "")), onOpen: open, openLabel: "Open linked note" };
 }
 // Task titles are Markdown; plain-text messages show them without emphasis markers or link syntax.
@@ -513,7 +540,7 @@ class TaskEditorModal extends BoardModal {
     box.replaceChildren();
     const single = this.singleDoc, max = single ? 1 : MAX_LINKS;
     // The same list rows as the details, sortable by drag when the task keeps a list; the order saves with the task.
-    sortableList(this.plugin, box, { rows: this.links.map(path => documentRow(path, () => openNoteTab(this.plugin, path))), focusKey: "editor-doc", removeLabel: "Unlink document",
+    sortableList(this.plugin, box, { rows: this.links.map(path => documentRow(path, () => openNoteTab(this.plugin, path), deletedDocument(this.app, path))), focusKey: "editor-doc", removeLabel: "Unlink document",
       run: (label, action, control) => this.attempt(label, action, control),
       onMove: this.locked || single ? null : order => { this.links = order; this.touch("note"); this.renderDocs(); },
       onRemove: this.locked ? null : path => { this.links = this.links.filter(link => link !== path); this.touch("note"); this.renderDocs(); } });
@@ -920,10 +947,18 @@ class TaskDetailModal extends BoardModal {
     const progress = subtaskProgress(record, snapshot.tasks);
     if (progress.total) chip(this.chips, t("{done} of {total} subtasks done", progress), "gray", true);
     const path = record.source?.path || value.note;
-    if (path) {
+    // A journal task's linked note, or the mention a member task was converted from, on a page that was deleted: the
+    // path stays readable, struck through, with a chip instead of a broken link.
+    const sourceGone = value.note && value.note !== record.source?.path ? deletedDocument(this.app, value.note) : null;
+    if (sourceGone) chip(this.chips, value.sourceId ? "Source deleted" : "Document deleted", "gray");
+    if (path && !(sourceGone && path === value.note)) {
       const link = button(this.meta, "", () => { void this.attempt("Open source", async () => { await openTaskLocation(this.plugin, record); this.close(); }); }, "orbit-board-path-link");
       link.textContent = friendly(path.replace(/\.md$/i, ""));
       link.title = t("Open source");
+    } else if (path) {
+      const gone = element(this.meta, "del", "orbit-board-path-link is-deleted");
+      gone.textContent = friendly(path.replace(/\.md$/i, ""));
+      gone.title = t("{path} was deleted", { path: friendly(path.replace(/\.md$/i, "")) });
     }
     const people = assigneesOf(record);
     if (people.length) {
@@ -969,7 +1004,7 @@ class TaskDetailModal extends BoardModal {
     }
     sortableList(this.plugin, section, { focusKey: "doc", empty: t("No related documents yet."), removeLabel: "Unlink document",
       run: (label, action, control) => this.attempt(label, action, control),
-      rows: links.map(path => documentRow(path, async () => { await this.plugin.openNote(path); this.close(); })),
+      rows: links.map(path => documentRow(path, async () => { await this.plugin.openNote(path); this.close(); }, deletedDocument(this.app, path))),
       onMove: editable && personal ? order => this.saveField("links", order, null, record, "Change order") : null,
       onRemove: editable ? path => { this.pendingFocus = "documents-add"; this.saveField(personal ? "links" : "note", personal ? links.filter(link => link !== path) : "", null, record); } : null });
   }
@@ -1263,7 +1298,8 @@ class TaskDetailModal extends BoardModal {
   }
 
   renderFooter(record, snapshot, writable, native) {
-    if (taskLocation(record)) kitButton(this.footerStart, "Open source", () => { void this.attempt("Open source", async () => { await openTaskLocation(this.plugin, record); this.close(); }); }, { icon: "file-text" });
+    // A journal task whose linked note was deleted has nothing to open.
+    if (taskLocation(record) && !(taskLocation(record) === "note" && deletedDocument(this.app, record.values.note))) kitButton(this.footerStart, "Open source", () => { void this.attempt("Open source", async () => { await openTaskLocation(this.plugin, record); this.close(); }); }, { icon: "file-text" });
     if (record.source?.path || record.values.note) {
       const link = kitButton(this.footerStart, "Copy link", () => { void this.attempt("Copy link", () => this.copyLink(record, link), link); }, { icon: "link", mods: ["quiet"] });
     }
@@ -1316,7 +1352,7 @@ class TaskDetailModal extends BoardModal {
       if (!entries.length) entries = (record?.history || []).map((event, index) => ({ at: event.at, actor: event.by || event.actor, admin: Boolean(event.by) || event.admin === true,
         text: index ? "Updated the task" : "Created the task", fields: index ? Object.keys(event.patch || {}) : [] })).reverse();
       const shown = followTasks(api, [record].filter(Boolean))[0], times = [...audit.map(entry => entry.at), ...(record?.history || []).map(event => event.at)].filter(at => typeof at === "string").sort();
-      entries = [...entries, ...movedRows(api, shown, times[0] || "")].sort((a, b) => b.at.localeCompare(a.at));
+      entries = [...entries, ...movedRows(api, shown, times[0] || ""), ...lifecycleRows(this.app, shown, times[0] || "")].sort((a, b) => b.at.localeCompare(a.at));
     } catch (error) {
       element(list, "p", "orbit-ui-field-help").textContent = errorText(error);
       return;
