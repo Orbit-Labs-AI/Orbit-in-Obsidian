@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- **未结束的决策都有待办。** 页面没有成员作者时，`reminders.js` 把 `page-revise` 提醒交给其审阅决策的所有者；没有截止时间的决策在所有可投票成员都投票后，向所有者发出 `decision-close`。`notifications.js` 和 `notify-sections.js` 认识这一新类别；Identity 的 `reminders.list` 只把它列给写明 `accept` 的调用方。
 - **管理员。** 团队的维护者（Orbit Sync 验证过的名单，没有时取 `tools/obsidian/sync.json` 的 `maintainers`；TeamHub 中为 `yhyfhgs`）是管理员。`permissions.js` 新增 `configurePermissions({ isAdmin })` 和 `isAdmin(login)`：管理员通过 `canEdit`（有冲突的记录除外）、`canChangePolicy` 和 `assertCanEdit`，因此可以修改他人的任务、文档（包括受保护的文档）及其权限；`canEdit(record, actor, { admin: false })` 让后台工作只按成员本人的权限进行。
 - **管理员事件。** 管理员修改他人的决策或评论（只限 `resolved` 状态：管理员从不改动他人的文字），或修改他人任务的权限与编辑者时，事件带上新的信封字段 `admin: true`；`project()` 只在评论、决策和任务的后续事件中接受它。0.0.9 之前的版本读不了这样的记录，所以 `Journal.mutate()` 只在日志选项 `adminReady()` 表明每位成员都用上 0.0.9 或更高版本后才写入（否则提示「管理员修改他人内容需要等每位成员都用上 Orbit Collab 0.0.9 或更高版本（尚未更新：…）」）。不带标记的事件的判断与以前完全相同。
 - **管理员归档、恢复和删除决策。** `archive`、`unarchive` 和 `purge` 允许管理员处理他人的决策，`restore` 允许管理员撤销任何人的删除。任何版本都不检查标记和删除记录的写入者，所以这些操作无需等待。

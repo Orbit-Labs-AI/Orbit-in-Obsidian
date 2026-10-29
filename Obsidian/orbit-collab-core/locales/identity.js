@@ -38,6 +38,8 @@ module.exports = {
   "Draft decision needs owner action": "决策草稿待你处理",
   "Decision deadline reached; owner review required": "决策已到截止时间，待你处理",
   "Your vote is requested": "邀请你投票",
+  // A vote without a deadline that every eligible member answered: its owner ends it (0.0.9).
+  "All votes are in: end the vote to record the result": "所有人都已投票：结束投票以记录结果",
   // The end of voting (computed by every device), a step that moved the deadline of an unanswered vote, and a ballot an
   // edit of the decision affected.
   "Voting has ended: open it to see the result": "投票已截止，点击查看结果",

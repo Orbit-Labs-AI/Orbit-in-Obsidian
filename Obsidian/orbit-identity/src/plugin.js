@@ -7,7 +7,7 @@ const { moveStore, tidyLegacy, walk } = require("../../orbit-collab-core/store-m
 const { reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { WorkspaceService, localDate } = require("../../orbit-collab-core/workspace");
 const { IdentityExtension } = require("../../orbit-collab-core/identity-extension");
-const { ReminderService } = require("../../orbit-collab-core/reminders");
+const { ReminderService, LATE_CATEGORIES } = require("../../orbit-collab-core/reminders");
 const { ReviewService } = require("../../orbit-collab-core/review");
 const { renderPerson, pickMember, pickMembers, validateAlias, mentionToken, personColor, MAX_ALIAS_LENGTH } = require("../../orbit-collab-core/people");
 const { t, configureI18n } = require("../../orbit-collab-core/i18n");
@@ -1323,7 +1323,9 @@ class OrbitIdentityPlugin extends Plugin {
       case "comment.open": return commentsProvider(this).open(args.id, args);
       case "comment.react": return commentsProvider(this).react(args.id, args.value, args);
       case "comment.reactions": return commentsProvider(this).reactions(args.id);
-      case "reminders.list": return this.reminderService.list();
+      // Categories newer than 0.0.8 go only to callers that name them in `accept`: older inboxes reject unknown ones.
+      case "reminders.list": { const accept = new Set(Array.isArray(args.accept) ? args.accept.filter(item => typeof item === "string") : []);
+        return this.reminderService.list().filter(row => !LATE_CATEGORIES.includes(row.category) || accept.has(row.category)); }
       // Agents read review signals and report a finished revision; only a person approves or requests changes.
       case "review.list": return this.reviewService.list();
       case "review.timeline": return this.reviewService.timeline(args.path);

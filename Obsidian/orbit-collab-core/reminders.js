@@ -23,6 +23,11 @@ const PENDING = Symbol("pending");
 // of 3 days, and each step tells the tie-breaker. Once voting ended, the tie-breaker hears about a tie that waits for
 // them (they can break it only under format 2, unless they own the vote) and, under format 1, about a vote nobody or too
 // few answered; everyone else eligible, and the owner, hears that voting ended, never who won.
+// A vote without a deadline ends only when its owner ends it: once every eligible member's vote counts, that is the
+// owner's to-do (0.0.9). Its category is newer than the reminder inboxes of builds before 0.0.9, which reject unknown
+// categories, so Identity lists it only to callers that accept it (`reminders.list` with `accept`).
+const ALL_VOTED = "All votes are in: end the vote to record the result";
+const LATE_CATEGORIES = Object.freeze(["decision-close"]);
 const TIE = "Tied at the deadline: break the tie", TIE_LATER = "Tied at the deadline: you can break the tie once decision editing is switched on";
 const UNANSWERED = Object.freeze({ empty: "No votes by the deadline: the vote waits until decision editing is switched on", quorum: "Too few voters by the deadline: the vote waits until decision editing is switched on" });
 const EXTENDED = Object.freeze({ empty: "No votes by the deadline: the vote now runs until {date}", quorum: "Too few voters by the deadline: the vote now runs until {date}" });
@@ -92,6 +97,11 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     }
     // Each step that moved the deadline of a vote nobody (or too few) answered tells the tie-breaker (decision format 2).
     if (state.extensions && state.unanswered && breaker === actor) add("decision", record, EXTENDED[state.unanswered], [record.id, "extended", due], "decision-unanswered", value.title, { due });
+    if (value.owner === actor && !due && state.phase === "voting") {
+      const voted = new Set(state.tally.ballots.filter(item => !item.preEdit).map(item => item.actor));
+      const everyone = value.eligible?.length ? value.eligible : members.map(member => member?.id).filter(Boolean);
+      if (everyone.length && everyone.every(login => voted.has(login))) add("decision", record, ALL_VOTED, [record.id, "close", state.tally.editedAt || ""], "decision-close", value.title);
+    }
     if (!eligible) continue;
     const ballot = ballots.find(r => r.id === `${record.id}--${actor}`);
     if (!clean(ballot) || ballot.values.withdrawn) { add("decision", record, "Your vote is requested", [record.id, "vote"], "vote", value.title, { due }); continue; }
@@ -110,12 +120,15 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     add(decision ? "decision" : document ? "document" : "task", topic, "Mentioned in a comment", [record.id, "comment-mention"], "comment-mention", topic.values.title,
       { sender: record.values.owner, commentId: record.id });
   }
+  // Changes requested on a page that names no member author (an agent page keeps `Author: []`): the to-do goes to the
+  // owner of its review decision, the member whose agent asked for the review, so the open vote is never nobody's.
+  const requester = info => { const record = info.decisionId ? decisions.find(r => r.id === info.decisionId) : null; return clean(record) && !record.archived ? record.values.owner : ""; };
   for (const { page, info } of reviews) {
     const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round };
     // The first round keeps the earlier reminder ID, so pages that waited before this change are not announced twice.
     if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base });
     else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base });
-    else if (info.state === "changes-requested" && info.authors.includes(actor)) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
+    else if (info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester(info) === actor))) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
   }
   return rows;
 }
@@ -444,4 +457,4 @@ class ReminderModal extends Modal {
   }
   onClose() { this.service.modals.delete(this); this.contentEl.replaceChildren(); }
 }
-module.exports = { ReminderService, collectReminders, openReminderTarget, revealPage, revealSource, revealThread };
+module.exports = { ReminderService, collectReminders, openReminderTarget, revealPage, revealSource, revealThread, LATE_CATEGORIES };

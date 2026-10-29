@@ -4,6 +4,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+- **Open decisions always have a to-do.** Changes requested on an agent page (no member in `Author`) remind the owner of its review decision, the member whose agent asked for the review, to revise it. A vote without a deadline that every eligible member answered reminds its owner to end it (`decision-close`). `reminders.list` lists that new category only when the request names it in `accept`, because older inboxes reject unknown categories.
 - **Admins.** The team's maintainers are admins: Orbit Sync's verified list where it manages Identity's settings, else the `maintainers` of `tools/obsidian/sync.json`. Member cards and profiles show an **Admin** chip, and the team settings name the admins and, until every member runs 0.0.9, who still needs the update before admins can change others' comments and decisions.
 - **What admins may do.** Admins edit others' tasks, documents (also protected ones) and their permissions, resolve or reopen others' comment threads and change others' decisions, and archive, restore and delete others' decisions or undo anyone's deletion. Changes to others' comments and decisions (and to the permission of others' legacy journal tasks) wait until every member runs Orbit Collab 0.0.9 or later.
 - **API.** `api.admins()`, `api.isAdmin(login)` and `api.adminReadiness()` (`{ready, waiting, devices}`); `orbit-identity:changed` fires when the admins change. The request `team.get` also returns `admins` and `adminReadiness`.
