@@ -34,7 +34,7 @@ const { revealChange } = __orbitUse("orbit-collab-core/changes.js");
 const { archivedPath, protectedPath, safePath, mentionSpans, splitFrontmatter } = __orbitUse("orbit-collab-core/markdown.js");
 const { mayResend, notifyRound, lineKey } = __orbitUse("orbit-collab-core/activity.js");
 const { configurePermissions } = __orbitUse("orbit-collab-core/permissions.js");
-const { validLogin } = __orbitUse("orbit-collab-core/core.js");
+const { validLogin, decisionState } = __orbitUse("orbit-collab-core/core.js");
 const { digest } = __orbitUse("orbit-collab-core/markdown.js");
 const { place, inStore, recordFile, followLayout } = __orbitUse("orbit-collab-core/store-layout.js");
 const { AccountState, deviceIdOf, reloadAccountStates } = __orbitUse("orbit-collab-core/account-state.js");
@@ -100,8 +100,19 @@ const TODO = { expired: ["Vote", "red", 0], deadline: ["Task", "orange", 1], "pa
   "sync-conflict": ["Sync conflict", "red", 0], "release-update": ["Update", "accent", 0] };
 // A to-do whose work was completed or ended elsewhere stays listed with its state until the member archives it.
 const ENDED = { completed: ["Completed", "green"], ended: ["Ended", "gray"], unassigned: ["No longer assigned", "gray"], removed: ["Removed", "gray"] };
+// A review to-do that left the list because its review moved on (a verdict, a revision, a new round) is never
+// "completed": its card shows the review's state and round as they are now (endState "review").
+const REVIEW_NOW = { pending: "Waiting for review in round {n}", "changes-requested": "Changes were requested in round {n}",
+  revised: "Revised in round {n}, waiting for re-review", approved: "Approved in round {n}" };
 const CANDIDATES = new Set(["mention-candidate", "decision-request-candidate"]);
 const PRIORITY = { urgent: ["Urgent", "red"], high: ["High", "orange"], medium: ["Medium", "yellow"], low: ["Low", "gray"] };
+// The state chip of a to-do's meta line: a task's status (Board's labels and tones) and a vote's phase (Decisions').
+const TASK_STATUS = { backlog: ["Backlog", "gray"], todo: ["To do", "gray"], "in-progress": ["In progress", "yellow"], "in-review": ["In review", "purple"], done: ["Done", "green"], canceled: ["Canceled", "gray"] };
+const VOTE_PHASE = { draft: ["Draft", "gray"], voting: ["Voting", "purple"], ended: ["Ended", "gray"], closed: ["Closed", "gray"] };
+// A plain vote (one choice, no Other) with at most this many options is answered on the card; others open the dialog.
+const OPTION_MAX = 6;
+// Review steps on a review to-do, in button order, with their action names for api.actions(id).
+const REVIEW_ACTIONS = { revised: "revised", approved: "approve", "changes-requested": "request-changes", pending: "reopen" };
 const KIND_ICONS = { task: "list-todo", decision: "vote", page: "file-text", document: "message-square", notice: "triangle-alert", agent: "bot", sync: "git-merge", release: "package" };
 const INTERACTIVE = "a, button, input, textarea, select, .orbit-mention, .orbit-person, [contenteditable]";
 // Release records: `<tool>-v<version>.json` with exactly the fields below (CONTRACT, release records).
@@ -813,7 +824,9 @@ class ReminderView extends ItemView {
     }
     // Line 1: the kind chip and the item; the overflow button at the end.
     const top = node(main, "div", undefined, "orbit-notify-card-top"); main.insertBefore(top, error);
-    const state = row.kind === "page" && !ended ? facts.review?.state || row.review || "" : "";
+    // A review card shows the page's review as it is now (also once its to-do ended), and its round.
+    const moved = row.kind === "page" && ended === "review", round = facts.review?.round || row.round || 1;
+    const state = row.kind === "page" && (!ended || moved) ? facts.review?.state || (moved ? "" : row.review) || "" : "";
     if (state) reviewUi().stateChip(top, state);
     else { const pill = node(top, "span", row.category === "deadline" && row.due && !ended ? t("Due {date}", { date: dueText(row.due) }) : t(chip), "orbit-ui-chip orbit-notify-kind"); pill.dataset.tone = late ? "red" : tone; }
     const name = plainTitle(facts.item || row.title || t(chip), 120), title = node(top, "span", row.kind === "release" ? t("Update to {item}", { item: name }) : name, "orbit-notify-card-title");
@@ -821,9 +834,10 @@ class ReminderView extends ItemView {
     // Line 2: who and why, then context (due date, priority, round, state).
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
     const phrase = node(meta, "span", undefined, "orbit-notify-phrase");
-    headline(phrase, reminderText(row, NAME, "", facts), displayName(person, data.roster), "");
+    headline(phrase, moved && REVIEW_NOW[state] ? t(REVIEW_NOW[state], { n: round }) : reminderText(row, NAME, "", facts), displayName(person, data.roster), "");
     if (ended && ENDED[ended]) { const pill = node(meta, "span", t(ENDED[ended][0]), "orbit-ui-chip"); pill.dataset.tone = ENDED[ended][1]; }
-    if (state) reviewUi().roundChip(meta, facts.review?.round || row.round || 1);
+    // Every round is named, the first one too (Board names only later rounds); a moved card's line already says it.
+    if (state && !moved) { const chip$ = node(meta, "span", t("Round {n}", { n: round }), "orbit-ui-chip orbit-review-round"); chip$.dataset.tone = "gray"; }
     this.context(meta, facts.context.filter(part => !(state && part.round)));
     if (snoozed) node(meta, "span", t("Snoozed until {time}", { time: dueText(new Date(receipt.until).toISOString()) }));
     if (archived) { const time = node(meta, "span", t("Archived {time}", { time: relativeTime(row.archivedAt) })); time.title = new Date(row.archivedAt).toLocaleString(language()); }
@@ -847,14 +861,18 @@ class ReminderView extends ItemView {
     this.clickable(item, this.rowAction(actor, api, error, async () => { const result = await plugin.openReminder(actor, row.id, api, row); plugin.markTodos([row.id], true, { quiet: true }); return result; }));
     if (row.kind === "sync" || (row.sender && row.commentId)) fills.push({ slot, row, todo: true });
   }
-  // The overflow button: a menu of [label, icon, run] entries.
+  // A to-do's button as an api.actions(id) entry (before its menu entries), so agents and tests reach it like a click.
+  expose(bar, action, label, run) {
+    const id = bar.closest?.(".orbit-notify-row")?.dataset.id || "";
+    if (id) (this.menus ||= new Map()).set(id, [...(this.menus.get(id) || []), { action, label, run }]);
+  }
   // The overflow button: a menu of [label, icon, run, action] entries. Each menu item carries `data-orbit-action`, and
   // the entries of every shown to-do are kept for api.actions(id) / api.runAction(id, action) (menus need a visible window).
   overflow(parent, entries, error) {
     if (!entries.length) return;
     const id = parent.closest?.(".orbit-notify-row")?.dataset.id || "";
     const safe = run => () => { try { run(); } catch (failure) { error.textContent = t(failure?.message || "Orbit notifications are unavailable."); } };
-    if (id) (this.menus ||= new Map()).set(id, entries.map(([label, , run, action]) => ({ action: action || "", label: t(label), run: safe(run) })));
+    if (id) (this.menus ||= new Map()).set(id, [...(this.menus.get(id) || []), ...entries.map(([label, , run, action]) => ({ action: action || "", label: t(label), run: safe(run) }))]);
     const button = iconButton(parent, "more-horizontal", "More actions", event => {
       const menu = new Menu(), rect = event.currentTarget.getBoundingClientRect();
       for (const [label, icon, run, action] of entries) menu.addItem(entry => { entry.setTitle(t(label)).setIcon(icon).onClick(safe(run)); try { if (action) entry.dom?.setAttribute("data-orbit-action", action); } catch { /* Decoration. */ } });
@@ -862,32 +880,49 @@ class ReminderView extends ItemView {
     }, "mod-small orbit-notify-overflow");
     button.dataset.action = "more"; button.setAttribute("aria-haspopup", "menu");
   }
-  // Each to-do offers the action that completes it, with its linked effect: a review verdict or "revised" (Identity updates
-  // the review decision, the page's status and its "Agent 撰写" banner), a task set to done or given a due date, a vote,
-  // a reply, a sync conflict resolved, an update installed. Mentions are news, not work: they live in Activity. The completing action is the
-  // card's one button; secondary steps go to the overflow menu. Progress shows on the button and errors on the row; an
-  // action that finishes the work archives the to-do in the same click.
+  // Each to-do offers the actions that complete it, with their linked effect: a review verdict or "revised" (Identity
+  // updates the review decision, the page's status and its "Agent 撰写" banner), a task set to done, submitted for
+  // acceptance or given a due date, a vote, a reply, a sync conflict resolved, an update installed. Mentions are news,
+  // not work: they live in Activity. The completing actions are the card's buttons, side by side; secondary steps go to
+  // the overflow menu. Every button is also an api.actions(id) entry. While one runs, the card's other buttons wait;
+  // progress shows on the button and errors on the row; an action that finishes the work archives the to-do.
   todoActions(bar, row, data, facts, error, menu) {
     const { actor, api } = data, plugin = this.plugin, category = row.category, path = row.targetId;
-    const add = (id, label, task, { primary = false, icon = "", archive = false } = {}) => {
+    const add = (id, label, task, { primary = false, button = primary, quiet = false, icon = "", archive = false, text = "" } = {}) => {
       const run = this.rowAction(actor, api, error, async control => {
-        if ((await task(control)) === false) return;
-        plugin.markTodos([row.id], true, { quiet: true });
-        if (archive) plugin.archiveTodos([row.id], data.todo);
+        const others = control ? [...bar.querySelectorAll("button")].filter(other => other !== control && !other.disabled) : [];
+        for (const other of others) other.disabled = true;
+        try {
+          if ((await task(control)) === false) return;
+          plugin.markTodos([row.id], true, { quiet: true });
+          if (archive) plugin.archiveTodos([row.id], data.todo);
+        } finally { for (const other of others) other.disabled = false; }
       });
-      if (!primary) { menu.push([label, icon || "arrow-right", () => run({}), id]); return null; }
-      const button = textButton(bar, label, run, "mod-primary"); button.dataset.action = id; return button;
+      if (!button) { menu.push([label, icon || "arrow-right", () => run({}), id]); return null; }
+      const control = textButton(bar, label, run, primary ? "mod-primary" : quiet ? "mod-quiet" : ""); control.dataset.action = id;
+      // A label that is the member's own text (a vote option) is shown as written, never translated.
+      if (text) { control.textContent = text; control.title = text; }
+      this.expose(bar, id, text || t(label), () => run({}));
+      return control;
     };
     if (["page-review", "page-rereview", "page-revise"].includes(category)) {
-      // The steps the reader may take now (Identity's next), through the shared review buttons: the first is primary; each
-      // updates the review decision, the page's status and its banner, guarded by the state shown here. A verdict archives.
-      if (facts.review) reviewUi().reviewSteps(bar, facts.review, { app: this.app, report: (text, tone) => { this.live(error, ".orbit-notify-row-error").textContent = tone === "error" ? text : ""; },
-        onDone: () => { plugin.markTodos([row.id], true, { quiet: true }); plugin.archiveTodos([row.id], data.todo); } });
-      else error.textContent = t("Update and enable Orbit Identity first.");
-      if (category === "page-revise") add("open", "Open document", () => plugin.openReminder(actor, row.id, api, row), { icon: "file-text" });
+      // The steps the reader may take now (Identity's next): a reviewer's Approve and Request changes side by side, the
+      // author's Mark revised. Each updates the review decision, the page's status and its banner through the review
+      // service (its permission and state checks), guarded by the state shown here. A step archives the to-do.
+      const review = facts.review, steps = Object.keys(REVIEW_ACTIONS).filter(to => review?.next?.includes(to));
+      if (!review) error.textContent = t("Update and enable Orbit Identity first.");
+      steps.forEach((to, index) => {
+        const control = add(REVIEW_ACTIONS[to], reviewUi().REVIEW_STEPS[to].label, () => reviewUi().performStep(this.app, review, to),
+          { primary: index === 0 && to !== "pending", button: true, quiet: to === "pending", archive: true });
+        control?.classList.toggle("orbit-review-approve", to === "approved");
+      });
+      // The author (or the member whose agent wrote the page) also opens the page to revise it.
+      if (category === "page-revise") add("open", "Open document", () => plugin.openReminder(actor, row.id, api, row), { button: true, primary: !steps.length });
     } else if (category === "document-review") add("open", "Open document", () => plugin.openReminder(actor, row.id, api, row), { primary: true });
     else if (["assignment", "deadline"].includes(category)) {
+      // Complete and Submit for acceptance side by side; a task already submitted shows that state and keeps Complete.
       add("complete", "Complete", () => plugin.completeTask(actor, api, row.targetId), { primary: true, archive: true });
+      if (record(api, "task", row.targetId)?.values?.status !== "in-review") add("submit", "Submit for acceptance", () => plugin.submitTask(actor, api, row.targetId), { button: true });
       // The picker commits only an explicit choice; the save is guarded like completion and reports on the row as it is then.
       if (!row.due) menu.push(["Set due date", "calendar", () => {
         const anchor = bar.querySelector('[data-action="complete"]') || bar;
@@ -897,9 +932,24 @@ class ReminderView extends ItemView {
           })({}));
         } catch (failure) { error.textContent = t(failure?.message || "Orbit notifications are unavailable."); }
       }, "due"]);
-    } else if (category === "vote") add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { primary: true, archive: true });
+    } else if (["vote", "decision-edited"].includes(category)) {
+      // A plain vote (one choice, no Other) is answered on the card: one button per option casts the ballot through
+      // Decisions (its rules and the journal's); the dialog stays in the menu. Other votes open the dialog.
+      const decision = record(api, "decision", row.targetId), values = decision?.values, options = Array.isArray(values?.options) ? values.options : [];
+      const plain = facts.vote?.phase === "voting" && decision && !decision.archived && values.mode === "single" && !values.allowOther && options.length >= 2 && options.length <= OPTION_MAX
+        && options.every(option => typeof option?.id === "string" && option.id && option.id !== "other" && typeof option.label === "string") && typeof plugin.decisionsApi()?.vote === "function";
+      if (plain) {
+        const ballot = record(api, "ballot", `${row.targetId}--${actor}`)?.values, mine = ballot && !ballot.withdrawn ? ballot.choices || [] : [];
+        for (const option of options) {
+          const control = add(`vote:${option.id}`, "", () => plugin.castVote(actor, api, row.targetId, [option.id]), { button: true, archive: true, text: plainTitle(option.label, 40) || option.id });
+          // After an edit, the choice cast before it is marked: choosing it again confirms it.
+          if (mine.includes(option.id)) { control.classList.add("is-current"); control.setAttribute("aria-pressed", "true"); }
+        }
+        add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { icon: "vote", archive: true });
+      } else add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { primary: true, archive: true });
+    }
     else if (category === "draft") add("start", "Start voting", () => plugin.openDecision(row.targetId), { primary: true });
-    else if (category === "expired" && !facts.archived) add("close", "End voting", () => plugin.openDecision(row.targetId), { primary: true, archive: true });
+    else if (["expired", "decision-close"].includes(category) && !facts.archived) add("close", "End voting", () => plugin.openDecision(row.targetId), { primary: true, archive: true });
     else if (category === "sync-conflict") add("resolve", "Resolve", () => plugin.openConflict(row.targetId), { primary: true });
     else if (category === "release-update") {
       // Copying the prompt is the step that leads to the update; the button confirms in place.
@@ -1169,7 +1219,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const api = this.provider(), actor = api?.getActor();
     if (!actor || !this.current(actor, api)) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
     await this.ensureAccount(actor, api);
-    const rows = validRows(await api.request({ operation: "reminders.list" })), conflicts = await this.syncRows(actor), releases = await this.releaseRows(actor);
+    const rows = validRows(await api.request({ operation: "reminders.list", accept: ["decision-close"] })), conflicts = await this.syncRows(actor), releases = await this.releaseRows(actor);
     if (!this.current(actor, api)) throw new Error("Identity changed while reading reminders.");
     // Mention and request records' reminders, for mentionTimes' fallback to when a reminder arrived.
     const reminders = rows.filter(row => CANDIDATES.has(row.category) && typeof row.targetId === "string" && row.targetId), key = `${actor}\u0000${reminders.map(row => `${row.targetId}:${row.id}`).join(",")}`;
@@ -1729,7 +1779,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (item.kind === "sync") return "completed";
     if (item.kind === "page") {
       if (!this.app.vault.getAbstractFileByPath(id)) return "removed";
-      return "completed";
+      // The review moved on (a verdict, a revision, a new round): not "completed", the card shows where it is now. A page
+      // that is no longer under review has ended.
+      return this.review(api, id) ? "review" : "ended";
     }
     if (item.kind === "task") {
       const task = record(api, "task", id);
@@ -1969,6 +2021,18 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const voted = review.decisionId ? others.find(login => record(api, "ballot", `${review.decisionId}--${login}`)?.values?.choices?.[0] === "revise") : "";
     return voted || (others.length === 1 ? others[0] : "");
   }
+  // A decision's vote as every device computes it (core decisionState), with the number of members who may vote. The
+  // ballots are read once per moment, not once per row.
+  voteOf(api, decision) {
+    try {
+      const now = Date.now();
+      if (this.ballotCache?.api !== api || now - this.ballotCache.at > 1000) this.ballotCache = { api, at: now, list: api?.list?.("ballot") || [] };
+      const ballots = this.ballotCache.list.filter(ballot => ballot.values?.decisionId === decision.id || ballot.id.startsWith(`${decision.id}--`));
+      const state = decisionState(decision, ballots, { team: typeof api?.team === "function" ? api.team() : null, now });
+      const eligible = decision.values?.eligible || [];
+      return { ...state, total: eligible.length ? new Set(eligible).size : memberList(api).length };
+    } catch { return null; }
+  }
   priority(value, add) { if (Object.hasOwn(PRIORITY, value)) add({ text: t(PRIORITY[value][0]), tone: PRIORITY[value][1] }); }
   taskContext(values, add) {
     if (!values) return;
@@ -2011,9 +2075,18 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       if (round > 1) add({ text: t("Round {n}", { n: round }), round: true });
     }
     if (task && ["assignment", "document-review"].includes(row.category) && task.values?.owner && task.values.owner !== actor) facts.sender = task.values.owner;
+    // The current state first: the task's status, or the vote's phase with its progress and deadline (a finished to-do
+    // shows how it ended instead).
+    const live = !row.ended && !row.archivedAt, status = task?.values?.status;
+    if (live && task && ["assignment", "deadline"].includes(row.category) && Object.hasOwn(TASK_STATUS, status)) add({ text: t(TASK_STATUS[status][0]), tone: TASK_STATUS[status][1], status: true });
     if (task && row.category === "assignment") add(row.due ? { text: t("Due {date}", { date: dueText(row.due) }), tone: dueTone(row.due) } : { text: t("Deadline needs confirmation") });
     if (task && ["assignment", "deadline"].includes(row.category)) this.priority(task.values?.priority, add);
-    if (row.category === "vote" && row.due) add({ text: t("Due {date}", { date: dueText(row.due) }) });
+    const vote = facts.vote = live && decision ? this.voteOf(api, decision) : null;
+    if (vote && Object.hasOwn(VOTE_PHASE, vote.phase)) {
+      add({ text: t(VOTE_PHASE[vote.phase][0]), tone: VOTE_PHASE[vote.phase][1], status: true });
+      if (vote.phase === "voting") add({ text: t("{count}/{total} voted", { count: vote.tally?.voters || 0, total: vote.total }) });
+      if (vote.deadline && ["voting", "ended"].includes(vote.phase)) add({ text: t(vote.phase === "ended" ? "Ended {date}" : "Closes {date}", { date: dueText(vote.deadline) }) });
+    } else if (row.category === "vote" && row.due) add({ text: t("Due {date}", { date: dueText(row.due) }) });
     if (decision?.archived) { facts.archived = true; add({ text: t("Archived"), tone: "gray" }); }
     return facts;
   }
@@ -2266,6 +2339,16 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     await board.updateTask(id, patch, { expectedHeads: task.heads });
   }
   completeTask(actor, api, id) { return this.updateTask(actor, api, id, { status: "done" }); }
+  // Submit for acceptance: the task waits for its owner's acceptance (Board's In review).
+  submitTask(actor, api, id) { return this.updateTask(actor, api, id, { status: "in-review" }); }
+  decisionsApi() { const api = this.app.plugins?.plugins?.["orbit-decisions"]?.api; return api?.version === 1 ? api : null; }
+  // A ballot from the card goes through Decisions' own ballot path (its checks, then the journal's).
+  async castVote(actor, api, id, choices) {
+    if (!this.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
+    const decisions = this.decisionsApi();
+    if (typeof decisions?.vote !== "function") throw new Error("Update and enable Orbit Decisions to vote here.");
+    await decisions.vote(id, choices);
+  }
   setDue(actor, api, id, due) { return this.updateTask(actor, api, id, { due }); }
   pickDue(anchor, row, onPick) { __orbitUse("orbit-collab-core/date-picker.js").openDatePicker(anchor, { value: row.due || "", onPick }); }
   // A to-do opens by the navigation matrix: a listed reminder as it is now, a finished one (shown) from its snapshot, so a
@@ -3029,6 +3112,18 @@ module.exports = {
   "Could not reload {plugin}: {error}": "无法重新加载 {plugin}：{error}",
   "Reloading {plugins} when you pause.": "将在你停下操作时重新加载 {plugins}。",
   "Updated {plugins} load at the next pause or when Obsidian restarts.": "{plugins} 的更新将在你下次停下操作或重启 Obsidian 时加载。",
+  // A member's own appearance (appearance.json overrides)
+  "Appearance": "外观",
+  "Use the team's appearance": "使用团队外观",
+  "This device follows the team's appearance.": "本设备使用团队的外观设置。",
+  "This device keeps its own appearance changes ({changes}); the team's appearance applies to everything else.": "本设备保留自己的外观更改（{changes}）；其余外观仍使用团队设置。",
+  "snippets turned on: {names}": "开启的 CSS 片段：{names}",
+  "snippets turned off: {names}": "关闭的 CSS 片段：{names}",
+  "own values for: {keys}": "自定义的设置项：{keys}",
+  "Your appearance change stays on this device; the team's appearance still applies to everything else. Orbit Sync settings can reset it.":
+    "你的外观更改只保留在本设备；其余外观仍使用团队设置。可在 Orbit Sync 设置中恢复为团队外观。",
+  "{path} keeps changing on this device; Orbit Sync stopped writing your appearance changes until the team's appearance changes.":
+    "{path} 在本设备上反复被修改；在团队外观再次变化前，Orbit Sync 不再写入你的外观更改。",
   // Orbit Identity: Orbit Sync turned on but not loaded
 };
 
@@ -3244,6 +3339,8 @@ module.exports = {
   "{name} edited the decision {item}: please review it and vote again": "{name} 修改了决策{item}，请重新查看并投票",
   "{name} edited this decision: please review it and vote again": "{name} 修改了这个决策，请重新查看并投票",
   "Voting on {item} has ended: open it to see the result": "决策{item}已截止，点击查看结果",
+  "Everyone voted on {item}: end the vote to record the result": "《{item}》所有人都已投票：结束投票以记录结果",
+  "Everyone voted: end the vote to record the result": "所有人都已投票：结束投票以记录结果",
   "This vote has ended: open it to see the result": "该投票已截止，点击查看结果",
   "Decision {item} closed: {outcome}": "决策{item}已结束：{outcome}",
   "Decision closed: {outcome}": "决策已结束：{outcome}",
@@ -3372,6 +3469,13 @@ module.exports = {
   // To-do actions; kinds, review states and steps, and task fields come from their own catalogs.
   "Complete": "完成",
   "Cast your vote": "去投票",
+  "Submit for acceptance": "提交验收",
+  // A review to-do whose review moved on shows where it is now, with its round (0.0.9).
+  "Waiting for review in round {n}": "第 {n} 轮等待审阅",
+  "Changes were requested in round {n}": "第 {n} 轮已要求修改",
+  "Revised in round {n}, waiting for re-review": "第 {n} 轮已修改，等待复审",
+  "Approved in round {n}": "第 {n} 轮已通过",
+  "Update and enable Orbit Decisions to vote here.": "请更新并启用 Orbit Decisions 后再在这里投票。",
   "Remind me later": "稍后提醒",
   "Remind in 1 hour": "1 小时后提醒",
   "Remind tomorrow": "明天提醒",
@@ -4507,6 +4611,7 @@ module.exports = {
   "This decision has no available task link. Refresh its journal first.": "这项决策没有可用的关联任务，请先刷新。",
   "Enable Orbit Board with API v1 to open the linked task.": "请启用 Orbit Board（API v1）后再打开关联任务。",
   "Choose at least one option before saving your ballot.": "请至少选择一项再投票。",
+  "Answer a review on its page: approve it or request changes.": "请在页面上完成审阅：通过或要求修改。",
   "Type your Other response before saving.": "请先填写“其他”的回答再保存。",
   "The decision view closed before saving. No new ballot was submitted.": "保存前决策窗口已关闭，没有提交新选票。",
   "The decision is missing or conflicted. Refresh before voting.": "决策不存在或有冲突，请刷新后再投票。",
@@ -4699,6 +4804,8 @@ module.exports = {
   "Draft decision needs owner action": "决策草稿待你处理",
   "Decision deadline reached; owner review required": "决策已到截止时间，待你处理",
   "Your vote is requested": "邀请你投票",
+  // A vote without a deadline that every eligible member answered: its owner ends it (0.0.9).
+  "All votes are in: end the vote to record the result": "所有人都已投票：结束投票以记录结果",
   // The end of voting (computed by every device), a step that moved the deadline of an unanswered vote, and a ballot an
   // edit of the decision affected.
   "Voting has ended: open it to see the result": "投票已截止，点击查看结果",
@@ -10970,7 +11077,7 @@ const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summ
 const FEED = 2;
 // `expired` comes only from Identity builds before the computed vote state; `decision-ended` replaced it.
 const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review",
-  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict", "release-update"];
+  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict", "release-update", "decision-close"];
 // Reminder kinds: Identity's (task, decision, document, page) and Notify's own: sync conflicts from Orbit Sync and
 // suite updates from release records.
 const REMINDER_KINDS = ["task", "decision", "document", "page", "sync", "release"];
@@ -11033,6 +11140,8 @@ const REMINDERS = {
   "decision-edited": [["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"], null],
   // Voting ended by its deadline (computed, so nobody sent it); it never names a result.
   "decision-ended": [null, ["Voting on {item} has ended: open it to see the result", "This vote has ended: open it to see the result"]],
+  // Every eligible member voted on the reader's vote without a deadline (0.0.9): only its owner ends it.
+  "decision-close": [null, ["Everyone voted on {item}: end the vote to record the result", "Everyone voted: end the vote to record the result"]],
 };
 const rank = reason => (Object.hasOwn(RANK, reason) ? RANK[reason] : -1);
 const HEADLINE = ["kind", "reason", "line", "endLine", "lineKey", "blockKey", "base", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
@@ -11554,6 +11663,11 @@ const PENDING = Symbol("pending");
 // of 3 days, and each step tells the tie-breaker. Once voting ended, the tie-breaker hears about a tie that waits for
 // them (they can break it only under format 2, unless they own the vote) and, under format 1, about a vote nobody or too
 // few answered; everyone else eligible, and the owner, hears that voting ended, never who won.
+// A vote without a deadline ends only when its owner ends it: once every eligible member's vote counts, that is the
+// owner's to-do (0.0.9). Its category is newer than the reminder inboxes of builds before 0.0.9, which reject unknown
+// categories, so Identity lists it only to callers that accept it (`reminders.list` with `accept`).
+const ALL_VOTED = "All votes are in: end the vote to record the result";
+const LATE_CATEGORIES = Object.freeze(["decision-close"]);
 const TIE = "Tied at the deadline: break the tie", TIE_LATER = "Tied at the deadline: you can break the tie once decision editing is switched on";
 const UNANSWERED = Object.freeze({ empty: "No votes by the deadline: the vote waits until decision editing is switched on", quorum: "Too few voters by the deadline: the vote waits until decision editing is switched on" });
 const EXTENDED = Object.freeze({ empty: "No votes by the deadline: the vote now runs until {date}", quorum: "Too few voters by the deadline: the vote now runs until {date}" });
@@ -11623,6 +11737,11 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     }
     // Each step that moved the deadline of a vote nobody (or too few) answered tells the tie-breaker (decision format 2).
     if (state.extensions && state.unanswered && breaker === actor) add("decision", record, EXTENDED[state.unanswered], [record.id, "extended", due], "decision-unanswered", value.title, { due });
+    if (value.owner === actor && !due && state.phase === "voting") {
+      const voted = new Set(state.tally.ballots.filter(item => !item.preEdit).map(item => item.actor));
+      const everyone = value.eligible?.length ? value.eligible : members.map(member => member?.id).filter(Boolean);
+      if (everyone.length && everyone.every(login => voted.has(login))) add("decision", record, ALL_VOTED, [record.id, "close", state.tally.editedAt || ""], "decision-close", value.title);
+    }
     if (!eligible) continue;
     const ballot = ballots.find(r => r.id === `${record.id}--${actor}`);
     if (!clean(ballot) || ballot.values.withdrawn) { add("decision", record, "Your vote is requested", [record.id, "vote"], "vote", value.title, { due }); continue; }
@@ -11641,12 +11760,15 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     add(decision ? "decision" : document ? "document" : "task", topic, "Mentioned in a comment", [record.id, "comment-mention"], "comment-mention", topic.values.title,
       { sender: record.values.owner, commentId: record.id });
   }
+  // Changes requested on a page that names no member author (an agent page keeps `Author: []`): the to-do goes to the
+  // owner of its review decision, the member whose agent asked for the review, so the open vote is never nobody's.
+  const requester = info => { const record = info.decisionId ? decisions.find(r => r.id === info.decisionId) : null; return clean(record) && !record.archived ? record.values.owner : ""; };
   for (const { page, info } of reviews) {
     const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round };
     // The first round keeps the earlier reminder ID, so pages that waited before this change are not announced twice.
     if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base });
     else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base });
-    else if (info.state === "changes-requested" && info.authors.includes(actor)) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
+    else if (info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester(info) === actor))) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
   }
   return rows;
 }
@@ -11975,7 +12097,7 @@ class ReminderModal extends Modal {
   }
   onClose() { this.service.modals.delete(this); this.contentEl.replaceChildren(); }
 }
-module.exports = { ReminderService, collectReminders, openReminderTarget, revealPage, revealSource, revealThread };
+module.exports = { ReminderService, collectReminders, openReminderTarget, revealPage, revealSource, revealThread, LATE_CATEGORIES };
 
 },
 "orbit-collab-core/account-state.js": (module, exports) => {
@@ -14040,7 +14162,7 @@ const ACTIVITY_SECTIONS = Object.freeze(["mentions", "comments", "edits", "updat
 // Reminder categories (Identity's reminder inbox and Notify's own) by To-do section.
 const TODO_CATEGORIES = Object.freeze({
   tasks: ["assignment", "deadline"],
-  decisions: ["vote", "draft", "expired", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended"],
+  decisions: ["vote", "draft", "expired", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "decision-close"],
   reviews: ["page-review", "page-rereview", "page-revise", "document-review"],
   system: ["sync-conflict", "release-update"],
 });

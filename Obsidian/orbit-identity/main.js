@@ -34,7 +34,7 @@ const { moveStore, tidyLegacy, walk } = __orbitUse("orbit-collab-core/store-move
 const { reloadAccountStates } = __orbitUse("orbit-collab-core/account-state.js");
 const { WorkspaceService, localDate } = __orbitUse("orbit-collab-core/workspace.js");
 const { IdentityExtension } = __orbitUse("orbit-collab-core/identity-extension.js");
-const { ReminderService } = __orbitUse("orbit-collab-core/reminders.js");
+const { ReminderService, LATE_CATEGORIES } = __orbitUse("orbit-collab-core/reminders.js");
 const { ReviewService } = __orbitUse("orbit-collab-core/review.js");
 const { renderPerson, pickMember, pickMembers, validateAlias, mentionToken, personColor, MAX_ALIAS_LENGTH } = __orbitUse("orbit-collab-core/people.js");
 const { t, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
@@ -1350,7 +1350,9 @@ class OrbitIdentityPlugin extends Plugin {
       case "comment.open": return commentsProvider(this).open(args.id, args);
       case "comment.react": return commentsProvider(this).react(args.id, args.value, args);
       case "comment.reactions": return commentsProvider(this).reactions(args.id);
-      case "reminders.list": return this.reminderService.list();
+      // Categories newer than 0.0.8 go only to callers that name them in `accept`: older inboxes reject unknown ones.
+      case "reminders.list": { const accept = new Set(Array.isArray(args.accept) ? args.accept.filter(item => typeof item === "string") : []);
+        return this.reminderService.list().filter(row => !LATE_CATEGORIES.includes(row.category) || accept.has(row.category)); }
       // Agents read review signals and report a finished revision; only a person approves or requests changes.
       case "review.list": return this.reviewService.list();
       case "review.timeline": return this.reviewService.timeline(args.path);
@@ -6620,6 +6622,18 @@ module.exports = {
   "Could not reload {plugin}: {error}": "无法重新加载 {plugin}：{error}",
   "Reloading {plugins} when you pause.": "将在你停下操作时重新加载 {plugins}。",
   "Updated {plugins} load at the next pause or when Obsidian restarts.": "{plugins} 的更新将在你下次停下操作或重启 Obsidian 时加载。",
+  // A member's own appearance (appearance.json overrides)
+  "Appearance": "外观",
+  "Use the team's appearance": "使用团队外观",
+  "This device follows the team's appearance.": "本设备使用团队的外观设置。",
+  "This device keeps its own appearance changes ({changes}); the team's appearance applies to everything else.": "本设备保留自己的外观更改（{changes}）；其余外观仍使用团队设置。",
+  "snippets turned on: {names}": "开启的 CSS 片段：{names}",
+  "snippets turned off: {names}": "关闭的 CSS 片段：{names}",
+  "own values for: {keys}": "自定义的设置项：{keys}",
+  "Your appearance change stays on this device; the team's appearance still applies to everything else. Orbit Sync settings can reset it.":
+    "你的外观更改只保留在本设备；其余外观仍使用团队设置。可在 Orbit Sync 设置中恢复为团队外观。",
+  "{path} keeps changing on this device; Orbit Sync stopped writing your appearance changes until the team's appearance changes.":
+    "{path} 在本设备上反复被修改；在团队外观再次变化前，Orbit Sync 不再写入你的外观更改。",
   // Orbit Identity: Orbit Sync turned on but not loaded
 };
 
@@ -6835,6 +6849,8 @@ module.exports = {
   "{name} edited the decision {item}: please review it and vote again": "{name} 修改了决策{item}，请重新查看并投票",
   "{name} edited this decision: please review it and vote again": "{name} 修改了这个决策，请重新查看并投票",
   "Voting on {item} has ended: open it to see the result": "决策{item}已截止，点击查看结果",
+  "Everyone voted on {item}: end the vote to record the result": "《{item}》所有人都已投票：结束投票以记录结果",
+  "Everyone voted: end the vote to record the result": "所有人都已投票：结束投票以记录结果",
   "This vote has ended: open it to see the result": "该投票已截止，点击查看结果",
   "Decision {item} closed: {outcome}": "决策{item}已结束：{outcome}",
   "Decision closed: {outcome}": "决策已结束：{outcome}",
@@ -6963,6 +6979,13 @@ module.exports = {
   // To-do actions; kinds, review states and steps, and task fields come from their own catalogs.
   "Complete": "完成",
   "Cast your vote": "去投票",
+  "Submit for acceptance": "提交验收",
+  // A review to-do whose review moved on shows where it is now, with its round (0.0.9).
+  "Waiting for review in round {n}": "第 {n} 轮等待审阅",
+  "Changes were requested in round {n}": "第 {n} 轮已要求修改",
+  "Revised in round {n}, waiting for re-review": "第 {n} 轮已修改，等待复审",
+  "Approved in round {n}": "第 {n} 轮已通过",
+  "Update and enable Orbit Decisions to vote here.": "请更新并启用 Orbit Decisions 后再在这里投票。",
   "Remind me later": "稍后提醒",
   "Remind in 1 hour": "1 小时后提醒",
   "Remind tomorrow": "明天提醒",
@@ -8098,6 +8121,7 @@ module.exports = {
   "This decision has no available task link. Refresh its journal first.": "这项决策没有可用的关联任务，请先刷新。",
   "Enable Orbit Board with API v1 to open the linked task.": "请启用 Orbit Board（API v1）后再打开关联任务。",
   "Choose at least one option before saving your ballot.": "请至少选择一项再投票。",
+  "Answer a review on its page: approve it or request changes.": "请在页面上完成审阅：通过或要求修改。",
   "Type your Other response before saving.": "请先填写“其他”的回答再保存。",
   "The decision view closed before saving. No new ballot was submitted.": "保存前决策窗口已关闭，没有提交新选票。",
   "The decision is missing or conflicted. Refresh before voting.": "决策不存在或有冲突，请刷新后再投票。",
@@ -8290,6 +8314,8 @@ module.exports = {
   "Draft decision needs owner action": "决策草稿待你处理",
   "Decision deadline reached; owner review required": "决策已到截止时间，待你处理",
   "Your vote is requested": "邀请你投票",
+  // A vote without a deadline that every eligible member answered: its owner ends it (0.0.9).
+  "All votes are in: end the vote to record the result": "所有人都已投票：结束投票以记录结果",
   // The end of voting (computed by every device), a step that moved the deadline of an unanswered vote, and a ballot an
   // edit of the decision affected.
   "Voting has ended: open it to see the result": "投票已截止，点击查看结果",
@@ -10271,6 +10297,11 @@ const PENDING = Symbol("pending");
 // of 3 days, and each step tells the tie-breaker. Once voting ended, the tie-breaker hears about a tie that waits for
 // them (they can break it only under format 2, unless they own the vote) and, under format 1, about a vote nobody or too
 // few answered; everyone else eligible, and the owner, hears that voting ended, never who won.
+// A vote without a deadline ends only when its owner ends it: once every eligible member's vote counts, that is the
+// owner's to-do (0.0.9). Its category is newer than the reminder inboxes of builds before 0.0.9, which reject unknown
+// categories, so Identity lists it only to callers that accept it (`reminders.list` with `accept`).
+const ALL_VOTED = "All votes are in: end the vote to record the result";
+const LATE_CATEGORIES = Object.freeze(["decision-close"]);
 const TIE = "Tied at the deadline: break the tie", TIE_LATER = "Tied at the deadline: you can break the tie once decision editing is switched on";
 const UNANSWERED = Object.freeze({ empty: "No votes by the deadline: the vote waits until decision editing is switched on", quorum: "Too few voters by the deadline: the vote waits until decision editing is switched on" });
 const EXTENDED = Object.freeze({ empty: "No votes by the deadline: the vote now runs until {date}", quorum: "Too few voters by the deadline: the vote now runs until {date}" });
@@ -10340,6 +10371,11 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     }
     // Each step that moved the deadline of a vote nobody (or too few) answered tells the tie-breaker (decision format 2).
     if (state.extensions && state.unanswered && breaker === actor) add("decision", record, EXTENDED[state.unanswered], [record.id, "extended", due], "decision-unanswered", value.title, { due });
+    if (value.owner === actor && !due && state.phase === "voting") {
+      const voted = new Set(state.tally.ballots.filter(item => !item.preEdit).map(item => item.actor));
+      const everyone = value.eligible?.length ? value.eligible : members.map(member => member?.id).filter(Boolean);
+      if (everyone.length && everyone.every(login => voted.has(login))) add("decision", record, ALL_VOTED, [record.id, "close", state.tally.editedAt || ""], "decision-close", value.title);
+    }
     if (!eligible) continue;
     const ballot = ballots.find(r => r.id === `${record.id}--${actor}`);
     if (!clean(ballot) || ballot.values.withdrawn) { add("decision", record, "Your vote is requested", [record.id, "vote"], "vote", value.title, { due }); continue; }
@@ -10358,12 +10394,15 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     add(decision ? "decision" : document ? "document" : "task", topic, "Mentioned in a comment", [record.id, "comment-mention"], "comment-mention", topic.values.title,
       { sender: record.values.owner, commentId: record.id });
   }
+  // Changes requested on a page that names no member author (an agent page keeps `Author: []`): the to-do goes to the
+  // owner of its review decision, the member whose agent asked for the review, so the open vote is never nobody's.
+  const requester = info => { const record = info.decisionId ? decisions.find(r => r.id === info.decisionId) : null; return clean(record) && !record.archived ? record.values.owner : ""; };
   for (const { page, info } of reviews) {
     const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round };
     // The first round keeps the earlier reminder ID, so pages that waited before this change are not announced twice.
     if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base });
     else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base });
-    else if (info.state === "changes-requested" && info.authors.includes(actor)) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
+    else if (info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester(info) === actor))) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
   }
   return rows;
 }
@@ -10692,7 +10731,7 @@ class ReminderModal extends Modal {
   }
   onClose() { this.service.modals.delete(this); this.contentEl.replaceChildren(); }
 }
-module.exports = { ReminderService, collectReminders, openReminderTarget, revealPage, revealSource, revealThread };
+module.exports = { ReminderService, collectReminders, openReminderTarget, revealPage, revealSource, revealThread, LATE_CATEGORIES };
 
 },
 "orbit-collab-core/account-state.js": (module, exports) => {
@@ -11030,7 +11069,7 @@ const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summ
 const FEED = 2;
 // `expired` comes only from Identity builds before the computed vote state; `decision-ended` replaced it.
 const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review",
-  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict", "release-update"];
+  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict", "release-update", "decision-close"];
 // Reminder kinds: Identity's (task, decision, document, page) and Notify's own: sync conflicts from Orbit Sync and
 // suite updates from release records.
 const REMINDER_KINDS = ["task", "decision", "document", "page", "sync", "release"];
@@ -11093,6 +11132,8 @@ const REMINDERS = {
   "decision-edited": [["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"], null],
   // Voting ended by its deadline (computed, so nobody sent it); it never names a result.
   "decision-ended": [null, ["Voting on {item} has ended: open it to see the result", "This vote has ended: open it to see the result"]],
+  // Every eligible member voted on the reader's vote without a deadline (0.0.9): only its owner ends it.
+  "decision-close": [null, ["Everyone voted on {item}: end the vote to record the result", "Everyone voted: end the vote to record the result"]],
 };
 const rank = reason => (Object.hasOwn(RANK, reason) ? RANK[reason] : -1);
 const HEADLINE = ["kind", "reason", "line", "endLine", "lineKey", "blockKey", "base", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
