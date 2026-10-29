@@ -2,7 +2,8 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.9 — 2026-10-29
+Round "Feature 3": Board opens every tab on Related to me, with Mentions and Discussions folded and ordered by the latest notification or comment; the Notify list holds still during syncs; the team's maintainers become admins; members keep their own appearance; To-do cards act on tasks, votes and reviews, and every open decision has a to-do.
 
 - **Open decisions always have a to-do.** `reminders.js` gives a page's `page-revise` reminder to the owner of its review decision when the page names no member author, and gives a vote's owner `decision-close` once every eligible member voted on a vote without a deadline. `notifications.js` and `notify-sections.js` know the new category; Identity's `reminders.list` lists it only to callers that `accept` it.
 - **Admins.** The team's maintainers (Orbit Sync's verified list, else `maintainers` in `tools/obsidian/sync.json`; `yhyfhgs` in TeamHub) are admins. `permissions.js` gains `configurePermissions({ isAdmin })` and `isAdmin(login)`: admins pass `canEdit` (not on a conflicted record), `canChangePolicy` and `assertCanEdit`, so they change others' tasks, documents (also protected ones) and their permissions; `canEdit(record, actor, { admin: false })` keeps background work to the member's own rights.

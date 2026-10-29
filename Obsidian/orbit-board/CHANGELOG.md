@@ -2,7 +2,8 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.9 — 2026-10-29
+Released with Orbit Collab 0.0.9. Round "Feature 3": Related to me by default, folded and time-ordered Mentions and Discussions, admin controls.
 
 - **Related to me by default.** Every tab (Tasks, Mentions & requests, Reviews, Decisions, Posts) starts on **Related to me**, and **Reset filters** returns to it. It follows Orbit Identity's current account, also when that becomes known after the Board opened or changes. The toggle reads **Related to me** on every tab; on Tasks it means assigned to you, owned (created) by you, or listing you among its editors; on Mentions it still means mentions of you; on Decisions a vote open to everyone (no voter list) counts for every member. Links that open one item (a discussion, a review card) switch that tab to **All** only when **Related to me** would hide it.
 - **Mentions folded and newest first.** Mention groups start folded (one you open stays open). With **Latest mention** (formerly Latest activity) documents and the top-level mentions inside them are ordered by the newest time Orbit Notify notified you about a mention, re-sent rounds included; documents without such a time follow by activity. Without Orbit Notify 0.0.9 the order stays by activity.

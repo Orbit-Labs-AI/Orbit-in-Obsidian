@@ -1,7 +1,7 @@
 {
   "id": "orbit-identity",
   "name": "Orbit Identity",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "minAppVersion": "1.5.0",
   "description": "Git identity, member circles and mentions, guarded note attribution, and scoped collaboration indexes.",
   "author": "Orbit Labs",

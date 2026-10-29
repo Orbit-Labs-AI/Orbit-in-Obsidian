@@ -2,7 +2,8 @@
 
 [English](CHANGELOG.md) | 简体中文
 
-## 未发布
+## 0.0.9 — 2026-10-29
+「Feature 3」轮：看板所有页签默认“与我相关”，提及和讨论默认折叠并按最新通知或评论排序；同步时通知列表不再抽动；团队维护者成为管理员；成员可以保留自己的外观；待办卡片可以直接处理任务、投票和审阅，未结束的决策都有待办。
 
 - **未结束的决策都有待办。** 页面没有成员作者时，`reminders.js` 把 `page-revise` 提醒交给其审阅决策的所有者；没有截止时间的决策在所有可投票成员都投票后，向所有者发出 `decision-close`。`notifications.js` 和 `notify-sections.js` 认识这一新类别；Identity 的 `reminders.list` 只把它列给写明 `accept` 的调用方。
 - **管理员。** 团队的维护者（Orbit Sync 验证过的名单，没有时取 `tools/obsidian/sync.json` 的 `maintainers`；TeamHub 中为 `yhyfhgs`）是管理员。`permissions.js` 新增 `configurePermissions({ isAdmin })` 和 `isAdmin(login)`：管理员通过 `canEdit`（有冲突的记录除外）、`canChangePolicy` 和 `assertCanEdit`，因此可以修改他人的任务、文档（包括受保护的文档）及其权限；`canEdit(record, actor, { admin: false })` 让后台工作只按成员本人的权限进行。

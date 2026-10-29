@@ -2,7 +2,8 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.8 — 2026-10-29
+Released with Orbit Collab 0.0.9. Round "Feature 3": the list holds still during syncs, To-do cards act on tasks, votes and reviews, and review cards show their real state and round.
 
 - **Review to-dos say where the review is.** A review card names its round, the first one too. When its to-do leaves the list because the review moved on (your verdict, a revision, a new round), the card no longer reads **Completed**: it shows the review's state and round as they are now (for example *Changes were requested in round 1*), and a newer to-do of the same page replaces it.
 - **Decisions that wait for their owner.** The To-do's Decisions pane shows **All votes are in: end the vote to record the result** with **End voting** for your vote without a deadline that everyone answered, and a review that asked for changes on an agent page reaches the member whose agent asked for it (Reviews pane). Notify asks Identity for the new category with `accept`.

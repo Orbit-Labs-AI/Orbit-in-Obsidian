@@ -2,7 +2,8 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.9 — 2026-10-29
+Carries Orbit Collab 0.0.9: device records name the suite build `0.0.9+2026.10.29`. Round "Feature 3": the admin role and to-dos for every open decision.
 
 - **Open decisions always have a to-do.** Changes requested on an agent page (no member in `Author`) remind the owner of its review decision, the member whose agent asked for the review, to revise it. A vote without a deadline that every eligible member answered reminds its owner to end it (`decision-close`). `reminders.list` lists that new category only when the request names it in `accept`, because older inboxes reject unknown categories.
 - **Admins.** The team's maintainers are admins: Orbit Sync's verified list where it manages Identity's settings, else the `maintainers` of `tools/obsidian/sync.json`. Member cards and profiles show an **Admin** chip, and the team settings name the admins and, until every member runs 0.0.9, who still needs the update before admins can change others' comments and decisions.

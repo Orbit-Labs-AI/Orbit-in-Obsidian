@@ -2,7 +2,9 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.9 — 2026-10-29
+Released with Orbit Collab 0.0.9. Round "Feature 3": admins manage others' decisions, and `api.vote` lets Notify cast a ballot.
+
 - **`api.vote(id, choices)`** casts your ballot from Notify's To-do with the dialog's checks (voting now, eligible, current options, no Other); a review decision is answered on its page instead.
 - Admins (the team's maintainers, Orbit Identity 0.0.9) have every owner action on other members' decisions: start, end and reopen the vote, context, priority, linked task, permission, links, editing under decision format 2, Apply to task, archive, unarchive and delete. Ballots stay the voter's own and a tie stays the tie-breaker's.
 - An admin's writes into another member's decision record are disabled, with the waiting members in the tooltip and in a quiet line in the Properties panel, until every member runs Orbit Collab 0.0.9; archive, unarchive, delete and Apply to task do not wait.
