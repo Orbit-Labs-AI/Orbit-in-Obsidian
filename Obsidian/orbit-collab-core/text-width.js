@@ -93,7 +93,7 @@ class TextWidth {
     this.item = item;
     item.addClass("orbit-text-width");
     setIcon(item.createSpan({ cls: "orbit-text-width-icon", attr: { "aria-hidden": "true" } }), "move-horizontal");
-    const input = this.input = item.createEl("input", { cls: "orbit-text-width-slider", attr: { type: "range", min: String(MIN), max: String(MAX), step: "1", "data-tooltip-position": "top" } });
+    const input = this.input = item.createEl("input", { cls: "orbit-text-width-slider slider", attr: { type: "range", min: String(MIN), max: String(MAX), step: "1", "data-tooltip-position": "top" } });
     input.type = "range";
     const badge = this.badge = item.createSpan({ cls: "orbit-text-width-value", attr: { role: "button", tabindex: "0", "data-tooltip-position": "top" } });
     // Sliding applies at once; the value is stored when the slider is released.
@@ -180,6 +180,7 @@ class TextWidth {
     item.hidden = !settings.textWidthSlider;
     item.style.setProperty("--orbit-text-width-slider", `${settings.textWidthSliderLength}px`);
     this.input.value = String(value);
+    this.input.style.setProperty("--slider-fill-ratio", String((value - MIN) / (MAX - MIN)));
     const tip = t("Text width: {px} px ({value}). Click the number to reset it to the team default ({team}).", { px: pixels(value), value, team });
     this.input.setAttribute("aria-label", tip);
     this.input.setAttribute("aria-valuetext", `${pixels(value)} px`);
