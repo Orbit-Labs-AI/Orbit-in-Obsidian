@@ -2,7 +2,7 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.7 — 2026-10-29
 Round "Feature 2", with the maintainer's review decisions: the person in charge can resolve a whole discussion, and a new subtask follows its parent's lane.
 
 - **Resolve discussion.** The person in charge of a task (its owner or an assignee) or of a decision (its owner) can close the whole discussion with **Resolve discussion**, also while other members' conversations are still open: it resolves the conversations they started and adds a resolved closing note ("Marked this discussion as resolved."), and the discussion moves to Resolved. Any newer comment, a reply included, reopens it; their **Reopen** reopens the closing note. Other members still resolve only their own conversations.
