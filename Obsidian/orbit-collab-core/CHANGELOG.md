@@ -2,7 +2,7 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.8 — 2026-10-29
 Round "Bug Fix 4": mentions that are written again notify again and can be sent again on purpose, and two problems of store layout 2 are fixed.
 
 - **Mentions written again notify again.** Each mention is still announced once by default. A new mention line unlike every removed mention line (Dice similarity below 0.8) is now a new mention even when the reader's count did not rise, so a section that is erased and written again (an update notice, a weekly summary) mentions its members again, while a typo fix stays quiet. `orbit_notify_rewrites: false` keeps a page to rising counts.

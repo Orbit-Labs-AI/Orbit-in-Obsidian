@@ -2,7 +2,7 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.7 — 2026-10-29
 Round "Bug Fix 4": mentions that are written again notify again, and a page's mentions can be sent again.
 
 - **Mentions written again notify again.** A passage that someone erases and writes again mentions its members again, as an update notice should; a typo fix in a mention line stays quiet. `orbit_notify_rewrites: false` keeps a page to new mentions only.
