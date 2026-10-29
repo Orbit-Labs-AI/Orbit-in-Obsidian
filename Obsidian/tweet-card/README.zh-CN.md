@@ -108,7 +108,7 @@ cd orbit-tools/Obsidian/tweet-card
 
 ## 开发与测试
 
-从套件 0.0.6 起，Tweet Card 在 `orbit-collab` 分支上开发，随 Orbit Collab 一起发布，标签为 `orbit-collab-v<套件版本>`，遵循套件的[开发规范（英文）](../orbit-collab-core/docs/development.md)和[发布流程（英文）](../../docs/releases.md)。`tweet-card` 分支承载了到 `tweet-card-v0.0.4` 为止的版本，现在保留但不再接收新工作；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。测试需要 Node.js 22.19 或更高版本，使用合成的 fixture，从不访问 X：
+从套件 0.0.6 起，Tweet Card 在 `orbit-collab` 分支上开发，随 Orbit Collab 一起发布，标签为 `orbit-collab-v<套件版本>`，遵循套件的[开发规范（英文）](../orbit-collab-core/docs/development.md)和[发布流程（英文）](../../docs/releases.md)。`tweet-card` 分支承载了到 `tweet-card-v0.0.4` 为止的版本，已于 2026-10-29 删除；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。测试需要 Node.js 22.19 或更高版本，使用合成的 fixture，从不访问 X：
 
 ```sh
 cd Obsidian/tweet-card

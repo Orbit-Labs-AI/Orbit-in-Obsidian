@@ -256,7 +256,7 @@ npm audit --omit=dev
 
 ## 分支与发布
 
-使用独立长期分支：`translator`、`wechat-gateway`、`pi-metrics`、`pi-notify`、`rich-markdown`、`orbit-collab`（九个 Orbit 协作插件及其核心；Split Explorer 从套件 0.0.3 起、Diagrams 从套件 0.0.5 起、Tweet Card 从套件 0.0.6 起在这里发布，`split-explorer`、`diagrams` 和 `tweet-card` 分支保留但不再接收新工作）。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
+使用独立长期分支：`translator`、`wechat-gateway`、`pi-metrics`、`pi-notify`、`rich-markdown`、`orbit-collab`（九个 Orbit 协作插件及其核心；Split Explorer 从套件 0.0.3 起、Diagrams 从套件 0.0.5 起、Tweet Card 从套件 0.0.6 起在这里发布；原来的 `split-explorer`、`diagrams` 和 `tweet-card` 分支已于 2026-10-29 删除）。短期分支合并进 `main` 后即删除。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
 
 ## 参与贡献
 
