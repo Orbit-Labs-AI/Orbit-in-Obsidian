@@ -9,7 +9,7 @@ const DAY = 86400000;
 const { reviewState, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = require("./review-state");
 const { revealInNote, lineKey, blockKey } = require("./reveal");
 const { decisionState } = require("./core");
-const { dateText } = require("./notifications");
+const { dateText, ACCEPTANCE } = require("./notifications");
 const { AccountState } = require("./account-state");
 // Receipts live in the account state (namespace "identity"), so every device of one account agrees: acknowledging on
 // one device archives the reminder on all. Keys are `reminder.shown:<id>` and `reminder.ack:<id>`, values the time (ms).
@@ -61,12 +61,17 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   });
   for (const record of tasks) {
     if (!clean(record) || record.values.archived) continue;
-    const assigned = record.assignees || (record.values.assignee ? [record.values.assignee] : []);
+    const assigned = record.assignees || (record.values.assignee ? [record.values.assignee] : []), owner = record.values.owner;
+    const candidate = ["mention", "request"].includes(record.nativeKind);
+    // A task submitted for acceptance (`in-review`, Board's 待验收) waits for its owner, not for its assignees: the owner
+    // gets one to-do that Complete accepts, with the due date as context; the assignees' assignment and deadline
+    // reminders end, because their part is handed in. A task without a known owner keeps reminding its assignees.
+    const submitted = !candidate && record.values.status === "in-review" && typeof owner === "string" && owner !== "";
+    if (submitted && owner === actor) add("task", record, ACCEPTANCE, [record.id, "acceptance"], "assignment");
     if (!assigned.includes(actor)) continue;
     // An agent page that names the reader as reviewer shows one review row, not a second document review.
     if (record.source?.structure === "document" && record.values.documentReview && !reviewed.has(record.source.path)) add("task", record, "Document review pending", [record.id, "document-review"], "document-review");
-    if (["done", "canceled"].includes(record.values.status)) continue;
-    const candidate = ["mention", "request"].includes(record.nativeKind);
+    if (submitted || ["done", "canceled"].includes(record.values.status)) continue;
     // Inherited paragraph candidates do not each repeat a document assignment.
     if (candidate && (converted.has(record.id) || record.source?.structure !== "document" && assignedDocuments.has(record.source?.path))) continue;
     const assignment = [record.id, "assignment"];
@@ -135,8 +140,10 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   for (const { page, info } of reviews) {
     const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round };
     // The first round keeps the earlier reminder ID, so pages that waited before this change are not announced twice.
-    if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base });
-    else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base });
+    // An agent wrote the page and asked for its review (or re-review), so these rows carry `agent: true`; a request for
+    // changes is the reviewer's own step and does not.
+    if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base, agent: true });
+    else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base, agent: true });
     else if (info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester(info) === actor))) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
   }
   return rows;

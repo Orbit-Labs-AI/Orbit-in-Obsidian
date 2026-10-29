@@ -36,7 +36,11 @@ const TASK_REMINDERS = new Set(["assignment", "deadline"]);
 // While the Git feed is healthy it announces these events with a sender, so their reminders stay quiet.
 const QUIET = new Set(["mention-candidate", "decision-request-candidate", "comment-mention"]);
 const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release", task: "task" };
-const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review" };
+// `decision-ended` tells that a vote one could answer is over, like a result: the Decision results switch covers it.
+const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review", "decision-ended": "decision" };
+// The reason of a task submitted for acceptance (status in-review), Identity's to-do for the task's owner. Its category
+// stays `assignment`, which every Notify build accepts; the reason picks its sentence.
+const ACCEPTANCE = "Waiting for your acceptance";
 // The words of every notification name who did what to which item. Each pair is the inbox headline, with the quoted
 // item as {item}, and the banner body, whose banner title is the item itself. Activity reasons: comment relations accept
 // both the activity module's spelling and the shorter one.
@@ -90,6 +94,8 @@ const REMINDERS = {
   "decision-ended": [null, ["Voting on {item} has ended: open it to see the result", "This vote has ended: open it to see the result"]],
   // Every eligible member voted on the reader's vote without a deadline (0.0.9): only its owner ends it.
   "decision-close": [null, ["Everyone voted on {item}: end the vote to record the result", "Everyone voted: end the vote to record the result"]],
+  // An assignment row whose reason is ACCEPTANCE: the reader owns a task that was submitted for acceptance.
+  acceptance: [null, ["Task {item} waits for your acceptance", "This task waits for your acceptance"]],
 };
 const rank = reason => (Object.hasOwn(RANK, reason) ? RANK[reason] : -1);
 const HEADLINE = ["kind", "reason", "line", "endLine", "lineKey", "blockKey", "base", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
@@ -323,7 +329,7 @@ function activityText(row, name, item = "", facts = {}) {
 // The sentence of a reminder, named the same way. The person behind it (facts.sender: the page's author, the reviewer who
 // asked for changes, the task's owner) or a comment's sender picks the personal form.
 function reminderText(row, name, item = "", facts = {}) {
-  const category = row.category === "deadline" && row.reason === "Overdue" ? "overdue" : row.category;
+  const category = row.category === "deadline" && row.reason === "Overdue" ? "overdue" : row.category === "assignment" && row.reason === ACCEPTANCE ? "acceptance" : row.category;
   // Older Identity builds sent comment mentions without a category; only those carry a sender.
   const pair = Object.hasOwn(REMINDERS, category) ? REMINDERS[category] : row.sender && category === undefined ? REMINDERS["comment-mention"] : null;
   const personal = (row.sender || facts.sender) && pair?.[0];
@@ -582,4 +588,4 @@ class NotificationDelivery {
   markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
-module.exports = { NotificationDelivery, initialState, validateState, migrateState, validRecent, validChange, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };
+module.exports = { ACCEPTANCE, NotificationDelivery, initialState, validateState, migrateState, validRecent, validChange, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };

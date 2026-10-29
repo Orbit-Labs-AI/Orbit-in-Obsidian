@@ -33,6 +33,7 @@ module.exports = {
   "Deadline needs confirmation": "截止日期待确认",
   "Overdue": "已逾期",
   "Due soon": "即将到期",
+  "Waiting for your acceptance": "等待你验收",
   "Assigned to you": "指派给你",
   "Document review pending": "文档待审阅",
   "Draft decision needs owner action": "决策草稿待你处理",

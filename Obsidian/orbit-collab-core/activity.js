@@ -34,6 +34,9 @@ const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-(?:status:[a
 const FRONTMATTER = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const REGULAR = /^100(?:644|755)$/;
 const MAX_EVENT = 65536, CHUNK = 100, SIMILAR = 0.8;
+// An agent-assisted commit carries an `Assisted-by: <agent>:<model>` trailer (TeamHub requires it on every commit an agent
+// helped write; Orbit Sync's own commits never carry one). Rows whose sender made such a commit say so (`agent: true`).
+const ASSISTED = /^Assisted-by:[ \t]*\S/mi;
 const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
 const plain = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const byTime = (a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id));
@@ -130,15 +133,22 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   const maxPaths = limit(limits?.maxPaths, 2000), bulkFiles = limit(limits?.bulkFiles, 20), budget = Number.isFinite(limits?.budget) && limits.budget > 0 ? limits.budget : Infinity;
   const started = Date.now(), roster = Array.isArray(members) ? members : [];
   const only = scope && typeof scope.key === "string" && scope.key ? scope : null, wantEvents = scope?.events !== false && !only, wantPages = scope?.pages !== false;
-  const commits = Array.isArray(given) ? given : await git.log(base, head), changes = only ? await git.diff(base, head, only.paths) : await git.diff(base, head);
+  // With details, so each commit's message tells whether an agent helped write it.
+  const commits = Array.isArray(given) ? given : await git.log(base, head, { details: true }), changes = only ? await git.diff(base, head, only.paths) : await git.diff(base, head);
   // In a change scope only the change's author sends rows: another member's lines in the same span belong to their own change.
   const authorKey = author => (author?.login ? author.login : `email:${String(author?.email || "").toLowerCase()}`);
   const fromChange = author => !only || !only.sender || authorKey(author) === only.sender;
   const rows = new Map(), notices = new Map(), touched = new Map();
   for (const commit of commits) for (const entry of commit.paths || []) for (const path of new Set([entry.path, entry.oldPath].filter(Boolean))) {
     if (!touched.has(path)) touched.set(path, []);
-    touched.get(path).push({ login: commit.login || null, email: String(commit.email || "").toLowerCase(), at: commit.at || 0, deleted: entry.status === "D" });
+    touched.get(path).push({ login: commit.login || null, email: String(commit.email || "").toLowerCase(), at: commit.at || 0, deleted: entry.status === "D",
+      assisted: ASSISTED.test(String(commit.message || "")) });
   }
+  // Whether the author's commits among `who` (one path's touchers) include an agent-assisted one.
+  const assistedBy = (who, author) => {
+    const login = author?.login || null, email = String(author?.email || "").toLowerCase();
+    return (who || []).some(entry => entry.assisted && (login ? entry.login === login : Boolean(email) && entry.email === email));
+  };
   const headAt = commits.reduce((latest, commit) => Math.max(latest, commit.at || 0), 0) || Date.now();
   // Renames count for both names; the list is ordered by commit time, oldest first.
   const touchers = change => [...new Set([change.path, change.oldPath].filter(Boolean))].flatMap(path => touched.get(path) || []).sort((a, b) => a.at - b.at);
@@ -195,6 +205,8 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   const batch = new Map();
   // Event ID → the admin who wrote it in the record owner's name (admin receipts, below).
   const authors = new Map();
+  // Event ID → the commits that added its file, so a row can say that an agent helped write it.
+  const eventWho = new Map();
   const recordOf = (kind, id) => { try { return journal?.get?.(kind, id) || null; } catch { return null; } };
   // Deleting hides a comment thread or decision behind a receipt while its event files stay: hidden records announce nothing.
   const hiddenOf = (kind, id) => { try { return Boolean(id && journal?.hidden?.(kind, id)); } catch { return false; } };
@@ -215,6 +227,9 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const by = authors.get(event.id);
     return by && valuesOf(event.entity, event.entityId)?.owner === event.actor ? by : event.actor;
   };
+  // An event whose file the sender committed with an Assisted-by trailer was written with an agent's help. Events that an
+  // agent wrote through the agent bridge reach Git in Orbit Sync's commits, which carry no trailer: they cannot be told apart.
+  const agentOf = event => assistedBy(eventWho.get(event.id), { login: senderOf(event) });
   const latest = (kind, id, field) => { let value; for (const event of historyOf(kind, id)) if (has(event.patch, field)) value = event.patch[field]; return value; };
   const ancestors = (event, kind, id) => {
     const known = new Map(historyOf(kind, id).map(item => [item.id, item])), seen = new Set(), stack = [...event.parents], found = [];
@@ -283,7 +298,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       const key = `${event.entity}/${event.entityId}`;
       if (!batch.has(key)) batch.set(key, []);
       batch.get(key).push(event);
-      if (!await packedOf(event, key)) { loaded.push(event); paths.set(event.id, change.path); }
+      if (!await packedOf(event, key)) { loaded.push(event); paths.set(event.id, change.path); eventWho.set(event.id, touched.get(change.path) || []); }
     }
     // Admin receipts at head of the new events that are not creations: an admin wrote them in the owner's name, so the
     // admin sends their rows (a receipt is checked against its event here and against the record's owner below).
@@ -382,7 +397,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const group = topic.kind === "document" ? `thread:document:${context.path}:${sender}` : `thread:${topic.kind}:${topic.id}:${sender}`;
     const row = (key, reason, line = 0) => add({ id: key, group, kind: "comment", reason, sender, senders: [sender],
       path: context.path, line, eventId: event.id, commentId: id, topicKind: topic.kind, topicId: topic.id, decisionId: topic.kind === "decision" ? topic.id : "",
-      agent: false, request: false, at: Date.parse(event.at), count: 1, head });
+      agent: agentOf(event), request: false, at: Date.parse(event.at), count: 1, head });
     const mention = hit(event.patch.text);
     // One mention row per comment: an edit announces only a mention that none of its earlier versions had.
     if (mention && (creation || !ancestors(event, "comment", id).some(item => hit(item.patch.text)))) {
@@ -417,7 +432,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const prior = priorOf(event, "decision", id);
     const after = field => has(patch, field) ? patch[field] : prior[field];
     const row = (reason, key, extra = {}) => add({ id: key, group: `decision:${id}`, kind: "decision", reason, sender, senders: [sender], path: "", line: 0,
-      eventId: event.id, commentId: "", topicKind: "decision", topicId: id, decisionId: id, agent: false, request: false, at: Date.parse(event.at), count: 1, head, ...extra });
+      eventId: event.id, commentId: "", topicKind: "decision", topicId: id, decisionId: id, agent: agentOf(event), request: false, at: Date.parse(event.at), count: 1, head, ...extra });
     if (has(patch, "status") || has(patch, "outcome")) {
       const status = after("status"), outcome = after("outcome");
       if (status === "closed" && (outcome || after("mode") === "multiple") && !(prior.status === "closed" && prior.outcome === outcome)) {
@@ -442,7 +457,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     if (values.owner !== actor || values.archived === true || priorOf(event, "task", id).status === "done") return;
     add({ id: rowId(actor, "task-completed", id, event.id), group: `task-done:${id}`, kind: "task", reason: "completed-your-task", sender: senderOf(event), senders: [senderOf(event)],
       path: typeof values.sourcePath === "string" ? values.sourcePath : "", line: 0, eventId: event.id, commentId: "", topicKind: "task", topicId: id, decisionId: "",
-      agent: false, request: false, at: Date.parse(event.at), count: 1, head });
+      agent: agentOf(event), request: false, at: Date.parse(event.at), count: 1, head });
   };
   for (const event of loaded.sort(byTime)) {
     // The reader's own changes announce nothing, also those an admin reader wrote in another member's name.
@@ -520,7 +535,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       // An edit row carries its change (changes.js): the net diff base..head that the diff view shows and the note flashes.
       const change = kind === "edit" && sender && since ? { change: { path, base: since, head, editor: sender, at: new Date(at).toISOString() } } : {};
       add({ id, group: `doc:${path}:${sender}`, kind, reason, sender, senders: sender ? [sender] : [], path, line, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "",
-        agent, request, at, count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
+        agent: agent || assistedBy(who, author), request, at, count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
         ...(endLine > line ? { endLine } : {}), ...keys, ...(since ? { base: since } : {}), ...change });
     };
 
@@ -695,12 +710,12 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
         const sender = author.login || "";
         if (done) {
           add({ id: rowId(actor, "task-completed", task.data.id, only ? only.key : head), group: `task-done:${task.data.id}`, kind: "task", reason: "completed-your-task", sender, senders: sender ? [sender] : [],
-            path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: false, request: false,
+            path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: assistedBy(who, author), request: false,
             at: only?.at || latestAt(who, author), count: 1, head });
           continue;
         }
         add({ id: rowId(actor, "assigned-task", task.data.id), group: `task:${task.data.id}`, kind: "assignment", reason: "assigned-task", sender, senders: sender ? [sender] : [],
-          path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: false, request: false,
+          path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: assistedBy(who, author), request: false,
           at: only?.at || latestAt(who, author), count: 1, head });
       }
     } catch (error) { if (fatal(error)) throw error; notice("git-failed", change.path, head); }
