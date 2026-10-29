@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md) | 简体中文
 
-## 未发布
+## 0.0.5 — 2026-10-29
 「Feature 2」轮：撤回贡献时，属性合并仍保留真实的改动。
 
 - **作者。** 插件作者统一为 Orbit Labs，Obsidian 插件列表中不再显示“Orbit Labs contributors”。

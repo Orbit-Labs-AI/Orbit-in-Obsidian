@@ -4,7 +4,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Split Explorer, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
-## Unreleased
+## 0.0.7 — 2026-10-29
 Split Explorer keeps the Orbit collaboration store in the Agent section.
 
 - **The Orbit store is agent data.** The collaboration store folders, `Agent/collaboration` and `collaboration`, always appear in the Agent section, whatever the rules say, so the store keeps its place when the team moves it to the vault root.

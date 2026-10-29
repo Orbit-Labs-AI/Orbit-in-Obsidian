@@ -2,8 +2,8 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
-Round "Feature 2": contributions follow the net change, every note keeps its dates, and the UI kit gains sortable lists and section panes.
+## 0.0.6 — 2026-10-29
+Carries Orbit Collab 0.0.6: device records name the suite build `0.0.6+2026.10.29`. Round "Feature 2": contributions follow the net change, every note keeps its dates, and the UI kit gains sortable lists and section panes.
 
 - **Contributions follow the net change.** When you edit a note, you join `Author` and `updated` becomes today only while the text differs from how it was before your first change; undoing or deleting what you typed takes both back (the front matter returns byte for byte when nobody touched it meanwhile). An editing episode ends when the note closes, after 30 quiet minutes, or when its text changes from outside, such as a pull.
 - **Every note keeps its dates.** Agent-section notes with front matter, and notes outside the shared scope, get `updated` when you change them, never `Author`; a missing `added` is not guessed. Templates, the collaboration store, Archive, hidden, private and excluded paths, member task files, drawings and Agent notes without front matter stay untouched.

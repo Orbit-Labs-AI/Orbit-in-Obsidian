@@ -2,7 +2,7 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.6 — 2026-10-29
 Round "Feature 2": the store can move to the vault root, Tweet Card joins the suite, contributions follow the net change, Board and Notify are reorganized, and members see what others changed.
 
 - **Store layout 2 (behind a team switch).** The collaboration store can move from `Agent/collaboration/` to `collaboration/` at the vault root, grouped into `team/`, `records/`, `log/`, `state/` and `reports/`, with journal events and history observations in monthly folders (`store-layout.js`, `store-move.js`). Every store path resolves by the vault's layout and follows `collaboration/store.json` as soon as it appears; the tie-breaker moves the store from Identity's team settings (`store.migrate`) once every recently active device of every member runs 0.0.6 (a half-finished move can always be finished), in one commit, and 0.0.6 devices tidy what older builds still write to the old folder. Layout 1 is unchanged.

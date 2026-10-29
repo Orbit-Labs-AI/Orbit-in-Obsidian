@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md) | 简体中文
 
-## 未发布
+## 0.0.6 — 2026-10-29
 「Feature 2」轮：已解决的讨论移到“已解决”，拖动即可设置子任务，相关条目改为可排序列表，提及可以关联到已有任务。
 
 - **作者。** 插件作者统一为 Orbit Labs，Obsidian 插件列表中不再显示“Orbit Labs contributors”。

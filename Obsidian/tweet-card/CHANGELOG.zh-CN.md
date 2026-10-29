@@ -4,7 +4,7 @@
 
 Tweet Card 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
-## 未发布
+## 0.0.5 — 2026-10-29
 Tweet Card 加入 Orbit 协作套件。
 
 - **加入 Orbit Collab。** 从套件 0.0.6 起，Tweet Card 属于 Orbit 协作套件 Orbit Collab，随套件一起安装和更新；它仍可单独使用。

@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md) | 简体中文
 
-## 未发布
+## 0.0.6 — 2026-10-29
 「Feature 2」轮：存储可以迁到仓库根目录，Tweet Card 加入套件，贡献者随净改动更新，看板和通知重新整理，成员可以看清他人改了什么。
 
 - **存储结构 2（由团队开关启用）。** 协作存储可以从 `Agent/collaboration/` 迁移到仓库根目录的 `collaboration/`，按 `team/`、`records/`、`log/`、`state/`、`reports/` 分组，日志事件和历史观察记录按月份存放（`store-layout.js`、`store-move.js`）。所有存储路径都按仓库当前结构解析，`collaboration/store.json` 出现后立即切换；每位成员最近活跃的每台设备都运行 0.0.6 后（中途停止的迁移总能完成），拍板成员在 Identity 的团队设置中迁移存储（`store.migrate`），一次提交完成；0.0.6 设备会整理旧版本仍写入旧文件夹的文件。结构 1 保持不变。

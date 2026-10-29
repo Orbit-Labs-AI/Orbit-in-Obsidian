@@ -1,7 +1,7 @@
 {
   "id": "orbit-split-explorer",
   "name": "Split Explorer",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "minAppVersion": "1.14.0",
   "description": "Show the file explorer as two sections, Agent and Human, without adding folders. Notes are sorted by a property, other files and folders by rules.",
   "author": "Orbit Labs",

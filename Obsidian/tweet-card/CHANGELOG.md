@@ -4,7 +4,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Tweet Card, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
-## Unreleased
+## 0.0.5 — 2026-10-29
 Tweet Card joins the Orbit collaboration suite.
 
 - **Part of Orbit Collab.** Tweet Card is part of the Orbit collaboration suite, Orbit Collab, from suite 0.0.6 on, and is installed and updated with it; it still works on its own.

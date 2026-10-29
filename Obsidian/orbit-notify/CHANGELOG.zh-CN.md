@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md) | 简体中文
 
-## 未发布
+## 0.0.5 — 2026-10-29
 「Feature 2」轮：待办只保留工作，提及移到动态，两个标签页按消息类型分区，同一编辑者的修改提醒只发一次。
 
 - **作者。** 插件作者统一为 Orbit Labs，Obsidian 插件列表中不再显示“Orbit Labs contributors”。
