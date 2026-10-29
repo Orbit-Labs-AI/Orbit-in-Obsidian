@@ -40,6 +40,8 @@ module.exports = {
   "{name} edited the decision {item}: please review it and vote again": "{name} 修改了决策{item}，请重新查看并投票",
   "{name} edited this decision: please review it and vote again": "{name} 修改了这个决策，请重新查看并投票",
   "Voting on {item} has ended: open it to see the result": "决策{item}已截止，点击查看结果",
+  "Everyone voted on {item}: end the vote to record the result": "《{item}》所有人都已投票：结束投票以记录结果",
+  "Everyone voted: end the vote to record the result": "所有人都已投票：结束投票以记录结果",
   "This vote has ended: open it to see the result": "该投票已截止，点击查看结果",
   "Decision {item} closed: {outcome}": "决策{item}已结束：{outcome}",
   "Decision closed: {outcome}": "决策已结束：{outcome}",
@@ -168,6 +170,8 @@ module.exports = {
   // To-do actions; kinds, review states and steps, and task fields come from their own catalogs.
   "Complete": "完成",
   "Cast your vote": "去投票",
+  "Submit for acceptance": "提交验收",
+  "Update and enable Orbit Decisions to vote here.": "请更新并启用 Orbit Decisions 后再在这里投票。",
   "Remind me later": "稍后提醒",
   "Remind in 1 hour": "1 小时后提醒",
   "Remind tomorrow": "明天提醒",

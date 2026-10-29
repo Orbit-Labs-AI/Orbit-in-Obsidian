@@ -3563,6 +3563,8 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       create: defaults => this.create(defaults),
       // The note that holds a decision ({ path, line }) or null.
       locate: id => this.locate(id),
+      // One-click ballot outside the dialog (Notify's To-do): vote(id, choices) resolves { decisionId, choices }.
+      vote: (id, choices) => this.vote(id, choices),
       query: () => provider(this.app)?.list("decision") || [],
       request: request => this.request(request),
     };
@@ -3650,6 +3652,35 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     this.warming.set(id, run);
     return run;
   }
+  // A ballot cast outside the dialog (Notify's To-do option buttons) for the current actor: the dialog's checks (a fresh
+  // identity without diagnostics, a conflict-free decision that is voting now and not archived, an eligible voter, the
+  // current options and mode, a conflict-free own ballot; Other needs the dialog's written answer and a review decision
+  // its page's verdict), then the journal's (deadline, also under decision format 2). Errors are translated.
+  async vote(id, choices) {
+    try {
+      const actor = provider(this.app)?.getActor?.() || "";
+      const api = await freshIdentity(this.app, actor);
+      if (!this.active) throw new Error("The decision view closed before saving. No new ballot was submitted.");
+      if (typeof id === "string" && id) await this.thawDecision(api, id);
+      const decision = typeof id === "string" && id ? api.get("decision", id) : null;
+      if (!decision || hasConflicts(decision)) throw new Error("The decision is missing or conflicted. Refresh before voting.");
+      if (decision.archived) throw new Error("This decision is archived. Unarchive it to vote again.");
+      if (reviewsByDecision(this.app).has(id)) throw new Error("Answer a review on its page: approve it or request changes.");
+      const values = decision.values, vote = voteState(api, decision);
+      if (vote?.phase !== "voting") throw new Error(vote?.phase === "draft" ? "Voting has not started yet." : "Voting has ended.");
+      if (values.eligible?.length && !values.eligible.includes(actor)) throw new Error("This identity is not eligible for this decision.");
+      const list = [...new Set(Array.isArray(choices) ? choices : [choices])], allowed = new Set((values.options || []).map(item => item.id));
+      if (list.includes("other")) throw new Error("Type your Other response before saving.");
+      if (!list.length || !list.every(choice => typeof choice === "string" && allowed.has(choice))) throw new Error("Unknown ballot option.");
+      if (values.mode !== "multiple" && list.length !== 1) throw new Error("Choose the required number of options.");
+      const own = api.get("ballot", `${id}--${actor}`);
+      if (hasConflicts(own)) throw new Error("Your ballot has conflicts. Review More before saving.");
+      await api.mutate("ballot", `${id}--${actor}`, { decisionId: id, choices: list, otherText: "", withdrawn: false }, own ? { expectedHeads: own.heads } : {});
+      this.refreshViews();
+      return { decisionId: id, choices: list };
+    } catch (error) { throw new Error(errorMessage(error)); }
+  }
+
   // Request operations load a packed decision before they read it.
   async thawDecision(api, id) {
     if (coldDecision(api, id) && typeof api.thaw === "function") await api.thaw({ keys: [`decision/${id}`] });

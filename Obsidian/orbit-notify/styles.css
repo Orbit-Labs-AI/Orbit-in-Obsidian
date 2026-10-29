@@ -118,6 +118,10 @@ body button.orbit-notify-topic:focus-visible { outline: none; box-shadow: var(--
 .orbit-notify-todo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 4px; }
 .orbit-notify-todo-actions > .orbit-ui-spacer { flex: 1 1 auto; }
 body .orbit-notify-todo-actions button.orbit-ui-btn.mod-quiet { padding-inline: 8px; }
+/* A plain vote's options: one button each, wrapping on narrow panes; a long option label ends in an ellipsis, and the
+   choice cast before an edit of the vote is marked. */
+body .orbit-notify-todo-actions button.orbit-ui-btn[data-action^="vote:"] { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body .orbit-notify-todo-actions button.orbit-ui-btn.is-current { border-color: var(--interactive-accent); color: var(--text-accent); }
 /* At rest a to-do's completing action is a calm outlined button, so the list is not a column of filled buttons; it fills
    while its row is hovered or holds focus (touch screens always show it filled). */
 @media (hover: hover) {
