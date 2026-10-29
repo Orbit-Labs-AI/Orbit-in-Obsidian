@@ -73,6 +73,10 @@ const TODO = { expired: ["Vote", "red", 0], deadline: ["Task", "orange", 1], "pa
   "sync-conflict": ["Sync conflict", "red", 0], "release-update": ["Update", "accent", 0] };
 // A to-do whose work was completed or ended elsewhere stays listed with its state until the member archives it.
 const ENDED = { completed: ["Completed", "green"], ended: ["Ended", "gray"], unassigned: ["No longer assigned", "gray"], removed: ["Removed", "gray"] };
+// A review to-do that left the list because its review moved on (a verdict, a revision, a new round) is never
+// "completed": its card shows the review's state and round as they are now (endState "review").
+const REVIEW_NOW = { pending: "Waiting for review in round {n}", "changes-requested": "Changes were requested in round {n}",
+  revised: "Revised in round {n}, waiting for re-review", approved: "Approved in round {n}" };
 const CANDIDATES = new Set(["mention-candidate", "decision-request-candidate"]);
 const PRIORITY = { urgent: ["Urgent", "red"], high: ["High", "orange"], medium: ["Medium", "yellow"], low: ["Low", "gray"] };
 // The state chip of a to-do's meta line: a task's status (Board's labels and tones) and a vote's phase (Decisions').
@@ -793,7 +797,9 @@ class ReminderView extends ItemView {
     }
     // Line 1: the kind chip and the item; the overflow button at the end.
     const top = node(main, "div", undefined, "orbit-notify-card-top"); main.insertBefore(top, error);
-    const state = row.kind === "page" && !ended ? facts.review?.state || row.review || "" : "";
+    // A review card shows the page's review as it is now (also once its to-do ended), and its round.
+    const moved = row.kind === "page" && ended === "review", round = facts.review?.round || row.round || 1;
+    const state = row.kind === "page" && (!ended || moved) ? facts.review?.state || (moved ? "" : row.review) || "" : "";
     if (state) reviewUi().stateChip(top, state);
     else { const pill = node(top, "span", row.category === "deadline" && row.due && !ended ? t("Due {date}", { date: dueText(row.due) }) : t(chip), "orbit-ui-chip orbit-notify-kind"); pill.dataset.tone = late ? "red" : tone; }
     const name = plainTitle(facts.item || row.title || t(chip), 120), title = node(top, "span", row.kind === "release" ? t("Update to {item}", { item: name }) : name, "orbit-notify-card-title");
@@ -801,9 +807,10 @@ class ReminderView extends ItemView {
     // Line 2: who and why, then context (due date, priority, round, state).
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
     const phrase = node(meta, "span", undefined, "orbit-notify-phrase");
-    headline(phrase, reminderText(row, NAME, "", facts), displayName(person, data.roster), "");
+    headline(phrase, moved && REVIEW_NOW[state] ? t(REVIEW_NOW[state], { n: round }) : reminderText(row, NAME, "", facts), displayName(person, data.roster), "");
     if (ended && ENDED[ended]) { const pill = node(meta, "span", t(ENDED[ended][0]), "orbit-ui-chip"); pill.dataset.tone = ENDED[ended][1]; }
-    if (state) reviewUi().roundChip(meta, facts.review?.round || row.round || 1);
+    // Every round is named, the first one too (Board names only later rounds); a moved card's line already says it.
+    if (state && !moved) { const chip$ = node(meta, "span", t("Round {n}", { n: round }), "orbit-ui-chip orbit-review-round"); chip$.dataset.tone = "gray"; }
     this.context(meta, facts.context.filter(part => !(state && part.round)));
     if (snoozed) node(meta, "span", t("Snoozed until {time}", { time: dueText(new Date(receipt.until).toISOString()) }));
     if (archived) { const time = node(meta, "span", t("Archived {time}", { time: relativeTime(row.archivedAt) })); time.title = new Date(row.archivedAt).toLocaleString(language()); }
@@ -1745,7 +1752,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (item.kind === "sync") return "completed";
     if (item.kind === "page") {
       if (!this.app.vault.getAbstractFileByPath(id)) return "removed";
-      return "completed";
+      // The review moved on (a verdict, a revision, a new round): not "completed", the card shows where it is now. A page
+      // that is no longer under review has ended.
+      return this.review(api, id) ? "review" : "ended";
     }
     if (item.kind === "task") {
       const task = record(api, "task", id);
