@@ -122,7 +122,16 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   }
   // Changes requested on a page that names no member author (an agent page keeps `Author: []`): the to-do goes to the
   // owner of its review decision, the member whose agent asked for the review, so the open vote is never nobody's.
-  const requester = info => { const record = info.decisionId ? decisions.find(r => r.id === info.decisionId) : null; return clean(record) && !record.archived ? record.values.owner : ""; };
+  // A reviewer who owns the decision asked for the review only when the decision existed before their first verdict: a
+  // verdict on a page without one creates it together with that ballot (review.js decisionFor), owned by the reviewer.
+  const requester = info => {
+    const record = info.decisionId ? decisions.find(r => r.id === info.decisionId) : null;
+    if (!clean(record) || record.archived) return "";
+    const owner = record.values.owner;
+    if (!info.reviewers.includes(owner)) return owner;
+    const created = Date.parse(record.history?.[0]?.at || ""), voted = Date.parse(ballots.find(r => r.id === `${record.id}--${owner}`)?.history?.[0]?.at || "");
+    return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
+  };
   for (const { page, info } of reviews) {
     const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round };
     // The first round keeps the earlier reminder ID, so pages that waited before this change are not announced twice.

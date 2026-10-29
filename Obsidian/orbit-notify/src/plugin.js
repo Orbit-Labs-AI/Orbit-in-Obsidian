@@ -909,7 +909,9 @@ class ReminderView extends ItemView {
       // A plain vote (one choice, no Other) is answered on the card: one button per option casts the ballot through
       // Decisions (its rules and the journal's); the dialog stays in the menu. Other votes open the dialog.
       const decision = record(api, "decision", row.targetId), values = decision?.values, options = Array.isArray(values?.options) ? values.options : [];
-      const plain = facts.vote?.phase === "voting" && decision && !decision.archived && values.mode === "single" && !values.allowOther && options.length >= 2 && options.length <= OPTION_MAX
+      // A conflicted own ballot is resolved in the dialog (Decisions refuses a ballot over it), so it keeps the dialog.
+      const own = record(api, "ballot", `${row.targetId}--${actor}`), clash = Object.keys(own?.conflicts || {}).length > 0;
+      const plain = !clash && facts.vote?.phase === "voting" && decision && !decision.archived && values.mode === "single" && !values.allowOther && options.length >= 2 && options.length <= OPTION_MAX
         && options.every(option => typeof option?.id === "string" && option.id && option.id !== "other" && typeof option.label === "string") && typeof plugin.decisionsApi()?.vote === "function";
       if (plain) {
         const ballot = record(api, "ballot", `${row.targetId}--${actor}`)?.values, mine = ballot && !ballot.withdrawn ? ballot.choices || [] : [];
@@ -922,7 +924,8 @@ class ReminderView extends ItemView {
       } else add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { primary: true, archive: true });
     }
     else if (category === "draft") add("start", "Start voting", () => plugin.openDecision(row.targetId), { primary: true });
-    else if (["expired", "decision-close"].includes(category) && !facts.archived) add("close", "End voting", () => plugin.openDecision(row.targetId), { primary: true, archive: true });
+    // Ending a vote happens in the dialog: decision-close stays until the vote is closed (opening the dialog is not the end).
+    else if (["expired", "decision-close"].includes(category) && !facts.archived) add("close", "End voting", () => plugin.openDecision(row.targetId), { primary: true, archive: category === "expired" });
     else if (category === "sync-conflict") add("resolve", "Resolve", () => plugin.openConflict(row.targetId), { primary: true });
     else if (category === "release-update") {
       // Copying the prompt is the step that leads to the update; the button confirms in place.
@@ -1754,7 +1757,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       if (!this.app.vault.getAbstractFileByPath(id)) return "removed";
       // The review moved on (a verdict, a revision, a new round): not "completed", the card shows where it is now. A page
       // that is no longer under review has ended.
-      return this.review(api, id) ? "review" : "ended";
+      const review = this.review(api, id);
+      if (!review) return "ended";
+      // A reader who is no longer one of its reviewers, authors or its requester is not part of the review any more.
+      const owner = review.decisionId ? record(api, "decision", review.decisionId)?.values?.owner : "";
+      return [...(review.reviewers || []), ...(review.authors || []), owner].includes(actor) ? "review" : "unassigned";
     }
     if (item.kind === "task") {
       const task = record(api, "task", id);

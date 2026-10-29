@@ -100,7 +100,7 @@ class ConfigSync {
   get appearancePath() { return `${this.configDir}/appearance.json`; }
   // A member device with a managed description keeps its own appearance changes (appearance overrides).
   // Only while Orbit Sync commits for this device: Obsidian Git would commit the effective file as the team's.
-  get keepsAppearance() { return this.role === "member" && !!this.sync && !!this.plugin.local?.enabled && !this.plugin.local?.letObsidianGit; }
+  get keepsAppearance() { return this.role === "member" && !!this.sync && !!this.plugin.local?.enabled && !this.plugin.local?.letObsidianGit && this.plugin.engine?.state?.state !== "unsupported"; }
 
   // Serializes every apply, capture and reload so two never touch the same files at once.
   serial(task) {
@@ -120,7 +120,7 @@ class ConfigSync {
     this.onInput = () => { this.lastInput = Date.now(); };
     for (const name of ["keydown", "pointerdown", "wheel"]) window.addEventListener(name, this.onInput, true);
     this.rawRef = this.app.vault.on("raw", path => this.onRaw(path));
-    this.state = await this.loadState();
+    await this.ensureState();
     await this.serial(async () => {
       // The login first: a maintainer's device reads its own working copy of the description.
       this.resolveRole();
@@ -353,6 +353,12 @@ class ConfigSync {
     }
     // A member's appearance change stays on this device as overrides instead of being undone (formatting only, or an
     // unreadable file: undone as before).
+    if (maintainer && result.stage.includes(this.appearancePath)) {
+      await this.ensureState();
+      // A device promoted to maintainer still holds its member overrides on disk: the team's file comes back, nothing
+      // of the member's own appearance becomes the team's.
+      if (this.state.appearance && await this.suspendAppearance({ clear: true })) result.stage = result.stage.filter(path => path !== this.appearancePath);
+    }
     if (!maintainer && this.keepsAppearance && result.revert.includes(this.appearancePath) && await this.captureAppearance() === "kept") {
       result.revert = result.revert.filter(path => path !== this.appearancePath);
       result.held.push(this.appearancePath);
@@ -434,6 +440,8 @@ class ConfigSync {
   // false when either file cannot be read (the caller keeps the old behavior), "kept" or "none" (no difference in
   // content: the overrides are cleared).
   async captureAppearance() {
+    await this.ensureState();
+    if (this.appearanceResetting) return "kept";
     const team = await this.headAppearance();
     if (!team) return false;
     let mine;
@@ -483,6 +491,25 @@ class ConfigSync {
   }
   // "Use the team's appearance": drops the overrides and puts the committed file back.
   async resetAppearance() {
+    this.appearanceResetting = true;
+    try { await this.resetTeamAppearance(); } finally { this.appearanceResetting = false; }
+  }
+  // Puts the committed appearance.json back on disk when this device's overrides changed it, and applies it. clear: the
+  // overrides are dropped too (a maintainer's device); otherwise they stay stored and come back when Orbit Sync commits
+  // for this member device again (Obsidian Git, Orbit Sync off). Returns whether the file was put back.
+  async suspendAppearance({ clear = false } = {}) {
+    await this.ensureState();
+    if (!this.state.appearance || !this.git) return false;
+    let wrote = false;
+    try {
+      const team = await this.git.text(["show", `HEAD:${this.appearancePath}`], { ok: [0] }), disk = await this.adapter.read(this.appearancePath).catch(() => null);
+      if (disk !== team) { await this.adapter.write(this.appearancePath, team); wrote = true; }
+    } catch { return false; }
+    if (clear) { this.state.appearance = null; this.appearanceWrites = null; await this.saveState(); }
+    if (wrote && this.running) void this.serial(() => this.applyApp());
+    return wrote;
+  }
+  async resetTeamAppearance() {
     this.state.appearance = null;
     this.appearanceWrites = null;
     this.problems.delete("appearance-loop"); this.problems.delete("appearance-write");
@@ -887,6 +914,12 @@ class ConfigSync {
 
   // ---- State and status ----
 
+  // The device state, read once. The engine's first cycle (filterCommit, keepsLocal) runs before start(): an appearance
+  // capture there must not save the constructor's empty state over config-state.json.
+  async ensureState() {
+    this.stateLoading ||= (async () => { this.state = await this.loadState(); })();
+    await this.stateLoading;
+  }
   async loadState() {
     const value = await readJson(this.adapter, this.stateFile);
     return value && value.schema === 1 ? { schema: 1, base: value.base || {}, reported: value.reported || {}, maintainers: Array.isArray(value.maintainers) ? value.maintainers : null,
