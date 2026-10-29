@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.7 — 2026-10-29
+Round "Bug Fix 4": mentions that are written again notify again, and a page's mentions can be sent again.
+
+- **Mentions written again notify again.** A passage that someone erases and writes again mentions its members again, as an update notice should; a typo fix in a mention line stays quiet. `orbit_notify_rewrites: false` keeps a page to new mentions only.
+- **Send this page's mentions again.** A command for the open note, **Send mentions again** in a Markdown file's menu and the agent request `notify.resend` raise the page's `orbit_notify_round`. Once Orbit Sync shares the change, every member the page mentions gets a new mention. The page's owner and contributors, the team's maintainers and the members listed in `orbit_notify_senders` may do it (`all` lets every member); a raise by anyone else announces nothing.
+
 ## 0.0.6 — 2026-10-29
 Round "Feature 2", with the maintainer's review decision: overdue to-dos come first again.
 
