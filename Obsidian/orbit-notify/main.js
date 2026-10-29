@@ -2719,7 +2719,7 @@ module.exports = {
   // Orbit Collab 0.0.7: the person in charge resolves a whole discussion.
   "Resolve discussion": "解决讨论",
   "Marked this discussion as resolved.": "已将这段讨论标为已解决。",
-  "You are in charge of this item: resolve the whole discussion. A closing note is added; a newer comment reopens it.": "你负责这一项，可以解决整段讨论：会添加一条结束说明；之后有新评论时会重新打开。",
+  "You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it.": "你负责这一项：可以把整段讨论标为已解决，即使其他人的对话仍未解决。之后有任何新评论都会重新打开。",
 };
 
 },
