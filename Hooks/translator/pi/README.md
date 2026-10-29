@@ -246,11 +246,12 @@ local translator responses to verify Ctrl+Alt+C cancellation of input, output an
 both simultaneously. Reload/dispose/session replacement reject late results; a
 separate regression documents the ordinary idle-input abort limitation. Real CLI
 wire tests exclude synthetic global/ancestor instructions. These are not
-physical-terminal tests. The [0.7.2 verification record](../docs/testing.md#verification-record-for-072)
-records the full suite and auxiliary usage checks on **unmodified official Pi 1.4.0**.
-No host-core patch or configuration migration is required; reload after updating
-Translator to enable the new receipts. Pi 1.3.0 and older hosts were not rerun for
-0.7.2, and auxiliary usage is verified only on 1.4.0.
+physical-terminal tests. The [0.7.3 verification record](../docs/testing.md#verification-record-for-073)
+records the full suite on **unmodified official Pi 1.4.0**; the
+[0.7.2 record](../docs/testing.md#verification-record-for-072) details the auxiliary
+usage checks. No host-core patch or configuration migration is required; reload
+after updating to 0.7.2 or later to enable the usage receipts. Pi 1.3.0 and older hosts were not rerun for
+0.7.2 or 0.7.3, and auxiliary usage is verified only on 1.4.0.
 The [0.7.0 verification record](../docs/testing.md#verification-record-for-070)
 reports the complete passing suite on Pi 1.3.0, including task boundaries,
 asymmetric filtering, literal safety, long parts, cache integrity and real
@@ -261,4 +262,4 @@ See the [main guide](../README.md), the [architecture](../docs/architecture.md) 
 
 ## License
 
-[MIT](../../../LICENSE) © 2026 Orbit Labs contributors.
+[MIT](../../../LICENSE) © 2026 Orbit Labs.

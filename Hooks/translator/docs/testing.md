@@ -1,5 +1,29 @@
 # Test plan, coverage and verification record
 
+## Verification record for 0.7.3
+
+Local release preparation: **2026-10-29**, macOS, Node **26.12.1**, npm
+**11.20.0**, **unmodified official Pi 1.4.0**, Claude Code CLI **2.1.312** and
+tmux **3.8**. The candidate is released main (`e320278`) plus the license commit
+`fb8231e`; package and Claude plugin manifests both advance **0.7.2 → 0.7.3**.
+Only the license holder changes: `LICENSE` and the README credits name Orbit
+Labs, matching the repository license. Runtime code, preferences, caches and
+data formats are unchanged.
+
+| Check | Actual result |
+|---|---|
+| `npm run test:all` | **1,387 Node tests and 61 native Claude plugin tests passed**, zero failures/skips; generated shared-copy parity and plugin validation passed |
+| `npm pack --dry-run --json --ignore-scripts` | **50 files**, version **0.7.3**; the packed `LICENSE` is the complete repository MIT license naming Orbit Labs |
+| `bash -n install.sh` | Passed |
+| `node --test scripts/release-policy.test.mjs` (repository root) | **31 passed**, zero failures/skips |
+| `node scripts/release-policy.mjs --base origin/main --head HEAD --branch translator` | Passed on the committed candidate: next patch **0.7.2 → 0.7.3**, matching manifests and bilingual **2026-10-29** notes |
+| Scope and whitespace | `git diff --check` passed; only `Hooks/translator` and the Translator sections of both root READMEs change |
+
+As for 0.7.2, `PI_SDK_PATH` selected the official managed **1.4.0**
+`dist/index.js`, and every model reply came from a synthetic localhost fixture.
+Pi 1.3.0, the desktop engine and coverage were not rerun. The validator still
+reports its non-gating missing-icon warning and marketplace-install advice.
+
 ## Verification record for 0.7.2
 
 Local release preparation: **2026-10-28**, macOS, Node **26.12.0**, npm
@@ -806,7 +830,7 @@ exhaustively testing all external API / operating-system failures.
 ## Functional test matrix
 
 This matrix is a **behavior contract and test-location map**, not a separate
-verification result. The current results are in the 0.7.2 record above; earlier
+verification result. The current results are in the 0.7.3 record above; earlier
 version records remain historical. The new regression table above extends this
 baseline for host defaults, subagents, selections and tolerant output filtering.
 
