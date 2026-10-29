@@ -24,7 +24,7 @@
 
 ## 环境要求
 
-- **Claude Code 2.1.292 或更高版本**，仍为安装器现有的最低要求。**0.7.2** 于 **2026-10-28** 使用隔离的本地 fixture 在 CLI **2.1.311** 上验证，不调用付费模型，详见 [0.7.2 记录](../docs/testing.md#verification-record-for-072)（英文）。Claude 运行时行为和设置不变。新的 `/translator usage` 命令及辅助收据契约仅属于 Pi。0.7.0 的 CLI **2.1.302** 和桌面引擎 **2.1.299**（应用 **2.42304.0**）结果保留为历史记录，本次未重测桌面引擎。可选的 `agent.spawn` 和 `session.send` 注册带有保护；宿主不支持时不会禁用普通翻译，但对应的任务输入路径需要宿主提供这些事件。本次未重新验证旧的最低版本；[早期验证记录](../docs/testing.md#verification-record-for-0616)（英文）仍为历史记录。
+- **Claude Code 2.1.292 或更高版本**，仍为安装器现有的最低要求。**0.7.3** 于 **2026-10-29** 使用隔离的本地 fixture 在 CLI **2.1.312** 上验证，不调用付费模型，详见 [0.7.3 记录](../docs/testing.md#verification-record-for-073)（英文）。Claude 运行时行为和设置不变。0.7.2 新增的 `/translator usage` 命令及其辅助收据契约仅属于 Pi。0.7.0 的 CLI **2.1.302** 和桌面引擎 **2.1.299**（应用 **2.42304.0**）结果保留为历史记录，本次未重测桌面引擎。可选的 `agent.spawn` 和 `session.send` 注册带有保护；宿主不支持时不会禁用普通翻译，但对应的任务输入路径需要宿主提供这些事件。本次未重新验证旧的最低版本；[早期验证记录](../docs/testing.md#verification-record-for-0616)（英文）仍为历史记录。
 - **Node.js 22.19 或更高版本。**
 - **完整的 `translator` 目录**，而不只是本文件夹：worker（`bridge.mjs`）会导入 `../shared/`。
 - **不需要** Pi。默认的原生后端通过 Claude Code 自身隔离的 `$.model.complete` API 翻译，不复制凭据，也不另外启动 Claude 进程。
@@ -303,10 +303,10 @@ node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/cla
 
 `claude-skill.test.mjs` 像安装器那样把 mod 链接进 skills 文件夹，并像桌面应用为新会话所做的那样在关闭所有 hook 的情况下列出命令：`/translator` 恰好出现一次，来自 `SKILL.md`，名称、描述和提示都与 mod 一致。作为新会话的第一条消息发送时，`/translator` 打开设置面板，按钮行显示文件中的设置，且没有模型请求；随后一条设置命令会改变按钮行；普通提示词的请求会向模型提供另一个 skill，但从不提供 `/translator`；会话的调试日志中没有 mod 被跳过的 hook。用 `--plugin-dir` 加载同一副本时，只列出 mod 自己的 `/translator`。一项 Node 检查确保 `SKILL.md` 与 `COMMAND_SPEC` 一致，并确保清单中的 `"skills": []` 仍在。
 
-真实 fixture 还会核对多文本块消息 UUID 与显示状态、两个方向的固定 / 跟随模型及思考档位请求、主模型 / 配置未被修改、恢复会话时设置还原，以及新会话的默认值。原生和 Node 回归覆盖格式错误的设置、环境锁、面板 / 命令 / 按钮同步更新、持久化与仅内存队列、失败更新、过期会话回调及重复回答结尾。取消测试覆盖 worker / model / finish 待处理阶段及迟到结果的丢弃；单独的真实宿主 fixture 区分两种后端的明确输出取消与普通无界面中断。这些 fixture 不调用付费模型。[0.7.2 验证记录](../docs/testing.md#verification-record-for-072)（英文）记录 CLI 2.1.311 上的完整套件，包括 **61 项原生插件测试**，零失败／跳过。缺少图标警告和 marketplace 建议仍为非阻塞项；这不代表 marketplace 验收或注册表发布。[0.7.0 验证记录](../docs/testing.md#verification-record-for-070)（英文）保留此前 CLI 及自带桌面引擎证据；0.7.2 未重跑该引擎，也未进行人工 GUI 验收。
+真实 fixture 还会核对多文本块消息 UUID 与显示状态、两个方向的固定 / 跟随模型及思考档位请求、主模型 / 配置未被修改、恢复会话时设置还原，以及新会话的默认值。原生和 Node 回归覆盖格式错误的设置、环境锁、面板 / 命令 / 按钮同步更新、持久化与仅内存队列、失败更新、过期会话回调及重复回答结尾。取消测试覆盖 worker / model / finish 待处理阶段及迟到结果的丢弃；单独的真实宿主 fixture 区分两种后端的明确输出取消与普通无界面中断。这些 fixture 不调用付费模型。[0.7.3 验证记录](../docs/testing.md#verification-record-for-073)（英文）记录 CLI 2.1.312 上的完整套件，包括 **61 项原生插件测试**，零失败／跳过。缺少图标警告和 marketplace 建议仍为非阻塞项；这不代表 marketplace 验收或注册表发布。[0.7.0 验证记录](../docs/testing.md#verification-record-for-070)（英文）保留此前 CLI 及自带桌面引擎证据；0.7.2 和 0.7.3 均未重跑该引擎，也未进行人工 GUI 验收。
 
 要移除本 mod，删除每个账号 `skills/` 目录下的 `translator` 链接，然后重启 Claude Code。如果 Pi 仍在使用共享的 `translator` 目录，请保留它。本地记录和缓存不会被自动删除。
 
 ## 许可证
 
-[MIT](../../../LICENSE) © 2026 Orbit Labs contributors。
+[MIT](../../../LICENSE) © 2026 Orbit Labs。

@@ -30,7 +30,7 @@ test('standalone source validates the entire package-local MIT notice without re
   const paragraphs = license.trimEnd().split('\n\n');
   const damaged = [
     'MIT License\n',
-    license.replace('Copyright (c) 2026 Orbit Labs contributors', 'Copyright (c) 2026 Someone else'),
+    license.replace('Copyright (c) 2026 Orbit Labs', 'Copyright (c) 2026 Someone else'),
     ...paragraphs.map((_, removed) => paragraphs.filter((_, index) => index !== removed).join('\n\n') + '\n'),
     license.replace('AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\n', ''),
     `${license}\nAdditional restrictions.\n`,
