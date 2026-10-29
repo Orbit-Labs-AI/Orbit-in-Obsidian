@@ -838,7 +838,7 @@ class OrbitIdentityPlugin extends Plugin {
     if (layout === 1 && !this.storeMoving) { try { unfinished = (await walk(adapter, STORE_ROOT)).files.length > 0; } catch { unfinished = false; } }
     return { layout, ready, waiting, waitingDevices: devices, legacy, members, unfinished, tieBreaker: this.team().tieBreaker, moving: this.storeMoving,
       progress: this.storeMoving ? { done: state.done, total: state.total } : null, movedBy: marker?.movedBy || "", movedAt: marker?.movedAt || "",
-      last: state.result ? { ...state.result, kept: state.result.kept.slice(0, 50), failed: (state.result.failed || []).slice(0, 50) } : null, error: state.error };
+      last: state.result ? { ...state.result, kept: state.result.kept.slice(0, 50), failed: (state.result.failed || []).slice(0, 50), unresolved: (state.result.unresolved || []).slice(0, 50) } : null, error: state.error };
   }
 
   storeChanged() {
@@ -911,7 +911,8 @@ class OrbitIdentityPlugin extends Plugin {
       await this.layoutSwitched(2);
       new Notice(result.kept.length
         ? t("Orbit moved its shared records to {path}. {count} file(s) kept both copies because of a name clash; see Identity's settings.", { path: `${STORE_ROOT}/`, count: result.kept.length })
-        : t("Orbit moved its shared records to {path}.", { path: `${STORE_ROOT}/` }), 10000);
+        : result.unresolved?.length ? t("Orbit moved its shared records to {path}. {count} link(s) in moved notes point to no file; see Identity's settings.", { path: `${STORE_ROOT}/`, count: result.unresolved.length })
+          : t("Orbit moved its shared records to {path}.", { path: `${STORE_ROOT}/` }), 10000);
       return this.storeStatus();
     } catch (error) {
       this.storeState.error = messageOf(error);
@@ -2471,6 +2472,10 @@ class IdentitySettingsTab extends PluginSettingTab {
       if (status.last?.kept?.length) {
         const body = banner(box, "warning", t("{count} file(s) kept both copies because of a name clash:", { count: status.last.kept.length }));
         for (const item of status.last.kept.slice(0, 10)) body.createDiv({ cls: "orbit-identity-banner-fix", text: `${item.path} → ${item.target}` });
+      }
+      if (status.last?.unresolved?.length) {
+        const body = banner(box, "warning", t("{count} link(s) in moved notes point to no file and stay as they were:", { count: status.last.unresolved.length }));
+        for (const item of status.last.unresolved.slice(0, 10)) body.createDiv({ cls: "orbit-identity-banner-fix", text: `${item.path}: ${item.link}` });
       }
       if (status.layout === 1) {
         const list = box.createDiv({ cls: "orbit-identity-readiness" });
@@ -6390,6 +6395,7 @@ module.exports = {
   "A store move stopped before it finished, so Orbit Sync stays paused on the tie-breaker's device.": "存储迁移未完成，因此拍板成员设备上的 Orbit Sync 保持暂停。",
   "The tie-breaker moves the store again to finish it.": "拍板成员再次迁移存储即可完成。",
   "{count} file(s) kept both copies because of a name clash:": "{count} 个文件因重名而保留了两份副本：",
+  "{count} link(s) in moved notes point to no file and stay as they were:": "已迁移笔记中有 {count} 个链接找不到目标文件，已保持原样：",
   "Members ready for layout 2": "可使用结构 2 的成员",
   "Device {device} still runs {build}.": "设备 {device} 仍在运行 {build}。",
   "No device has recorded its build yet.": "还没有设备记录它的版本。",
@@ -6411,6 +6417,7 @@ module.exports = {
   "Orbit Sync did not pause, so the store did not move.": "Orbit Sync 未能暂停，因此存储没有迁移。",
   "{count} file(s) could not be moved, so the store keeps its old layout and Orbit Sync stays paused: {files}. Fix them, then move the store again.": "{count} 个文件无法迁移，因此存储保持旧结构，Orbit Sync 保持暂停：{files}。修复后请再次迁移存储。",
   "Orbit moved its shared records to {path}. {count} file(s) kept both copies because of a name clash; see Identity's settings.": "Orbit 已把共享记录迁移到 {path}。{count} 个文件因重名保留了两份副本，请在 Identity 设置中查看。",
+  "Orbit moved its shared records to {path}. {count} link(s) in moved notes point to no file; see Identity's settings.": "Orbit 已把共享记录迁移到 {path}。已迁移笔记中有 {count} 个链接找不到目标文件，请在 Identity 设置中查看。",
   "Orbit moved its shared records to {path}.": "Orbit 已把共享记录迁移到 {path}。",
   "Resume Orbit Sync by hand: {error}": "请手动恢复 Orbit Sync：{error}",
   "{count} file(s) in {legacy} differ from their copy in {path} and stay where they are for review: {files}": "{legacy} 中有 {count} 个文件与 {path} 中的副本不同，已保留在原处等待检查：{files}",
@@ -12829,7 +12836,8 @@ module.exports = { IdentityExtension, untracked, liveMentionExtension, contribut
 "use strict";
 const { parseYaml, stringifyYaml, TFile } = require("obsidian");
 const { newId, validLogin, safeNotePath, STATUSES, PRIORITIES, LEGACY_ROOT, eventPath } = __orbitUse("orbit-collab-core/core.js");
-const { place, storeRoot, currentLayout, recordAt, GROUPS } = __orbitUse("orbit-collab-core/store-layout.js");
+const { place, storeRoot, currentLayout, recordAt } = __orbitUse("orbit-collab-core/store-layout.js");
+const { storeReadme, packsReadme, tasksBase, readmeFolders } = __orbitUse("orbit-collab-core/store-pages.js");
 const { DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, splitFrontmatter, scanMarkdown, patchBlock, linkChildren } = __orbitUse("orbit-collab-core/markdown.js");
 const { canvasData, MAX_CANVAS_ITEMS } = __orbitUse("orbit-collab-core/canvas.js");
 const { assertCanEdit, canEdit } = __orbitUse("orbit-collab-core/permissions.js");
@@ -12850,24 +12858,8 @@ const REPAIR_DELAY_MS = 2500;
 const OBSERVED = "Observed source state, not proof that the observing member authored external changes.";
 const primaryText = record => record.source.text.split("\n")[(record.source.primaryLine ?? record.source.line) - record.source.line] || "";
 const MAP = { note: "orbit_related_note", title: "orbit_title", description: "orbit_description", status: "orbit_status", priority: "orbit_priority", labels: "orbit_labels", project: "orbit_project", cycle: "orbit_cycle", due: "orbit_due", decisionId: "orbit_decision", blockedBy: "orbit_blocked_by", rank: "orbit_rank", archived: "orbit_archived", parentId: "orbit_parent_id", permission: "orbit_permission", editors: "orbit_editors" };
-// The task Bases file; its filter names the active layout's task folder.
-const BASE = () => `filters:\n  and:\n    - 'file.inFolder("${place("tasks")}")'\n    - 'orbit_kind == "task"'\nproperties:\n  note.orbit_title:\n    displayName: Task\n  note.orbit_assignees:\n    displayName: Assigned to\n  note.orbit_status:\n    displayName: Status\nviews:\n  - type: table\n    name: Tasks\n    order:\n      - orbit_title\n      - orbit_assignees\n      - orbit_status\n      - orbit_priority\n      - orbit_due\n      - orbit_project\n      - orbit_decision\n      - file.name\n  - type: orbit-board\n    name: Board\n`;
-// README pages of the store's folders. Layout 1 keeps the pages it always wrote; layout 2 describes its groups.
-const GROUP_TEXT = {
-  team: "Team settings and people: team.json, the scan scope (scope.json), members.json and the member folder maps (folders/).",
-  records: "What people open: task notes (tasks/) and their Bases view (tasks.base), decision drafts (decisions/), Canvas snapshots (canvases/) and suite release records (releases/).",
-  log: "The append-only log: journal events (events/) and history observations (history/) in one folder per month, their packs (packs/), deletion receipts (purged/) and flags (flags/).",
-  state: "What devices and accounts know: account state (accounts/), device records (devices/), comment anchor hints (anchors/), index snapshots (index/) and sync conflict records (conflicts/).",
-  reports: "Agent run reports.",
-};
-function storeReadme(layout, root, folder) {
-  if (layout !== 2) return folder === root ? "# Collaboration records\n\n[Tasks](tasks/README.md) · [Decision drafts](decisions/README.md) · [Indexes](index/README.md) · [History](history/README.md) · [Events](events/README.md) · [Canvas snapshots](canvases/README.md)\n\nMarkdown task notes are editable. Index snapshots are derived. History and journal events are append-only.\n"
-    : `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[Collaboration index](../README.md)\n`;
-  if (folder === root) return `# Collaboration records\n\nThe Orbit collaboration suite keeps its shared records here, grouped by what they are. Markdown task notes are editable. Index snapshots are derived. History and journal events are append-only. Keep originals and both sides of conflicts.\n\n${GROUPS.map(group => `- [${group}](${group}/README.md): ${GROUP_TEXT[group]}`).join("\n")}\n- \`store.json\`: the layout marker. Its presence tells every Orbit build to read this layout.\n`;
-  const relative = folder.slice(root.length + 1), depth = relative.split("/").length;
-  if (depth === 1) return `# ${relative}\n\n${GROUP_TEXT[relative] || "Managed collaboration records."}\n\n[Collaboration index](../README.md)\n`;
-  return `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[${relative.split("/")[0]}](../README.md) · [Collaboration index](${"../".repeat(depth)}README.md)\n`;
-}
+// The task Bases file; its filter names the active layout's task folder (store-pages.js has the store's own pages).
+const BASE = () => tasksBase(currentLayout());
 function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 // Fields a conversion (promote) may set; source tracking and the stable task ID stay with the workspace.
 const PROMOTE_FIELDS = ["title", "description", "assignees", "priority", "due", "labels", "project", "cycle", "status"];
@@ -13147,9 +13139,7 @@ class WorkspaceService {
     this.assertWrite();
     const layout = currentLayout(), root = storeRoot();
     // Layout 1 keeps today's folders; layout 2 adds its group folders, each with a README, before the places in them.
-    const folders = layout === 2 ? [root, ...GROUPS.map(group => `${root}/${group}`), ...["tasks", "index", "history", "decisions", "events", "canvases", "memberFolders"].map(place)]
-      : [root, ...["tasks", "index", "history", "decisions", "events", "canvases", "memberFolders"].map(place)];
-    for (const folder of folders) {
+    for (const folder of readmeFolders(layout)) {
       await this.ensureFolder(folder);
       const path = `${folder}/README.md`;
       if (!await this.app.vault.adapter.exists(path)) {
@@ -13437,7 +13427,7 @@ class WorkspaceService {
   }
   async ensurePackFolder() {
     await this.ensureFolder(place("historyPacks")); const path = `${place("historyPacks")}/README.md`;
-    if (!await this.app.vault.adapter.exists(path)) await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\n---\n\n# packs\n\nImmutable packs of settled history records: a body \`<uuid>.json\` with its index \`<uuid>.index.json\`. Orbit reads them together with the loose records. Never edit or remove them.\n\n[History](../README.md)\n`);
+    if (!await this.app.vault.adapter.exists(path)) await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\n---\n\n${packsReadme(currentLayout())}`);
   }
   validateRelations(id, values) {
     const task = target => this.get(target) || this.plugin.journal.get("task", target);
@@ -14310,6 +14300,62 @@ function canvasData(records, { title = "Orbit tasks", actor = "" } = {}) {
 module.exports = { canvasData, MAX_CANVAS_ITEMS };
 
 },
+"orbit-collab-core/store-pages.js": (module, exports) => {
+"use strict";
+// The pages the collaboration store writes about itself where they are missing: README pages for its root, for layout
+// 2's groups and for the places people browse, a README for the history packs, and the task Bases file. Identity's
+// workspace writes them (ensureStore, ensurePackFolder); the store move tells them apart from pages that someone wrote or
+// changed, which survive the move (store-move.js). Pure text helpers with no Obsidian imports; store-layout.js has the
+// places.
+const { GROUPS, rootOf, storePath } = __orbitUse("orbit-collab-core/store-layout.js");
+
+// README pages of the store's folders. Layout 1 keeps the pages it always wrote; layout 2 describes its groups.
+const GROUP_TEXT = {
+  team: "Team settings and people: team.json, the scan scope (scope.json), members.json and the member folder maps (folders/).",
+  records: "What people open: task notes (tasks/) and their Bases view (tasks.base), decision drafts (decisions/), Canvas snapshots (canvases/) and suite release records (releases/).",
+  log: "The append-only log: journal events (events/) and history observations (history/) in one folder per month, their packs (packs/), deletion receipts (purged/) and flags (flags/).",
+  state: "What devices and accounts know: account state (accounts/), device records (devices/), comment anchor hints (anchors/), index snapshots (index/) and sync conflict records (conflicts/).",
+  reports: "Agent run reports.",
+};
+function storeReadme(layout, root, folder) {
+  if (layout !== 2) return folder === root ? "# Collaboration records\n\n[Tasks](tasks/README.md) · [Decision drafts](decisions/README.md) · [Indexes](index/README.md) · [History](history/README.md) · [Events](events/README.md) · [Canvas snapshots](canvases/README.md)\n\nMarkdown task notes are editable. Index snapshots are derived. History and journal events are append-only.\n"
+    : `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[Collaboration index](../README.md)\n`;
+  if (folder === root) return `# Collaboration records\n\nThe Orbit collaboration suite keeps its shared records here, grouped by what they are. Markdown task notes are editable. Index snapshots are derived. History and journal events are append-only. Keep originals and both sides of conflicts.\n\n${GROUPS.map(group => `- [${group}](${group}/README.md): ${GROUP_TEXT[group]}`).join("\n")}\n- \`store.json\`: the layout marker. Its presence tells every Orbit build to read this layout.\n`;
+  const relative = folder.slice(root.length + 1), depth = relative.split("/").length;
+  if (depth === 1) return `# ${relative}\n\n${GROUP_TEXT[relative] || "Managed collaboration records."}\n\n[Collaboration index](../README.md)\n`;
+  return `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[${relative.split("/")[0]}](../README.md) · [Collaboration index](${"../".repeat(depth)}README.md)\n`;
+}
+// The README of the history packs links the history folder's README: its parent in layout 1, a sibling of packs/ in
+// layout 2.
+const packsReadme = layout => `# packs\n\nImmutable packs of settled history records: a body \`<uuid>.json\` with its index \`<uuid>.index.json\`. Orbit reads them together with the loose records. Never edit or remove them.\n\n[History](${layout === 2 ? "../../history/README.md" : "../README.md"})\n`;
+// The task Bases file; its filter names the layout's task folder.
+const tasksBase = layout => `filters:\n  and:\n    - 'file.inFolder("${storePath(layout, "tasks")}")'\n    - 'orbit_kind == "task"'\nproperties:\n  note.orbit_title:\n    displayName: Task\n  note.orbit_assignees:\n    displayName: Assigned to\n  note.orbit_status:\n    displayName: Status\nviews:\n  - type: table\n    name: Tasks\n    order:\n      - orbit_title\n      - orbit_assignees\n      - orbit_status\n      - orbit_priority\n      - orbit_due\n      - orbit_project\n      - orbit_decision\n      - file.name\n  - type: orbit-board\n    name: Board\n`;
+// The folders whose README the store writes, root first; layout 2 adds its group folders before the places in them.
+function readmeFolders(layout) {
+  const root = rootOf(layout), places = ["tasks", "index", "history", "decisions", "events", "canvases", "memberFolders"].map(key => storePath(layout, key));
+  return layout === 2 ? [root, ...GROUPS.map(group => `${root}/${group}`), ...places] : [root, ...places];
+}
+// What the store writes at a path in a layout (a README page without its front matter), or "" where it writes nothing.
+function pageText(layout, path) {
+  if (typeof path !== "string") return "";
+  if (path === storePath(layout, "tasksBase")) return tasksBase(layout);
+  if (path === `${storePath(layout, "historyPacks")}/README.md`) return packsReadme(layout);
+  const folder = path.endsWith("/README.md") ? path.slice(0, -"/README.md".length) : "";
+  return folder && readmeFolders(layout).includes(folder) ? storeReadme(layout, rootOf(layout), folder) : "";
+}
+// A page's text as pages are compared: without its front matter (the dates it was written on) and the destinations of
+// its Markdown links (Obsidian rewrites them when pages move), line endings and outer white space aside.
+const prose = text => String(text).replace(/\r\n?/g, "\n").replace(/^﻿?---\n[\s\S]*?\n---(?:\n|$)/, "")
+  .replace(/\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(?:\s+"[^"\n]*")?\)/g, "]()").trim();
+// Whether a page says what the store writes at its path in a layout.
+function generatedPage(layout, path, text) {
+  const page = pageText(layout, path);
+  return Boolean(page) && typeof text === "string" && prose(text) === prose(page);
+}
+
+module.exports = { GROUP_TEXT, storeReadme, packsReadme, tasksBase, readmeFolders, pageText, prose, generatedPage };
+
+},
 "orbit-collab-core/store-move.js": (module, exports) => {
 "use strict";
 // The store move from layout 1 (Agent/collaboration/) to layout 2 (collaboration/), and the tidy pass that later carries
@@ -14317,16 +14363,22 @@ module.exports = { canvasData, MAX_CANVAS_ITEMS };
 // the move once, on the tie-breaker's device while Orbit Sync is paused, so the team receives it as one commit; the tidy
 // pass on every 0.0.6 device once the vault uses layout 2.
 //
-// Neither ever overwrites a file or rewrites a record's bytes. Markdown, canvas and Bases files move through Obsidian's
-// file manager, so links in notes follow them; other files through the adapter. A name clash with a different file keeps
-// both and is reported. Both are idempotent: run again, they continue where they stopped.
-const { LEGACY_ROOT, ROOT, MARKER, PLACES, storePath, placeOf, migratedPath, monthOf, MONTHLY } = __orbitUse("orbit-collab-core/store-layout.js");
+// Neither ever overwrites a file or rewrites a record's bytes; only a page that the store wrote itself gives way to one
+// that someone changed (isPage). Markdown, canvas and Bases files move through Obsidian's file manager, so links in notes
+// follow them; other files through the adapter. A name clash with a different file keeps both and is reported. Afterwards
+// the relative links of the moved notes that no longer resolve point where their targets went (relink). Both are
+// idempotent: run again, they continue where they stopped.
+const { LEGACY_ROOT, ROOT, MARKER, storePath, placeOf, migratedPath, monthOf, MONTHLY, inLayout } = __orbitUse("orbit-collab-core/store-layout.js");
+const { generatedPage, prose } = __orbitUse("orbit-collab-core/store-pages.js");
 const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
 const fs = require("node:fs");
 const nodePath = require("node:path");
 
-// Files every device writes when missing (README pages and the task Bases file): layout 2 has its own, so legacy copies go.
-const SEED = new Set(["readme", "tasksBase"]);
+// The store's own pages (store-pages.js): the README pages of its root and of its places, and the task Bases file. Every
+// device writes them where they are missing, so a copy the store wrote goes once layout 2 has its own. A page that someone
+// wrote or changed survives: it moves into its layout 2 place, where a page the store wrote gives way to it, or stays
+// beside a different page there and is reported.
+const isPage = place => Boolean(place?.key) && (place.key === "readme" || place.key === "tasksBase" || place.rest === "README.md");
 // Per-device state: one device writes each file, so the newer copy (by modification time) wins; an older device that
 // still writes the legacy folder keeps its marks. Derived files: the layout 2 copy wins, a later scan rewrites it. Either
 // moves when layout 2 has no copy yet.
@@ -14384,6 +14436,20 @@ async function same(adapter, a, b) {
   } catch { return false; }
 }
 
+async function readText(adapter, path) { try { return await adapter.read(path); } catch { return null; } }
+// The task Bases file names its folder in its filter; a moved copy points at layout 2's task folder.
+const retargeted = text => text.split(`file.inFolder("${storePath(1, "tasks")}")`).join(`file.inFolder("${storePath(2, "tasks")}")`);
+// Whether a page is one the store wrote: what either layout writes at its place (a moved copy keeps layout 1's text).
+const written = (path, target, text) => typeof text === "string" && (generatedPage(1, path, text) || generatedPage(2, target, text));
+// What becomes of a legacy page whose layout 2 place is taken: "remove" when the store wrote it or the page there says the
+// same (the task Bases file once repointed), "replace" when the page there is one the store wrote, else "keep" both.
+async function pageClash(adapter, path, target, key) {
+  const [text, other] = await Promise.all([readText(adapter, path), readText(adapter, target)]);
+  if (typeof text !== "string") return "keep";
+  if (written(path, target, text) || (typeof other === "string" && prose(key === "tasksBase" ? retargeted(text) : text) === prose(other))) return "remove";
+  return written(path, target, other) ? "replace" : "keep";
+}
+
 // Whether file `a` was modified after file `b` (false when either has no time).
 async function newerThan(adapter, a, b) {
   try { const [x, y] = await Promise.all([adapter.stat(a), adapter.stat(b)]); return Number(x?.mtime) > Number(y?.mtime); } catch { return false; }
@@ -14438,12 +14504,119 @@ async function removeEmpty(app, folders) {
   }
 }
 
-// The task Bases file names its folder in its filter; a moved copy points at layout 2's task folder.
 async function retargetBase(adapter, path) {
   try {
-    const text = await adapter.read(path), next = text.split(`file.inFolder("${storePath(1, "tasks")}")`).join(`file.inFolder("${storePath(2, "tasks")}")`);
+    const text = await adapter.read(path), next = retargeted(text);
     if (next !== text) await adapter.write(path, next);
   } catch { /* The file keeps its filter; Bases shows no tasks until it is edited. */ }
+}
+
+// ---- Links of moved notes ----
+// Obsidian rewrites the links to a note it moves and most links in it, but not a link whose target went first (a copy the
+// move removed) or moved through the adapter (records), nor always in a long batch. Relative link destinations: Markdown
+// links and embeds, bare or in <angle brackets>, and wikilinks whose path starts with ./ or ../.
+const MARKDOWN_LINK = /\]\((<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\)/g;
+const WIKILINK = /\[\[(\.{1,2}\/[^\]|#^\n]+)/g;
+const NOT_RELATIVE = /^(?:[a-z][a-z0-9+.-]*:|[/#])/i;
+
+// The relative links of a note outside code: { at, length, written } locate the path as written (an anchor after it
+// stays), `path` is decoded and without a trailing slash (`folder`), `bare` when it has no extension (Obsidian adds .md).
+function linksOf(text) {
+  const masked = text.replace(/(`+)[\s\S]*?\1/g, code => code.replace(/[^\n]/g, " ")), links = [];
+  const add = (at, written, wiki, angle) => {
+    const folder = written.endsWith("/"), raw = folder ? written.slice(0, -1) : written;
+    let path = raw;
+    if (!wiki) { try { path = raw.split("/").map(decodeURIComponent).join("/"); } catch { path = raw; } }
+    if (path) links.push({ at, length: written.length, written, path, folder, wiki, angle, bare: !folder && !/\.[^/.]+$/.test(path) });
+  };
+  for (const match of masked.matchAll(MARKDOWN_LINK)) {
+    const angle = match[1].startsWith("<"), destination = angle ? match[1].slice(1, -1) : match[1];
+    if (destination && !NOT_RELATIVE.test(destination)) add(match.index + 2 + (angle ? 1 : 0), destination.split("#")[0], false, angle);
+  }
+  for (const match of masked.matchAll(WIKILINK)) add(match.index + 2, match[1].trimEnd(), true, false);
+  return links;
+}
+// The vault path a relative link names from a folder ("" when it climbs out of the vault).
+function resolveLink(folder, link) {
+  const parts = folder ? folder.split("/") : [];
+  for (const part of link.split("/")) {
+    if (part === "..") { if (!parts.length) return ""; parts.pop(); }
+    else if (part && part !== ".") parts.push(part);
+  }
+  return parts.join("/");
+}
+// The relative link from a folder to a vault path.
+function linkFrom(folder, path) {
+  const from = folder ? folder.split("/") : [], to = path.split("/");
+  let common = 0;
+  while (common < from.length && common < to.length - 1 && from[common] === to[common]) common++;
+  return [...from.slice(common).map(() => ".."), ...to.slice(common)].join("/");
+}
+async function exists(adapter, path) { try { return Boolean(path) && await adapter.exists(path); } catch { return false; } }
+// The vault paths a link may name at a resolved path: Obsidian also finds a note by a link without its .md extension.
+const namesOf = (link, path) => (!path ? [] : link.bare ? [`${path}.md`, path] : [path]);
+async function resolves(adapter, folder, link) {
+  for (const name of namesOf(link, resolveLink(folder, link.path))) if (await exists(adapter, name)) return true;
+  return false;
+}
+// Where the target of a moved note's link is now: the link read from the note's new folder (Obsidian points links at
+// legacy paths that later moved through the adapter) and from its old one, followed through this run's moves (`planned`,
+// legacy path → layout 2 place) or into layout 2; "" when it is nowhere.
+async function whereNow(adapter, link, from, to, planned) {
+  const now = resolveLink(parentOf(to), link.path), before = resolveLink(parentOf(from), link.path);
+  for (const path of [now, before]) {
+    for (const name of namesOf(link, path)) {
+      if (planned.has(name)) return planned.get(name);
+      if (inLayout(name, 1)) {
+        let next = "";
+        try { next = migratedPath(name); } catch { next = ""; }
+        if (await exists(adapter, next)) return next;
+      } else if (path === before && await exists(adapter, name)) return name;
+    }
+  }
+  return "";
+}
+// A link to `path` from a folder, written the way the link it replaces was.
+function linkText(link, folder, path) {
+  const value = linkFrom(folder, link.bare && /\.md$/i.test(path) ? path.slice(0, -".md".length) : path) + (link.folder ? "/" : "");
+  if (link.wiki) return value.startsWith("../") ? value : `./${value}`;
+  return link.angle ? value : value.replace(/[ ()]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+// Writes a note's relinked text, unless the note changed since it was read.
+async function writeNote(app, path, text, next) {
+  const file = app.vault.getAbstractFileByPath(path);
+  if (file && !Array.isArray(file.children) && typeof app.vault.process === "function") {
+    let changed = false;
+    await app.vault.process(file, current => {
+      if (current !== text) return current;
+      changed = true;
+      return next;
+    });
+    return changed;
+  }
+  if (await app.vault.adapter.read(path) !== text) return false;
+  await app.vault.adapter.write(path, next);
+  return true;
+}
+// Points the relative links of moved notes (`moves`: [{ from, to }]) that no longer resolve where their targets went. A
+// link that resolves nowhere stays as written and is listed. Returns { relinked, unresolved: [{ path, link }] }.
+async function relink(app, moves, planned) {
+  const adapter = app.vault.adapter, result = { relinked: 0, unresolved: [] };
+  for (const { from, to } of moves) {
+    try {
+      const text = await adapter.read(to), folder = parentOf(to), edits = [];
+      for (const link of linksOf(text)) {
+        if (await resolves(adapter, folder, link)) continue;
+        const target = await whereNow(adapter, link, from, to, planned), value = target ? linkText(link, folder, target) : "";
+        if (!target) result.unresolved.push({ path: to, link: link.written });
+        else if (value !== link.written) edits.push({ ...link, value });
+      }
+      if (!edits.length) continue;
+      const next = edits.sort((a, b) => b.at - a.at).reduce((current, edit) => current.slice(0, edit.at) + edit.value + current.slice(edit.at + edit.length), text);
+      if (await writeNote(app, to, text, next)) result.relinked += edits.length;
+    } catch { /* The note keeps its links. */ }
+  }
+  return result;
 }
 
 // What the move would do now: files to move, legacy files that could not be filed, and whether layout 2 is in use.
@@ -14453,17 +14626,18 @@ async function plan(app) {
 }
 
 // The move. `progress({ done, total, path })` reports each file. Returns { moved, removed, kept: [{ path, target,
-// reason }], failed: [{ path, reason }], marker } where `marker` says whether store.json was written: only when every
-// legacy file found a place (clashes kept both and count as placed). A file that cannot be filed (a monthly record
-// without a valid time) stops the move before anything moves; a failure while moving leaves the rest for a second run.
+// reason }], failed: [{ path, reason }], relinked, unresolved: [{ path, link }], marker } where `relinked` counts the
+// links of moved notes that now point where their targets went, `unresolved` lists those that resolve nowhere, and
+// `marker` says whether store.json was written: only when every legacy file found a place (clashes kept both and count
+// as placed). A file that cannot be filed (a monthly record without a valid time) stops the move before anything moves;
+// a failure while moving leaves the rest for a second run.
 async function moveStore(app, { actor, at = new Date().toISOString(), progress = () => {} } = {}) {
-  const adapter = app.vault.adapter, result = { moved: 0, removed: 0, kept: [], failed: [], marker: false };
+  const adapter = app.vault.adapter, result = { moved: 0, removed: 0, kept: [], failed: [], relinked: 0, unresolved: [], marker: false };
   const { files, folders } = await walk(adapter, LEGACY_ROOT);
-  const work = files.filter(path => !IGNORED.has(nameOf(path)));
+  const work = files.filter(path => !IGNORED.has(nameOf(path))), moves = [];
   // Every file must have a place before the first one moves, so a record without a time never leaves a half move.
   const places = new Map();
   for (const path of work) {
-    if (path === storePath(1, "readme")) continue;
     const place = await targetOf(adapter, path);
     if (!place.problem) { try { checkPlace(adapter.getBasePath?.(), path); checkPlace(adapter.getBasePath?.(), place.target); } catch (error) { place.problem = error.message; } }
     if (place.problem) result.failed.push({ path, reason: place.problem }); else places.set(path, place);
@@ -14474,20 +14648,25 @@ async function moveStore(app, { actor, at = new Date().toISOString(), progress =
     progress({ done, total: work.length, path });
     done++;
     try {
-      // The legacy store's own README links layout 1 folders; layout 2 writes its own page.
-      if (path === storePath(1, "readme")) { await removeFile(app, path); result.removed++; continue; }
-      const place = places.get(path);
+      const place = places.get(path), page = isPage(placeOf(path));
+      // The root README that the store wrote links layout 1 folders, and layout 2 writes its own page; one that someone
+      // wrote moves like the other pages.
+      if (path === storePath(1, "readme") && written(path, place.target, await readText(adapter, path))) { await removeFile(app, path); result.removed++; continue; }
       if (await adapter.exists(place.target)) {
-        if (await same(adapter, path, place.target)) { await removeFile(app, path); result.removed++; }
-        else result.kept.push({ path, target: place.target, reason: "clash" });
-        continue;
+        const outcome = await same(adapter, path, place.target) ? "remove" : page ? await pageClash(adapter, path, place.target, place.key) : "keep";
+        if (outcome === "remove") { await removeFile(app, path); result.removed++; continue; }
+        if (outcome === "keep") { result.kept.push({ path, target: place.target, reason: "clash" }); continue; }
+        await removeFile(app, place.target);
       }
       await moveFile(app, path, place.target);
       if (place.key === "tasksBase") await retargetBase(adapter, place.target);
+      if (/\.md$/i.test(path)) moves.push({ from: path, to: place.target });
       result.moved++;
     } catch (error) { result.failed.push({ path, reason: error?.message || String(error) }); }
   }
   progress({ done, total: work.length, path: "" });
+  // Before the marker, so every build that switches finds the moved notes' links in place.
+  Object.assign(result, await relink(app, moves, new Map([...places].map(([path, place]) => [path, place.target]))));
   if (!result.failed.length) {
     await ensureFolder(adapter, ROOT);
     await adapter.write(MARKER, `${JSON.stringify({ schema: 1, layout: 2, from: LEGACY_ROOT, movedBy: actor, movedAt: at }, null, 2)}\n`);
@@ -14497,30 +14676,36 @@ async function moveStore(app, { actor, at = new Date().toISOString(), progress =
   return result;
 }
 
-// The tidy pass in layout 2 (see the file comment). Returns { moved, removed, kept: [{ path, target, reason }] }; a kept
-// file is an immutable record whose layout 2 copy differs, or one that cannot be filed.
+// The tidy pass in layout 2 (see the file comment). Returns { moved, removed, kept: [{ path, target, reason }], relinked,
+// unresolved: [{ path, link }] } as the move does; a kept file is a record or a changed page whose layout 2 copy differs,
+// or one that cannot be filed.
 async function tidyLegacy(app) {
-  const adapter = app.vault.adapter, result = { moved: 0, removed: 0, kept: [] };
+  const adapter = app.vault.adapter, result = { moved: 0, removed: 0, kept: [], relinked: 0, unresolved: [] };
   if (!await adapter.exists(MARKER)) return result;
-  const { files, folders } = await walk(adapter, LEGACY_ROOT);
+  const { files, folders } = await walk(adapter, LEGACY_ROOT), moves = [], planned = new Map();
   for (const path of files) {
     if (IGNORED.has(nameOf(path))) continue;
     try {
-      const place = placeOf(path), key = place?.key || "";
-      if (SEED.has(key) || (key && PLACES[key] && nameOf(path) === "README.md" && !place.rest.includes("/"))) { await removeFile(app, path); result.removed++; continue; }
+      const place = placeOf(path), key = place?.key || "", page = isPage(place);
       const found = await targetOf(adapter, path);
       if (found.problem) { result.kept.push({ path, target: "", reason: found.problem }); continue; }
+      planned.set(path, found.target);
+      if (page && written(path, found.target, await readText(adapter, path))) { await removeFile(app, path); result.removed++; continue; }
       if (await adapter.exists(found.target)) {
-        if (await same(adapter, path, found.target) || DERIVED.has(key) || (PER_DEVICE.has(key) && !await newerThan(adapter, path, found.target))) { await removeFile(app, path); result.removed++; }
-        else if (PER_DEVICE.has(key)) { await removeFile(app, found.target); await moveFile(app, path, found.target); result.moved++; }
-        else result.kept.push({ path, target: found.target, reason: "clash" });
-        continue;
+        // Pages are compared by what they say; of per-device state the newer copy stays, of derived files layout 2's.
+        const outcome = await same(adapter, path, found.target) ? "remove" : page ? await pageClash(adapter, path, found.target, key)
+          : DERIVED.has(key) || (PER_DEVICE.has(key) && !await newerThan(adapter, path, found.target)) ? "remove" : PER_DEVICE.has(key) ? "replace" : "keep";
+        if (outcome === "remove") { await removeFile(app, path); result.removed++; continue; }
+        if (outcome === "keep") { result.kept.push({ path, target: found.target, reason: "clash" }); continue; }
+        await removeFile(app, found.target);
       }
       await moveFile(app, path, found.target);
       if (found.key === "tasksBase") await retargetBase(adapter, found.target);
+      if (/\.md$/i.test(path)) moves.push({ from: path, to: found.target });
       result.moved++;
     } catch (error) { result.kept.push({ path, target: "", reason: error?.message || String(error) }); }
   }
+  Object.assign(result, await relink(app, moves, planned));
   await removeEmpty(app, folders);
   return result;
 }

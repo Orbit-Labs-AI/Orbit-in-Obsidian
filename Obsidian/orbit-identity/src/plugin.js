@@ -811,7 +811,7 @@ class OrbitIdentityPlugin extends Plugin {
     if (layout === 1 && !this.storeMoving) { try { unfinished = (await walk(adapter, STORE_ROOT)).files.length > 0; } catch { unfinished = false; } }
     return { layout, ready, waiting, waitingDevices: devices, legacy, members, unfinished, tieBreaker: this.team().tieBreaker, moving: this.storeMoving,
       progress: this.storeMoving ? { done: state.done, total: state.total } : null, movedBy: marker?.movedBy || "", movedAt: marker?.movedAt || "",
-      last: state.result ? { ...state.result, kept: state.result.kept.slice(0, 50), failed: (state.result.failed || []).slice(0, 50) } : null, error: state.error };
+      last: state.result ? { ...state.result, kept: state.result.kept.slice(0, 50), failed: (state.result.failed || []).slice(0, 50), unresolved: (state.result.unresolved || []).slice(0, 50) } : null, error: state.error };
   }
 
   storeChanged() {
@@ -884,7 +884,8 @@ class OrbitIdentityPlugin extends Plugin {
       await this.layoutSwitched(2);
       new Notice(result.kept.length
         ? t("Orbit moved its shared records to {path}. {count} file(s) kept both copies because of a name clash; see Identity's settings.", { path: `${STORE_ROOT}/`, count: result.kept.length })
-        : t("Orbit moved its shared records to {path}.", { path: `${STORE_ROOT}/` }), 10000);
+        : result.unresolved?.length ? t("Orbit moved its shared records to {path}. {count} link(s) in moved notes point to no file; see Identity's settings.", { path: `${STORE_ROOT}/`, count: result.unresolved.length })
+          : t("Orbit moved its shared records to {path}.", { path: `${STORE_ROOT}/` }), 10000);
       return this.storeStatus();
     } catch (error) {
       this.storeState.error = messageOf(error);
@@ -2444,6 +2445,10 @@ class IdentitySettingsTab extends PluginSettingTab {
       if (status.last?.kept?.length) {
         const body = banner(box, "warning", t("{count} file(s) kept both copies because of a name clash:", { count: status.last.kept.length }));
         for (const item of status.last.kept.slice(0, 10)) body.createDiv({ cls: "orbit-identity-banner-fix", text: `${item.path} → ${item.target}` });
+      }
+      if (status.last?.unresolved?.length) {
+        const body = banner(box, "warning", t("{count} link(s) in moved notes point to no file and stay as they were:", { count: status.last.unresolved.length }));
+        for (const item of status.last.unresolved.slice(0, 10)) body.createDiv({ cls: "orbit-identity-banner-fix", text: `${item.path}: ${item.link}` });
       }
       if (status.layout === 1) {
         const list = box.createDiv({ cls: "orbit-identity-readiness" });

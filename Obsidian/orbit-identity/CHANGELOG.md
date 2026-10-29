@@ -2,6 +2,10 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+- **A store move that keeps people's pages.** Moving the store keeps the README pages and `tasks.base` that someone wrote or changed, in place of the pages Orbit writes, points the relative links of moved notes where their targets went, and lists the links that resolve nowhere in the team settings, in the move's notice and in `store.status` (`last.unresolved`). The tidy pass on every device follows the same rules.
+
 ## 0.0.7 — 2026-10-29
 Carries Orbit Collab 0.0.7: device records name the suite build `0.0.7+2026.10.29`. The build includes the shared translations of Board's **Resolve discussion** and the license notice that names Orbit Labs.
 

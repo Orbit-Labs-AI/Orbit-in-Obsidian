@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+- **The store move keeps changed pages.** The move to layout 2 and the tidy pass drop a README page or `tasks.base` only when Orbit wrote it; the new `store-pages.js` holds the text of the store's own pages, compared apart from front matter and link destinations. A page that someone wrote or changed, such as a hand-written root README, moves into its layout 2 place, where a page Orbit wrote gives way to it; beside a different page it stays and is listed. A legacy page that Orbit wrote no longer counts as a name clash when layout 2 already has its page.
+- **Moved notes keep working links.** After the move and the tidy pass, each relative link in a moved Markdown note that no longer resolves points where its target went (Markdown links and embeds, wikilinks that start with `./` or `../`). Links that resolve nowhere stay as written; the result lists them (`unresolved`) beside the number of rewritten links (`relinked`).
+- **History packs README in layout 2.** Its link to the history README now resolves in layout 2 (`../../history/README.md`).
+
 ## 0.0.7 — 2026-10-29
 Round "Feature 2", with the maintainer's review decisions of 2026-10-29: the person in charge can resolve a whole discussion, a new subtask follows its parent's lane, overdue to-dos come first, Tweet Card keeps two settings per device in TeamHub, and the license names Orbit Labs.
 
