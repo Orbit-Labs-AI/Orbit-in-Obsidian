@@ -8,6 +8,14 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 - **Moved notes keep working links.** After the move and the tidy pass, each relative link in a moved Markdown note that no longer resolves points where its target went (Markdown links and embeds, wikilinks that start with `./` or `../`). Links that resolve nowhere stay as written; the result lists them (`unresolved`) beside the number of rewritten links (`relinked`).
 - **History packs README in layout 2.** Its link to the history README now resolves in layout 2 (`../../history/README.md`).
 
+## 0.0.8 — 2026-10-29
+Round "Bug Fix 4": mentions that are written again notify again and can be sent again on purpose, and two problems of store layout 2 are fixed.
+
+- **Mentions written again notify again.** Each mention is still announced once by default. A new mention line unlike every removed mention line (Dice similarity below 0.8) is now a new mention even when the reader's count did not rise, so a section that is erased and written again (an update notice, a weekly summary) mentions its members again, while a typo fix stays quiet. `orbit_notify_rewrites: false` keeps a page to rising counts.
+- **Re-sending mentions.** Raising a page's `orbit_notify_round` announces every mention in it again, once per round, when the member who raised it may: the page's owner and contributors, the team's maintainers (`analyzeBatch`'s new `maintainers`) and the logins in `orbit_notify_senders` (`all` lets every member). Every reader's device decides from the page as it was before the change (`mayResend`). The property model gains `orbit_notify_round` (number), `orbit_notify_senders` (multitext, merged as a set) and `orbit_notify_rewrites` (checkbox).
+- **Member folders in layout 2.** Member-folder operations no longer fail with "A member-folder path is excluded by the shared scope" when the scope excludes `collaboration/`, as the default scope does: the store's ownership maps are checked without scope exclusions. Task creation, which goes through them, works again in such vaults.
+- **History packing after a store move.** A packing pass that a store move interrupted runs again in the new layout instead of reporting "Orbit could not pack older task history records" until the next restart.
+
 ## 0.0.7 — 2026-10-29
 Round "Feature 2", with the maintainer's review decisions of 2026-10-29: the person in charge can resolve a whole discussion, a new subtask follows its parent's lane, overdue to-dos come first, Tweet Card keeps two settings per device in TeamHub, and the license names Orbit Labs.
 

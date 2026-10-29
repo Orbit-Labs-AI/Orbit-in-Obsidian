@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-为**独立的 Obsidian 桌面插件**提供共享协议、Markdown 工作区服务、可重复构建、本地 Agent CLI 与离线检查。本目录不能作为插件安装。**作为 Orbit 协作套件 0.0.7 一起发布（Identity、Board、Decisions 0.0.7；Comments、Notify、Sync 0.0.6；Split Explorer 0.0.7、Diagrams 0.0.2 和 Tweet Card 0.0.5，套件的第七、第八和第九个插件）。请将所有已安装的 Orbit 插件与当前 Identity 构建同时更新。** 协议 API 版本 1 与插件版本不同。
+为**独立的 Obsidian 桌面插件**提供共享协议、Markdown 工作区服务、可重复构建、本地 Agent CLI 与离线检查。本目录不能作为插件安装。**作为 Orbit 协作套件 0.0.8 一起发布（Identity、Board、Decisions 0.0.8；Comments、Notify、Sync 0.0.7；Split Explorer 0.0.7、Diagrams 0.0.2 和 Tweet Card 0.0.5，套件的第七、第八和第九个插件）。请将所有已安装的 Orbit 插件与当前 Identity 构建同时更新。** 协议 API 版本 1 与插件版本不同。
 
 | 插件 | 职责 |
 | --- | --- |

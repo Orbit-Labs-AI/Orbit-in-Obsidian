@@ -943,6 +943,8 @@ class OrbitIdentityPlugin extends Plugin {
     // The new layout's README pages and task Bases file, so the store explains itself right after the move or pull.
     if (this.getActor() && !this.storeMoving) { try { await this.workspaceService.ensureStore(); } catch { /* Written with the next store write. */ } }
     this.workspaceService.schedule();
+    // History packing that the move interrupted runs in the new layout.
+    this.workspaceService.schedulePacking?.();
     try { await this.refresh(); } catch { /* Problems stay in the status bar. */ }
     this.app.workspace.trigger("orbit-workspace:changed");
     this.storeChanged();
@@ -2624,6 +2626,7 @@ const ORDER = Object.freeze([
   "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
   "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision",
   "orbit_document_id",
+  "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites",
   "workspace",
   "aliases", "tags", "cssclasses",
   "sources",
@@ -2633,18 +2636,19 @@ const TYPES = Object.freeze({
   orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
   orbit_kind: "text", orbit_owner: "text", orbit_member: "text", orbit_folder_token: "text",
   orbit_permission: "text", orbit_editors: "multitext", orbit_assignees: "multitext", orbit_status: "text", orbit_priority: "text",
-  orbit_due: "date", orbit_decision: "text", orbit_document_id: "text", workspace: "text",
+  orbit_due: "date", orbit_decision: "text", orbit_document_id: "text",
+  orbit_notify_round: "number", orbit_notify_senders: "multitext", orbit_notify_rewrites: "checkbox", workspace: "text",
   aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
 });
 // Keys whose lists merge as sets across devices (Orbit Sync's front matter merge): a value one side added stays, a value
 // one side removed goes. `updated` merges to the later date. Every other key merges as a whole value.
-const SET_KEYS = Object.freeze(["Author", "Agent", "orbit_reviewers", "orbit_assignees", "orbit_editors", "aliases", "tags", "cssclasses", "sources"]);
+const SET_KEYS = Object.freeze(["Author", "Agent", "orbit_reviewers", "orbit_assignees", "orbit_editors", "orbit_notify_senders", "aliases", "tags", "cssclasses", "sources"]);
 const LATEST_KEYS = Object.freeze(["updated"]);
 // The fields each kind of document carries. `required` are written when a note of that kind is created or normalized;
 // `optional` may appear. Agent files take only dates (memory facts add `sources`).
 const KINDS = Object.freeze({
-  human: { required: ["added", "updated", "Author"], optional: ["orbit_owner", "Agent", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision", "orbit_document_id", "workspace", "aliases", "tags", "cssclasses", "created"] },
-  "agent-page": { required: ["added", "updated", "Author", "Agent", "origin", "orbit_reviewers"], optional: ["status", "orbit_review", "orbit_review_round", "orbit_review_decision", "orbit_owner", "orbit_document_id", "workspace", "aliases", "tags", "cssclasses", "sources"] },
+  human: { required: ["added", "updated", "Author"], optional: ["orbit_owner", "Agent", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "created"] },
+  "agent-page": { required: ["added", "updated", "Author", "Agent", "origin", "orbit_reviewers"], optional: ["status", "orbit_review", "orbit_review_round", "orbit_review_decision", "orbit_owner", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources"] },
   "member-board": { required: ["added", "updated", "Author", "orbit_kind", "orbit_owner", "orbit_member"], optional: ["orbit_folder_token"] },
   "agent-file": { required: ["added", "updated"], optional: ["sources", "status", "workspace", "name", "description"] },
 });
@@ -6951,6 +6955,13 @@ module.exports = {
   "This action is not available for that to-do.": "这条待办没有这个操作。",
   "read must be true or false.": "read 必须是 true 或 false。",
   "This release has no update prompt.": "这个版本没有更新提示词。",
+  "Send this page's mentions again": "重新发送本页提及",
+  "Send mentions again": "重新发送提及",
+  "Choose a Markdown page that Orbit may read.": "请选择 Orbit 可以读取的 Markdown 页面。",
+  "Fix this page's properties first.": "请先修复这个页面的属性。",
+  "Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.": "只有页面的所有者和贡献者、团队维护者，以及页面 orbit_notify_senders 列出的成员可以重新发送提及。",
+  "This page mentions nobody.": "这个页面没有提及任何人。",
+  "This page's mentions go out again (round {round}) once Orbit Sync shares the change.": "Orbit Sync 共享这次修改后，本页的提及会再次发出（第 {round} 轮）。",
 };
 
 },
@@ -9293,7 +9304,7 @@ const { randomUUID } = require("node:crypto");
 const { parseYaml } = require("obsidian");
 const { validLogin } = __orbitUse("orbit-collab-core/core.js");
 const { assertPhysicalPath, splitFrontmatter, hiddenPath } = __orbitUse("orbit-collab-core/markdown.js");
-const { place } = __orbitUse("orbit-collab-core/store-layout.js");
+const { place, inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { MANAGED_NOTICE } = __orbitUse("orbit-collab-core/personal-tasks.js");
 const { documentPolicy } = __orbitUse("orbit-collab-core/document-metadata.js");
 const { validateAlias } = __orbitUse("orbit-collab-core/people.js");
@@ -9333,7 +9344,9 @@ class MemberFolders {
   guard(actor, path, file = false) {
     if (this.actor() !== actor) throw new Error(t("Identity changed before the member-folder operation."));
     this.plugin.validateNotePath(file ? (/\.md$/i.test(path) ? path : `${path}.md`) : `${path}/orbit-check.md`);
-    if (this.app.metadataCache?.isUserIgnored?.(path) || [...(this.plugin.settings.excludedFolders || []), ...(this.plugin.workspaceService.scope?.excludedFolders || [])].some(folder => under(path, folder))) {
+    // The ownership maps live in the store, whose root the default scope excludes (collaboration/): exclusions keep
+    // member folders out of reach, never Orbit's own records.
+    if (!inStore(path) && (this.app.metadataCache?.isUserIgnored?.(path) || [...(this.plugin.settings.excludedFolders || []), ...(this.plugin.workspaceService.scope?.excludedFolders || [])].some(folder => under(path, folder)))) {
       throw new Error(t("A member-folder path is excluded by the shared scope: {path}", { path }));
     }
     const base = this.app.vault.adapter.getBasePath?.();
@@ -9351,7 +9364,7 @@ class MemberFolders {
   checkFile(actor, path) {
     this.guard(actor, path, true);
     if (/\.md$/i.test(path)) this.plugin.validateNotePath(path);
-    if ((this.plugin.workspaceService.scope?.excludedFolders || []).some(folder => under(path, folder))) throw new Error(t("A member-folder path is excluded by the shared scope: {path}", { path }));
+    if (!inStore(path) && (this.plugin.workspaceService.scope?.excludedFolders || []).some(folder => under(path, folder))) throw new Error(t("A member-folder path is excluded by the shared scope: {path}", { path }));
   }
   // The rule that hides this member's own managed files, if any: a shared or local excluded folder, or Excluded files.
   exclusion(login, label) {
@@ -13411,10 +13424,23 @@ class WorkspaceService {
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error("History limit must be 1–500.");
     return this.historyStore.query(id, limit);
   }
-  // Packs this device's settled history once per session, a few minutes after start; it yields to every scan.
+  // Packs this device's settled history once per session, a few minutes after start; it yields to every scan. A store
+  // move holds every write, so a pass that meets one is not spent: it runs again in the new layout (Identity schedules it
+  // after the switch; a pass that fails after the switch reschedules itself).
   schedulePacking() {
     if (this.packTimer || this.packStarted || this.disposed) return;
-    this.packTimer = setTimeout(() => { this.packTimer = null; void this.packHistory().catch(error => { this.packResult = { error: error.message }; }); }, PACK_DELAY_MS);
+    this.packTimer = setTimeout(() => {
+      this.packTimer = null;
+      const layout = currentLayout();
+      void this.packHistory().catch(error => {
+        if (this.plugin.storeMoving || currentLayout() !== layout) {
+          this.packStarted = false; this.packResult = null;
+          if (!this.plugin.storeMoving) this.schedulePacking();
+          return;
+        }
+        this.packResult = { error: error.message };
+      });
+    }, PACK_DELAY_MS);
     this.packTimer?.unref?.();
   }
   async packHistory({ now = Date.now() } = {}) {

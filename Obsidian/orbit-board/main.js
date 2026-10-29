@@ -5555,6 +5555,13 @@ module.exports = {
   "This action is not available for that to-do.": "这条待办没有这个操作。",
   "read must be true or false.": "read 必须是 true 或 false。",
   "This release has no update prompt.": "这个版本没有更新提示词。",
+  "Send this page's mentions again": "重新发送本页提及",
+  "Send mentions again": "重新发送提及",
+  "Choose a Markdown page that Orbit may read.": "请选择 Orbit 可以读取的 Markdown 页面。",
+  "Fix this page's properties first.": "请先修复这个页面的属性。",
+  "Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.": "只有页面的所有者和贡献者、团队维护者，以及页面 orbit_notify_senders 列出的成员可以重新发送提及。",
+  "This page mentions nobody.": "这个页面没有提及任何人。",
+  "This page's mentions go out again (round {round}) once Orbit Sync shares the change.": "Orbit Sync 共享这次修改后，本页的提及会再次发出（第 {round} 轮）。",
 };
 
 },

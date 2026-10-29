@@ -26,12 +26,13 @@ SOFTWARE.
 const __orbitModules = {
 "orbit-notify/src/plugin.js": (module, exports) => {
 "use strict";
-const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, Modal, Component, MarkdownRenderer, Keymap, Platform, setIcon, parseYaml } = require("obsidian");
+const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, Modal, Component, MarkdownRenderer, Keymap, Platform, TFile, setIcon, parseYaml } = require("obsidian");
 const { createNotifier } = __orbitUse("orbit-collab-core/native-notification.js");
 const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId, cluster, KINDS } = __orbitUse("orbit-collab-core/notifications.js");
 const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, MENTION_REASONS, todoSection, activitySection } = __orbitUse("orbit-collab-core/notify-sections.js");
 const { revealChange } = __orbitUse("orbit-collab-core/changes.js");
-const { archivedPath, protectedPath, safePath, mentionSpans } = __orbitUse("orbit-collab-core/markdown.js");
+const { archivedPath, protectedPath, safePath, mentionSpans, splitFrontmatter } = __orbitUse("orbit-collab-core/markdown.js");
+const { mayResend, notifyRound } = __orbitUse("orbit-collab-core/activity.js");
 const { validLogin } = __orbitUse("orbit-collab-core/core.js");
 const { digest } = __orbitUse("orbit-collab-core/markdown.js");
 const { place, inStore, recordFile, followLayout } = __orbitUse("orbit-collab-core/store-layout.js");
@@ -990,7 +991,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         } });
       // A feed that starts from scratch on a new device or after the upgrade: everything before the account's first such
       // start counts as read, so the rebuilt history arrives without a flood of unread rows.
-      this.feed = new ActivityFeed({ app: this.app, delivery: this.delivery, current: (actor, api) => this.current(actor, api), parseYaml,
+      this.feed = new ActivityFeed({ app: this.app, delivery: this.delivery, current: (actor, api) => this.current(actor, api), parseYaml, maintainers: () => this.maintainerLogins(),
         onStart: actor => {
           const store = this.store(actor);
           if (store.memory) { (this.pendingStart ||= {})[actor] ||= Date.now(); return; }
@@ -1006,6 +1007,16 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.addCommand({ id: "send-test-banner", name: t("Send test banner"), callback: () => { void this.run(() => this.sendTest()); } });
     this.addCommand({ id: "retry-banners", name: t("Retry failed banners"), callback: () => { void this.run(() => this.retry()); } });
     this.addCommand({ id: "mark-all-read", name: t("Mark all activity read"), callback: () => { void this.run(() => this.markAllRead()); } });
+    this.addCommand({ id: "resend-mentions", name: t("Send this page's mentions again"), checkCallback: checking => {
+      const file = this.app.workspace.getActiveFile();
+      if (!(file instanceof TFile) || file.extension !== "md") return false;
+      if (!checking) void this.run(() => this.resendMentions(file.path));
+      return true;
+    } });
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
+      if (!this.active || !(file instanceof TFile) || file.extension !== "md") return;
+      menu.addItem(item => item.setTitle(t("Send mentions again")).setIcon("bell-ring").onClick(() => { void this.run(() => this.resendMentions(file.path)); }));
+    }));
     for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-sync:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.schedule()));
     // Orbit Sync says when the team settings' management changed (who may edit them); the settings tab follows.
     this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.()));
@@ -1708,6 +1719,31 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     try { const file = this.app.vault.getAbstractFileByPath(path); return !["personal-tasks", "personal-board"].includes(file && this.app.metadataCache.getFileCache(file)?.frontmatter?.orbit_kind); }
     catch { return false; }
   }
+  // The team's maintainers (tools/obsidian/sync.json), who may always send a page's mentions again; [] without the file.
+  async maintainerLogins() {
+    try { const config = JSON.parse(await this.app.vault.adapter.read("tools/obsidian/sync.json")); return Array.isArray(config?.maintainers) ? config.maintainers.filter(validLogin) : []; }
+    catch { return []; }
+  }
+  // Sends a page's mentions again by raising its orbit_notify_round: once Orbit Sync shares the change, every member the
+  // page mentions (everyone, for @all) gets a new mention row. Each reader's device checks again who raised the round
+  // (activity.js mayResend), so the page as it is now decides here too.
+  async resendMentions(path, { notice = true } = {}) {
+    const api = this.provider(), actor = api?.getActor();
+    if (!actor || !this.current(actor, api)) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
+    const file = typeof path === "string" ? this.app.vault.getAbstractFileByPath(path) : null;
+    if (!(file instanceof TFile) || file.extension !== "md" || !this.allowed(file.path, api)) throw new Error("Choose a Markdown page that Orbit may read.");
+    const raw = await this.app.vault.read(file);
+    let properties = {}, body = raw;
+    try { ({ properties, body } = splitFrontmatter(raw, parseYaml)); } catch { throw new Error("Fix this page's properties first."); }
+    if (!mayResend(actor, properties || {}, await this.maintainerLogins())) {
+      throw new Error("Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.");
+    }
+    if (!mentionSpans(body, api.getMembers()).length) throw new Error("This page mentions nobody.");
+    let round = 0;
+    await this.app.fileManager.processFrontMatter(file, front => { round = notifyRound(front) + 1; front.orbit_notify_round = round; });
+    if (notice) new Notice(t("This page's mentions go out again (round {round}) once Orbit Sync shares the change.", { round }));
+    return { path: file.path, round };
+  }
   allowed(path, api = this.provider()) {
     try { return typeof path === "string" && safePath(path) && !protectedPath(path) && !archivedPath(path, this.app) && Boolean(api?.workspace?.allowedSource?.(path)); }
     catch { return false; }
@@ -2092,6 +2128,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
     if (input.operation === "notify.review") return this.reviewRequest(input);
     if (input.operation === "notify.list") return this.listRequest();
+    if (input.operation === "notify.resend") {
+      const unknown = Object.keys(input).filter(key => !["operation", "path"].includes(key));
+      if (unknown.length) throw new Error(`Unknown notify.resend fields: ${unknown.join(", ")}.`);
+      return this.resendMentions(input.path, { notice: false });
+    }
     if (["notify.read", "notify.archive", "notify.restore"].includes(input.operation)) {
       const allowed = input.operation === "notify.read" ? ["operation", "ids", "read"] : ["operation", "ids"];
       const unknown = Object.keys(input).filter(key => !allowed.includes(key));
@@ -3299,6 +3340,13 @@ module.exports = {
   "This action is not available for that to-do.": "这条待办没有这个操作。",
   "read must be true or false.": "read 必须是 true 或 false。",
   "This release has no update prompt.": "这个版本没有更新提示词。",
+  "Send this page's mentions again": "重新发送本页提及",
+  "Send mentions again": "重新发送提及",
+  "Choose a Markdown page that Orbit may read.": "请选择 Orbit 可以读取的 Markdown 页面。",
+  "Fix this page's properties first.": "请先修复这个页面的属性。",
+  "Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.": "只有页面的所有者和贡献者、团队维护者，以及页面 orbit_notify_senders 列出的成员可以重新发送提及。",
+  "This page mentions nobody.": "这个页面没有提及任何人。",
+  "This page's mentions go out again (round {round}) once Orbit Sync shares the change.": "Orbit Sync 共享这次修改后，本页的提及会再次发出（第 {round} 轮）。",
 };
 
 },
@@ -5286,6 +5334,21 @@ function dice(a, b) {
   for (let i = 0; i < b.length - 1; i++) { const gram = b.slice(i, i + 2), left = grams.get(gram); if (left) { hits++; grams.set(gram, left - 1); } }
   return (2 * hits) / (a.length + b.length - 2);
 }
+// Sending a page's mentions again: raising its `orbit_notify_round` announces every mention in it once more, once per
+// round. The page's owner and contributors, the team's maintainers and the logins the page lists in
+// `orbit_notify_senders` may do it (`all` lets every member); otherwise each mention is announced once.
+const notifyRound = properties => { const value = Number(properties?.orbit_notify_round); return Number.isSafeInteger(value) && value > 0 ? value : 0; };
+function notifySenders(properties) {
+  const value = properties?.orbit_notify_senders, list = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+  return list.filter(item => typeof item === "string").map(item => item.trim().replace(/^@/, "").toLowerCase()).filter(Boolean);
+}
+function mayResend(login, properties = {}, maintainers = []) {
+  if (!validLogin(login)) return false;
+  const senders = notifySenders(properties), team = (Array.isArray(maintainers) ? maintainers : []).map(item => String(item).toLowerCase());
+  return team.includes(login) || documentOwner(properties) === login || documentAuthors(properties).includes(login) || senders.includes("all") || senders.includes(login);
+}
+// The file line (1-based) of `orbit_notify_round` in a page's front matter, or 0.
+const roundLine = prefix => { const index = String(prefix || "").split("\n").findIndex(text => /^orbit_notify_round\s*:/.test(text)); return index < 0 ? 0 : index + 1; };
 async function planBatch({ git, cursor }) {
   const head = await git.head();
   if (!head) return { action: "none", head: null };
@@ -5302,7 +5365,7 @@ async function planBatch({ git, cursor }) {
 // only the diff of those paths, only rows whose sender is the change's author ("<login>" or "email:<address>"), row IDs
 // keyed by the change instead of the batch head, and the change's last commit time as the rows' time. commits (optional)
 // are the batch's commits as git.log returns them, so a caller that already read them saves a Git call.
-async function analyzeBatch({ git, actor, members = [], base, head, allowed, parseYaml, journal, locate = null, limits = { maxPaths: 2000, bulkFiles: 20 }, scope = null, commits: given = null }) {
+async function analyzeBatch({ git, actor, members = [], base, head, allowed, parseYaml, journal, locate = null, limits = { maxPaths: 2000, bulkFiles: 20 }, scope = null, commits: given = null, maintainers = [] }) {
   if (!validLogin(actor) || !SHA.test(base || "") || !SHA.test(head || "")) throw new Error("Activity needs a reader login and base and head commits.");
   if (typeof allowed !== "function" || typeof parseYaml !== "function") throw new Error("Activity needs Identity's scope predicate and parseYaml.");
   const maxPaths = limit(limits?.maxPaths, 2000), bulkFiles = limit(limits?.bulkFiles, 20), budget = Number.isFinite(limits?.budget) && limits.budget > 0 ? limits.budget : Infinity;
@@ -5673,12 +5736,24 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
         ...(endLine > line ? { endLine } : {}), ...keys, ...(since ? { base: since } : {}), ...change });
     };
 
-    // Mentions: the reader's count must rise; the new occurrences come from lines whose text is not in the old line multiset.
-    let wanted = 0, candidates = [], counted = new Map();
+    // Mentions, each announced once by default: the reader's count must rise, and the new occurrences come from lines whose
+    // text is not in the old line multiset. Content written anew counts too: a mention line unlike every removed mention
+    // line (a section that is erased and written again) announces even when the count did not rise, while a light edit of
+    // a mention line stays quiet; `orbit_notify_rewrites: false` keeps a page to rising counts. A re-send announces every
+    // mention in the page again, sent by the member who raised the round; the page as it was decides whether they may.
+    let wanted = 0, candidates = [], counted = new Map(), resend = null;
     if (after) {
       const oldLines = before ? mentionLines(before.body) : new Map(), newLines = mentionLines(after.body);
       wanted = total(newLines) - total(oldLines);
-      if (wanted > 0) {
+      const round = notifyRound(after.properties);
+      if (before && newLines.size && round > notifyRound(before.properties)) {
+        const line = roundLine(after.prefix), author = !line ? null : sole || (await git.blame(head, path, [line])).get(line) || null;
+        if (author?.login && mayResend(author.login, before.properties, maintainers)) resend = { round, author };
+      }
+      if (resend) {
+        wanted = total(newLines);
+        for (const [j, entry] of [...newLines].sort((p, q) => p[0] - q[0])) candidates.push({ j, key: after.keys[j], entry, similar: false });
+      } else if (newLines.size) {
         const added = new Set(all.flatMap(h => range(h.b0, h.b1))), removed = new Set(all.flatMap(h => range(h.a0, h.a1))), moved = new Map();
         for (const i of removed) { const key = before.keys[i]; if (key) moved.set(key, (moved.get(key) || 0) + 1); }
         for (const [j, entry] of [...newLines].sort((p, q) => p[0] - q[0])) {
@@ -5688,8 +5763,12 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
           candidates.push({ j, key, entry, similar: false });
         }
         const previous = before ? [...oldLines.keys()].filter(i => removed.has(i)).map(i => before.keys[i]) : [];
-        if (previous.length * candidates.length <= 250000) for (const item of candidates) item.similar = previous.some(key => dice(key, item.key) >= SIMILAR);
+        const comparable = previous.length * candidates.length <= 250000;
+        if (comparable) for (const item of candidates) item.similar = previous.some(key => dice(key, item.key) >= SIMILAR);
+        const rewritten = comparable && after.properties.orbit_notify_rewrites !== false ? candidates.filter(item => !item.similar).reduce((sum, item) => sum + item.entry.count, 0) : 0;
+        wanted = Math.max(wanted, rewritten);
       }
+      if (wanted <= 0) candidates = [];
     }
     // Edits need the authors of replacement lines when a hunk removes text, or on the reader's own page.
     // The page's owner and authors before or after the change: an editor who removes them from Author still tells them.
@@ -5714,13 +5793,13 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       const inBlock = ({ line }) => start >= 0 && line - 1 >= start && line - 1 <= end;
       assignment = [...changed.filter(inBlock), ...changed.filter(({ text }) => names.some(name => text.toLowerCase().includes(name))), ...changed];
     }
-    const headLines = [...new Set([...candidates.map(item => fileLine(after, item.j)), ...addedLines.map(j => fileLine(after, j)), ...assignment.map(item => item.line)])];
+    const headLines = [...new Set([...(resend ? [] : candidates.map(item => fileLine(after, item.j))), ...addedLines.map(j => fileLine(after, j)), ...assignment.map(item => item.line)])];
     const headAuthors = sole || !headLines.length ? new Map() : await git.blame(head, path, headLines);
     const authorAt = line => sole || headAuthors.get(line) || { login: null, email: "" };
 
     // Lines unlike any removed mention line come first, then other members' lines. The reader's own new occurrences use up
     // the count without a row, so an old mention that someone else retyped never stands in for the reader's new one.
-    const picks = candidates.map(item => ({ ...item, line: fileLine(after, item.j), author: authorAt(fileLine(after, item.j)) }))
+    const picks = candidates.map(item => ({ ...item, line: fileLine(after, item.j), author: resend ? resend.author : authorAt(fileLine(after, item.j)) }))
       .sort((p, q) => Number(p.similar) - Number(q.similar) || Number(p.author.login === actor) - Number(q.author.login === actor) || p.j - q.j);
     // One mention row per sender and page per change, however many new occurrences (several on one line, or on several
     // lines): it keeps the ID of its first line's first new occurrence, and names a decision request or a direct mention
@@ -5739,7 +5818,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       }
     }
     for (const { item, occurrence, request, direct } of mentioned.values()) {
-      docRow("mention", request ? "decision-request" : direct ? "mention" : "mention-all", item.author, { id: rowId(actor, "mention", path, item.key, occurrence), line: item.line, request, keys: keysAt(item.line) });
+      docRow("mention", request ? "decision-request" : direct ? "mention" : "mention-all", item.author, { id: rowId(actor, "mention", path, item.key, occurrence, ...(resend ? [resend.round] : [])), line: item.line, request, keys: keysAt(item.line) });
     }
     if (edits.length) {
       const marks = new Map(), sizes = new Map();
@@ -5949,7 +6028,7 @@ function sameText(a, b) {
   const plainText = text => squash(body(text).split("\n").map(lineKey).map(linkless));
   return plainText(a) === plainText(b);
 }
-module.exports = { planBatch, analyzeBatch, groupChanges, rowId, lineKey, diffKeys, sameText };
+module.exports = { planBatch, analyzeBatch, groupChanges, rowId, lineKey, diffKeys, sameText, mayResend, notifyRound };
 
 },
 "orbit-collab-core/diff.js": (module, exports) => {
@@ -12966,8 +13045,9 @@ const FATAL = ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"];
 const idle = actor => ({ state: "idle", reason: "", actor, at: 0, failures: 0, since: 0, freshUntil: 0, catchingUp: false });
 class ActivityFeed {
   // onStart(actor) runs once when a reader's feed starts from scratch (a new device or a rebuild), before its backfill.
-  constructor({ app, delivery, current, parseYaml, clock = Date.now, onStart = () => {} }) {
-    Object.assign(this, { app, delivery, current, parseYaml, clock, onStart });
+  // maintainers() lists the team's maintainers, who may always send a page's mentions again (activity.js mayResend).
+  constructor({ app, delivery, current, parseYaml, clock = Date.now, onStart = () => {}, maintainers = async () => [] }) {
+    Object.assign(this, { app, delivery, current, parseYaml, clock, onStart, maintainers });
     this.status = idle(""); this.retryAt = 0; this.running = null; this.disposed = false; this.checked = "";
     this.memory = this.fresh("");
   }
@@ -13079,8 +13159,9 @@ class ActivityFeed {
     const journal = { get: (kind, id) => api.get(kind, id), list: kind => api.list(kind), hidden: (kind, id) => (typeof api.hidden === "function" ? api.hidden(kind, id) : null),
       // packedEvent skips events written back from a history pack; thaw loads the packed records new events refer to.
       packedEvent: (id, key, batch) => (typeof api.packedEvent === "function" ? api.packedEvent(id, key, batch) : null), thaw: spec => (typeof api.thaw === "function" ? api.thaw(spec) : 0) };
+    const maintainers = await this.maintainers().catch(() => []);
     const analyze = (from, to, extra) => analyzeBatch({ git, actor, members: api.getMembers(), base: from, head: to, allowed: path => this.allowed(path, api), parseYaml: this.parseYaml,
-      journal, locate: id => api.comments?.location?.(id) ?? null, ...extra });
+      journal, locate: id => api.comments?.location?.(id) ?? null, maintainers, ...extra });
     // Journal events (comments, decisions) as they arrive, from where the last run stopped.
     if (memory.eventsTo !== head) {
       let from = base;
