@@ -329,7 +329,7 @@ function renderConflicts(parent, record, snapshot) {
     const detail = element(parent, "details", "orbit-board-conflict");
     element(detail, "summary", "", t("{field} · conflicting versions", { field: fieldLabel(field) }));
     for (const candidate of candidates) {
-      element(detail, "p", "orbit-board-help", `${candidate.actor ? `@${candidate.actor}` : t("Unknown")} · ${dateTime(candidate.at)}`);
+      element(detail, "p", "orbit-board-help", `${candidate.by || candidate.actor ? `@${candidate.by || candidate.actor}` : t("Unknown")} · ${dateTime(candidate.at)}`);
       element(detail, "pre", "orbit-board-plain", fieldValue(field, candidate.value, snapshot, record));
     }
   }
