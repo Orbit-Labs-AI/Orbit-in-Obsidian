@@ -111,7 +111,8 @@ export function defaultSyncJson() {
       'orbit-notify': { policy: 'shared', local: ['schema', 'actors'] },
       'orbit-split-explorer': { policy: 'shared', local: ['author', 'history'] },
       'orbit-diagrams': { policy: 'shared' },
-      'orbit-tweet-card': { policy: 'shared', local: ['cache'] },
+      // The post cache, its size and its refresh interval stay on each device (TeamHub's policy since Orbit Collab 0.0.7).
+      'orbit-tweet-card': { policy: 'shared', local: ['cache', 'settings.cacheSize', 'settings.refreshHours'] },
       'orbit-sync': { policy: 'local' },
     },
     startup: [{ view: 'orbit-notify-inbox', place: 'right' }],

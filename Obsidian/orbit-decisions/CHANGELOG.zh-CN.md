@@ -2,6 +2,9 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## 0.0.7 — 2026-10-29
+随 Orbit Collab 0.0.7 发布。构建中包含共享的讨论状态（comments.js 的 `topicState`：负责人关闭的讨论算作已解决）、看板**解决讨论**所用的翻译，以及版权人为 Orbit Labs 的许可证声明；Decisions 本身没有变化。
+
 ## 0.0.6 — 2026-10-29
 「Feature 2」轮：Decisions 跟随新的存储结构。
 

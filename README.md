@@ -264,4 +264,4 @@ Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue or a pull
 
 ## License
 
-[MIT](LICENSE) © 2026 Orbit Labs contributors.
+[MIT](LICENSE) © 2026 Orbit Labs.

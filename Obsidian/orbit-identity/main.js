@@ -2,7 +2,7 @@
 /*
 MIT License
 
-Copyright (c) 2026 Orbit Labs contributors
+Copyright (c) 2026 Orbit Labs
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -6363,6 +6363,10 @@ module.exports = {
   "Link up to 100 distinct mentions.": "最多关联 100 条不同的提及。",
   "Provide the mention id and the taskId.": "请提供提及的 id 和 taskId。",
   "Invalid personal task mentions.": "个人任务的关联提及无效。",
+  // Orbit Collab 0.0.7: the person in charge resolves a whole discussion.
+  "Resolve discussion": "解决讨论",
+  "Marked this discussion as resolved.": "已将这段讨论标为已解决。",
+  "You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it.": "你负责这一项：可以把整段讨论标为已解决，即使其他人的对话仍未解决。之后有任何新评论都会重新打开。",
 };
 
 },

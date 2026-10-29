@@ -48,15 +48,27 @@ function authorsOf(topic) {
 const resolvedOf = topic => Array.isArray(topic.roots) ? Boolean(topic.resolved) : topic.topicKind === "document" && Boolean(topic.resolved ?? topic.record?.values?.resolved);
 // The roots a click changes and who may click: Resolve takes the actor's own unresolved roots (only a comment's owner
 // writes it), Reopen the actor's own resolved roots. A topic resolves at once only when the actor owns every open
-// root; otherwise the label says that the others' comments stay open.
+// root; otherwise the label says that the others' comments stay open. The topic's person in charge (a task's owner
+// or assignee, a decision's owner) closes the whole discussion instead (`close`): their own open roots resolve and,
+// unless one of them is already the topic's newest comment, a resolved closing note becomes the newest root (`note`;
+// comments.js topicState). While a closing note holds, only its author's Reopen changes the state (it reopens that
+// note); everyone else reopens the discussion by commenting.
 function resolveTargets(topic, actor) {
   if (!actor) return null;
   const resolved = resolvedOf(topic);
   const roots = Array.isArray(topic.roots) ? topic.roots : topic.topicKind === "document" && topic.record?.values
     ? [{ id: topic.id, owner: topic.record.values.owner, resolved: Boolean(topic.record.values.resolved), heads: topic.record.heads }] : [];
+  if (topic.closedBy) {
+    const closing = [...roots].sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")) || a.id.localeCompare(b.id)).at(-1);
+    return topic.closedBy === actor && closing ? { resolved: true, roots: [closing], partial: false, close: false, note: false } : null;
+  }
   const changing = roots.filter(root => root.resolved === resolved), own = changing.filter(root => root.owner === actor);
+  if (!resolved && own.length < changing.length && topic.topicKind !== "document" && Array.isArray(topic.responsible) && topic.responsible.includes(actor)) {
+    const latest = topic.latest, last = Boolean(latest && !latest.values?.parentId && own.some(root => root.id === latest.id));
+    return { resolved: false, roots: own, partial: false, close: true, note: !last };
+  }
   if (!own.length) return null;
-  return { resolved, roots: own, partial: !resolved && own.length < changing.length };
+  return { resolved, roots: own, partial: !resolved && own.length < changing.length, close: false, note: false };
 }
 // The document a topic belongs to: a thread's note, a mention's or task's source note, a journal task's linked note.
 function documentOf(topic) {
@@ -252,19 +264,25 @@ const postsPanel = {
     // write them (a document thread's starter; in a task or decision topic each member their own conversations).
     const targets = !readOnly && typeof api?.comments?.resolve === "function" ? resolveTargets(topic, api?.getActor?.()) : null;
     if (targets) {
-      const { resolved, roots, partial } = targets;
-      const control = iconButton(this.plugin, actions, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : partial ? "Resolve my comments" : "Mark as resolved", async () => {
+      const { resolved, roots, partial, close, note } = targets;
+      // The topic's revision is read before each write: a document thread's root is the topic itself.
+      const revisionNow = () => { try { return api.comments.revision?.(kind, id) || {}; } catch { return {}; } };
+      const control = iconButton(this.plugin, actions, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : close ? "Resolve discussion" : partial ? "Resolve my comments" : "Mark as resolved", async () => {
         for (const root of roots) {
-          // The topic's revision is read before each write: a document thread's root is the topic itself.
-          let revision = {};
-          try { revision = api.comments.revision?.(kind, id) || {}; } catch { revision = {}; }
           const current = kind === "document" ? null : api.get?.("comment", root.id);
-          await api.comments.resolve(root.id, !resolved, { ...revision, expectedHeads: kind === "document" ? root.heads : current?.heads || root.heads });
+          await api.comments.resolve(root.id, !resolved, { ...revisionNow(), expectedHeads: kind === "document" ? root.heads : current?.heads || root.heads });
+        }
+        if (note) {
+          // The closing note: a new root of the person in charge, resolved at once, so it is the topic's newest root.
+          const added = await api.comments.add({ topicKind: kind, topicId: id, text: t("Marked this discussion as resolved."), ...revisionNow() });
+          const written = added?.id ? api.get?.("comment", added.id) || added : null;
+          if (written) await api.comments.resolve(written.id, true, { ...revisionNow(), expectedHeads: written.heads || [] });
         }
         this.plugin.notify();
       });
       control.dataset.focusKey = `${key}-resolve`;
       if (partial) control.title = t("Resolve your comments; the others' comments stay open until their authors resolve them.");
+      if (close) control.title = t("You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it.");
     }
     const navigate = this.postTarget(topic, comments);
     if (navigate) {

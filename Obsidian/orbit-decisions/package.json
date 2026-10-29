@@ -1,6 +1,6 @@
 {
   "name": "@orbit-labs-ai/orbit-decisions",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "private": true,
   "description": "Desktop Obsidian decision blocks backed by the Orbit collaboration journal",
   "main": "main.js",

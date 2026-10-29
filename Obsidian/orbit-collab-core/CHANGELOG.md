@@ -2,6 +2,15 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.7 — 2026-10-29
+Round "Feature 2", with the maintainer's review decisions of 2026-10-29: the person in charge can resolve a whole discussion, a new subtask follows its parent's lane, overdue to-dos come first, Tweet Card keeps two settings per device in TeamHub, and the license names Orbit Labs.
+
+- **Discussions closed by the person in charge.** `topicState` also returns `responsible` (a task's owner and assignees, a decision's owner) and `closedBy`: a task or decision topic is resolved while its newest comment is a resolved root comment of the person in charge, even while other members' conversations stay open; any newer comment, a reply included, reopens it. Board's **Resolve discussion** writes only that person's own comments (their open roots, then a resolved closing note unless one of those roots is already the newest comment), so builds before 0.0.7 read the records without errors; they list such a topic as resolved only once every conversation is.
+- **Nesting follows the lane.** A task nested by drag or with **Make subtask of…** takes its new lane's value for the field the view groups by, as a move between lanes does; **Unassigned** and **Other assignments** never change its assignees.
+- **Overdue to-dos first.** Notify's To-do panes list overdue to-dos first, then the others newest first.
+- **Tweet Card per device.** TeamHub keeps `settings.cacheSize` and `settings.refreshHours` on each device, beside the post cache (`local` in `tools/obsidian/sync.json`; the e2e fixture matches). Tweet Card's files did not change.
+- **License.** The repository's `LICENSE`, which every bundle embeds, and the README credit name Orbit Labs instead of "Orbit Labs contributors". Translator, Pi Metrics and Rich Markdown keep their own copies until their next releases.
+
 ## 0.0.6 — 2026-10-29
 Round "Feature 2": the store can move to the vault root, Tweet Card joins the suite, contributions follow the net change, Board and Notify are reorganized, and members see what others changed.
 

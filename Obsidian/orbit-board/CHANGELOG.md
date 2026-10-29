@@ -2,6 +2,13 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.7 — 2026-10-29
+Round "Feature 2", with the maintainer's review decisions: the person in charge can resolve a whole discussion, and a new subtask follows its parent's lane.
+
+- **Resolve discussion.** The person in charge of a task (its owner or an assignee) or of a decision (its owner) can close the whole discussion with **Resolve discussion**, also while other members' conversations are still open: it resolves the conversations they started and, unless one of them is already the newest comment, adds a resolved closing note ("Marked this discussion as resolved."), and the discussion moves to Resolved. Any newer comment, a reply included, reopens it; while it is closed, only the member who closed it has **Reopen**, which reopens the closing note. Other members still resolve only their own conversations.
+- **A new subtask follows its parent.** A task dropped on another card also moves into the lane it was dropped in, as a move between lanes does: grouped by status it takes that column's status, grouped by assignee that member. **Unassigned** and **Other assignments** never change its assignees. **Make subtask of…** moves it into its parent's lane the same way.
+- **License.** The build's license notice names Orbit Labs.
+
 ## 0.0.6 — 2026-10-29
 Round "Feature 2": resolved discussions move to Resolved, tasks nest by drag, related items become sortable lists, and mentions link to existing tasks.
 

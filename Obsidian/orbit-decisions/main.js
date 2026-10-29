@@ -2,7 +2,7 @@
 /*
 MIT License
 
-Copyright (c) 2026 Orbit Labs contributors
+Copyright (c) 2026 Orbit Labs
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -7619,6 +7619,10 @@ module.exports = {
   "Link up to 100 distinct mentions.": "最多关联 100 条不同的提及。",
   "Provide the mention id and the taskId.": "请提供提及的 id 和 taskId。",
   "Invalid personal task mentions.": "个人任务的关联提及无效。",
+  // Orbit Collab 0.0.7: the person in charge resolves a whole discussion.
+  "Resolve discussion": "解决讨论",
+  "Marked this discussion as resolved.": "已将这段讨论标为已解决。",
+  "You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it.": "你负责这一项：可以把整段讨论标为已解决，即使其他人的对话仍未解决。之后有任何新评论都会重新打开。",
 };
 
 },
@@ -15477,16 +15481,25 @@ const createdAt = record => record?.history?.[0]?.at || "";
 const touchedAt = record => record?.history?.at(-1)?.at || "";
 // A topic's state for every kind: resolved when it has live root comments and every one of them is resolved. A
 // document thread has one root (its record, also when soft-deleted with live replies); task and decision topics have
-// one root per conversation started there. `roots` lists the live roots ({ id, owner, resolved, heads }) so a view can
-// offer Resolve or Reopen to the owners of the roots that would change (only a comment's owner writes it).
+// one root per conversation started there. `roots` lists the live roots ({ id, owner, resolved, heads, at }) so a view
+// can offer Resolve or Reopen to the owners of the roots that would change (only a comment's owner writes it).
+// The person in charge of a task or decision topic (`responsible`: a task's owner and assignees, a decision's owner) may
+// also close the whole discussion (the maintainer's choice, 2026-10-29): the topic is resolved when its newest comment is
+// a resolved root that person wrote (`closedBy`), even while older conversations stay open; any newer comment, a reply
+// included, reopens it. Every write stays the comment owner's, so builds before 0.0.7 read the same records without errors.
 function topicState(kind, record, comments) {
   if (kind === "document") {
-    const root = record && !conflict(record) ? [{ id: record.id, owner: record.values.owner || "", resolved: Boolean(record.values.resolved), heads: [...(record.heads || [])] }] : [];
-    return { resolved: Boolean(record?.values.resolved), roots: root };
+    const root = record && !conflict(record) ? [{ id: record.id, owner: record.values.owner || "", resolved: Boolean(record.values.resolved), heads: [...(record.heads || [])], at: createdAt(record) }] : [];
+    return { resolved: Boolean(record?.values.resolved), roots: root, responsible: [], closedBy: "" };
   }
-  const roots = comments.filter(r => !r.values.parentId && !r.values.deleted && !conflict(r))
-    .map(r => ({ id: r.id, owner: r.values.owner || "", resolved: Boolean(r.values.resolved), heads: [...(r.heads || [])] }));
-  return { resolved: roots.length > 0 && roots.every(root => root.resolved), roots };
+  const live = comments.filter(r => !r.values.deleted && !conflict(r));
+  const roots = live.filter(r => !r.values.parentId)
+    .map(r => ({ id: r.id, owner: r.values.owner || "", resolved: Boolean(r.values.resolved), heads: [...(r.heads || [])], at: createdAt(r) }));
+  const responsible = [...new Set([record?.values?.owner, ...(kind === "task" ? record?.assignees || (record?.values?.assignee ? [record.values.assignee] : []) : [])].filter(Boolean))];
+  const newest = [...roots].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).at(-1);
+  const latest = live.reduce((at, r) => createdAt(r) > at ? createdAt(r) : at, "");
+  const closedBy = newest?.resolved && responsible.includes(newest.owner) && newest.at >= latest && roots.some(root => !root.resolved) ? newest.owner : "";
+  return { resolved: roots.length > 0 && (roots.every(root => root.resolved) || Boolean(closedBy)), roots, responsible, closedBy };
 }
 
 // Posts data. `kind` is task | mention | request | decision | document; `topicKind` is the
