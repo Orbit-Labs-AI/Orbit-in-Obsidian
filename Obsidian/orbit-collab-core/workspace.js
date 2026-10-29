@@ -1018,7 +1018,7 @@ class WorkspaceService {
       if (this.diagnostics.length) return;
       const files = new Map(), title = id => this.records.get(id)?.values.title;
       for (const record of this.records.values()) {
-        if (!record.source?.personal || this.documents.get(record.source.path)?.values.owner !== actor || !canEdit(record, actor)) continue;
+        if (!record.source?.personal || this.documents.get(record.source.path)?.values.owner !== actor || !canEdit(record, actor, { admin: false })) continue;
         if (!this.needsRepair(record.values, record.source.text, record.source.path, title(record.values.parentId))) continue;
         if (!files.has(record.source.path)) files.set(record.source.path, []);
         files.get(record.source.path).push(record.id);

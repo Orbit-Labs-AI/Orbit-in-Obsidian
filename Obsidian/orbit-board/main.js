@@ -712,6 +712,8 @@ class OrbitBoardView extends ItemView {
     if (!member) return false;
     const participants = kind === "decision" ? [...(record.values.eligible || []), ...(record.values.editors || [])] : assigneesOf(record);
     if (member === "@unassigned") return !participants.length;
+    // A vote without a voter list is open to every member, so it concerns each of them.
+    if (kind === "decision" && !(record.values.eligible || []).length) return true;
     const members = (snapshot.members || []).map(item => ({ id: item.id, label: item.values?.label, aliases: item.values?.aliases || [] }));
     return record.values.owner === member || participants.includes(member) || comments.some(comment =>
       comment.values.owner === member || mentions(comment.values.text || "", members).includes(member));
@@ -8893,8 +8895,11 @@ function matches(task, state, actor) {
   if (f.status === "archived") { if (!value.archived) return false; }
   else if (!state.includeArchived && value.archived) return false;
   const assigned = task.assignees || (value.assignee ? [value.assignee] : []);
-  // "Related to me": assigned to me, owned (created) by me, or I am one of its editors. A member avatar means "assigned".
-  if (f.assignee === "@me" && (!actor || ![...assigned, value.owner, ...(Array.isArray(value.editors) ? value.editors : [])].includes(actor))) return false;
+  // "Related to me": a task assigned to me, owned (created) by me or listing me as an editor; a mention or request that
+  // mentions me (or, mentioning nobody, sits in my note). A member avatar means "assigned".
+  const mention = ["mention", "request"].includes(task.nativeKind);
+  if (f.assignee === "@me" && (!actor || (mention ? !assigned.includes(actor) && (assigned.length || value.owner !== actor)
+    : ![...assigned, value.owner, ...(Array.isArray(value.editors) ? value.editors : [])].includes(actor)))) return false;
   if (f.assignee === "@unassigned" && assigned.length) return false;
   if (f.assignee && !f.assignee.startsWith("@") && !assigned.includes(f.assignee)) return false;
   for (const key of ["status", "priority", "project", "cycle"]) {

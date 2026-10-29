@@ -685,6 +685,8 @@ class OrbitBoardView extends ItemView {
     if (!member) return false;
     const participants = kind === "decision" ? [...(record.values.eligible || []), ...(record.values.editors || [])] : assigneesOf(record);
     if (member === "@unassigned") return !participants.length;
+    // A vote without a voter list is open to every member, so it concerns each of them.
+    if (kind === "decision" && !(record.values.eligible || []).length) return true;
     const members = (snapshot.members || []).map(item => ({ id: item.id, label: item.values?.label, aliases: item.values?.aliases || [] }));
     return record.values.owner === member || participants.includes(member) || comments.some(comment =>
       comment.values.owner === member || mentions(comment.values.text || "", members).includes(member));

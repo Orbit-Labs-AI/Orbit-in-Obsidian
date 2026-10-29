@@ -63,8 +63,9 @@ const isMention = row => MENTION_CATEGORIES.includes(row?.category) || (row?.cat
 // Rows fold away in LEAVE_MS when they change section; read marks of to-dos that are no longer listed fade after two weeks.
 const LEAVE_MS = 200;
 // Refreshes wait until the member has not scrolled a list for SETTLE_MS; a same-identity outage (a Git checkout) keeps the
-// list and retries every RETRY_MS, and names itself in the header after STALL_MS.
-const SETTLE_MS = 400, RETRY_MS = 1500, STALL_MS = 4000;
+// list and retries every RETRY_MS, names itself in the header after STALL_MS and gives way to the error state after
+// STALL_LIMIT (a lasting problem, such as a record no build can read, must be seen).
+const SETTLE_MS = 400, RETRY_MS = 1500, STALL_MS = 4000, STALL_LIMIT = 30000;
 // Archived to-dos stay 30 days; the snapshots that keep a finished to-do listed until it is archived are capped too.
 const ARCHIVE_KEEP = 30 * DAY, SNAPSHOT_MAX = 500, SNAPSHOT_TOUCH = HOUR, HASH = /^[a-f0-9]{64}$/;
 const PERMISSION = { granted: "System notifications: allowed", denied: "System notifications: blocked. Allow Obsidian in your system notification settings.",
@@ -279,7 +280,7 @@ class ReminderView extends ItemView {
     // while Identity is briefly unhealthy (a Git pull reports diagnostics for a moment); the view retries instead.
     let live = null, liveActor = null, healthy = false;
     const read = () => { try { live = this.plugin.provider(); liveActor = live?.getActor() || null; } catch { live = null; liveActor = null; /* Unloading provider. */ } };
-    const kept = () => { read(); return Boolean(live && liveActor && liveActor === this.actor && this.shell?.list.isConnected && this.signature); };
+    const kept = () => { read(); return Boolean(live && liveActor && liveActor === this.actor && this.shell?.list.isConnected && this.signature) && !(this.stalled && Date.now() - this.stalled > STALL_LIMIT); };
     read(); try { healthy = this.plugin.current(liveActor, live); } catch { healthy = false; }
     if (!healthy && kept()) return this.stall();
     if (!live || liveActor !== this.actor) this.wipe();
@@ -506,6 +507,8 @@ class ReminderView extends ItemView {
     const signature = `${data.tab}\u0000${data.error}\u0000${holder.innerHTML}`;
     if (signature === this.signature && data.api === this.shownApi && list.dataset.tab === (data.error ? "" : data.tab)) {
       this.menus = menus;
+      // Rows a superseded refresh began to fold away (depart) are still in their section: show them again.
+      for (const row of list.querySelectorAll(".orbit-notify-row.is-leaving")) { row.classList.remove("is-leaving"); row.style.height = ""; }
       const live = new Map([...list.querySelectorAll(".orbit-notify-row")].map(row => [row.dataset.id, row]));
       return this.settle(data, fills.map(fill => ({ ...fill, slot: live.get(fill.row.id)?.querySelector(".orbit-notify-excerpt-slot") || fill.slot })));
     }
@@ -5813,7 +5816,8 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const id = event.entityId, patch = event.patch;
     if (hiddenOf("decision", id)) return;
     const values = valuesOf("decision", id) || {};
-    if (!values.owner || event.actor !== values.owner) return;
+    // The owner's steps, and an admin's (a marked admin event, 0.0.9), count; nobody else writes a decision.
+    if (!values.owner || (event.actor !== values.owner && event.admin !== true)) return;
     // The record as the event's ancestors left it; without them (an unknown history) nothing counts as a change.
     const prior = priorOf(event, "decision", id);
     const after = field => has(patch, field) ? patch[field] : prior[field];

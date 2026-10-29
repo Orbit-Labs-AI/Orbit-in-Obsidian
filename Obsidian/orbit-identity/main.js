@@ -832,13 +832,15 @@ class OrbitIdentityPlugin extends Plugin {
   // device. `waiting` lists the members who are not ready (Notify's Task updates hold reads it too); `devices` lists the
   // devices that hold them back ({ login, device: the first 8 characters of its ID, build, at }).
   storeReadiness(now = Date.now()) { return this.buildReadiness(readsLayout2, now); }
-  // The same rule for any build test (readsLayout2, readsAdminEvents).
-  buildReadiness(reads, now = Date.now()) {
-    const recent = [...this.devices.values()].map(entry => entry.record).filter(Boolean)
-      .filter(item => now - Date.parse(item.at) <= 30 * 86400000);
+  // The same rule for any build test (readsLayout2, readsAdminEvents). A record's `at` is when its device first recorded
+  // that build, not when it was last used, so a lasting rule (`lasting: true`) counts a member's newer build at any age:
+  // otherwise an up-to-date member would wait again 30 days after their last update.
+  buildReadiness(reads, now = Date.now(), { lasting = false } = {}) {
+    const all = [...this.devices.values()].map(entry => entry.record).filter(Boolean);
+    const recent = all.filter(item => now - Date.parse(item.at) <= 30 * 86400000);
     const blocking = recent.filter(item => !reads(item.build));
     const members = this.getMembers().map(member => member.id);
-    const ready = new Set(members.filter(login => recent.some(item => item.login === login && reads(item.build)) && !blocking.some(item => item.login === login)));
+    const ready = new Set(members.filter(login => (lasting ? all : recent).some(item => item.login === login && reads(item.build)) && !blocking.some(item => item.login === login)));
     const devices = blocking.map(item => ({ login: item.login, device: item.device.slice(0, 8), build: item.build, at: item.at })).sort((a, b) => a.login.localeCompare(b.login) || a.device.localeCompare(b.device));
     return { ready: members.filter(login => ready.has(login)), waiting: members.filter(login => !ready.has(login)), devices,
       members: members.map(login => ({ login, ready: ready.has(login), builds: [...new Set(recent.filter(item => item.login === login).map(item => item.build))],
@@ -850,12 +852,12 @@ class OrbitIdentityPlugin extends Plugin {
   admins() { return this.disposed ? [] : [...(this.adminList || [])]; }
   isAdmin(login) { return !this.disposed && validLogin(login) && (this.adminList || []).includes(login); }
   // Admin events reach older builds as unreadable records, so admins write them only when every member is ready: each has
-  // a device that recorded a 0.0.9 or later build in the last 30 days and no recent device on an older one (the store
-  // layout's rule). Without known members nobody is known to be ready.
+  // a device that recorded a 0.0.9 or later build (at any time: the gate lasts) and no device that recorded an older build
+  // in the last 30 days. Without known members nobody is known to be ready.
   adminReadiness(now = Date.now()) {
     try {
       if (this.disposed) return { ready: false, waiting: [], devices: [] };
-      const { waiting, devices, members } = this.buildReadiness(readsAdminEvents, now);
+      const { waiting, devices, members } = this.buildReadiness(readsAdminEvents, now, { lasting: true });
       return { ready: members.length > 0 && !waiting.length && !devices.length, waiting, devices };
     } catch { return { ready: false, waiting: [], devices: [] }; }
   }
@@ -14029,7 +14031,7 @@ class WorkspaceService {
       if (this.diagnostics.length) return;
       const files = new Map(), title = id => this.records.get(id)?.values.title;
       for (const record of this.records.values()) {
-        if (!record.source?.personal || this.documents.get(record.source.path)?.values.owner !== actor || !canEdit(record, actor)) continue;
+        if (!record.source?.personal || this.documents.get(record.source.path)?.values.owner !== actor || !canEdit(record, actor, { admin: false })) continue;
         if (!this.needsRepair(record.values, record.source.text, record.source.path, title(record.values.parentId))) continue;
         if (!files.has(record.source.path)) files.set(record.source.path, []);
         files.get(record.source.path).push(record.id);

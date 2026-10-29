@@ -330,7 +330,9 @@ class CommentsService {
     const actor = this.plugin.getActor(), previous = this.journal.get("comment", id);
     if (!Array.isArray(options.expectedHeads)) throw new Error("Provide expectedHeads for a comment write.");
     if (!heads(previous?.heads, options.expectedHeads)) throw new Error("Comment changed. Refresh and review before saving.");
-    if (previous && previous.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
+    // An admin may change another member's thread root only in its resolved state (the journal marks and gates the event).
+    const resolving = Object.keys(patch).length > 0 && Object.keys(patch).every(key => key === "resolved");
+    if (previous && previous.values.owner !== actor && !(resolving && adminAccess(this.plugin.api, actor).admin)) throw new Error("Only the comment owner can edit it.");
     if (previous && ["taskId", "decisionId", "documentId", "parentId"].some(field => Object.hasOwn(patch, field) && patch[field] !== (previous.values[field] || ""))) throw new Error("Comment topic and parent are immutable.");
     const values = { ...previous?.values, ...clone(patch) };
     const doc = this.sourceFor(values, id);

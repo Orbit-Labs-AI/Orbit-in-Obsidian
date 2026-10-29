@@ -211,7 +211,7 @@ Agent 撰写、等待审阅的页面在 front matter 中带有 `origin: agent` �
 团队的维护者就是**管理员**（TeamHub 中为 `yhyfhgs`）：Orbit Sync 统一管理 Identity 设置时取它验证过的名单，否则取 `tools/obsidian/sync.json` 的 `maintainers`，都没有则没有管理员。Orbit Sync 的团队设置或这个文件变化时，Identity 会重新读取名单。
 
 - **管理员可以做什么。** 修改其他成员的任务、文档（包括用 `orbit_permission: owner` 或 `participants` 保护的笔记）及其权限和编辑者；解决或重新打开其他成员的评论讨论（但不改动他们的文字）；修改其他成员的决策；归档、恢复和删除其他成员的决策，并撤销任何人的删除。成员卡片、投票和表态仍只属于本人。和 Orbit 的其他权限一样，这是协作约定，不是访问控制。
-- **等待 0.0.9。** 0.0.9 之前的版本读不了管理员对他人评论或决策（以及他人旧式日志任务的权限）的修改，所以这类修改要等每位成员都有一台设备用上 Orbit Collab 0.0.9 或更高版本，且近期没有设备仍在用旧版本。修改成员任务文档和其他笔记、归档和删除无需等待。
+- **等待 0.0.9。** 0.0.9 之前的版本读不了管理员对他人评论或决策（以及他人旧式日志任务的权限）的修改，所以这类修改要等每位成员都有一台设备用上 Orbit Collab 0.0.9 或更高版本，且最近 30 天内没有设备记录旧版本（保持更新的成员不会再次等待）。修改成员任务文档和其他笔记、归档和删除无需等待。
 - **在哪里显示。** 成员卡片和资料页显示**管理员**标签。团队设置列出管理员，并在等待期间列出还需要更新的成员。
 - **API。** `api.admins()`、`api.isAdmin(login)` 和 `api.adminReadiness()`（`{ready, waiting, devices}`）不会抛出错误；管理员名单变化时触发 `orbit-identity:changed`。请求 `team.get` 也会返回 `admins` 和 `adminReadiness`。详见 [CONTRACT.md](../orbit-collab-core/CONTRACT.md#admins-and-admin-events)。
 

@@ -381,7 +381,8 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const id = event.entityId, patch = event.patch;
     if (hiddenOf("decision", id)) return;
     const values = valuesOf("decision", id) || {};
-    if (!values.owner || event.actor !== values.owner) return;
+    // The owner's steps, and an admin's (a marked admin event, 0.0.9), count; nobody else writes a decision.
+    if (!values.owner || (event.actor !== values.owner && event.admin !== true)) return;
     // The record as the event's ancestors left it; without them (an unknown history) nothing counts as a change.
     const prior = priorOf(event, "decision", id);
     const after = field => has(patch, field) ? patch[field] : prior[field];
