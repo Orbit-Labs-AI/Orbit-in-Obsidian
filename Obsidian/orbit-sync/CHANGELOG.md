@@ -2,6 +2,9 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+Released with Orbit Collab 0.0.8. Front matter merges treat Notify's `orbit_notify_senders` as a set, like `Author`; the build also includes the shared translations.
+
 ## 0.0.6 — 2026-10-29
 Released with Orbit Collab 0.0.7. The build includes the shared translations of Board's **Resolve discussion** and the license notice that names Orbit Labs; Sync itself did not change.
 

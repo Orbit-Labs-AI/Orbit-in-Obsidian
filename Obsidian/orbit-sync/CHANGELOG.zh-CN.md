@@ -2,6 +2,9 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## 未发布
+随 Orbit Collab 0.0.8 发布。属性合并把 Notify 的 `orbit_notify_senders` 当作集合处理（与 `Author` 相同）；构建中还包含共享翻译。
+
 ## 0.0.6 — 2026-10-29
 随 Orbit Collab 0.0.7 发布。构建中包含看板**解决讨论**所用的共享翻译，以及版权人为 Orbit Labs 的许可证声明；Sync 本身没有变化。
 

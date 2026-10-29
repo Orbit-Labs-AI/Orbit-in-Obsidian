@@ -1,10 +1,11 @@
 "use strict";
-const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, Modal, Component, MarkdownRenderer, Keymap, Platform, setIcon, parseYaml } = require("obsidian");
+const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, Modal, Component, MarkdownRenderer, Keymap, Platform, TFile, setIcon, parseYaml } = require("obsidian");
 const { createNotifier } = require("../../orbit-collab-core/native-notification");
 const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId, cluster, KINDS } = require("../../orbit-collab-core/notifications");
 const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, MENTION_REASONS, todoSection, activitySection } = require("../../orbit-collab-core/notify-sections");
 const { revealChange } = require("../../orbit-collab-core/changes");
-const { archivedPath, protectedPath, safePath, mentionSpans } = require("../../orbit-collab-core/markdown");
+const { archivedPath, protectedPath, safePath, mentionSpans, splitFrontmatter } = require("../../orbit-collab-core/markdown");
+const { mayResend, notifyRound } = require("../../orbit-collab-core/activity");
 const { validLogin } = require("../../orbit-collab-core/core");
 const { digest } = require("../../orbit-collab-core/markdown");
 const { place, inStore, recordFile, followLayout } = require("../../orbit-collab-core/store-layout");
@@ -963,7 +964,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         } });
       // A feed that starts from scratch on a new device or after the upgrade: everything before the account's first such
       // start counts as read, so the rebuilt history arrives without a flood of unread rows.
-      this.feed = new ActivityFeed({ app: this.app, delivery: this.delivery, current: (actor, api) => this.current(actor, api), parseYaml,
+      this.feed = new ActivityFeed({ app: this.app, delivery: this.delivery, current: (actor, api) => this.current(actor, api), parseYaml, maintainers: () => this.maintainerLogins(),
         onStart: actor => {
           const store = this.store(actor);
           if (store.memory) { (this.pendingStart ||= {})[actor] ||= Date.now(); return; }
@@ -979,6 +980,16 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.addCommand({ id: "send-test-banner", name: t("Send test banner"), callback: () => { void this.run(() => this.sendTest()); } });
     this.addCommand({ id: "retry-banners", name: t("Retry failed banners"), callback: () => { void this.run(() => this.retry()); } });
     this.addCommand({ id: "mark-all-read", name: t("Mark all activity read"), callback: () => { void this.run(() => this.markAllRead()); } });
+    this.addCommand({ id: "resend-mentions", name: t("Send this page's mentions again"), checkCallback: checking => {
+      const file = this.app.workspace.getActiveFile();
+      if (!(file instanceof TFile) || file.extension !== "md") return false;
+      if (!checking) void this.run(() => this.resendMentions(file.path));
+      return true;
+    } });
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
+      if (!this.active || !(file instanceof TFile) || file.extension !== "md") return;
+      menu.addItem(item => item.setTitle(t("Send mentions again")).setIcon("bell-ring").onClick(() => { void this.run(() => this.resendMentions(file.path)); }));
+    }));
     for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-sync:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.schedule()));
     // Orbit Sync says when the team settings' management changed (who may edit them); the settings tab follows.
     this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.()));
@@ -1681,6 +1692,31 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     try { const file = this.app.vault.getAbstractFileByPath(path); return !["personal-tasks", "personal-board"].includes(file && this.app.metadataCache.getFileCache(file)?.frontmatter?.orbit_kind); }
     catch { return false; }
   }
+  // The team's maintainers (tools/obsidian/sync.json), who may always send a page's mentions again; [] without the file.
+  async maintainerLogins() {
+    try { const config = JSON.parse(await this.app.vault.adapter.read("tools/obsidian/sync.json")); return Array.isArray(config?.maintainers) ? config.maintainers.filter(validLogin) : []; }
+    catch { return []; }
+  }
+  // Sends a page's mentions again by raising its orbit_notify_round: once Orbit Sync shares the change, every member the
+  // page mentions (everyone, for @all) gets a new mention row. Each reader's device checks again who raised the round
+  // (activity.js mayResend), so the page as it is now decides here too.
+  async resendMentions(path, { notice = true } = {}) {
+    const api = this.provider(), actor = api?.getActor();
+    if (!actor || !this.current(actor, api)) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
+    const file = typeof path === "string" ? this.app.vault.getAbstractFileByPath(path) : null;
+    if (!(file instanceof TFile) || file.extension !== "md" || !this.allowed(file.path, api)) throw new Error("Choose a Markdown page that Orbit may read.");
+    const raw = await this.app.vault.read(file);
+    let properties = {}, body = raw;
+    try { ({ properties, body } = splitFrontmatter(raw, parseYaml)); } catch { throw new Error("Fix this page's properties first."); }
+    if (!mayResend(actor, properties || {}, await this.maintainerLogins())) {
+      throw new Error("Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.");
+    }
+    if (!mentionSpans(body, api.getMembers()).length) throw new Error("This page mentions nobody.");
+    let round = 0;
+    await this.app.fileManager.processFrontMatter(file, front => { round = notifyRound(front) + 1; front.orbit_notify_round = round; });
+    if (notice) new Notice(t("This page's mentions go out again (round {round}) once Orbit Sync shares the change.", { round }));
+    return { path: file.path, round };
+  }
   allowed(path, api = this.provider()) {
     try { return typeof path === "string" && safePath(path) && !protectedPath(path) && !archivedPath(path, this.app) && Boolean(api?.workspace?.allowedSource?.(path)); }
     catch { return false; }
@@ -2065,6 +2101,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
     if (input.operation === "notify.review") return this.reviewRequest(input);
     if (input.operation === "notify.list") return this.listRequest();
+    if (input.operation === "notify.resend") {
+      const unknown = Object.keys(input).filter(key => !["operation", "path"].includes(key));
+      if (unknown.length) throw new Error(`Unknown notify.resend fields: ${unknown.join(", ")}.`);
+      return this.resendMentions(input.path, { notice: false });
+    }
     if (["notify.read", "notify.archive", "notify.restore"].includes(input.operation)) {
       const allowed = input.operation === "notify.read" ? ["operation", "ids", "read"] : ["operation", "ids"];
       const unknown = Object.keys(input).filter(key => !allowed.includes(key));

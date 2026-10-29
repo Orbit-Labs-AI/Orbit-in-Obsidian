@@ -32,8 +32,9 @@ const FATAL = ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"];
 const idle = actor => ({ state: "idle", reason: "", actor, at: 0, failures: 0, since: 0, freshUntil: 0, catchingUp: false });
 class ActivityFeed {
   // onStart(actor) runs once when a reader's feed starts from scratch (a new device or a rebuild), before its backfill.
-  constructor({ app, delivery, current, parseYaml, clock = Date.now, onStart = () => {} }) {
-    Object.assign(this, { app, delivery, current, parseYaml, clock, onStart });
+  // maintainers() lists the team's maintainers, who may always send a page's mentions again (activity.js mayResend).
+  constructor({ app, delivery, current, parseYaml, clock = Date.now, onStart = () => {}, maintainers = async () => [] }) {
+    Object.assign(this, { app, delivery, current, parseYaml, clock, onStart, maintainers });
     this.status = idle(""); this.retryAt = 0; this.running = null; this.disposed = false; this.checked = "";
     this.memory = this.fresh("");
   }
@@ -145,8 +146,9 @@ class ActivityFeed {
     const journal = { get: (kind, id) => api.get(kind, id), list: kind => api.list(kind), hidden: (kind, id) => (typeof api.hidden === "function" ? api.hidden(kind, id) : null),
       // packedEvent skips events written back from a history pack; thaw loads the packed records new events refer to.
       packedEvent: (id, key, batch) => (typeof api.packedEvent === "function" ? api.packedEvent(id, key, batch) : null), thaw: spec => (typeof api.thaw === "function" ? api.thaw(spec) : 0) };
+    const maintainers = await this.maintainers().catch(() => []);
     const analyze = (from, to, extra) => analyzeBatch({ git, actor, members: api.getMembers(), base: from, head: to, allowed: path => this.allowed(path, api), parseYaml: this.parseYaml,
-      journal, locate: id => api.comments?.location?.(id) ?? null, ...extra });
+      journal, locate: id => api.comments?.location?.(id) ?? null, maintainers, ...extra });
     // Journal events (comments, decisions) as they arrive, from where the last run stopped.
     if (memory.eventsTo !== head) {
       let from = base;

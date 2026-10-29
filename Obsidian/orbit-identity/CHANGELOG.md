@@ -2,6 +2,13 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+Round "Bug Fix 4": member folders and history packing work in store layout 2.
+
+- **Member folders in layout 2.** Creating tasks and keeping member folders no longer fail with "A member-folder path is excluded by the shared scope" when the scope excludes `collaboration/`.
+- **History packing after a store move.** Packing that the move interrupted runs again in the new layout, so the status line no longer reports it until a restart.
+- **Properties.** The property model knows Notify's `orbit_notify_round`, `orbit_notify_senders` and `orbit_notify_rewrites`.
+
 ## 0.0.7 — 2026-10-29
 Carries Orbit Collab 0.0.7: device records name the suite build `0.0.7+2026.10.29`. The build includes the shared translations of Board's **Resolve discussion** and the license notice that names Orbit Labs.
 

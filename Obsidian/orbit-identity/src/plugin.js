@@ -915,6 +915,8 @@ class OrbitIdentityPlugin extends Plugin {
     // The new layout's README pages and task Bases file, so the store explains itself right after the move or pull.
     if (this.getActor() && !this.storeMoving) { try { await this.workspaceService.ensureStore(); } catch { /* Written with the next store write. */ } }
     this.workspaceService.schedule();
+    // History packing that the move interrupted runs in the new layout.
+    this.workspaceService.schedulePacking?.();
     try { await this.refresh(); } catch { /* Problems stay in the status bar. */ }
     this.app.workspace.trigger("orbit-workspace:changed");
     this.storeChanged();

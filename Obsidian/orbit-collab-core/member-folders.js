@@ -6,7 +6,7 @@ const { randomUUID } = require("node:crypto");
 const { parseYaml } = require("obsidian");
 const { validLogin } = require("./core");
 const { assertPhysicalPath, splitFrontmatter, hiddenPath } = require("./markdown");
-const { place } = require("./store-layout");
+const { place, inStore } = require("./store-layout");
 const { MANAGED_NOTICE } = require("./personal-tasks");
 const { documentPolicy } = require("./document-metadata");
 const { validateAlias } = require("./people");
@@ -46,7 +46,9 @@ class MemberFolders {
   guard(actor, path, file = false) {
     if (this.actor() !== actor) throw new Error(t("Identity changed before the member-folder operation."));
     this.plugin.validateNotePath(file ? (/\.md$/i.test(path) ? path : `${path}.md`) : `${path}/orbit-check.md`);
-    if (this.app.metadataCache?.isUserIgnored?.(path) || [...(this.plugin.settings.excludedFolders || []), ...(this.plugin.workspaceService.scope?.excludedFolders || [])].some(folder => under(path, folder))) {
+    // The ownership maps live in the store, whose root the default scope excludes (collaboration/): exclusions keep
+    // member folders out of reach, never Orbit's own records.
+    if (!inStore(path) && (this.app.metadataCache?.isUserIgnored?.(path) || [...(this.plugin.settings.excludedFolders || []), ...(this.plugin.workspaceService.scope?.excludedFolders || [])].some(folder => under(path, folder)))) {
       throw new Error(t("A member-folder path is excluded by the shared scope: {path}", { path }));
     }
     const base = this.app.vault.adapter.getBasePath?.();
@@ -64,7 +66,7 @@ class MemberFolders {
   checkFile(actor, path) {
     this.guard(actor, path, true);
     if (/\.md$/i.test(path)) this.plugin.validateNotePath(path);
-    if ((this.plugin.workspaceService.scope?.excludedFolders || []).some(folder => under(path, folder))) throw new Error(t("A member-folder path is excluded by the shared scope: {path}", { path }));
+    if (!inStore(path) && (this.plugin.workspaceService.scope?.excludedFolders || []).some(folder => under(path, folder))) throw new Error(t("A member-folder path is excluded by the shared scope: {path}", { path }));
   }
   // The rule that hides this member's own managed files, if any: a shared or local excluded folder, or Excluded files.
   exclusion(login, label) {

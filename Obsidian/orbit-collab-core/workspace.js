@@ -593,10 +593,23 @@ class WorkspaceService {
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error("History limit must be 1–500.");
     return this.historyStore.query(id, limit);
   }
-  // Packs this device's settled history once per session, a few minutes after start; it yields to every scan.
+  // Packs this device's settled history once per session, a few minutes after start; it yields to every scan. A store
+  // move holds every write, so a pass that meets one is not spent: it runs again in the new layout (Identity schedules it
+  // after the switch; a pass that fails after the switch reschedules itself).
   schedulePacking() {
     if (this.packTimer || this.packStarted || this.disposed) return;
-    this.packTimer = setTimeout(() => { this.packTimer = null; void this.packHistory().catch(error => { this.packResult = { error: error.message }; }); }, PACK_DELAY_MS);
+    this.packTimer = setTimeout(() => {
+      this.packTimer = null;
+      const layout = currentLayout();
+      void this.packHistory().catch(error => {
+        if (this.plugin.storeMoving || currentLayout() !== layout) {
+          this.packStarted = false; this.packResult = null;
+          if (!this.plugin.storeMoving) this.schedulePacking();
+          return;
+        }
+        this.packResult = { error: error.message };
+      });
+    }, PACK_DELAY_MS);
     this.packTimer?.unref?.();
   }
   async packHistory({ now = Date.now() } = {}) {
