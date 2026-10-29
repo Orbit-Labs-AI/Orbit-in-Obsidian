@@ -432,7 +432,7 @@ class WorkspaceService {
       const completionMismatch = (record.values.status === "done") !== (record.source.checkStatus === "done");
       const reposition = record.source.personal && propertyChanged && record.source.section !== record.values.status;
       if ((checkboxChanged !== propertyChanged && completionMismatch) || reposition) {
-        if (!canEdit(record, this.actor)) continue; // An observer cannot reconcile an owner-only task.
+        if (!canEdit(record, this.actor, { admin: false })) continue; // An observer (an admin too) does not reconcile an owner-only task.
         try {
           const desired = checkboxChanged && !propertyChanged && completionMismatch ? record.source.checkStatus : record.values.status;
           await this.writeManaged(record, { status: desired }, "native-bases-reconcile", null);
@@ -958,7 +958,7 @@ class WorkspaceService {
       this.projectedComments ||= new Map(); let complete = true;
       for (const [id, heads] of byTask) {
         const task = this.records.get(id);
-        if (!task?.source.personal || !canEdit(task, actor)) continue;
+        if (!task?.source.personal || !canEdit(task, actor, { admin: false })) continue;
         if (this.projectedComments.get(id) === JSON.stringify([actor, heads, task.source.documentHash])) continue;
         try { const after = await this.syncTaskComments(id); this.projectedComments.set(id, JSON.stringify([actor, heads, after?.source?.documentHash || ""])); }
         catch { complete = false; }

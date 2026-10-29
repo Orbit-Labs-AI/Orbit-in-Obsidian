@@ -206,6 +206,15 @@ Agent 撰写、等待审阅的页面在 front matter 中带有 `origin: agent` �
 - **设置页**中的**团队决策**分区（与全体成员共享，修改立即保存；Orbit Sync 的**团队设置**是另一份共享的 Obsidian 配置）显示**拍板成员**（用成员选择器选择，点 × 清除，清除后由每项投票的所有者拍板），并提醒更换拍板成员后，前一位拍板成员的拍板不再有效，需要由新的拍板成员重新拍板；以及**决策格式 2（修改与关联）**和**成员的 Orbit 版本**：每位成员显示为**已就绪**或**需要更新**，名字下方列出其每台能读取格式 2 的设备，附版本和“使用此版本记录”的时间。`team.json` 指定了拍板成员后，只有拍板成员可以修改这些设置；其他人看到“只有拍板成员 @{login} 可以修改团队设置。”，各项控件不可用。点击**开启**（Orbit 还不知道有哪些成员时不可用）后会先确认：所有成员都已就绪时，说明每位成员至少有一台设备运行能读取决策格式 2 的版本、其他仍使用旧版本的设备在更新前会停止同步共享日志，以及开启后无法关闭；仍有成员在等待时，列出他们的名字，并说明在他们更新之前，他们的 Orbit 会停止同步共享日志（显示错误，无法评论、投票或修改任务和决策），再点击**仍要开启**会再确认一次，点击**立即开启**才会带 `force` 开启。最后一步会列出所有成员，并需要你与每位成员确认后勾选：他们使用 Orbit 的每台设备都已运行新版本（“我已与每位成员确认：他们的每台设备都已运行新版本。”；旧版本的设备不会记录自己）。开启后，该分区只显示由谁、在何时开启。修改需要你的 GitHub 身份和有效的 `team.json`；结果和被拒绝的原因显示在分区下方。
 - `orbit-team:changed` 在团队设置或某条就绪记录变化时触发。确切格式和兼容规则见 [CONTRACT.md（英文）](../orbit-collab-core/CONTRACT.md#team-settings-and-decision-format-2)。团队设置是协作设置，不是访问控制。
 
+## 管理员
+
+团队的维护者就是**管理员**（TeamHub 中为 `yhyfhgs`）：Orbit Sync 统一管理 Identity 设置时取它验证过的名单，否则取 `tools/obsidian/sync.json` 的 `maintainers`，都没有则没有管理员。Orbit Sync 的团队设置或这个文件变化时，Identity 会重新读取名单。
+
+- **管理员可以做什么。** 修改其他成员的任务、文档（包括用 `orbit_permission: owner` 或 `participants` 保护的笔记）及其权限和编辑者；解决或重新打开其他成员的评论讨论（但不改动他们的文字）；修改其他成员的决策；归档、恢复和删除其他成员的决策，并撤销任何人的删除。成员卡片、投票和表态仍只属于本人。和 Orbit 的其他权限一样，这是协作约定，不是访问控制。
+- **等待 0.0.9。** 0.0.9 之前的版本读不了管理员对他人评论或决策（以及他人旧式日志任务的权限）的修改，所以这类修改要等每位成员都有一台设备用上 Orbit Collab 0.0.9 或更高版本，且近期没有设备仍在用旧版本。修改成员任务文档和其他笔记、归档和删除无需等待。
+- **在哪里显示。** 成员卡片和资料页显示**管理员**标签。团队设置列出管理员，并在等待期间列出还需要更新的成员。
+- **API。** `api.admins()`、`api.isAdmin(login)` 和 `api.adminReadiness()`（`{ready, waiting, devices}`）不会抛出错误；管理员名单变化时触发 `orbit-identity:changed`。请求 `team.get` 也会返回 `admins` 和 `adminReadiness`。详见 [CONTRACT.md](../orbit-collab-core/CONTRACT.md#admins-and-admin-events)。
+
 ## 文档评论服务
 
 Identity 不再包含评论服务或任何评论界面。[Orbit Comments](../orbit-comments/README.zh-CN.md) 负责这两部分，并把其服务注册到 Identity 的服务槽位（`api.registerCommentsProvider`）；Identity 向它提供共享协作日志和工作区，并以 **`api.comments` v1** 供所有插件使用。要在套件中读写评论，请安装 Orbit Comments。未安装时，`api.comments` 为 `null`，`comment.*` 请求返回“请启用 Orbit Comments 以使用评论。”，任务和决策上的评论提醒改为打开对应的任务或决策，也不生成文档评论提醒。请安装当前匹配构建；Comments 为 **0.0.1**，Identity 为 **0.0.2**。文档、任务、提及／请求及决策回复共用协作日志中现有的 `comment` 记录，增加 `documentId`、根 `anchor` 和仅根可用的 `resolved`。既有事件字节不变；旧使用方须更新后才能读取新字段。

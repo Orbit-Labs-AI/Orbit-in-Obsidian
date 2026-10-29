@@ -4,6 +4,9 @@
 
 ## 未发布
 
+- **管理员。** 团队的维护者就是管理员：Orbit Sync 统一管理 Identity 设置时取它验证过的名单，否则取 `tools/obsidian/sync.json` 的 `maintainers`。成员卡片和资料页显示**管理员**标签；团队设置列出管理员，并在每位成员都用上 0.0.9 之前，说明还有谁需要更新，管理员才能修改他人的评论和决策。
+- **管理员可以做什么。** 管理员可以修改他人的任务、文档（包括受保护的文档）及其权限，解决或重新打开他人的评论讨论，修改他人的决策，归档、恢复和删除他人的决策，或撤销任何人的删除。修改他人的评论和决策（以及他人旧式日志任务的权限）需要等每位成员都用上 Orbit Collab 0.0.9 或更高版本。
+- **API。** 新增 `api.admins()`、`api.isAdmin(login)` 和 `api.adminReadiness()`（`{ready, waiting, devices}`）；管理员名单变化时触发 `orbit-identity:changed`。请求 `team.get` 也会返回 `admins` 和 `adminReadiness`。
 - **迁移存储保留成员写的页面。** 迁移存储时，有人写过或改过的 README 页面和 `tasks.base` 会保留下来，取代 Orbit 生成的页面；被移动笔记中的相对链接会改为指向目标的新位置；找不到任何目标的链接会在团队设置、迁移完成提示和 `store.status`（`last.unresolved`）中列出。每台设备上的整理也遵循同样的规则。
 
 ## 0.0.8 — 2026-10-29

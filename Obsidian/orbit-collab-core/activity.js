@@ -65,17 +65,19 @@ function entityId(kind, id) {
   if (kind === "ballot" || kind === "reaction") return typeof id === "string" && UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
   return typeof id === "string" && UUID.test(id);
 }
-// The journal's envelope rules (core.js), applied to an event read from Git before Identity has loaded it.
+// The journal's envelope rules (core.js), applied to an event read from Git before Identity has loaded it. An admin
+// event (0.0.9) carries `admin: true`, never on a creation and only for comments, decisions and tasks.
 function parseEvent(path, blob) {
   try {
     if (typeof blob?.text !== "string" || Buffer.byteLength(blob.text, "utf8") > MAX_EVENT) return null;
-    const event = JSON.parse(blob.text);
-    if (!plain(event) || Object.keys(event).sort().join(",") !== "actor,at,entity,entityId,id,parents,patch,schema" || event.schema !== 1 || !UUID.test(event.id)
+    const event = JSON.parse(blob.text), marked = plain(event) && has(event, "admin");
+    if (!plain(event) || Object.keys(event).sort().join(",") !== (marked ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema")
+      || (marked && (event.admin !== true || !["comment", "decision", "task"].includes(event.entity))) || event.schema !== 1 || !UUID.test(event.id)
       || path !== eventHome(path, event) || !validLogin(event.actor) || !iso(event.at) || !entityId(event.entity, event.entityId) || !plain(event.patch)
       || !Array.isArray(event.parents) || event.parents.length > 1000 || new Set(event.parents).size !== event.parents.length
       || event.parents.some(id => typeof id !== "string" || !UUID.test(id) || id === event.id)) return null;
     const creation = !event.parents.length;
-    if (!Object.keys(event.patch).length || (creation ? event.patch.owner !== event.actor : has(event.patch, "owner"))) return null;
+    if (!Object.keys(event.patch).length || (creation ? marked || event.patch.owner !== event.actor : has(event.patch, "owner"))) return null;
     validateFields(event.entity, event.patch, creation);
     return event;
   } catch { return null; }
