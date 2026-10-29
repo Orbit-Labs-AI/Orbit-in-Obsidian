@@ -6,6 +6,9 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 Toward Orbit Collab 0.1.0 (not released).
 
 - **Admin changes reach the owner.** A change an admin wrote in the owner's name counts as the admin's: the owner is notified, the admin is not.
+- **Submitted tasks wait for acceptance.** A task submitted for acceptance (in review) no longer reminds its assignees of the deadline; its owner gets one to-do, "Task … waits for your acceptance", whose Complete accepts it, and the assignees' earlier to-dos end as Submitted for acceptance.
+- **Agent work is marked.** Rows from commits with an `Assisted-by` trailer, and agent pages waiting for review, show the sender as "Name (Agent)" in cards, rows and banners.
+- **Ended votes are news.** "Voting has ended" moved from To-do to Activity → Updates, since there is nothing to do; the To-do count no longer includes it.
 
 ## 0.0.8 — 2026-10-29
 Released with Orbit Collab 0.0.9. Round "Feature 3": the list holds still during syncs, To-do cards act on tasks, votes and reviews, and review cards show their real state and round.

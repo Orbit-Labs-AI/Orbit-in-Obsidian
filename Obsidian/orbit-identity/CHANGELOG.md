@@ -7,6 +7,7 @@ Toward Orbit Collab 0.1.0 (not released). Development builds carry the build sta
 
 - **Text width.** A status-bar slider sets how wide notes are on this device (0–100: 700 px plus 10 px per step, through Obsidian's readable line length); click its value to return to the team default. Each device keeps its own width in local storage (`orbit-identity-text-width`), never in Git. The team settings `textWidthSlider`, `textWidthDefault` (0, which changes nobody's layout) and `textWidthSliderLength` set the slider and the default, and a note's `editor-width` property gives the panes that show it their own width. Commands: Make text wider, Make text narrower, Reset text width. Inspired by Editor Width Slider by MugishoMp (MIT).
 - **Admins without the wait.** Admins change others' comments and decisions at once: `api.adminReadiness()` always reports ready, and the team settings no longer list members who hold admins back.
+- **Acceptance reminders.** `reminders.list` gives a task's owner one `assignment` reminder ("Waiting for your acceptance") while the task is in review, and none to its assignees; page review and re-review reminders carry `agent: true`.
 
 ## 0.0.9 — 2026-10-29
 Carries Orbit Collab 0.0.9: device records name the suite build `0.0.9+2026.10.29`. Round "Feature 3": the admin role and to-dos for every open decision.

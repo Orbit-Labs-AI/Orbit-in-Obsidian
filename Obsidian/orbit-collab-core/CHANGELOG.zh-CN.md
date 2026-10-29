@@ -10,6 +10,8 @@
 - **更多管理权限。** 管理员可以彻底删除他人的评论和讨论、软删除并恢复、重新选择范围、解决或重新打开任何讨论；仍然不能改动他人的评论内容、投票、表情回应或成员卡片。讨论界面（`discussion.js`）向管理员提供他人评论的删除、彻底删除和恢复。
 - **视图和通知中的归属。** `trajectory.js` 与 `review.js` 显示 `by || actor` 并带“管理员”标记。`activity.js` 在同一提交中读取事件的管理员回执，所有者会收到管理员的修改通知，管理员不会收到自己操作的通知。
 - **正文宽度。** 新增 `text-width.js`（Orbit Identity 的状态栏滑块，见 Identity 的更新日志）。`properties.js` 把 `editor-width` 列为可选的数字属性，规范属性时保留并排在最后。
+- **通知审查。** `reminders.js`：待验收的任务提醒其所有者验收（类别 `assignment`，原因“等待你验收”，`notifications.js` 的 `ACCEPTANCE`），不再提醒执行人。`activity.js` 读取提交说明，发送者的提交带 `Assisted-by:` 时标记条目（`agent: true`）；通过 Agent 桥写入的内容由 Orbit Sync 提交，无法标记。`notify-sections.js` 把 `decision-ended` 归为动态（`NEWS_CATEGORIES`，动态 → 通知）。没有新的记录格式或类别。
+- **评论栏跟随视图**（Orbit Comments 页边，见其更新日志）。
 
 ## 0.0.9 — 2026-10-29
 「Feature 3」轮：看板所有页签默认“与我相关”，提及和讨论默认折叠并按最新通知或评论排序；同步时通知列表不再抽动；团队维护者成为管理员；成员可以保留自己的外观；待办卡片可以直接处理任务、投票和审阅，未结束的决策都有待办。

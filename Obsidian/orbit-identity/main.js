@@ -60,7 +60,7 @@ const CAPACITY_WARNINGS = Object.freeze({
 // This device's readiness record names its build: the manifest version plus this constant. Bump it with every release,
 // so each device announces a new build once. A development build installed between releases ends in "-dev", so device
 // records tell it apart from the release whose versions it still carries.
-const BUILD = "2026.10.30-dev";
+const BUILD = "2026.10.30-dev.2";
 // The random ID of this device, per vault, in Obsidian's local storage: never in data.json (written only by Save in the
 // settings), Git or sync, so two devices never share it.
 const DEVICE_KEY = "orbit-identity-device";
@@ -3417,6 +3417,8 @@ module.exports = {
   "Your task": "你的任务",
   "Task {item} is due soon": "任务{item}即将到期",
   "This task is due soon": "任务即将到期",
+  "Task {item} waits for your acceptance": "任务{item}等待你验收",
+  "This task waits for your acceptance": "任务等待你验收",
   "Task {item} is overdue": "任务{item}已逾期",
   "This task is overdue": "任务已逾期",
   "You were mentioned in {item}": "{item}中提到了你",
@@ -3618,6 +3620,7 @@ module.exports = {
   "Nothing to do. Archived to-dos stay below for 30 days.": "没有待办。已归档的待办会在下方保留 30 天。",
   "Archived {time}": "{time}归档",
   "Completed": "已完成",
+  "Submitted for acceptance": "已提交验收",
   "Ended": "已结束",
   "No longer assigned": "已不再分配给你",
   "Removed": "已删除",
@@ -4854,6 +4857,7 @@ module.exports = {
   "Deadline needs confirmation": "截止日期待确认",
   "Overdue": "已逾期",
   "Due soon": "即将到期",
+  "Waiting for your acceptance": "等待你验收",
   "Assigned to you": "指派给你",
   "Document review pending": "文档待审阅",
   "Draft decision needs owner action": "决策草稿待你处理",
@@ -10618,7 +10622,7 @@ const DAY = 86400000;
 const { reviewState, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = __orbitUse("orbit-collab-core/review-state.js");
 const { revealInNote, lineKey, blockKey } = __orbitUse("orbit-collab-core/reveal.js");
 const { decisionState } = __orbitUse("orbit-collab-core/core.js");
-const { dateText } = __orbitUse("orbit-collab-core/notifications.js");
+const { dateText, ACCEPTANCE } = __orbitUse("orbit-collab-core/notifications.js");
 const { AccountState } = __orbitUse("orbit-collab-core/account-state.js");
 // Receipts live in the account state (namespace "identity"), so every device of one account agrees: acknowledging on
 // one device archives the reminder on all. Keys are `reminder.shown:<id>` and `reminder.ack:<id>`, values the time (ms).
@@ -10670,12 +10674,17 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   });
   for (const record of tasks) {
     if (!clean(record) || record.values.archived) continue;
-    const assigned = record.assignees || (record.values.assignee ? [record.values.assignee] : []);
+    const assigned = record.assignees || (record.values.assignee ? [record.values.assignee] : []), owner = record.values.owner;
+    const candidate = ["mention", "request"].includes(record.nativeKind);
+    // A task submitted for acceptance (`in-review`, Board's 待验收) waits for its owner, not for its assignees: the owner
+    // gets one to-do that Complete accepts, with the due date as context; the assignees' assignment and deadline
+    // reminders end, because their part is handed in. A task without a known owner keeps reminding its assignees.
+    const submitted = !candidate && record.values.status === "in-review" && typeof owner === "string" && owner !== "";
+    if (submitted && owner === actor) add("task", record, ACCEPTANCE, [record.id, "acceptance"], "assignment");
     if (!assigned.includes(actor)) continue;
     // An agent page that names the reader as reviewer shows one review row, not a second document review.
     if (record.source?.structure === "document" && record.values.documentReview && !reviewed.has(record.source.path)) add("task", record, "Document review pending", [record.id, "document-review"], "document-review");
-    if (["done", "canceled"].includes(record.values.status)) continue;
-    const candidate = ["mention", "request"].includes(record.nativeKind);
+    if (submitted || ["done", "canceled"].includes(record.values.status)) continue;
     // Inherited paragraph candidates do not each repeat a document assignment.
     if (candidate && (converted.has(record.id) || record.source?.structure !== "document" && assignedDocuments.has(record.source?.path))) continue;
     const assignment = [record.id, "assignment"];
@@ -10744,8 +10753,10 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   for (const { page, info } of reviews) {
     const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round };
     // The first round keeps the earlier reminder ID, so pages that waited before this change are not announced twice.
-    if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base });
-    else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base });
+    // An agent wrote the page and asked for its review (or re-review), so these rows carry `agent: true`; a request for
+    // changes is the reviewer's own step and does not.
+    if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base, agent: true });
+    else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base, agent: true });
     else if (info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester(info) === actor))) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
   }
   return rows;
@@ -11424,7 +11435,11 @@ const TASK_REMINDERS = new Set(["assignment", "deadline"]);
 // While the Git feed is healthy it announces these events with a sender, so their reminders stay quiet.
 const QUIET = new Set(["mention-candidate", "decision-request-candidate", "comment-mention"]);
 const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release", task: "task" };
-const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review" };
+// `decision-ended` tells that a vote one could answer is over, like a result: the Decision results switch covers it.
+const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review", "decision-ended": "decision" };
+// The reason of a task submitted for acceptance (status in-review), Identity's to-do for the task's owner. Its category
+// stays `assignment`, which every Notify build accepts; the reason picks its sentence.
+const ACCEPTANCE = "Waiting for your acceptance";
 // The words of every notification name who did what to which item. Each pair is the inbox headline, with the quoted
 // item as {item}, and the banner body, whose banner title is the item itself. Activity reasons: comment relations accept
 // both the activity module's spelling and the shorter one.
@@ -11478,6 +11493,8 @@ const REMINDERS = {
   "decision-ended": [null, ["Voting on {item} has ended: open it to see the result", "This vote has ended: open it to see the result"]],
   // Every eligible member voted on the reader's vote without a deadline (0.0.9): only its owner ends it.
   "decision-close": [null, ["Everyone voted on {item}: end the vote to record the result", "Everyone voted: end the vote to record the result"]],
+  // An assignment row whose reason is ACCEPTANCE: the reader owns a task that was submitted for acceptance.
+  acceptance: [null, ["Task {item} waits for your acceptance", "This task waits for your acceptance"]],
 };
 const rank = reason => (Object.hasOwn(RANK, reason) ? RANK[reason] : -1);
 const HEADLINE = ["kind", "reason", "line", "endLine", "lineKey", "blockKey", "base", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
@@ -11711,7 +11728,7 @@ function activityText(row, name, item = "", facts = {}) {
 // The sentence of a reminder, named the same way. The person behind it (facts.sender: the page's author, the reviewer who
 // asked for changes, the task's owner) or a comment's sender picks the personal form.
 function reminderText(row, name, item = "", facts = {}) {
-  const category = row.category === "deadline" && row.reason === "Overdue" ? "overdue" : row.category;
+  const category = row.category === "deadline" && row.reason === "Overdue" ? "overdue" : row.category === "assignment" && row.reason === ACCEPTANCE ? "acceptance" : row.category;
   // Older Identity builds sent comment mentions without a category; only those carry a sender.
   const pair = Object.hasOwn(REMINDERS, category) ? REMINDERS[category] : row.sender && category === undefined ? REMINDERS["comment-mention"] : null;
   const personal = (row.sender || facts.sender) && pair?.[0];
@@ -11970,7 +11987,7 @@ class NotificationDelivery {
   markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
-module.exports = { NotificationDelivery, initialState, validateState, migrateState, validRecent, validChange, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };
+module.exports = { ACCEPTANCE, NotificationDelivery, initialState, validateState, migrateState, validRecent, validChange, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };
 
 },
 "orbit-collab-core/reveal.js": (module, exports) => {

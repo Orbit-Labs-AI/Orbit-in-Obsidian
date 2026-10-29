@@ -28,8 +28,8 @@ const __orbitModules = {
 "use strict";
 const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, Modal, Component, MarkdownRenderer, Keymap, Platform, TFile, setIcon, parseYaml } = require("obsidian");
 const { createNotifier } = __orbitUse("orbit-collab-core/native-notification.js");
-const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId, cluster, KINDS } = __orbitUse("orbit-collab-core/notifications.js");
-const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, MENTION_REASONS, todoSection, activitySection } = __orbitUse("orbit-collab-core/notify-sections.js");
+const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId, cluster, KINDS, ACCEPTANCE } = __orbitUse("orbit-collab-core/notifications.js");
+const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, NEWS_CATEGORIES, MENTION_REASONS, todoSection, activitySection } = __orbitUse("orbit-collab-core/notify-sections.js");
 const { revealChange } = __orbitUse("orbit-collab-core/changes.js");
 const { archivedPath, protectedPath, safePath, mentionSpans, splitFrontmatter } = __orbitUse("orbit-collab-core/markdown.js");
 const { mayResend, notifyRound, lineKey } = __orbitUse("orbit-collab-core/activity.js");
@@ -60,6 +60,11 @@ function activityChip(row) {
 }
 // A mention reminder (Identity's), also from an older Identity whose comment mentions carried only a sender and a comment.
 const isMention = row => MENTION_CATEGORIES.includes(row?.category) || (row?.category === undefined && Boolean(row?.sender && row?.commentId));
+// A reminder that Activity shows instead of To-do: a mention, or news that nothing the reader does completes (a vote that
+// ended at its deadline). Both are read and archived like activity rows.
+const isNews = row => isMention(row) || NEWS_CATEGORIES.includes(row?.category);
+// A task's to-do for its owner after an assignee submitted it for acceptance (Identity's reason; category `assignment`).
+const isAcceptance = row => row?.category === "assignment" && row?.reason === ACCEPTANCE;
 // Rows fold away in LEAVE_MS when they change section; read marks of to-dos that are no longer listed fade after two weeks.
 const LEAVE_MS = 200;
 // Refreshes wait until the member has not scrolled a list for SETTLE_MS; a same-identity outage (a Git checkout) keeps the
@@ -99,7 +104,8 @@ const TODO = { expired: ["Vote", "red", 0], deadline: ["Task", "orange", 1], "pa
   "comment-mention": ["Comment", "pink", 5], "mention-candidate": ["Mention", "cyan", 5], draft: ["Vote", "purple", 6], assignment: ["Task", "blue", 7],
   "sync-conflict": ["Sync conflict", "red", 0], "release-update": ["Update", "accent", 0] };
 // A to-do whose work was completed or ended elsewhere stays listed with its state until the member archives it.
-const ENDED = { completed: ["Completed", "green"], ended: ["Ended", "gray"], unassigned: ["No longer assigned", "gray"], removed: ["Removed", "gray"] };
+// `submitted`: the reader's task went to its owner for acceptance (in review), so the reader's part is handed in.
+const ENDED = { completed: ["Completed", "green"], submitted: ["Submitted for acceptance", "purple"], ended: ["Ended", "gray"], unassigned: ["No longer assigned", "gray"], removed: ["Removed", "gray"] };
 // A review to-do that left the list because its review moved on (a verdict, a revision, a new round) is never
 // "completed": its card shows the review's state and round as they are now (endState "review").
 const REVIEW_NOW = { pending: "Waiting for review in round {n}", "changes-requested": "Changes were requested in round {n}",
@@ -190,7 +196,8 @@ const shareable = ({ id, title, at, archivedAt, ...rest }) => Object.fromEntries
 // archive also holds for the subject, a digest of kind, record and category.
 function subjectKey(row) {
   if (!row || !["task", "decision"].includes(row.kind) || typeof row.targetId !== "string" || !row.targetId) return "";
-  return digest(JSON.stringify([row.kind, row.targetId, row.category || ""]));
+  // A task's acceptance is a new subject: archiving the task's earlier assignment to-do never hides it.
+  return digest(JSON.stringify([row.kind, row.targetId, row.category || "", ...(isAcceptance(row) ? ["acceptance"] : [])]));
 }
 // The account state's interface over memory, for a session without a device ID (Identity not ready yet).
 function memoryStore() {
@@ -745,7 +752,7 @@ class ReminderView extends ItemView {
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
     if (row.kind !== "notice") {
       const phrase = node(meta, "span", undefined, "orbit-notify-phrase");
-      if (reminder) headline(phrase, reminderText(reminder, NAME, "", facts), displayName(reminder.sender || facts.sender, data.roster), "");
+      if (reminder) headline(phrase, reminderText(reminder, NAME, "", facts), displayName(reminder.sender || facts.sender, data.roster, reminder.agent === true), "");
       else headline(phrase, activityText(row, NAME, "", facts), displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent"), "");
     }
     const time = node(meta, "span", relativeTime(row.at), "orbit-notify-time"); time.title = new Date(row.at).toLocaleString(language());
@@ -834,7 +841,7 @@ class ReminderView extends ItemView {
     // Line 2: who and why, then context (due date, priority, round, state).
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
     const phrase = node(meta, "span", undefined, "orbit-notify-phrase");
-    headline(phrase, moved && REVIEW_NOW[state] ? t(REVIEW_NOW[state], { n: round }) : reminderText(row, NAME, "", facts), displayName(person, data.roster), "");
+    headline(phrase, moved && REVIEW_NOW[state] ? t(REVIEW_NOW[state], { n: round }) : reminderText(row, NAME, "", facts), displayName(person, data.roster, row.agent === true && !moved), "");
     if (ended && ENDED[ended]) { const pill = node(meta, "span", t(ENDED[ended][0]), "orbit-ui-chip"); pill.dataset.tone = ENDED[ended][1]; }
     // Every round is named, the first one too (Board names only later rounds); a moved card's line already says it.
     if (state && !moved) { const chip$ = node(meta, "span", t("Round {n}", { n: round }), "orbit-ui-chip orbit-review-round"); chip$.dataset.tone = "gray"; }
@@ -1521,7 +1528,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // read or archived while earlier builds listed it as a to-do), when this device recorded it before it started
   // delivering (baseline), or when it is older than the account's feed start.
   mentionEntries(actor, api, reminders, rows, { record: keep = true } = {}) {
-    const list = (reminders || []).filter(row => isMention(row) && !row.acknowledged);
+    const list = (reminders || []).filter(row => isNews(row) && !row.acknowledged);
     if (!list.length) return [];
     const comments = new Set(), lines = new Set(), ids = new Set(), store = this.store(actor);
     for (const row of rows) {
@@ -1559,14 +1566,15 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       try { holding = Boolean(path) && this.feed?.held?.(actor, path) === true; } catch { holding = false; }
       return this.analyzed(path) && (healthy || holding);
     };
-    const shown = list.filter(row => !covered(row) && !announced(row)), times = this.arrivals(actor, shown, { record: keep }), before = store.get("feed:readBefore");
+    // News reminders (a vote that ended) have no feed row: they always show while they apply.
+    const shown = list.filter(row => !isMention(row) || (!covered(row) && !announced(row))), times = this.arrivals(actor, shown, { record: keep }), before = store.get("feed:readBefore");
     return shown.map(row => {
       const comment = row.commentId ? record(api, "comment", row.commentId) : null, written = Date.parse(comment?.history?.[0]?.at || "");
       const at = Number.isFinite(written) ? written : times.get(row.id), mark = store.get(`r:${row.id}`);
       const read = mark === 1 || mark === 0 ? mark === 1
         : this.todoRead(row.id) || this.archivedAt(row, store) !== undefined || this.delivery?.receipt(actor, row.id)?.status === "baseline" || (Number.isSafeInteger(before) && at <= before);
-      const comment$ = row.category === "comment-mention" || Boolean(row.commentId);
-      const entry = { id: row.id, group: `reminder:${row.id}`, kind: comment$ ? "comment" : "mention", reason: comment$ ? "comment-mention" : row.category === "decision-request-candidate" ? "decision-request" : "mention",
+      const comment$ = row.category === "comment-mention" || Boolean(row.commentId), news = !isMention(row);
+      const entry = { id: row.id, group: `reminder:${row.id}`, kind: news ? row.kind : comment$ ? "comment" : "mention", reason: news ? row.category : comment$ ? "comment-mention" : row.category === "decision-request-candidate" ? "decision-request" : "mention",
         category: row.category || "comment-mention", at, count: 1, read, reminder: row, ...(row.sender ? { sender: row.sender, senders: [row.sender] } : { senders: [] }) };
       entry.rows = [entry];
       return entry;
@@ -1708,7 +1716,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // `record: false` computes the same lists without any write (no snapshots, touches, prunes or titles): the status bar
   // count reads it, so counting never adds account-state writes or Git commits. Only the tab's own render records.
   todoList(rows, api, actor, now = Date.now(), { record: keep = true } = {}) {
-    const store = this.store(actor), listed = this.todos(rows), acknowledged = rows.filter(row => row.acknowledged && !isMention(row));
+    const store = this.store(actor), listed = this.todos(rows), acknowledged = rows.filter(row => row.acknowledged && !isNews(row));
     const subject = row => `${row.kind}:${row.targetId}`, subjects = new Set([...listed, ...acknowledged].map(subject)), ids = new Set([...listed, ...acknowledged].map(row => row.id));
     const titles = { ...this.device.titles }, writes = {};
     let titlesDirty = false;
@@ -1747,9 +1755,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         if (titles[id]) { delete titles[id]; titlesDirty = true; }
       };
       if (stale || subjects.has(subject(item)) || item.kind === "release") { drop(); continue; }
-      // A mention shown as a to-do by an earlier build is not a to-do any more. Its snapshot stays until it expires (a
-      // device on an earlier build would only write it again), and its archive mark keeps it read in Activity.
-      if (isMention(item)) continue;
+      // A mention (or news) shown as a to-do by an earlier build is not a to-do any more. Its snapshot stays until it
+      // expires (a device on an earlier build would only write it again), and its archive mark keeps it read in Activity.
+      if (isNews(item)) continue;
       // A to-do whose subject is gone (a deleted task, decision, comment or page) leaves at once, archived or not. Its
       // snapshot and archive mark go when the deletion is certain (deleteConfirmed); a record that is only missing for
       // a moment (a rescan) keeps them, and its to-do comes back with it.
@@ -1795,6 +1803,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       if (!task) return "removed";
       if (task.values?.status === "canceled" || task.values?.archived) return "ended";
       if (task.values?.status === "done" || CANDIDATES.has(item.category)) return "completed";
+      // An acceptance that left without the task being done (it went back to its assignees) has ended; a task submitted
+      // for acceptance has handed in the assignee's part (the owner's acceptance to-do takes over).
+      if (isAcceptance(item)) return "ended";
+      if (task.values?.status === "in-review") return "submitted";
       return (task.assignees || [task.values?.assignee]).includes(actor) ? "completed" : "unassigned";
     }
     if (item.kind === "decision") {
@@ -1814,7 +1826,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   // Pending to-dos: acknowledged ones (an earlier build's "Remove from To-do") stay hidden, and mentions are not to-dos
   // (Activity shows them).
-  todos(rows) { return rows.filter(row => !row.acknowledged && !isMention(row)); }
+  todos(rows) { return rows.filter(row => !row.acknowledged && !isNews(row)); }
   // The status bar's to-do count: the To-do tab's open list (same rows, filters, archive and read marks), computed without
   // writes. Hidden while nothing is open or the identity is not ready; Identity's reminder count stands in without Notify.
   startCount() {
@@ -2086,7 +2098,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     // shows how it ended instead).
     const live = !row.ended && !row.archivedAt, status = task?.values?.status;
     if (live && task && ["assignment", "deadline"].includes(row.category) && Object.hasOwn(TASK_STATUS, status)) add({ text: t(TASK_STATUS[status][0]), tone: TASK_STATUS[status][1], status: true });
-    if (task && row.category === "assignment") add(row.due ? { text: t("Due {date}", { date: dueText(row.due) }), tone: dueTone(row.due) } : { text: t("Deadline needs confirmation") });
+    // An acceptance to-do names the due date when there is one; it never asks its owner to confirm a deadline.
+    if (task && row.category === "assignment") { if (row.due) add({ text: t("Due {date}", { date: dueText(row.due) }), tone: dueTone(row.due) }); else if (!isAcceptance(row)) add({ text: t("Deadline needs confirmation") }); }
     if (task && ["assignment", "deadline"].includes(row.category)) this.priority(task.values?.priority, add);
     const vote = facts.vote = live && decision ? this.voteOf(api, decision) : null;
     if (vote && Object.hasOwn(VOTE_PHASE, vote.phase)) {
@@ -2243,7 +2256,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!id) return this.openInbox();
     if (this.delivery?.inbox(actor).some(row => row.id === id)) return this.openActivity(actor, id, api);
     const { rows } = await this.snapshot(), result = await this.openReminder(actor, id, api);
-    if (isMention(rows.find(row => row.id === id))) this.markActivity([id], true); else this.markTodos([id], true, { quiet: true });
+    if (isNews(rows.find(row => row.id === id))) this.markActivity([id], true); else this.markTodos([id], true, { quiet: true });
     return result;
   }
   // A mention reminder in Activity opens like its to-do did (the mentioned line, the comment thread), then reads.
@@ -3375,6 +3388,8 @@ module.exports = {
   "Your task": "你的任务",
   "Task {item} is due soon": "任务{item}即将到期",
   "This task is due soon": "任务即将到期",
+  "Task {item} waits for your acceptance": "任务{item}等待你验收",
+  "This task waits for your acceptance": "任务等待你验收",
   "Task {item} is overdue": "任务{item}已逾期",
   "This task is overdue": "任务已逾期",
   "You were mentioned in {item}": "{item}中提到了你",
@@ -3576,6 +3591,7 @@ module.exports = {
   "Nothing to do. Archived to-dos stay below for 30 days.": "没有待办。已归档的待办会在下方保留 30 天。",
   "Archived {time}": "{time}归档",
   "Completed": "已完成",
+  "Submitted for acceptance": "已提交验收",
   "Ended": "已结束",
   "No longer assigned": "已不再分配给你",
   "Removed": "已删除",
@@ -4812,6 +4828,7 @@ module.exports = {
   "Deadline needs confirmation": "截止日期待确认",
   "Overdue": "已逾期",
   "Due soon": "即将到期",
+  "Waiting for your acceptance": "等待你验收",
   "Assigned to you": "指派给你",
   "Document review pending": "文档待审阅",
   "Draft decision needs owner action": "决策草稿待你处理",
@@ -5601,6 +5618,9 @@ const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-(?:status:[a
 const FRONTMATTER = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const REGULAR = /^100(?:644|755)$/;
 const MAX_EVENT = 65536, CHUNK = 100, SIMILAR = 0.8;
+// An agent-assisted commit carries an `Assisted-by: <agent>:<model>` trailer (TeamHub requires it on every commit an agent
+// helped write; Orbit Sync's own commits never carry one). Rows whose sender made such a commit say so (`agent: true`).
+const ASSISTED = /^Assisted-by:[ \t]*\S/mi;
 const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
 const plain = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const byTime = (a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id));
@@ -5697,15 +5717,22 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   const maxPaths = limit(limits?.maxPaths, 2000), bulkFiles = limit(limits?.bulkFiles, 20), budget = Number.isFinite(limits?.budget) && limits.budget > 0 ? limits.budget : Infinity;
   const started = Date.now(), roster = Array.isArray(members) ? members : [];
   const only = scope && typeof scope.key === "string" && scope.key ? scope : null, wantEvents = scope?.events !== false && !only, wantPages = scope?.pages !== false;
-  const commits = Array.isArray(given) ? given : await git.log(base, head), changes = only ? await git.diff(base, head, only.paths) : await git.diff(base, head);
+  // With details, so each commit's message tells whether an agent helped write it.
+  const commits = Array.isArray(given) ? given : await git.log(base, head, { details: true }), changes = only ? await git.diff(base, head, only.paths) : await git.diff(base, head);
   // In a change scope only the change's author sends rows: another member's lines in the same span belong to their own change.
   const authorKey = author => (author?.login ? author.login : `email:${String(author?.email || "").toLowerCase()}`);
   const fromChange = author => !only || !only.sender || authorKey(author) === only.sender;
   const rows = new Map(), notices = new Map(), touched = new Map();
   for (const commit of commits) for (const entry of commit.paths || []) for (const path of new Set([entry.path, entry.oldPath].filter(Boolean))) {
     if (!touched.has(path)) touched.set(path, []);
-    touched.get(path).push({ login: commit.login || null, email: String(commit.email || "").toLowerCase(), at: commit.at || 0, deleted: entry.status === "D" });
+    touched.get(path).push({ login: commit.login || null, email: String(commit.email || "").toLowerCase(), at: commit.at || 0, deleted: entry.status === "D",
+      assisted: ASSISTED.test(String(commit.message || "")) });
   }
+  // Whether the author's commits among `who` (one path's touchers) include an agent-assisted one.
+  const assistedBy = (who, author) => {
+    const login = author?.login || null, email = String(author?.email || "").toLowerCase();
+    return (who || []).some(entry => entry.assisted && (login ? entry.login === login : Boolean(email) && entry.email === email));
+  };
   const headAt = commits.reduce((latest, commit) => Math.max(latest, commit.at || 0), 0) || Date.now();
   // Renames count for both names; the list is ordered by commit time, oldest first.
   const touchers = change => [...new Set([change.path, change.oldPath].filter(Boolean))].flatMap(path => touched.get(path) || []).sort((a, b) => a.at - b.at);
@@ -5762,6 +5789,8 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   const batch = new Map();
   // Event ID → the admin who wrote it in the record owner's name (admin receipts, below).
   const authors = new Map();
+  // Event ID → the commits that added its file, so a row can say that an agent helped write it.
+  const eventWho = new Map();
   const recordOf = (kind, id) => { try { return journal?.get?.(kind, id) || null; } catch { return null; } };
   // Deleting hides a comment thread or decision behind a receipt while its event files stay: hidden records announce nothing.
   const hiddenOf = (kind, id) => { try { return Boolean(id && journal?.hidden?.(kind, id)); } catch { return false; } };
@@ -5782,6 +5811,9 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const by = authors.get(event.id);
     return by && valuesOf(event.entity, event.entityId)?.owner === event.actor ? by : event.actor;
   };
+  // An event whose file the sender committed with an Assisted-by trailer was written with an agent's help. Events that an
+  // agent wrote through the agent bridge reach Git in Orbit Sync's commits, which carry no trailer: they cannot be told apart.
+  const agentOf = event => assistedBy(eventWho.get(event.id), { login: senderOf(event) });
   const latest = (kind, id, field) => { let value; for (const event of historyOf(kind, id)) if (has(event.patch, field)) value = event.patch[field]; return value; };
   const ancestors = (event, kind, id) => {
     const known = new Map(historyOf(kind, id).map(item => [item.id, item])), seen = new Set(), stack = [...event.parents], found = [];
@@ -5850,7 +5882,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       const key = `${event.entity}/${event.entityId}`;
       if (!batch.has(key)) batch.set(key, []);
       batch.get(key).push(event);
-      if (!await packedOf(event, key)) { loaded.push(event); paths.set(event.id, change.path); }
+      if (!await packedOf(event, key)) { loaded.push(event); paths.set(event.id, change.path); eventWho.set(event.id, touched.get(change.path) || []); }
     }
     // Admin receipts at head of the new events that are not creations: an admin wrote them in the owner's name, so the
     // admin sends their rows (a receipt is checked against its event here and against the record's owner below).
@@ -5949,7 +5981,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const group = topic.kind === "document" ? `thread:document:${context.path}:${sender}` : `thread:${topic.kind}:${topic.id}:${sender}`;
     const row = (key, reason, line = 0) => add({ id: key, group, kind: "comment", reason, sender, senders: [sender],
       path: context.path, line, eventId: event.id, commentId: id, topicKind: topic.kind, topicId: topic.id, decisionId: topic.kind === "decision" ? topic.id : "",
-      agent: false, request: false, at: Date.parse(event.at), count: 1, head });
+      agent: agentOf(event), request: false, at: Date.parse(event.at), count: 1, head });
     const mention = hit(event.patch.text);
     // One mention row per comment: an edit announces only a mention that none of its earlier versions had.
     if (mention && (creation || !ancestors(event, "comment", id).some(item => hit(item.patch.text)))) {
@@ -5984,7 +6016,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const prior = priorOf(event, "decision", id);
     const after = field => has(patch, field) ? patch[field] : prior[field];
     const row = (reason, key, extra = {}) => add({ id: key, group: `decision:${id}`, kind: "decision", reason, sender, senders: [sender], path: "", line: 0,
-      eventId: event.id, commentId: "", topicKind: "decision", topicId: id, decisionId: id, agent: false, request: false, at: Date.parse(event.at), count: 1, head, ...extra });
+      eventId: event.id, commentId: "", topicKind: "decision", topicId: id, decisionId: id, agent: agentOf(event), request: false, at: Date.parse(event.at), count: 1, head, ...extra });
     if (has(patch, "status") || has(patch, "outcome")) {
       const status = after("status"), outcome = after("outcome");
       if (status === "closed" && (outcome || after("mode") === "multiple") && !(prior.status === "closed" && prior.outcome === outcome)) {
@@ -6009,7 +6041,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     if (values.owner !== actor || values.archived === true || priorOf(event, "task", id).status === "done") return;
     add({ id: rowId(actor, "task-completed", id, event.id), group: `task-done:${id}`, kind: "task", reason: "completed-your-task", sender: senderOf(event), senders: [senderOf(event)],
       path: typeof values.sourcePath === "string" ? values.sourcePath : "", line: 0, eventId: event.id, commentId: "", topicKind: "task", topicId: id, decisionId: "",
-      agent: false, request: false, at: Date.parse(event.at), count: 1, head });
+      agent: agentOf(event), request: false, at: Date.parse(event.at), count: 1, head });
   };
   for (const event of loaded.sort(byTime)) {
     // The reader's own changes announce nothing, also those an admin reader wrote in another member's name.
@@ -6087,7 +6119,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       // An edit row carries its change (changes.js): the net diff base..head that the diff view shows and the note flashes.
       const change = kind === "edit" && sender && since ? { change: { path, base: since, head, editor: sender, at: new Date(at).toISOString() } } : {};
       add({ id, group: `doc:${path}:${sender}`, kind, reason, sender, senders: sender ? [sender] : [], path, line, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "",
-        agent, request, at, count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
+        agent: agent || assistedBy(who, author), request, at, count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
         ...(endLine > line ? { endLine } : {}), ...keys, ...(since ? { base: since } : {}), ...change });
     };
 
@@ -6262,12 +6294,12 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
         const sender = author.login || "";
         if (done) {
           add({ id: rowId(actor, "task-completed", task.data.id, only ? only.key : head), group: `task-done:${task.data.id}`, kind: "task", reason: "completed-your-task", sender, senders: sender ? [sender] : [],
-            path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: false, request: false,
+            path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: assistedBy(who, author), request: false,
             at: only?.at || latestAt(who, author), count: 1, head });
           continue;
         }
         add({ id: rowId(actor, "assigned-task", task.data.id), group: `task:${task.data.id}`, kind: "assignment", reason: "assigned-task", sender, senders: sender ? [sender] : [],
-          path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: false, request: false,
+          path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: assistedBy(who, author), request: false,
           at: only?.at || latestAt(who, author), count: 1, head });
       }
     } catch (error) { if (fatal(error)) throw error; notice("git-failed", change.path, head); }
@@ -11225,7 +11257,11 @@ const TASK_REMINDERS = new Set(["assignment", "deadline"]);
 // While the Git feed is healthy it announces these events with a sender, so their reminders stay quiet.
 const QUIET = new Set(["mention-candidate", "decision-request-candidate", "comment-mention"]);
 const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release", task: "task" };
-const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review" };
+// `decision-ended` tells that a vote one could answer is over, like a result: the Decision results switch covers it.
+const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review", "decision-ended": "decision" };
+// The reason of a task submitted for acceptance (status in-review), Identity's to-do for the task's owner. Its category
+// stays `assignment`, which every Notify build accepts; the reason picks its sentence.
+const ACCEPTANCE = "Waiting for your acceptance";
 // The words of every notification name who did what to which item. Each pair is the inbox headline, with the quoted
 // item as {item}, and the banner body, whose banner title is the item itself. Activity reasons: comment relations accept
 // both the activity module's spelling and the shorter one.
@@ -11279,6 +11315,8 @@ const REMINDERS = {
   "decision-ended": [null, ["Voting on {item} has ended: open it to see the result", "This vote has ended: open it to see the result"]],
   // Every eligible member voted on the reader's vote without a deadline (0.0.9): only its owner ends it.
   "decision-close": [null, ["Everyone voted on {item}: end the vote to record the result", "Everyone voted: end the vote to record the result"]],
+  // An assignment row whose reason is ACCEPTANCE: the reader owns a task that was submitted for acceptance.
+  acceptance: [null, ["Task {item} waits for your acceptance", "This task waits for your acceptance"]],
 };
 const rank = reason => (Object.hasOwn(RANK, reason) ? RANK[reason] : -1);
 const HEADLINE = ["kind", "reason", "line", "endLine", "lineKey", "blockKey", "base", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
@@ -11512,7 +11550,7 @@ function activityText(row, name, item = "", facts = {}) {
 // The sentence of a reminder, named the same way. The person behind it (facts.sender: the page's author, the reviewer who
 // asked for changes, the task's owner) or a comment's sender picks the personal form.
 function reminderText(row, name, item = "", facts = {}) {
-  const category = row.category === "deadline" && row.reason === "Overdue" ? "overdue" : row.category;
+  const category = row.category === "deadline" && row.reason === "Overdue" ? "overdue" : row.category === "assignment" && row.reason === ACCEPTANCE ? "acceptance" : row.category;
   // Older Identity builds sent comment mentions without a category; only those carry a sender.
   const pair = Object.hasOwn(REMINDERS, category) ? REMINDERS[category] : row.sender && category === undefined ? REMINDERS["comment-mention"] : null;
   const personal = (row.sender || facts.sender) && pair?.[0];
@@ -11771,7 +11809,7 @@ class NotificationDelivery {
   markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
-module.exports = { NotificationDelivery, initialState, validateState, migrateState, validRecent, validChange, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };
+module.exports = { ACCEPTANCE, NotificationDelivery, initialState, validateState, migrateState, validRecent, validChange, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };
 
 },
 "orbit-collab-core/reminders.js": (module, exports) => {
@@ -11786,7 +11824,7 @@ const DAY = 86400000;
 const { reviewState, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = __orbitUse("orbit-collab-core/review-state.js");
 const { revealInNote, lineKey, blockKey } = __orbitUse("orbit-collab-core/reveal.js");
 const { decisionState } = __orbitUse("orbit-collab-core/core.js");
-const { dateText } = __orbitUse("orbit-collab-core/notifications.js");
+const { dateText, ACCEPTANCE } = __orbitUse("orbit-collab-core/notifications.js");
 const { AccountState } = __orbitUse("orbit-collab-core/account-state.js");
 // Receipts live in the account state (namespace "identity"), so every device of one account agrees: acknowledging on
 // one device archives the reminder on all. Keys are `reminder.shown:<id>` and `reminder.ack:<id>`, values the time (ms).
@@ -11838,12 +11876,17 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   });
   for (const record of tasks) {
     if (!clean(record) || record.values.archived) continue;
-    const assigned = record.assignees || (record.values.assignee ? [record.values.assignee] : []);
+    const assigned = record.assignees || (record.values.assignee ? [record.values.assignee] : []), owner = record.values.owner;
+    const candidate = ["mention", "request"].includes(record.nativeKind);
+    // A task submitted for acceptance (`in-review`, Board's 待验收) waits for its owner, not for its assignees: the owner
+    // gets one to-do that Complete accepts, with the due date as context; the assignees' assignment and deadline
+    // reminders end, because their part is handed in. A task without a known owner keeps reminding its assignees.
+    const submitted = !candidate && record.values.status === "in-review" && typeof owner === "string" && owner !== "";
+    if (submitted && owner === actor) add("task", record, ACCEPTANCE, [record.id, "acceptance"], "assignment");
     if (!assigned.includes(actor)) continue;
     // An agent page that names the reader as reviewer shows one review row, not a second document review.
     if (record.source?.structure === "document" && record.values.documentReview && !reviewed.has(record.source.path)) add("task", record, "Document review pending", [record.id, "document-review"], "document-review");
-    if (["done", "canceled"].includes(record.values.status)) continue;
-    const candidate = ["mention", "request"].includes(record.nativeKind);
+    if (submitted || ["done", "canceled"].includes(record.values.status)) continue;
     // Inherited paragraph candidates do not each repeat a document assignment.
     if (candidate && (converted.has(record.id) || record.source?.structure !== "document" && assignedDocuments.has(record.source?.path))) continue;
     const assignment = [record.id, "assignment"];
@@ -11912,8 +11955,10 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   for (const { page, info } of reviews) {
     const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round };
     // The first round keeps the earlier reminder ID, so pages that waited before this change are not announced twice.
-    if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base });
-    else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base });
+    // An agent wrote the page and asked for its review (or re-review), so these rows carry `agent: true`; a request for
+    // changes is the reviewer's own step and does not.
+    if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base, agent: true });
+    else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base, agent: true });
     else if (info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester(info) === actor))) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
   }
   return rows;
@@ -14315,12 +14360,16 @@ const ACTIVITY_SECTIONS = Object.freeze(["mentions", "comments", "edits", "updat
 // Reminder categories (Identity's reminder inbox and Notify's own) by To-do section.
 const TODO_CATEGORIES = Object.freeze({
   tasks: ["assignment", "deadline"],
-  decisions: ["vote", "draft", "expired", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "decision-close"],
+  decisions: ["vote", "draft", "expired", "decision-tie", "decision-unanswered", "decision-edited", "decision-close"],
   reviews: ["page-review", "page-rereview", "page-revise", "document-review"],
   system: ["sync-conflict", "release-update"],
 });
 // Reminder categories that are mentions: they leave To-do and show in Activity's Mentions section.
 const MENTION_CATEGORIES = Object.freeze(["mention-candidate", "decision-request-candidate", "comment-mention"]);
+// Reminder categories that are news, not work: nothing the reader does completes them, so they show in Activity's
+// Updates section while they apply (Orbit Collab 0.1.0). `decision-ended` tells every eligible member and the owner that a
+// vote ran out at its deadline; the tie-breaker's `decision-tie` and `decision-unanswered` stay to-dos.
+const NEWS_CATEGORIES = Object.freeze(["decision-ended"]);
 // Activity reasons that are mentions, whatever the row's kind: a mention in a comment is a comment row of the Git feed,
 // and it belongs to Mentions, not Comments.
 const MENTION_REASONS = Object.freeze(["mention", "mention-all", "decision-request", "comment-mention", "comment-mention-all"]);
@@ -14332,19 +14381,20 @@ const ACTIVITY_KINDS = Object.freeze({
   updates: ["assignment", "task", "decision", "agent", "release", "notice"],
 });
 const find = (table, value) => Object.keys(table).find(section => table[section].includes(value)) || "";
-// The To-do section of a reminder row, or "" for a row that is not a to-do (a mention).
+// The To-do section of a reminder row, or "" for a row that is not a to-do (a mention or news).
 // Rows without a category fall back by kind (an older Identity's comment mentions carried only a sender and a comment).
 function todoSection(row) {
-  if (MENTION_CATEGORIES.includes(row?.category) || (row?.category === undefined && row?.sender && row?.commentId)) return "";
+  if (MENTION_CATEGORIES.includes(row?.category) || NEWS_CATEGORIES.includes(row?.category) || (row?.category === undefined && row?.sender && row?.commentId)) return "";
   return find(TODO_CATEGORIES, row?.category) || { decision: "decisions", page: "reviews", sync: "system", release: "system" }[row?.kind] || "tasks";
 }
 // The Activity section of an activity row, or of a mention reminder shown in Activity.
 function activitySection(row) {
   if (MENTION_CATEGORIES.includes(row?.category) || MENTION_REASONS.includes(row?.reason)) return "mentions";
+  if (NEWS_CATEGORIES.includes(row?.category)) return "updates";
   return find(ACTIVITY_KINDS, row?.kind) || "updates";
 }
 
-module.exports = { TODO_SECTIONS, ACTIVITY_SECTIONS, TODO_CATEGORIES, MENTION_CATEGORIES, MENTION_REASONS, ACTIVITY_KINDS, todoSection, activitySection };
+module.exports = { TODO_SECTIONS, ACTIVITY_SECTIONS, TODO_CATEGORIES, MENTION_CATEGORIES, NEWS_CATEGORIES, MENTION_REASONS, ACTIVITY_KINDS, todoSection, activitySection };
 
 },
 "orbit-collab-core/native-notification.js": (module, exports) => {
