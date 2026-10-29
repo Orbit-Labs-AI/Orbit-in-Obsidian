@@ -2822,7 +2822,7 @@ class TextWidth {
     this.item = item;
     item.addClass("orbit-text-width");
     setIcon(item.createSpan({ cls: "orbit-text-width-icon", attr: { "aria-hidden": "true" } }), "move-horizontal");
-    const input = this.input = item.createEl("input", { cls: "orbit-text-width-slider", attr: { type: "range", min: String(MIN), max: String(MAX), step: "1", "data-tooltip-position": "top" } });
+    const input = this.input = item.createEl("input", { cls: "orbit-text-width-slider slider", attr: { type: "range", min: String(MIN), max: String(MAX), step: "1", "data-tooltip-position": "top" } });
     input.type = "range";
     const badge = this.badge = item.createSpan({ cls: "orbit-text-width-value", attr: { role: "button", tabindex: "0", "data-tooltip-position": "top" } });
     // Sliding applies at once; the value is stored when the slider is released.
@@ -2909,6 +2909,7 @@ class TextWidth {
     item.hidden = !settings.textWidthSlider;
     item.style.setProperty("--orbit-text-width-slider", `${settings.textWidthSliderLength}px`);
     this.input.value = String(value);
+    this.input.style.setProperty("--slider-fill-ratio", String((value - MIN) / (MAX - MIN)));
     const tip = t("Text width: {px} px ({value}). Click the number to reset it to the team default ({team}).", { px: pixels(value), value, team });
     this.input.setAttribute("aria-label", tip);
     this.input.setAttribute("aria-valuetext", `${pixels(value)} px`);
@@ -7662,7 +7663,8 @@ class Journal {
   isAdmin(login) { try { return validLogin(login) && this.adminOf(login) === true; } catch { return false; } }
   // The admin behind event `eventId`, or "" when the event is its actor's own. A receipt counts only while its event is
   // loaded, is not a creation, matches the receipt's record and time, and was written in the name of the record's owner
-  // (the event's actor, the receipt's owner and the record's owner agree). A marked 0.0.9 event names its admin itself.
+  // (the event's actor, the receipt's owner and the record's owner agree), and while the login it names is an admin. A
+  // marked 0.0.9 event names its admin itself.
   authorOf(eventId) {
     const event = this.loaded.get(eventId);
     if (!event) return "";
@@ -7671,7 +7673,7 @@ class Journal {
     if (!receipt || !event.parents.length || receipt.entity !== event.entity || receipt.entityId !== event.entityId || receipt.at !== event.at
       || receipt.owner !== event.actor) return "";
     const key = `${event.entity}/${event.entityId}`, record = this.records.get(key) || this.hiddenRecords.get(key);
-    return record && record.values.owner === receipt.owner ? receipt.admin : "";
+    return record && record.values.owner === receipt.owner && this.isAdmin(receipt.admin) ? receipt.admin : "";
   }
   // A copy of a record for callers: history entries that an admin wrote in the owner's name gain `by: <admin>` (the
   // `actor` stays the owner). Only copies are annotated; the journal's own events, which packing and write-back compare
@@ -7679,6 +7681,7 @@ class Journal {
   attributed(record) {
     const copy = clone(record);
     if (this.adminReceipts.size && Array.isArray(copy.history)) for (const event of copy.history) { const by = this.authorOf(event.id); if (by) event.by = by; }
+    if (this.adminReceipts.size) for (const list of Object.values(copy.conflicts || {})) for (const item of list) { const by = this.authorOf(item.event); if (by) item.by = by; }
     return copy;
   }
   teamSettings() { try { return teamOf(this.team()); } catch { return teamOf(null); } }
@@ -7864,6 +7867,7 @@ class Journal {
     for (const path of paths.sort()) {
       try {
         const file = path.slice(path.lastIndexOf("/") + 1);
+        if (file.startsWith(".")) continue;
         ensure(/^[0-9a-f-]{36}\.json$/.test(file), "Unexpected admin receipt filename.");
         const receipt = await this.cachedMeta(path, load, MAX_BYTES, "Admin receipt is too large.", (text) => {
           const value = JSON.parse(text);
@@ -8292,8 +8296,28 @@ class Journal {
     for (const record of this.records.values()) if (record.kind === "ballot" && (record.values.decisionId === id || record.id.startsWith(`${id}--`))) ballots.push(record);
     return ballots;
   }
-  mutate(kind, id, patch, { resolve = false, expectedHeads, beforeWrite, notBefore } = {}) {
+  mutate(kind, id, patch, options = {}) {
     return this.serialize(async () => {
+      // An admin's edit of another member's task that changes its permission or editors together with other fields goes
+      // out as two events: the other fields in the admin's own name, then permission and editors in the owner's name
+      // (writeRecord), so builds that never read admin receipts credit the owner with the policy change alone.
+      if (kind === "task" && plain(patch)) {
+        await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...patch }));
+        const previous = this.records.get(`${kind}/${id}`), actor = this.actor();
+        const policy = previous && !Object.keys(previous.conflicts || {}).length && previous.values.owner !== actor && this.isAdmin(actor)
+          ? Object.keys(patch).filter((field) => ["permission", "editors"].includes(field)) : [];
+        if (policy.length && policy.length < Object.keys(patch).length) {
+          await this.writeRecord(kind, id, Object.fromEntries(Object.entries(patch).filter(([field]) => !policy.includes(field))), options);
+          return this.writeRecord(kind, id, Object.fromEntries(policy.map((field) => [field, patch[field]])), { ...options, expectedHeads: undefined });
+        }
+      }
+      return this.writeRecord(kind, id, patch, options);
+    });
+  }
+  // One event of mutate(), inside its serialized action; an admin's write into another member's record also writes its
+  // admin receipt.
+  writeRecord(kind, id, patch, { resolve = false, expectedHeads, beforeWrite, notBefore } = {}) {
+    return (async () => {
       await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
       const actor = this.actor();
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
@@ -8455,7 +8479,7 @@ class Journal {
       }
       await this.load();
       return this.get(kind, id);
-    });
+    })();
   }
   // Records removed together with `kind/id`: a comment takes its replies (a document root its whole thread) and
   // their reactions; a decision takes its ballots and its discussion. Keys are "entity/entityId".
