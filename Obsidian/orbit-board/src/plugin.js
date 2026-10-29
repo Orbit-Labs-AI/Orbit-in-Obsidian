@@ -20,7 +20,8 @@ const { decisionsPanel, DecisionSummaryModal, decisionState } = require("./decis
 const { postsPanel } = require("./posts-panel");
 const { reviewsPanel } = require("./reviews-panel");
 const { reviewState } = require("../../orbit-collab-core/review-state");
-const { formatFrequency } = require("../../orbit-collab-core/pickers");
+const { formatFrequency, pickTasks, taskItem } = require("../../orbit-collab-core/pickers");
+const { place, followLayout } = require("../../orbit-collab-core/store-layout");
 
 const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Posts"]];
 // Mentions and Posts start on the current member; Tasks, Reviews and Decisions start on All.
@@ -342,7 +343,7 @@ class OrbitBoardView extends ItemView {
     const snapshot = this.plugin.snapshot(), exportable = ["tasks", "mentions"].includes(this.mode);
     openMenu(this.plugin, [
       { title: "Refresh", icon: "refresh-cw", action: async () => { const api = await this.plugin.readyProvider(); await api.workspace?.scan(); this.plugin.notify(); } },
-      { title: "Open task Bases", icon: "table-2", action: async () => { const api = this.plugin.provider(); await api.workspace.ensureStore(); await this.app.workspace.openLinkText("Agent/collaboration/tasks.base", "", false); } },
+      { title: "Open task Bases", icon: "table-2", action: async () => { const api = this.plugin.provider(); await api.workspace.ensureStore(); await this.app.workspace.openLinkText(place("tasksBase"), "", false); } },
       { title: "Export visible items to Canvas", icon: "layout-dashboard", disabled: !exportable, action: () => this.exportCanvas() },
       { title: "Scan scope…", icon: "folder-search", action: () => new ScopeModal(this.plugin).open() },
       "separator",
@@ -723,6 +724,8 @@ class OrbitBoardPlugin extends Plugin {
     this.prefs = prefsFrom(null);
     try { if (typeof this.loadData === "function") this.prefs = prefsFrom(await this.loadData()); } catch { /* Unreadable local data keeps the defaults. */ }
     this.teamPrefs = this.prefs;
+    // Store paths (the task Bases file, decision notes) follow the vault's store layout; a switch redraws the views.
+    await followLayout(this, () => this.notify());
     // The role or the policy changed: the View options hint follows.
     this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => {
       for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) leaf.view?.renderTeamHint?.();
@@ -994,6 +997,23 @@ class OrbitBoardPlugin extends Plugin {
     const api = await this.readyProvider(true), current = api.get("task", record.id);
     if (!current || conflicted(current) || !same(current.heads, record.heads)) throw new Error("This source changed. Refresh and review it before creating a personal task.");
     return openConvertTask(this, current);
+  }
+
+  // "Link to task": a mention joins an existing task (in a member task note) instead of becoming a new one. The task
+  // picker lists formal tasks; tasks outside member task notes, or that the member may not edit, show why they cannot
+  // take it. A refusal shows in the picker.
+  async linkMention(record) {
+    const api = await this.readyProvider(true), current = api.get("task", record.id);
+    if (!current || conflicted(current) || !same(current.heads, record.heads)) throw new Error("This mention changed. Refresh and review it before linking it.");
+    const actor = api.getActor(), tasks = this.snapshot().tasks.filter(task => !MENTION_KINDS.includes(task.nativeKind) && !conflicted(task));
+    const describe = task => !task.source?.personal ? { ...taskItem(task), disabled: true, hint: t("Only tasks in member task notes can link mentions.") }
+      : !canEdit(task, actor) ? { ...taskItem(task), disabled: true, hint: t("You do not have permission to edit this item.") } : taskItem(task);
+    pickTasks(this.app, { tasks, title: t("Link to task"), applyLabel: t("Link"), describe, onApply: async id => {
+      const live = await this.readyProvider(true), task = live.get("task", id);
+      if (!task) throw new Error("Native task not found; refresh the watched folders.");
+      await live.workspace.linkMention(record.id, id, task.heads);
+      this.notify();
+    } });
   }
 
   async openDecision(id, options = {}) {

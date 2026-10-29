@@ -29,11 +29,12 @@ working-tree changes.
 
 - Follow the [design and iteration guidelines](CONTRIBUTING.md#design-and-iteration-guidelines):
   small pull requests made of focused commits, merged with merge commits.
-- Use independent long-lived branches: `translator`, `tweet-card`,
+- Use independent long-lived branches: `translator`,
   `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, and
-  `orbit-collab` (the Orbit collaboration suite: its core and eight plugins, Split
-  Explorer included from suite 0.0.3 and Diagrams from suite 0.0.5; the
-  `split-explorer` and `diagrams` branches are kept but take no new work). Commit focused improvements frequently; never mix unpublished
+  `orbit-collab` (the Orbit collaboration suite: its core and nine plugins, Split
+  Explorer included from suite 0.0.3, Diagrams from suite 0.0.5 and Tweet Card
+  from suite 0.0.6; the `split-explorer`, `diagrams` and `tweet-card` branches are
+  kept but take no new work). Commit focused improvements frequently; never mix unpublished
   changes from different tools. Only tested version-release PRs enter `main`.
 - Develop, debug, fix and upgrade the Orbit collaboration suite by
   [its development conventions](Obsidian/orbit-collab-core/docs/development.md):
@@ -69,16 +70,14 @@ working-tree changes.
 ## Verification and safety
 
 - Run the affected tool's documented tests. For Translator:
-  `cd Hooks/translator && npm run test:all`. For Tweet Card:
-  `cd Obsidian/tweet-card && npm test`. For Diagrams:
-  `cd Obsidian/diagrams && npm test`. For Split Explorer:
-  `cd Obsidian/split-explorer && npm test`. For Pi Metrics:
+  `cd Hooks/translator && npm run test:all`. For Pi Metrics:
   `cd Pi/pi-metrics && npm test && npm run typecheck` (requires the Pi SDK and
   TypeScript compiler; terminal checks also need tmux on macOS/Linux. See its
   README for path overrides and explicit host-test skips).
 - For the Orbit collaboration suite: `pnpm --dir Obsidian/orbit-collab-core test`
   (includes `build.mjs --check`), `node --test Obsidian/orbit-notify/test/*.test.cjs`
-  and Split Explorer's and Diagrams' `npm test`; end-to-end scenarios run only in the isolated
+  and the `npm test` of Split Explorer (`Obsidian/split-explorer`), Diagrams
+  (`Obsidian/diagrams`) and Tweet Card (`Obsidian/tweet-card`); end-to-end scenarios run only in the isolated
   harness described in `Obsidian/orbit-collab-core/docs/testing.md`.
 - For Rich Markdown: `cd Pi/rich-markdown && npm ci --ignore-scripts --legacy-peer-deps && npm run check && npm test && npm audit --omit=dev`.
   Full tests require macOS/Linux and matching Pi SDK/TUI at exactly 1.3.0 or

@@ -1,10 +1,10 @@
 {
   "id": "orbit-sync",
   "name": "Orbit Sync",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "minAppVersion": "1.5.0",
   "description": "Git sync for a shared Orbit vault: commits, pulls and pushes in one safe cycle, merges simultaneous edits and keeps settings consistent across devices.",
-  "author": "Orbit Labs contributors",
+  "author": "Orbit Labs",
   "authorUrl": "https://github.com/Orbit-Labs-AI",
   "isDesktopOnly": true
 }

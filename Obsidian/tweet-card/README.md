@@ -7,7 +7,7 @@ English | [简体中文](README.zh-CN.md)
 
 **Paste an X post link on its own line and Obsidian shows the post as a card.**
 
-Tweet Card is an Obsidian plugin. It turns links to X (Twitter) posts into cards that show the author, the text, photos, videos, quoted posts, link previews, polls, X Articles and Community Notes, in both Live Preview and Reading view. Images are never cropped. It has no dependencies and no build step: `main.js` is the source.
+Tweet Card is an Obsidian plugin. It turns links to X (Twitter) posts into cards that show the author, the text, photos, videos, quoted posts, link previews, polls, X Articles and Community Notes, in both Live Preview and Reading view. Images are never cropped. It has no dependencies and no build step: `main.js` is the source. From suite 0.0.6 on it is part of the Orbit collaboration suite, [Orbit Collab](../orbit-collab-core/README.md); it also works on its own.
 
 - [What it does](#what-it-does)
 - [Requirements](#requirements)
@@ -36,6 +36,8 @@ Recognised links: `x.com`, `twitter.com` and their `www.` and `mobile.` hosts, p
 - Network access to X while a card loads for the first time.
 
 ## Installation
+
+In a team vault that runs the Orbit collaboration suite, such as TeamHub, the suite installs Tweet Card: it is installed and updated with the other suite plugins ([build, install and distribution](../orbit-collab-core/README.md#build-install-and-distribution)), and Orbit Sync shares its build with every member. In other vaults, install it on its own.
 
 Copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/orbit-tweet-card/`, or let the script do it:
 
@@ -74,7 +76,7 @@ The card replaces the link. Put the cursor on that line to see or change the lin
 | Alignment | Left, or centred in the note | Left |
 | Colours | Follow the theme, always light, or always dark | Follow the theme |
 | Density | Comfortable, or compact with less padding and smaller type | Comfortable |
-| Language | Follow Obsidian, English or Simplified Chinese | Simplified Chinese |
+| Language | Follow Obsidian, English or Simplified Chinese; while Orbit Identity runs, the suite's language | Simplified Chinese |
 | Date | Date and time, or date only | Date and time |
 | **Content** | | |
 | Photos and videos | Show media | On |
@@ -95,16 +97,18 @@ Command: **Refresh tweet cards in this note** downloads the posts linked in the 
 
 The size, alignment, colour and density settings apply to every card at once, including cards in hover previews and canvases. To go beyond the slider limits, a CSS snippet can set the variables on the cards, for example `.tweet-card-host { --tweet-card-width: 600px; }` or `--tweet-card-media-height`; a snippet takes precedence over the settings.
 
+**In the Orbit collaboration suite.** Tweet Card works on its own and adapts when the other Orbit plugins run: the language of cards and settings follows Orbit Identity's (and changes live; the setting here then says so and is disabled), and where Orbit Sync shares this plugin's settings with the team, as in TeamHub, they are team settings. The settings page says who manages them and marks each one with **Team**; on a member's device they cannot be changed there, and new team values apply at once, without reloading the plugin. The post cache always stays on each device: **Clear** only empties this device's cache.
+
 ## Data and privacy
 
 - Post data comes from `cdn.syndication.twimg.com`, the public endpoint that X's own embeds use. When it fails, the plugin falls back to X's oEmbed endpoint `publish.x.com`, which only gives text. No account, token or API key is involved.
 - Showing a card requests the post and its images from X, the same as embedding a post in a web page. Nothing is sent anywhere else.
-- Settings and up to the configured number of posts (300 by default) are stored on the device in `.obsidian/plugins/orbit-tweet-card/data.json`, so the text of cached posts shows offline. Notes only ever contain the link itself.
+- Settings and up to the configured number of posts (300 by default) are stored on the device in `.obsidian/plugins/orbit-tweet-card/data.json`, so the text of cached posts shows offline. Where Orbit Sync shares the settings, it syncs their values (the `settings` part of that file) with the team; the cached posts never leave the device. Tweet Card writes no Orbit collaboration records. Notes only ever contain the link itself.
 - When X's data cannot be read, the card says so and links to the post; the note is never changed.
 
 ## Development and tests
 
-Tweet Card is developed on the `tweet-card` branch and reaches `main` only through release pull requests; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines). Node.js 22.19 or newer runs the tests, which use synthetic fixtures and never contact X:
+From suite 0.0.6 on, Tweet Card is developed on the `orbit-collab` branch and released with Orbit Collab under the tag `orbit-collab-v<suite version>`, following the suite's [development conventions](../orbit-collab-core/docs/development.md) and the [release workflow](../../docs/releases.md). The `tweet-card` branch, which carried it up to `tweet-card-v0.0.4`, is kept but takes no new work; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines). Node.js 22.19 or newer runs the tests, which use synthetic fixtures and never contact X:
 
 ```sh
 cd Obsidian/tweet-card

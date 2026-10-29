@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## 0.0.6 — 2026-10-29
+「Feature 2」轮：Decisions 跟随新的存储结构。
+
+- **存储结构。** 决策笔记，以及不让投票进入协作存储的检查，跟随协作存储的结构：团队迁移存储后，从 `Agent/collaboration/` 改为仓库根目录的 `collaboration/`。
+
 ## 0.0.5 — 2026-10-27
 随 Orbit Collab 0.0.5 发布。构建中包含 Orbit Sync 新状态文字所用的共享翻译；Decisions 本身没有变化。
 

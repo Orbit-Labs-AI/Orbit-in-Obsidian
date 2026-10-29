@@ -109,6 +109,7 @@ Then, in Obsidian, open **Settings → Community plugins**, reload the list of i
   ---
   ```
 
+- **The Orbit store stays in Agent.** The Orbit collaboration suite's store folders, `Agent/collaboration` and `collaboration` (where Orbit Collab 0.0.6 moves it), are always listed in the Agent section, whatever the rules say; items inside follow them unless their own property or rule places them elsewhere.
 - **Undo a change.** Run **Undo the last section change**, or open the history; see [History, undo and restore](#history-undo-and-restore).
 - **Turn the split off.** Turn off **Split the file explorer** in the settings, or close the Agent section's tab: Files lists everything again. The same switch, or the command **Show Agent section**, brings it back.
 

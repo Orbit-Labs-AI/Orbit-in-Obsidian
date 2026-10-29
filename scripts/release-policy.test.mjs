@@ -49,9 +49,9 @@ test('initial gateway release uses the preserved local baseline and matching tag
   assert.throws(() => f.check({ tag: 'translator-v0.2.1' }));
   assert.throws(() => f.check({ branch: 'main' }));
 });
-test('initial Tweet Card release remains independent', t => {
-  const f = fixture(t); f.tool('tweet-card', '0.0.1'); f.commit();
-  assert.equal(f.check({ branch: 'tweet-card' }).version, '0.0.1');
+test('Tweet Card is released with Orbit Collab from its 0.0.4 baseline, not on its own branch', () => {
+  assert.equal(TOOLS['tweet-card'], undefined);
+  assert.equal(TOOLS['orbit-collab'].plugins['Obsidian/tweet-card'], '0.0.4');
 });
 test('Orbit Collab has a suite version over plugin versions; Split Explorer continues from its 0.0.4 baseline', t => {
   assert.equal(TOOLS['split-explorer'], undefined);

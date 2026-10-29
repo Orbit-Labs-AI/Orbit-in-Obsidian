@@ -9,7 +9,7 @@ const { dateField } = require("../../orbit-collab-core/date-picker");
 const { createLiveEditor } = require("../../orbit-collab-core/live-editor");
 const { flashElement } = require("../../orbit-collab-core/reveal");
 const {
-  pickTasks, pickDecision, pickNotes, taskItem, statusChip, taskStatus, chipList, relationList, tokenField, comboField, frequencyField, formatFrequency,
+  pickTasks, pickDecision, pickNotes, taskItem, statusChip, taskStatus, chipList, tokenField, comboField, frequencyField, formatFrequency,
 } = require("../../orbit-collab-core/pickers");
 const { observedItem, stable } = require("../../orbit-collab-core/history-store");
 const { STATUSES, newId, safeNotePath } = require("./core");
@@ -18,6 +18,7 @@ const {
   short, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, nextRank,
   changedFields, assertUnchanged, renderConflicts, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   pickAssignees, commentsApi, commentsPlaceholder, relativeTime, dateTime, localDay, options, collator, followTasks,
+  sortableList, compareTasks, between, rank,
 } = require("./ui");
 const { BoardModal, kitButton, kitField, chip } = require("./modals");
 const { breadcrumb, fileName } = require("./mentions-panel");
@@ -128,6 +129,11 @@ function documentLinks(record) {
   return note && note !== record.source?.path ? [note] : [];
 }
 const noteName = path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""));
+// A related document as a list row: file icon, name, its folder as the meta line; the name opens it.
+function documentRow(path, open) {
+  const folder = String(path).split("/").slice(0, -1).join("/");
+  return { id: path, icon: "file-text", title: noteName(path), meta: folder ? friendly(folder) : "", hint: friendly(String(path).replace(/\.md$/i, "")), onOpen: open, openLabel: "Open linked note" };
+}
 // Task titles are Markdown; plain-text messages show them without emphasis markers or link syntax.
 const plainTitle = task => taskTitle(task).replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
   .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").trim();
@@ -184,6 +190,12 @@ async function openNoteTab(plugin, path) {
 function taskRow(record, id) {
   if (!record) return { id, title: t("Unavailable task"), chip: { text: t("Unavailable"), tone: "gray" } };
   return { ...taskItem(record), chip: statusChip(record) };
+}
+// A related task as a list row (prerequisites, blocking): a status icon, title, where it lives, status chip and people.
+function taskListRow(record, id, open) {
+  const row = taskRow(record, id);
+  return { id, icon: "circle-dot", title: row.title, meta: row.meta, chip: row.chip, people: record ? assigneesOf(record) : [], status: record?.values.status || "",
+    unavailable: !record, onOpen: open, hint: open ? t("Open details") : "" };
 }
 
 // Long Markdown clamps with a soft fade; the toggle appears only when the rendered height overflows. `state.expanded`
@@ -500,9 +512,11 @@ class TaskEditorModal extends BoardModal {
     if (!box) return;
     box.replaceChildren();
     const single = this.singleDoc, max = single ? 1 : MAX_LINKS;
-    chipList(box, { items: this.links.map(path => ({ id: path, label: noteName(path), title: path.replace(/\.md$/i, ""), icon: "file-text",
-      onOpen: () => { void this.attempt("Open linked note", () => openNoteTab(this.plugin, path)); } })), disabled: this.locked,
-    onRemove: path => { this.links = this.links.filter(link => link !== path); this.touch("note"); this.renderDocs(); } });
+    // The same list rows as the details, sortable by drag when the task keeps a list; the order saves with the task.
+    sortableList(this.plugin, box, { rows: this.links.map(path => documentRow(path, () => openNoteTab(this.plugin, path))), focusKey: "editor-doc", removeLabel: "Unlink document",
+      run: (label, action, control) => this.attempt(label, action, control),
+      onMove: this.locked || single ? null : order => { this.links = order; this.touch("note"); this.renderDocs(); },
+      onRemove: this.locked ? null : path => { this.links = this.links.filter(link => link !== path); this.touch("note"); this.renderDocs(); } });
     if (this.locked || this.links.length >= max) return;
     kitButton(box, "Link document", () => {
       const source = this.record?.source?.path || this.candidate?.source?.path;
@@ -551,9 +565,11 @@ class TaskEditorModal extends BoardModal {
     if (!box) return;
     for (const child of [...box.children]) if (!child.classList.contains("orbit-ui-field-label")) child.remove();
     const snapshot = this.plugin.snapshot(), find = id => snapshot.tasks.find(task => task.id === id);
-    relationList(box, { rows: this.blockedBy.map(id => ({ ...taskRow(find(id), id) })), disabled: this.locked, empty: this.locked ? t("None") : "", focusKey: "editor-blocked",
-      onRemove: id => { this.blockedBy = this.blockedBy.filter(item => item !== id); this.touch("blockedBy"); this.renderBlocked(); },
-      addLabel: t("Add prerequisites"), onAdd: () => this.addPrerequisites() });
+    sortableList(this.plugin, box, { rows: this.blockedBy.map(id => taskListRow(find(id), id, null)), empty: this.locked ? t("None") : "", focusKey: "editor-blocked",
+      removeLabel: "Remove prerequisite", run: (label, action, control) => this.attempt(label, action, control),
+      onMove: this.locked ? null : order => { this.blockedBy = order; this.touch("blockedBy"); this.renderBlocked(); },
+      onRemove: this.locked ? null : id => { this.blockedBy = this.blockedBy.filter(item => item !== id); this.touch("blockedBy"); this.renderBlocked(); } });
+    if (!this.locked) kitButton(box, "Add prerequisites", () => this.addPrerequisites(), { icon: "plus", mods: ["quiet", "small", "flush"] }).dataset.focusKey = "editor-blocked-add";
   }
 
   addPrerequisites() {
@@ -795,6 +811,7 @@ class TaskDetailModal extends BoardModal {
     this.documents = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-documents");
     this.subtasks = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-subtasks");
     this.prerequisites = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-prerequisites");
+    this.mentions = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-mentions");
     // The discussion stays inline in this dialog, open by default, never routed to another panel.
     const discussion = this.discussionSection = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-thread");
     const header = element(discussion, "div", "orbit-board-section-header");
@@ -856,6 +873,9 @@ class TaskDetailModal extends BoardModal {
       snapshot.tasks.filter(task => task.values.parentId === this.id || task.id === record?.values.parentId || (task.values.blockedBy || []).includes(this.id) || (record?.values.blockedBy || []).includes(task.id))
         .map(task => [task.id, task.heads, task.values.status, task.values.archived]), snapshot.decisions.length, this.error,
       snapshot.tasks.find(task => task.values?.sourceId === this.id)?.id, linked?.heads, cold && [cold.loading, cold.error],
+      // Linked mentions (this task's list) and, for a mention, the task that links it.
+      (record?.values.mentions || []).map(id => snapshot.tasks.find(task => task.id === id)?.heads || null),
+      snapshot.tasks.find(task => (task.values?.mentions || []).includes(this.id))?.id,
       // Decisions that link this task themselves (decision format 2) appear and leave without a change of the task.
       record ? linkedDecisions(snapshot, record).map(entry => [entry.id, entry.record?.heads, entry.record?.values.status]) : null]);
     if (signature === this.signature) return;
@@ -863,12 +883,12 @@ class TaskDetailModal extends BoardModal {
     // A saving control is disabled and loses focus; pendingFocus brings focus back to its replacement.
     const active = this.contentEl.ownerDocument?.activeElement, focusKey = this.contentEl.contains(active) ? active?.dataset?.focusKey : this.pendingFocus || null;
     this.pendingFocus = null;
-    for (const part of [this.chips, this.meta, this.summary, this.documents, this.subtasks, this.prerequisites, this.side, this.conflictsEl, this.footerStart, this.footerEnd]) part.replaceChildren();
+    for (const part of [this.chips, this.meta, this.summary, this.documents, this.subtasks, this.prerequisites, this.mentions, this.side, this.conflictsEl, this.footerStart, this.footerEnd]) part.replaceChildren();
     if (this.summaryOwner) this.renderOwner.removeChild(this.summaryOwner);
     this.summaryOwner = new Component(); this.renderOwner.addChild(this.summaryOwner);
     this.activityLoaded = false;
     if (this.history.open) void this.loadActivity();
-    if (!record) { this.documents.hidden = this.subtasks.hidden = this.prerequisites.hidden = this.history.hidden = true; return; }
+    if (!record) { this.documents.hidden = this.subtasks.hidden = this.prerequisites.hidden = this.mentions.hidden = this.history.hidden = true; return; }
     const value = record.values, native = ["mention", "request"].includes(record.nativeKind);
     const writable = snapshot.canWrite && !conflicted(record) && canWriteTask(record, snapshot.actor);
     this.heading.replaceChildren();
@@ -878,6 +898,7 @@ class TaskDetailModal extends BoardModal {
     this.renderDocuments(record, snapshot, writable, native);
     this.renderSubtasks(record, snapshot, writable, native);
     this.renderPrerequisites(record, snapshot, writable, native);
+    this.renderLinkedMentions(record, snapshot, writable, native);
     this.renderProperties(record, snapshot, writable, native);
     this.renderFooter(record, snapshot, writable, native);
     // History and conflicts share one collapsed section; conflicts open it.
@@ -929,9 +950,9 @@ class TaskDetailModal extends BoardModal {
     return clampMarkdown(this.app, parent, text, sourcePath, this.summaryOwner, this, "orbit-board-detail-description");
   }
 
-  // Related documents as chips: the name opens the note, × unlinks it, "Link document" picks several notes at once.
-  // Member task notes keep a list; journal tasks and older task notes link one document; document tasks and inline todo
-  // lines link none (their document is the source).
+  // Related documents as list rows in their stored order (`links`, sortable by drag): the name opens the note, × unlinks
+  // it, "Link document" picks several notes at once. Member task notes keep a list; journal tasks and older task notes
+  // link one document; document tasks and inline todo lines link none (their document is the source).
   renderDocuments(record, snapshot, writable, native) {
     const section = this.documents, links = documentLinks(record), personal = Boolean(record.source?.personal);
     const linkable = !native && (!record.source || (record.source.managed && !record.source.documentTask)), max = personal ? MAX_LINKS : 1;
@@ -946,10 +967,11 @@ class TaskDetailModal extends BoardModal {
       const add = kitButton(header, "Link document", () => this.linkDocument(record, add), { icon: "plus", mods: ["quiet", "small"] });
       add.dataset.focusKey = "documents-add";
     }
-    chipList(section, { className: "orbit-board-doc-list", disabled: !editable, empty: t("No related documents yet."),
-      items: links.map(path => ({ id: path, label: noteName(path), title: path.replace(/\.md$/i, ""), icon: "file-text", focusKey: `doc-${path}`,
-        onOpen: () => { void this.attempt("Open linked note", async () => { await this.plugin.openNote(path); this.close(); }); } })),
-      onRemove: path => { this.pendingFocus = "documents-add"; this.saveField(personal ? "links" : "note", personal ? links.filter(link => link !== path) : "", null, record); } });
+    sortableList(this.plugin, section, { focusKey: "doc", empty: t("No related documents yet."), removeLabel: "Unlink document",
+      run: (label, action, control) => this.attempt(label, action, control),
+      rows: links.map(path => documentRow(path, async () => { await this.plugin.openNote(path); this.close(); })),
+      onMove: editable && personal ? order => this.saveField("links", order, null, record, "Change order") : null,
+      onRemove: editable ? path => { this.pendingFocus = "documents-add"; this.saveField(personal ? "links" : "note", personal ? links.filter(link => link !== path) : "", null, record); } : null });
   }
 
   linkDocument(record, control) {
@@ -962,8 +984,11 @@ class TaskDetailModal extends BoardModal {
       } });
   }
 
+  // Subtasks as list rows in their order among siblings (rank; Manual order on the Board shows the same): checkbox,
+  // title (opens its details), status, people, × (no longer a subtask). Dragging a row, or Move up / Move down, stores
+  // its new rank between its new neighbours. Inline todo lines follow their note and do not move.
   renderSubtasks(record, snapshot, writable, native) {
-    const children = snapshot.tasks.filter(task => task.id !== record.id && task.values.parentId === record.id);
+    const children = snapshot.tasks.filter(task => task.id !== record.id && task.values.parentId === record.id).sort(compareTasks("rank"));
     this.subtasks.hidden = native || (!children.length && !writable);
     if (this.subtasks.hidden) return;
     const header = element(this.subtasks, "div", "orbit-board-section-header");
@@ -972,33 +997,58 @@ class TaskDetailModal extends BoardModal {
     if (progress.total) element(header, "span", "orbit-ui-count", `${progress.done}/${progress.total}`);
     element(header, "span", "orbit-ui-spacer");
     if (writable) kitButton(header, "Add subtask", () => new TaskEditorModal(this.plugin, null, { parentId: record.id, assignee: assigneesOf(record)[0] || "", assignees: assigneesOf(record) }).open(), { icon: "plus", mods: ["quiet", "small"] });
-    const list = element(this.subtasks, "div", "orbit-board-subtask-list");
-    if (!children.length) element(list, "p", "orbit-board-dialog-empty", "No subtasks yet.");
-    for (const task of children) {
-      const row = element(list, "div", "orbit-board-subtask");
-      row.dataset.status = task.values.status;
-      const check = input(row, "checkbox", task.values.status === "done");
-      check.setAttribute("aria-label", t("Toggle {title}", { title: taskTitle(task) }));
-      check.disabled = !snapshot.canWrite || conflicted(task) || !canWriteTask(task, snapshot.actor);
-      check.dataset.focusKey = `${task.id}-toggle`;
-      check.addEventListener("change", () => { void this.attempt("Toggle task", async () => {
+    const editable = task => snapshot.canWrite && !conflicted(task) && canWriteTask(task, snapshot.actor);
+    const inline = task => Boolean(task.source && !task.source.managed && !task.source.documentTask);
+    const rows = children.map(task => ({
+      id: task.id, title: plainTitle(task), status: task.values.status,
+      render: node => renderMarkdown(this.app, node, richText(task), task.source?.path || task.values.note, this.summaryOwner),
+      check: { checked: task.values.status === "done", disabled: !editable(task), label: t("Toggle {title}", { title: taskTitle(task) }), onChange: async () => {
         const api = await this.plugin.readyProvider(true);
         if (!canEdit(api.get("task", task.id), api.getActor())) throw new Error("You do not have permission to edit this item.");
         if (task.source) await api.workspace.toggleTask(task.id, task.heads);
-        else await api.mutate("task", task.id, { status: check.checked ? "done" : "todo" }, { expectedHeads: task.heads });
-      }, check); });
-      const open = button(row, "", () => { void this.attempt("Task details", async () => { await this.plugin.openTask(task.id); this.close(); }); }, "orbit-board-subtask-title");
-      open.title = t("Open details");
-      // The row button owns interaction; rendered links inside it must not nest active controls.
-      renderMarkdown(this.app, open, richText(task), task.source?.path || task.values.note, this.summaryOwner).setAttribute("inert", "");
-      chip(row, conflicted(task) ? "Conflict" : titleCase(task.values.status), conflicted(task) ? "red" : STATUS_TONES[task.values.status] || "gray");
-      const people = element(row, "span", "orbit-board-people");
-      for (const id of assigneesOf(task)) this.plugin.provider()?.renderPerson?.(people, id);
-    }
+        else await api.mutate("task", task.id, { status: task.values.status === "done" ? "todo" : "done" }, { expectedHeads: task.heads });
+      } },
+      onOpen: async () => { await this.plugin.openTask(task.id); this.close(); }, hint: t("Open details"),
+      chip: conflicted(task) ? { text: t("Conflict"), tone: "red" } : { text: t(titleCase(task.values.status)), tone: STATUS_TONES[task.values.status] || "gray" },
+      people: assigneesOf(task), sortable: editable(task) && !inline(task), removable: editable(task) && !inline(task),
+    }));
+    sortableList(this.plugin, this.subtasks, { rows, focusKey: "subtask", empty: t("No subtasks yet."), removeLabel: "Remove from parent",
+      run: (label, action, control) => this.attempt(label, action, control),
+      onMove: writable || children.some(editable) ? (order, id) => this.rankSubtask(children, order, id) : null,
+      onRemove: id => this.detachSubtask(children.find(task => task.id === id)) });
   }
 
-  // Prerequisites (Blocked by) work like subtasks: one row per task with its status, open and × remove; one add
-  // button picks several at once. A second list names the tasks that wait for this one (Blocking).
+  // Stores a subtask's place among its siblings: a rank between its new neighbours. When they have no room between them
+  // (equal ranks of older tasks), every sibling is renumbered in the new order, if the member may edit each of them.
+  async rankSubtask(children, order, id) {
+    const api = await this.plugin.readyProvider(true), byId = new Map(children.map(task => [task.id, task])), index = order.indexOf(id);
+    // Tasks of one member task note share its revision, so after the first write a renumbering continues from the
+    // current revision of each sibling (its rank was checked against the displayed order before).
+    const write = async (task, value, guarded = true) => {
+      const current = api.get("task", task.id);
+      if (!current || conflicted(current) || (guarded && !same(current.heads, task.heads)) || rank(current) !== rank(task)) throw new Error("The task changed since it was displayed. Review it and try again.");
+      if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
+      if (rank(current) !== value) await api.mutate("task", task.id, { rank: value }, { expectedHeads: current.heads });
+    };
+    let value = null;
+    try { value = between(byId.get(order[index - 1]), byId.get(order[index + 1])); } catch { value = null; }
+    if (value !== null) { await write(byId.get(id), value); return; }
+    const tasks = order.map(item => byId.get(item));
+    if (tasks.some(task => conflicted(task) || !canWriteTask(task, api.getActor()) || (task.source && !task.source.managed))) throw new Error("These ranks have no space between them. Edit a task's Rank to separate them, then retry.");
+    for (const [position, task] of tasks.entries()) await write(task, (position + 1) * 1024, position === 0);
+  }
+
+  async detachSubtask(task) {
+    if (!task) return;
+    const api = await this.plugin.readyProvider(true), current = api.get("task", task.id);
+    if (!current || conflicted(current) || !same(current.heads, task.heads)) throw new Error("The task changed since it was displayed. Review it and try again.");
+    if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
+    await api.mutate("task", task.id, { parentId: "" }, { expectedHeads: task.heads });
+  }
+
+  // Prerequisites (Blocked by) work like subtasks: one list row per task in the stored order of `blockedBy` (sortable by
+  // drag) with its status, open and × remove; one add button picks several at once. A second list names the tasks that
+  // wait for this one (Blocking).
   renderPrerequisites(record, snapshot, writable, native) {
     const section = this.prerequisites, inline = Boolean(record.source && !record.source.managed && !record.source.documentTask);
     const blockedBy = record.values.blockedBy || [], blocking = snapshot.tasks.filter(task => task.id !== record.id && (task.values.blockedBy || []).includes(record.id));
@@ -1008,14 +1058,50 @@ class TaskDetailModal extends BoardModal {
     const header = element(section, "div", "orbit-board-section-header");
     element(header, "h3", "orbit-ui-modal-section-title", "Blocked by");
     if (blockedBy.length) element(header, "span", "orbit-ui-count", blockedBy.length);
+    element(header, "span", "orbit-ui-spacer");
+    if (editable) {
+      const add = kitButton(header, "Add prerequisites", () => this.addPrerequisites(record, snapshot), { icon: "plus", mods: ["quiet", "small"] });
+      add.dataset.focusKey = "blocked-add";
+    }
     const find = id => snapshot.tasks.find(task => task.id === id);
-    const open = id => { void this.attempt("Task details", async () => { await this.plugin.openTask(id); this.close(); }); };
-    relationList(section, { rows: blockedBy.map(id => ({ ...taskRow(find(id), id), onOpen: find(id) ? open : null })), disabled: !editable, focusKey: "blocked",
-      empty: editable ? "" : t("None"), addLabel: t("Add prerequisites"), onAdd: () => this.addPrerequisites(record, snapshot),
-      onRemove: id => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", blockedBy.filter(item => item !== id), null, record); } });
+    const open = id => async () => { await this.plugin.openTask(id); this.close(); };
+    const run = (label, action, control) => this.attempt(label, action, control);
+    sortableList(this.plugin, section, { rows: blockedBy.map(id => taskListRow(find(id), id, find(id) ? open(id) : null)), focusKey: "blocked", run,
+      empty: editable ? "" : t("None"), removeLabel: "Remove prerequisite", onMove: editable ? order => this.saveField("blockedBy", order, null, record, "Change order") : null,
+      onRemove: editable ? id => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", blockedBy.filter(item => item !== id), null, record); } : null });
     if (!blocking.length) return;
     element(section, "h4", "orbit-board-subheading", "Blocking");
-    relationList(section, { rows: blocking.map(task => ({ ...taskRow(task), onOpen: open })), disabled: true, focusKey: "blocking" });
+    sortableList(this.plugin, section, { rows: blocking.map(task => taskListRow(task, task.id, open(task.id))), focusKey: "blocking", run });
+  }
+
+  // Linked mentions (Orbit Collab 0.0.6): mentions linked to this member task instead of converted, as list rows in the
+  // stored order of `mentions` (sortable by drag): an @ icon, the mention's text, its note › heading, the people it
+  // names; the row opens the mention in its note, × unlinks it (task.unlink).
+  renderLinkedMentions(record, snapshot, writable, native) {
+    const section = this.mentions, ids = Array.isArray(record.values.mentions) ? record.values.mentions : [];
+    section.hidden = native || !record.source?.personal || !ids.length;
+    if (section.hidden) return;
+    const editable = writable && !record.conflicts?.mentions;
+    const header = element(section, "div", "orbit-board-section-header");
+    element(header, "h3", "orbit-ui-modal-section-title", "Linked mentions");
+    element(header, "span", "orbit-ui-count", ids.length);
+    const rows = ids.map(id => {
+      const mention = snapshot.tasks.find(task => task.id === id);
+      if (!mention) return { id, icon: "at-sign", title: t("Unavailable mention"), unavailable: true, hint: t("The mention was edited away or its note is gone.") };
+      const path = mention.source?.path || mention.values.note || "", trail = [fileName(path), ...breadcrumb(mention)].filter(Boolean).map(friendly).join(" › ");
+      return { id, icon: "at-sign", title: plainTitle(mention), meta: trail, people: assigneesOf(mention), hint: t("Open source"), openLabel: "Open source",
+        onOpen: async () => { const api = await this.plugin.readyProvider(); await api.workspace.openSource(id); this.close(); } };
+    });
+    sortableList(this.plugin, section, { rows, focusKey: "mention", removeLabel: "Unlink mention", run: (label, action, control) => this.attempt(label, action, control),
+      onMove: editable ? order => this.saveField("mentions", order, null, record, "Change order") : null,
+      onRemove: editable ? id => this.unlinkMention(record, id) : null });
+  }
+
+  async unlinkMention(record, id) {
+    const api = await this.plugin.readyProvider(true), current = api.get("task", record.id);
+    if (!current || conflicted(current) || !same(current.heads, record.heads)) throw new Error("The task changed since it was displayed. Review it and try again.");
+    await api.workspace.linkMention(id, record.id, record.heads, false);
+    this.plugin.notify();
   }
 
   addPrerequisites(record, snapshot) {
@@ -1183,10 +1269,13 @@ class TaskDetailModal extends BoardModal {
     if (native) {
       // Once converted, the mention's next step is its task.
       const created = snapshot.tasks.find(task => task.source?.managed && task.values?.sourceId === record.id);
-      if (created) {
-        this.primary = kitButton(this.footerEnd, "Open the created task", () => { void this.attempt("Open task", async () => { await this.plugin.openTask(created.id); this.close(); }); }, { icon: "circle-check", mods: ["primary"] });
+      const linked = !created && snapshot.tasks.find(task => task.source?.managed && (task.values?.mentions || []).includes(record.id));
+      if (created || linked) {
+        this.primary = kitButton(this.footerEnd, created ? "Open the created task" : "Open the linked task", () => { void this.attempt("Open task", async () => { await this.plugin.openTask((created || linked).id); this.close(); }); }, { icon: "circle-check", mods: ["primary"] });
         return;
       }
+      const link = kitButton(this.footerEnd, "Link to task", () => { void this.attempt("Link to task", () => this.plugin.linkMention(record), link); }, { icon: "link" });
+      link.disabled = !snapshot.canWrite;
       const promote = this.primary = kitButton(this.footerEnd, "Create personal task", () => { void this.attempt("Create personal task", () => this.plugin.promote(record), promote); }, { icon: "list-plus", mods: ["primary"] });
       promote.disabled = !snapshot.canWrite;
       return;

@@ -484,3 +484,119 @@ function followTasks(api, tasks) {
   });
 }
 Object.assign(module.exports, { followPath, followTasks });
+
+// Orbit list rows (kit `orbit-ui-list`, Identity's stylesheet): the related items of a task (subtasks, documents,
+// prerequisites, linked mentions) as one uniform row each, in their stored order: a grip that shows on hover, a leading
+// checkbox or icon, the title (opens the item), a meta line, a status chip, people, then ⋯ and × on hover. A list with
+// `onMove` sorts by drag (from the grip; one accent line shows where the row lands; Escape cancels) and by keyboard
+// (Move up and Move down in the row's ⋯ menu, also Alt+Arrow on a focused row). `onMove(ids, id)` receives the whole
+// new order and the moved ID; `onRemove(id)` unlinks one. Rows: { id, check: { checked, disabled, label, onChange },
+// icon, title (text) or render(node), hint, onOpen, openLabel, meta, chip: { text, tone }, people: [login], sortable, removable,
+// status }. Failures of onMove, onRemove and onChange go to `run(label, action, control)`.
+let listSerial = 0;
+function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, removeLabel = "Remove", focusKey = "list", empty = "", className = "" } = {}) {
+  const doc = parent.ownerDocument, list = element(parent, "div", `orbit-ui-list${className ? ` ${className}` : ""}`);
+  list.setAttribute("role", "list");
+  const type = `application/x-orbit-list-${++listSerial}`, ids = rows.map(row => row.id);
+  const act = (label, action, control) => run ? run(label, action, control) : plugin.run(label, action, control);
+  const sortable = row => Boolean(onMove) && rows.length > 1 && row.sortable !== false;
+  const moveTo = (id, index) => {
+    const from = ids.indexOf(id), order = ids.filter(item => item !== id);
+    const to = Math.max(0, Math.min(order.length, index));
+    order.splice(to, 0, id);
+    if (from === order.indexOf(id)) return;
+    act("Change order", () => onMove(order, id));
+  };
+  let dragged = null, line = null;
+  const clear = () => { line?.remove(); for (const node of list.querySelectorAll(".is-dragging")) node.classList.remove("is-dragging"); dragged = null; };
+  for (const [index, row] of rows.entries()) {
+    const item = element(list, "div", "orbit-ui-list-row");
+    item.setAttribute("role", "listitem"); item.dataset.id = row.id;
+    if (row.status) item.dataset.status = row.status;
+    item.classList.toggle("is-unavailable", Boolean(row.unavailable));
+    const movable = sortable(row);
+    if (movable) {
+      const grip = element(item, "span", "orbit-ui-list-grip");
+      setIcon(grip, "grip-vertical"); grip.setAttribute("aria-hidden", "true"); grip.title = t("Drag to reorder");
+      // Only the grip starts a drag, so selecting a title's text or clicking a control never moves the row.
+      item.addEventListener("pointerdown", event => { item.draggable = Boolean(event.target.closest?.(".orbit-ui-list-grip")); });
+      item.addEventListener("dragstart", event => {
+        if (!item.draggable || !event.dataTransfer) { event.preventDefault(); return; }
+        dragged = row.id; event.dataTransfer.setData(type, row.id); event.dataTransfer.effectAllowed = "move";
+        item.classList.add("is-dragging");
+      });
+      // A drag cancelled by Escape or dropped elsewhere changes nothing.
+      item.addEventListener("dragend", () => { item.draggable = false; clear(); });
+    } else if (onMove && rows.length > 1) element(item, "span", "orbit-ui-list-grip is-placeholder").setAttribute("aria-hidden", "true");
+    if (row.check) {
+      const check = input(item, "checkbox", row.check.checked); check.className = "orbit-ui-list-check";
+      check.disabled = Boolean(row.check.disabled); check.setAttribute("aria-label", row.check.label || row.hint || "");
+      check.dataset.focusKey = `${focusKey}-${row.id}-check`;
+      check.addEventListener("change", () => act("Toggle task", () => row.check.onChange(check.checked), check));
+    } else if (row.icon) setIcon(element(item, "span", "orbit-ui-list-icon"), row.icon);
+    const title = row.onOpen ? button(item, "", () => act(row.openLabel || "Open details", () => row.onOpen(row.id)), "orbit-ui-list-title") : element(item, "span", "orbit-ui-list-title");
+    title.dataset.focusKey = `${focusKey}-${row.id}-open`;
+    if (row.hint) title.title = row.hint;
+    const text = element(title, "span", "orbit-ui-list-text");
+    // Rendered Markdown inside the title button must not nest active controls.
+    if (typeof row.render === "function") row.render(text)?.setAttribute?.("inert", "");
+    else text.textContent = String(row.title ?? "");
+    if (row.meta) element(title, "span", "orbit-ui-list-meta").textContent = row.meta;
+    if (row.chip?.text) chip(item, row.chip.text, row.chip.tone || "gray", { raw: true, className: "orbit-ui-list-chip" });
+    if (row.people?.length) {
+      const people = element(item, "span", "orbit-ui-list-people");
+      for (const login of row.people.slice(0, 3)) plugin.provider?.()?.renderPerson?.(people, login);
+      if (row.people.length > 3) element(people, "span", "orbit-ui-list-more", `+${row.people.length - 3}`);
+    }
+    const actions = element(item, "span", "orbit-ui-list-actions");
+    const entries = [
+      movable && { title: "Move up", icon: "arrow-up", disabled: index === 0, action: () => moveTo(row.id, index - 1) },
+      movable && { title: "Move down", icon: "arrow-down", disabled: index === rows.length - 1, action: () => moveTo(row.id, index + 1) },
+      movable && onRemove && row.removable !== false && "separator",
+      onRemove && row.removable !== false && { title: removeLabel, icon: "x", action: () => act(removeLabel, () => onRemove(row.id)) },
+    ].filter(Boolean);
+    if (movable) {
+      const more = button(actions, "", event => openMenu(plugin, entries, event, more), "orbit-ui-icon-btn mod-small orbit-ui-list-more-btn");
+      setIcon(more, "more-horizontal"); more.title = t("More actions"); more.setAttribute("aria-label", more.title); more.setAttribute("aria-haspopup", "menu");
+      more.dataset.focusKey = `${focusKey}-${row.id}-more`;
+      item.addEventListener("contextmenu", event => { if (event.target.closest?.("a, input")) return; event.preventDefault(); openMenu(plugin, entries, event, more); });
+      item.addEventListener("keydown", event => {
+        const arrow = event.altKey && /^Arrow(Up|Down)$/.exec(event.key);
+        if (!arrow) return;
+        event.preventDefault(); moveTo(row.id, index + (/Up$/.test(event.key) ? -1 : 1));
+      });
+    }
+    if (onRemove && row.removable !== false) {
+      const label = t("Remove {name}", { name: row.title || "" });
+      const remove = button(actions, "", () => act(removeLabel, () => onRemove(row.id), remove), "orbit-ui-icon-btn mod-small orbit-ui-list-remove");
+      setIcon(remove, "x"); remove.title = t(removeLabel); remove.setAttribute("aria-label", label);
+      remove.dataset.focusKey = `${focusKey}-${row.id}-remove`;
+    }
+  }
+  if (!rows.length && empty) element(list, "p", "orbit-ui-list-empty", empty);
+  if (!onMove || rows.length < 2) return list;
+  // Drop targets: the line sits between rows at the pointer's half of the row below it.
+  const slot = event => {
+    const items = [...list.children].filter(node => node.classList?.contains("orbit-ui-list-row") && node.dataset.id !== dragged);
+    const index = items.findIndex(node => { const box = node.getBoundingClientRect(); return event.clientY < box.top + box.height / 2; });
+    return { items, index: index < 0 ? items.length : index };
+  };
+  list.addEventListener("dragover", event => {
+    if (!dragged || !event.dataTransfer?.types?.includes?.(type)) return;
+    event.preventDefault(); event.dataTransfer.dropEffect = "move";
+    const { items, index } = slot(event), below = items[index], above = items[index - 1];
+    line ||= Object.assign(doc.createElement("div"), { className: "orbit-ui-drop-line" });
+    if (line.parentNode !== list) list.appendChild(line);
+    line.style.top = `${Math.max(0, below ? below.offsetTop - 1 : above ? above.offsetTop + above.offsetHeight - 1 : 0)}px`;
+  });
+  list.addEventListener("dragleave", event => { if (!list.contains(event.relatedTarget)) line?.remove(); });
+  list.addEventListener("drop", event => {
+    if (!dragged || !event.dataTransfer?.types?.includes?.(type)) return;
+    event.preventDefault();
+    const id = dragged, { index } = slot(event);
+    clear();
+    moveTo(id, index);
+  });
+  return list;
+}
+Object.assign(module.exports, { sortableList });

@@ -11,7 +11,7 @@
 - 可选读取共享名册来源，但不分配角色，也不把其他人登记成已自行加入。
 - 每位成员显示为本地生成的圆形标识，内容为别名的第一个汉字、前两个单词的首字母，或单个单词别名的前两个字母（FHGS → FH），并使用稳定的成员颜色；所有 Orbit 插件中的头像、提及标签和评论下划线共用该颜色。在实时预览、源码模式和阅读视图中高亮成员 @ 提及；实时预览显示别名，点击提及可打开该成员的看板。`@all`、`@所有人` 和 `@everyone` 提及所有成员，显示为一个强调色的 `@所有人`／`@All` 标签。成员选择器和 `@` 补全匹配别名、登录名及旧别名。无歧义成员别名解析为稳定登录名；重名／歧义别名不会选中人员。不获取远程头像。
 - 套件界面（包括错误信息）默认简体中文，可在本机的**语言**（Language）设置中改为英文。受保护地创建名为 `<alias> (@<login>)` 的成员／周报文件夹，内含个人看板和任务文档。保存新别名后自动重命名本人的受管理文件夹并更新链接；需要等待时，状态栏显示文件夹待重命名，Orbit 会自动重试。
-- 依据捕获的 `Vault.create` 创建意图，为符合条件的新人工笔记添加日期、规范的 `Author` 贡献者及独立的 `orbit_owner`，按统一的属性顺序排列，笔记一出现就能看到，不添加人员标签；在智能体分区新建的笔记只带日期。编辑人类分区笔记的正文时，会静默地把你加入作者，并把更新日期设为今天。凡是可以编辑笔记的人，都能在属性栏添加和移除作者；**规范文档属性**（Normalize document properties）用于清理遗留字段。**新建带署名的笔记**（New attributed note）对话框（标题、文件夹和作者）使用相同规则，并随后添加你选择的共同作者；Agent `document.create` 默认使用 `Author: []`。不从外部文件系统导入、Git 检出或已有文档推断作者。
+- 依据捕获的 `Vault.create` 创建意图，为符合条件的新人工笔记添加日期、规范的 `Author` 贡献者及独立的 `orbit_owner`，按统一的属性顺序排列，笔记一出现就能看到，不添加人员标签；在智能体分区新建的笔记只带日期。修改人类分区笔记的正文时，会静默地把你加入作者，并把更新日期设为今天；撤销这次修改后，两项会一并还原；其他带 front matter 的笔记也以同样方式更新日期。凡是可以编辑笔记的人，都能在属性栏添加和移除作者；**规范文档属性**（Normalize document properties）用于清理遗留字段。**新建带署名的笔记**（New attributed note）对话框（标题、文件夹和作者）使用相同规则，并随后添加你选择的共同作者；Agent `document.create` 默认使用 `Author: []`。不从外部文件系统导入、Git 检出或已有文档推断作者。
 - 在**文档优先级与权限**（Document priority and permission）对话框中为允许访问的笔记设置优先级和编辑权限（命令**设置文档优先级与权限**，文件菜单和编辑器菜单中的**设置优先级与权限**）。当前笔记设有优先级或受限权限时，状态栏标记显示彩色圆点和优先级，受限权限另显示锁形图标；其提示为“优先级：… · 编辑权限：…”，点击即打开该对话框。
 - 为当前操作者提供本机的提醒收件箱、常驻状态计数及新条目状态提示，不自动弹出提醒 Notice；启用 Orbit Notify 后，收件箱在 Notify 中打开。共享数据须通过外部同步到达本机；提醒不是远程投递。
 - 提供由 [Orbit Comments](../orbit-comments/README.zh-CN.md) 填充的评论服务槽位。Identity 本身不包含评论服务或评论界面。
@@ -103,7 +103,9 @@ orbit_owner: "your-login"
 
 日期取本地创建日，不使用示例中的固定日期。对话框在输入时检查目标位置：已有同名笔记（“该文件夹中已有同名笔记。”）或文件夹不存在（“文件夹“{folder}”不存在。”）时，**创建**不可用；它绝不覆盖笔记，也不创建文件夹。在**作者**中选择的共同作者在创建后逐一以 `document.author` 写入；某一位添加失败时，通知会指出该成员，其余共同作者不再添加。如果创建后打开失败，通知会说明笔记已创建但无法打开。
 
-**贡献者随编辑更新。** 你在人类分区编辑笔记正文时（在编辑器中 front matter 以下输入、删除、撤销、重做或移动文字），Identity 会在你最后一次编辑 3 秒后，把你加入 `Author`（如果还不在其中）并把 `updated` 设为今天，一次写入，按统一的属性顺序排列。写入不打断输入：光标保持不变，不滚动，不进入撤销历史，输入法正在组字、光标位于 front matter 中或你正在编辑笔记属性时会等待，也不产生历史记录或通知。同步带来的修改、其他插件的修改以及只改属性的修改都不算。它跳过 Orbit 管理的成员文件、协作存储、隐藏／私有／归档／排除的路径、智能体分区的文件、Excalidraw 绘图、你无权编辑的笔记，以及 `Author` 格式错误或只有旧式 `author`／`authors` 的笔记（请先运行**规范文档属性**）；Split Explorer 已启用但仍在加载时，编辑不会加入任何人。两位成员同时加入作者时，Orbit Sync 会合并而不产生冲突。
+**贡献者随净改动更新。** 你修改人类分区笔记的正文时（在编辑器中 front matter 以下输入、删除、撤销、重做或移动文字），Identity 会在你最后一次编辑 3 秒后，把你加入 `Author`（如果还不在其中）并把 `updated` 设为今天，一次写入，按统一的属性顺序排列。算数的是一次编辑过程的净改动：Identity 记下你第一次修改之前 front matter 以下的正文，只有正文与它不同时，这份贡献才保留。你的编辑把正文恢复原样时（撤销，或删掉你输入的内容），贡献随之还原：移除这次编辑过程加入的 `Author` 条目（原本就有的条目绝不移除），`updated` 恢复为之前的值；如果期间没有人改动属性，front matter 会逐字节恢复（原本没有 front matter 的笔记会再次去掉它）。关闭笔记、安静 30 分钟，或正文从外部发生变化（拉取、其他插件）时，编辑过程结束；之后的下一次修改开始新的过程。写入不打断输入：光标保持不变，不滚动，不进入撤销历史，输入法正在组字、光标位于 front matter 中或你正在编辑笔记属性时会等待，也不产生历史记录或通知。同步带来的修改、其他插件的修改以及只改属性的修改都不算。
+
+**每篇笔记都保持日期。** 智能体分区中已有 front matter 的笔记，以及共享范围排除的笔记，以同样方式只更新 `updated`，绝不写入 `Author`：智能体文件只带日期。缺少 `added` 时不会按文件的创建时间猜测（同步来的笔记，这个时间是本设备收到它的时间）；“规范化文档属性”会根据证据补上。以下内容不做任何改动：模板（`templates` 文件夹、Templater 的模板文件夹和核心模板插件的文件夹）、协作存储（`Agent/collaboration/` 与 `collaboration/`）、隐藏／私有／归档／本机排除的路径、Orbit 管理的成员文件、Excalidraw 绘图、没有 front matter 的智能体分区笔记、你无权编辑的笔记，以及 `Author` 格式错误或只有旧式 `author`／`authors` 的笔记（请先运行**规范文档属性**）；Split Explorer 已启用但仍在加载时，编辑不改动任何内容。两位成员同时加入作者时，Orbit Sync 会合并而不产生冲突。
 
 Agent `document.create` 接受 `content` 中的 frontmatter，保留明确的规范贡献者（包括 `[]`）及所有权，添加缺失日期，并将缺省 `origin` 设为 `agent`。不会把操作者设为作者或所有者。传入的旧 `orbit_author` 只有在规范字段缺失、允许兼容回退时才规范化为相应字段。`document.author` **追加一位贡献者**，`document.authors` 接受 `add`／`remove` 列表或 `set`，两者都遵循笔记的文档策略；引入 `Author` 时保留有依据的旧所有者。`document.normalize` 执行与**规范文档属性**相同的操作，返回 `{path,kind,changed,changes,kept,missing}`。工作流 `document.update` 保留 `Author`（包括 `[]`）；操作者只作审计记录，不追加为贡献者。显式追加贡献者使用 `document.author`。Agent 请求字段及受保护的 `document.update` 行为见 [CONTRACT.md（英文）](../orbit-collab-core/CONTRACT.md)。
 
@@ -128,7 +130,7 @@ Agent `document.create` 接受 `content` 中的 frontmatter，保留明确的规
 | `data.json` 字段 | 默认值 | 含义 |
 | --- | --- | --- |
 | `language` | `"zh-CN"` | **语言**：套件的界面语言（Split Explorer 通过 `api.preferences()` 跟随）；`"en"` 表示英文。 |
-| `autoAttributeNewNotes` | `true` | **自动记录文档作者**：上述受来源条件限制的新笔记署名，以及你编辑人类分区笔记正文时把你加入 `Author`（并把 `updated` 设为今天）。 |
+| `autoAttributeNewNotes` | `true` | **自动记录文档作者**：上述受来源条件限制的新笔记署名，你的编辑改动人类分区笔记正文时把你加入 `Author`（并把 `updated` 设为今天）、恢复原文时还原，以及在带 front matter 的智能体分区笔记中保持 `updated`。 |
 | `remindersEnabled` | `true` | **启用本机提醒**：新条目状态提示及其 `shown` 回执记录，不是自动弹窗。关闭后收件箱及待处理计数仍可用，不禁用确认操作，也不改变共享状态。 |
 | `enableFolderAttribution` | `false` | **从文件夹菜单创建带署名的笔记**：在允许的文件夹菜单中添加**新建带署名的 Markdown 笔记**，它会为该文件夹打开**新建带署名的笔记**。 |
 | `defaultFolder` | `""` | **新笔记的默认文件夹**：**创建带署名的 Markdown 笔记**起始所用的现有文件夹；空值表示仓库根目录。 |
@@ -216,6 +218,14 @@ Comments 现提供 `react(id,value,options)` 和 `reactions(id)`，以及 JSON `
 
 讨论及输入框样式位于 Orbit Comments 的样式表中；Identity 的样式表保留头像、成员提及标签和全员提及标签、它自己的对话框、成员选择器以及共享的 Orbit UI 组件库。讨论直接在任务、提及、决策或讨论卡片下方内嵌展开，绝不使用弹窗或浮动面板；文档讨论以便签形式显示在正文旁的页边，放不下页边时显示在浮层中。输入框是 Obsidian 自身的 Markdown 编辑器，使用实时预览，公式、列表、代码和链接随输入即时渲染；Cmd／Ctrl+Enter 发送，Esc 关闭输入框并保留草稿。宿主未提供该编辑器时，改用文本框并在下方实时预览。已保存的评论使用原生 Obsidian Markdown／LaTeX 渲染，异步结果检查代次并清理 Component。头像、提及标签及作者／范围下划线使用同一成员颜色。可选 [Comments 界面](../orbit-comments/README.zh-CN.md#位置下划线与回应)注册宿主 CM6 选区／装饰，提供即时指针／键盘选区操作及建议快捷键 `Mod+Shift+M`；阅读映射不确定时安全拒绝。不意味着改写原文、扩大扫描范围或新安装。这些接口有离线 DOM／CM 夹具。2026-10-20 在隔离的 Obsidian 1.14.4 中检查了内嵌编辑器、带 **@所有人** 行的 `@` 选择列表，以及实时预览和阅读视图中的全员提及标签（见[验收记录（英文）](../../docs/orbit-upgrade-verification.md)）；输入法输入、其他主题和 Windows 仍需实机检查。
 
+## 存储结构
+
+从 Orbit Collab 0.0.6 起，共享记录可以使用两种结构之一。**结构 1** 把所有记录平铺在 `Agent/collaboration/` 中，与之前所有版本相同；下文列出的路径是结构 1 的路径。**结构 2** 位于仓库根目录的 `collaboration/`，按记录类别分组：`team/`（`team.json`、`scope.json`、`members.json`、`folders/`）、`records/`（`tasks/`、`tasks.base`、`decisions/`、`canvases/`、`releases/`）、`log/`（`events/<YYYY-MM>/`、`history/<YYYY-MM>/`、`packs/events/`、`packs/history/`、`purged/`、`flags/`）、`state/`（`accounts/`、`devices/`、`anchors/`、`index/`、`conflicts/`）和 `reports/`，每组都有一页简短的 README。事件和历史观察记录按其 UTC 月份存放。仓库中存在 `collaboration/store.json` 后即使用结构 2；每个插件都会读取该文件，并在它出现时立即切换。
+
+- **设置。** Identity 设置的团队部分显示**存储结构**：当前结构、哪些成员已就绪（其最近 30 天内记录过的每台设备都运行 0.0.6 或更高版本的套件，读取设备记录；仍需更新的设备会单独列出），以及拍板成员可用的**迁移存储**。仍有成员未升级时，按钮会再次确认，**仍然迁移**会继续执行。智能体通过 `api.request` 使用 `store.status` 和 `store.migrate { force? }`。
+- **迁移。** 只有拍板成员可以迁移存储，且协作日志有诊断问题时不会迁移。Identity 先暂停 Orbit Sync，确认每个文件都有去处，再逐个移动（Markdown、白板和 Bases 文件通过 Obsidian 移动，链接随之更新），从不覆盖（重名时保留两份并列出），最后写入 `store.json`，删除已清空的 `Agent/collaboration/`（`Agent/` 为空时也删除），然后恢复同步，团队因此以一次提交收到迁移。中途停止的迁移会保持同步暂停，拍板成员再次迁移存储时继续完成。记录的字节保持不变。
+- **旧版本。** 0.0.6 之前的版本只读取结构 1，因此请在所有成员升级后再迁移。旧版本仍写入 `Agent/collaboration/` 的文件由每台 0.0.6 设备整理：位置空闲的记录会移过去，内容相同的旧副本会删除，内容不同的副本保留原处并在状态栏提示；每台设备的状态（accounts、devices、anchors）保留较新的副本，派生文件和初始文件以结构 2 的副本为准。中途停止的迁移总能完成：此时跳过诊断和就绪检查。
+
 ## 服务、存储与隐私
 
 使用方每次操作都应重新获取 `app.plugins.plugins["orbit-identity"]?.api` 并要求 `version === 1`，不能跨重载缓存。它提供操作者／成员访问、协作日志操作、人员控件、工作区操作、审阅服务（`api.reviews`）、评论服务槽位及 JSON 请求。`purge(kind, id, {expectedHeads})` 用不含内容的回执让你自己的评论讨论串或决策从所有视图中隐藏，并返回被隐藏的 `kind/id` 键；`hidden(kind, id)` 指出隐藏某条记录的回执，`receipts()` 列出删除记录，`restore(receiptId)` 撤销你本人的删除。`archive(kind, id, {expectedHeads})` 和 `unarchive(kind, id)` 归档和恢复你自己的决策。没有任何 JSON 请求会删除内容：`journal.receipts` 列出删除记录（先载入已打包的删除记录，以便显示标签），`journal.restore` 撤销操作者本人的删除，只能应用户要求使用。已完结的历史记录存放在[历史记录包（英文）](../orbit-collab-core/CONTRACT.md#storage-tiers-and-capacity)中，需要时才载入：`isCold(kind, id)` 指出已打包、尚未载入的记录（此时 `get` 返回 `null`，并在后台载入），`coldTopics(spec)` 列出已打包的主题，只含索引信息、不含内容，`thaw(spec)` 在本次会话中载入它们，`capacity()` 报告活跃条目数及上限，`packedEvent(id, key, batch)` 返回某个事件在历史记录包中的副本，Git 动态据此跳过从历史记录包写回的文件。JSON 请求 `journal.capacity`、`journal.cold`、`journal.thaw` 和 `journal.compact`（立即执行一次打包）为 Agent 提供同样的功能。`deviceId()` 返回本设备的随机 ID（其就绪记录和账号状态文件使用的同一个 ID）；Identity 在 `onload` 一开始、任何等待之前就读取或创建它，所以只要 API 存在它就可用，并在本次会话中保持不变（只有本地存储无法保存时为 `null`）。`preferences()` 返回 `{language}`（`"zh-CN"` 或 `"en"`），其变化时在 `app.workspace` 上触发带同一对象的 `orbit-identity:preferences`。`team()`、`setTeam(patch)`、`readiness()` 和 `tiebreak(id, choice)` 用于[团队设置与决策格式 2](#团队设置与决策格式-2)，对应的 JSON 请求为 `team.get` 和 `team.set`。[CONTRACT.md（英文）](../orbit-collab-core/CONTRACT.md) 是协议参考；本地 Agent CLI 见[核心指南](../orbit-collab-core/README.zh-CN.md)。
@@ -276,4 +286,4 @@ Identity 不为例行或后台事件弹出通知。五秒刷新、文件夹重�
 
 ## 许可证
 
-[MIT](../../LICENSE) © Orbit Labs contributors。变更见[更新日志](CHANGELOG.zh-CN.md)。
+[MIT](../../LICENSE) © Orbit Labs。变更见[更新日志](CHANGELOG.zh-CN.md)。

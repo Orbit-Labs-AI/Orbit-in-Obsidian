@@ -8,7 +8,14 @@
 // being edited are held: they are neither shown nor announced until they end. Journal events (comments, decisions) keep
 // their event IDs and are analyzed as they arrive. The cursor is the newest commit before which every change has ended
 // and been analyzed; a device without one (a new device, or the first run of feed 2) backfills the last 30 days quietly.
-const { archivedPath, STORE, within, safePath } = require("../../orbit-collab-core/markdown");
+//
+// Edit rows (Orbit Collab 0.0.6): one row per page and editor while the reader has not read it. A later change by the same
+// editor joins that row's episode: it is analyzed as one net diff from the episode's base (the version before the
+// editor's first change) to the newest commit and updates the row in place (same ID: no second banner). When that net
+// diff is empty, because the editor restored the text, the row leaves the inbox. A read row ends its episode; the next
+// change starts a new row.
+const { archivedPath, within, safePath } = require("../../orbit-collab-core/markdown");
+const { inStore } = require("../../orbit-collab-core/store-layout");
 const { rowId, FEED } = require("../../orbit-collab-core/notifications");
 const BACKOFF = [5000, 30000, 120000, 300000], PART = 200, GRACE = 120000, DAY = 86400000, BACKFILL_DAYS = 30;
 // A batch over 2,000 paths or 30 seconds is split; a single commit is analyzed whatever its size.
@@ -19,6 +26,8 @@ const RUN_BUDGET = 15000, POOL = 4, BULK = 20, INGEST_EVERY = 40, ARRIVALS = 500
 // Analyzed changes are remembered (data.json `recent`) for RECENT_MS by commit time, at most RECENT_MAX: later commits that
 // belong to one of them join it and update its row in place.
 const RECENT_MS = 6 * 3600000, RECENT_MAX = 300;
+// An unread edit row takes later changes of its page and editor for at most a day (the inbox's unread fold).
+const EPISODE_MS = DAY;
 const FATAL = ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"];
 const idle = actor => ({ state: "idle", reason: "", actor, at: 0, failures: 0, since: 0, freshUntil: 0, catchingUp: false });
 class ActivityFeed {
@@ -55,7 +64,7 @@ class ActivityFeed {
   }
   allowed(path, api) { try { return Boolean(api.workspace?.allowedSource?.(path)) && !archivedPath(path, this.app); } catch { return false; } }
   // Paths that can carry document activity: visible, in scope, outside the Orbit store.
-  relevant(path, api) { return typeof path === "string" && safePath(path) && !within(path, STORE) && this.allowed(path, api); }
+  relevant(path, api) { return typeof path === "string" && safePath(path) && !inStore(path) && this.allowed(path, api); }
   async once(actor, api, { force = false } = {}) {
     if (this.disposed) return {};
     if (this.status.actor !== actor) { this.status = idle(actor); this.retryAt = 0; }
@@ -113,7 +122,7 @@ class ActivityFeed {
     return result;
   }
   // One window base..head: journal events first, then every finished change that is not analyzed yet, then the cursor.
-  async window(actor, api, git, { analyzeBatch, groupChanges }, { base, head, quiet }) {
+  async window(actor, api, git, { analyzeBatch, groupChanges, sameText }, { base, head, quiet }) {
     const memory = this.memory, started = this.clock();
     if (memory.window?.base !== base || memory.window?.head !== head) memory.window = { base, head, commits: await git.log(base, head, { details: true }) };
     const commits = memory.window.commits, index = new Map(commits.map((commit, at) => [commit.sha, at])), now = this.clock();
@@ -149,9 +158,11 @@ class ActivityFeed {
     const doneKey = unit => `${unit.key}\0${unit.type === "bulk" ? unit.commit.sha : `${unit.paths[0]}\0${unit.last}`}`;
     const waiting = units.filter(unit => unit.finished && unit.sender !== actor && !memory.done.has(doneKey(unit)));
     memory.held = new Set(units.filter(unit => unit.type === "change" && !unit.finished && unit.sender !== actor).flatMap(unit => unit.paths));
-    let rows = [], notices = [], next = 0, more = false;
+    let rows = [], notices = [], remove = [], next = 0, more = false;
     let memoryDirty = false;
-    const flush = async () => { if (rows.length || notices.length || memoryDirty) { const batch = { rows, notices, quiet, recent: memoryList() }; rows = []; notices = []; memoryDirty = false; await this.ingest(actor, api, batch); } };
+    const flush = async () => {
+      if (rows.length || notices.length || remove.length || memoryDirty) { const batch = { rows, notices, remove, quiet, recent: memoryList() }; rows = []; notices = []; remove = []; memoryDirty = false; await this.ingest(actor, api, batch); }
+    };
     const one = async unit => {
       if (!unit.base) return;
       if (unit.type === "bulk") {
@@ -162,7 +173,26 @@ class ActivityFeed {
       const from = index.get(unit.first) ?? 0, to = index.get(unit.last) ?? commits.length - 1, names = new Set(unit.paths);
       const span = commits.slice(from, to + 1).filter(commit => (commit.paths || []).some(entry => names.has(entry.path) || names.has(entry.oldPath)));
       const part = await analyze(unit.base, unit.last, { scope: { paths: unit.paths, sender: unit.sender, key: unit.key, at: unit.at, events: false }, commits: span, limits: UNLIMITED });
-      rows.push(...part.rows); notices.push(...part.notices);
+      const episode = this.episode(actor, unit, rows);
+      let edits = part.rows.filter(row => row.kind === "edit");
+      if (episode) {
+        // The episode's net diff, from the version before the editor's first change: every commit since then counts, so
+        // Git reads the whole range (blame still tells other members' lines apart).
+        const names = [...new Set([...unit.paths, episode.path, episode.change.path])];
+        const net = await analyze(episode.change.base, unit.last, { scope: { paths: names, sender: unit.sender, key: unit.key, at: unit.at, events: false }, limits: UNLIMITED });
+        edits = net.rows.filter(row => row.kind === "edit").slice(0, 1).map(row => ({ ...row, id: episode.id }));
+        notices.push(...net.notices);
+      }
+      // A change that joined an episode drops the row it made on its own before (it grew into the episode's row). When the
+      // analysis finds no edit row, the row goes only if the editor's change is really undone: the page at the episode's
+      // base says the same as at the newest commit. Otherwise (a deletion while the reader also edited the page, a change
+      // that does not touch the reader's lines) the existing row stays as it is. Rows of this run that are not ingested
+      // yet are replaced or dropped here too.
+      const own = unit.paths.map(path => rowId(actor, "edit", path, unit.sender, unit.key)), kept = new Set(edits.map(row => row.id));
+      const undone = !edits.length && await this.restored(git, sameText, episode ? episode.change.base : unit.base, unit.last, [...unit.paths, ...(episode ? [episode.path, episode.change.path] : [])]);
+      const gone = edits.length || undone ? [...own, ...(episode ? [episode.id] : [])].filter(id => !kept.has(id)) : [], drop = new Set([...gone, ...kept]);
+      rows = rows.filter(row => !drop.has(row.id));
+      rows.push(...part.rows.filter(row => row.kind !== "edit"), ...edits); notices.push(...part.notices); remove.push(...gone);
     };
     const failed = (unit, error) => {
       if (FATAL.includes(error?.code)) throw error;
@@ -171,7 +201,14 @@ class ActivityFeed {
     while (next < waiting.length) {
       if (this.disposed || !this.current(actor, api)) throw new Error("Identity changed during Git analysis; the cursor was kept.");
       if (this.clock() - started > RUN_BUDGET) { more = true; break; }
-      const slice = waiting.slice(next, next + POOL); next += slice.length;
+      // Changes of one page and editor run one after the other, so a later one finds the row of the earlier one (its episode).
+      const slice = [], busy = new Set();
+      while (next < waiting.length && slice.length < POOL) {
+        const unit = waiting[next], keys = unit.type === "change" ? unit.paths.map(path => `${unit.sender}\0${path}`) : [];
+        if (slice.length && keys.some(key => busy.has(key))) break;
+        for (const key of keys) busy.add(key);
+        slice.push(unit); next++;
+      }
       const outcomes = await Promise.allSettled(slice.map(unit => one(unit)));
       outcomes.forEach((outcome, at) => { if (outcome.status === "rejected") failed(slice[at], outcome.reason); memory.done.add(doneKey(slice[at])); remember(slice[at]); memoryDirty = true; });
       if (rows.length + notices.length >= INGEST_EVERY) await flush();
@@ -186,6 +223,32 @@ class ActivityFeed {
     else if (!settled && !cursor) await this.ingest(actor, api, { cursor: { head: base, at: this.clock() } });
     if (quiet) memory.backfill = null;
     return { more };
+  }
+  // Whether the note reads the same at base and head (sameText): its first name found at each commit. A missing version
+  // (created, deleted) or an unreadable one is never "the same".
+  async restored(git, sameText, base, head, names) {
+    if (!base || !head || typeof sameText !== "function") return false;
+    const list = [...new Set(names.filter(Boolean))], specs = list.flatMap(path => [`${base}:${path}`, `${head}:${path}`]);
+    let blobs;
+    try { blobs = await git.blobs(specs); } catch (error) { if (FATAL.includes(error?.code)) throw error; return false; }
+    const first = commit => list.map(path => blobs.get(`${commit}:${path}`)).find(blob => typeof blob?.text === "string")?.text;
+    return sameText(first(base), first(head));
+  }
+  // The unread edit row of the change's page and editor that the change joins, or null: same sender (a login), one of the
+  // change's paths, a base to diff from, not the change's own row, at most EPISODE_MS older than the change, and unread on
+  // every device of the account (the read marks). Read timing can differ between devices for a moment; once the marks
+  // arrive every device agrees again for later changes.
+  episode(actor, unit, pending = []) {
+    if (!unit.sender || unit.sender.startsWith("email:")) return null;
+    const bucket = this.delivery.state.actors[actor];
+    // Rows of this run that are not ingested yet count first (they are unread).
+    const listed = new Set(pending.map(row => row.id)), inbox = [...pending, ...(bucket?.inbox || []).filter(row => !listed.has(row.id))];
+    const names = new Set(unit.paths), own = new Set(unit.paths.map(path => rowId(actor, "edit", path, unit.sender, unit.key)));
+    const read = row => { if (listed.has(row.id)) return false; try { return Boolean(this.delivery.shared?.read?.(row)); } catch { return row.read === true; } };
+    const first = unit.firstAt || unit.at;
+    const found = inbox.filter(row => row.kind === "edit" && row.sender === unit.sender && (names.has(row.path) || names.has(row.change?.path)) && row.change?.base
+      && !own.has(row.id) && row.at <= unit.at && first - row.at < EPISODE_MS && !read(row)).sort((a, b) => b.at - a.at)[0];
+    return found || null;
   }
   // The newest commit of the chain base -> head that has none of the open changes' first commits among its ancestors
   // (that only grows towards base, so a binary search finds it); head when nothing is open, null when none qualifies.

@@ -6,7 +6,7 @@
 // Also the Board's helpers for settled history: by-ID loading of a packed record and the row that shows older items.
 const { Component, TFile, setIcon } = require("obsidian");
 const { t, language } = require("../../orbit-collab-core/i18n");
-const { STORE } = require("../../orbit-collab-core/markdown");
+const { place } = require("../../orbit-collab-core/store-layout");
 const { openTrajectory, reviewsByDecision, stateChip } = require("../../orbit-collab-core/trajectory");
 // computedState: a vote as every device computes it from its records (phase, effective deadline, counts, result).
 const { PRIORITIES, tallyDecision, decisionState: computedState } = require("./core");
@@ -358,7 +358,7 @@ const decisionsPanel = {
     const api = app.plugins?.plugins?.["orbit-decisions"]?.api;
     let found = typeof api?.locate === "function" ? await api.locate(record.id) : null;
     if (!found) {
-      const path = `${STORE}/decisions/${record.id}.md`;
+      const path = `${place("decisions")}/${record.id}.md`;
       if (vault?.getAbstractFileByPath?.(path)) found = { path, line: 0 };
     }
     const file = found && vault?.getAbstractFileByPath?.(found.path);

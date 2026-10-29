@@ -188,7 +188,7 @@ module.exports = {
   "Mentions and assignments": "提及与分配",
   "Someone mentions you or @all, asks for your decision, or assigns a page or task to you.": "有人提到你或 @所有人、请你做决定，或把页面或任务分配给你。",
   "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined.": "对你写的内容、你的页面、任务或决策的评论，对你的回复，以及你参与的讨论串中的回复。",
-  "Edits": "编辑",
+  "Edits": "修改",
   "Another member edits text you wrote or a page you own.": "其他成员修改了你写的内容，或编辑了你作为作者或所有者的页面。",
   "Decision results": "决策结果",
   "A decision you could vote on has an outcome.": "你可以参与投票的决策公布了结果。",

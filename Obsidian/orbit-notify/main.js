@@ -28,16 +28,36 @@ const __orbitModules = {
 "use strict";
 const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, Modal, Component, MarkdownRenderer, Keymap, Platform, setIcon, parseYaml } = require("obsidian");
 const { createNotifier } = __orbitUse("orbit-collab-core/native-notification.js");
-const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId, cluster } = __orbitUse("orbit-collab-core/notifications.js");
+const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId, cluster, KINDS } = __orbitUse("orbit-collab-core/notifications.js");
+const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, MENTION_REASONS, todoSection, activitySection } = __orbitUse("orbit-collab-core/notify-sections.js");
+const { revealChange } = __orbitUse("orbit-collab-core/changes.js");
 const { archivedPath, protectedPath, safePath, mentionSpans } = __orbitUse("orbit-collab-core/markdown.js");
-const { ROOT, validLogin } = __orbitUse("orbit-collab-core/core.js");
-const { digest, STORE } = __orbitUse("orbit-collab-core/markdown.js");
-const { AccountState, deviceIdOf } = __orbitUse("orbit-collab-core/account-state.js");
+const { validLogin } = __orbitUse("orbit-collab-core/core.js");
+const { digest } = __orbitUse("orbit-collab-core/markdown.js");
+const { place, inStore, recordFile, followLayout } = __orbitUse("orbit-collab-core/store-layout.js");
+const { AccountState, deviceIdOf, reloadAccountStates } = __orbitUse("orbit-collab-core/account-state.js");
 const { revealInNote } = __orbitUse("orbit-collab-core/reveal.js");
 const { isPersonalTaskPath, parsePersonalTasks } = __orbitUse("orbit-collab-core/personal-tasks.js");
 const { t, language, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
 const { ActivityFeed } = __orbitUse("orbit-notify/src/feed.js");
 const VIEW = "orbit-notify-inbox", PAGE = 200, DEVICE = "orbit-notify-device", HOUR = 3600000, DAY = 86400000, NAME = "\u0001", ITEM = "\u0002";
+// Panes: a section's share of the height stays within these bounds, and an open pane is never dragged below PANE_MIN
+// pixels (the kit's min-height); first-seen times are kept for this many rows.
+const SHARE_MIN = 0.05, SHARE_MAX = 20, PANE_ID = /^[a-z]{1,16}$/, SEEN_MAX = 2000, PANE_MIN = 104, PANE_STEP = 24;
+// The section panes of each tab, the last one (Read, Archived) below them: label and chip tone.
+const PANES = {
+  todo: { sections: TODO_SECTIONS, last: "archived" }, activity: { sections: ACTIVITY_SECTIONS, last: "read" } };
+const PANE_LABELS = { tasks: ["Tasks", "blue"], decisions: ["Decisions", "purple"], reviews: ["Reviews", "accent"], system: ["Sync & updates", "orange"],
+  mentions: ["Mentions", "cyan"], comments: ["Comments", "pink"], edits: ["Edits", "yellow"], updates: ["Updates", "blue"], read: ["Read", ""], archived: ["Archived", ""] };
+// Activity cards: the kind chip of a row (its tone like To-do's), by reason first (mentions), then by kind.
+const ACTIVITY_CHIPS = { comment: ["Comment", "pink"], edit: ["Changed", "yellow"], summary: ["Changed", "yellow"], assignment: ["Assigned", "blue"], task: ["Completed", "green"],
+  decision: ["Decision", "purple"], agent: ["Agent", "accent"], release: ["Update", "accent"], notice: ["Notice", "gray"] };
+function activityChip(row) {
+  if (MENTION_CATEGORIES.includes(row.category) || MENTION_REASONS.includes(row.reason)) return row.reason === "decision-request" ? ["Request", "cyan"] : ["Mention", "cyan"];
+  return ACTIVITY_CHIPS[row.kind] || ["Notice", "gray"];
+}
+// A mention reminder (Identity's), also from an older Identity whose comment mentions carried only a sender and a comment.
+const isMention = row => MENTION_CATEGORIES.includes(row?.category) || (row?.category === undefined && Boolean(row?.sender && row?.commentId));
 // Rows fold away in LEAVE_MS when they change section; read marks of to-dos that are no longer listed fade after two weeks.
 const LEAVE_MS = 200;
 // Archived to-dos stay 30 days; the snapshots that keep a finished to-do listed until it is archived are capped too.
@@ -46,6 +66,7 @@ const PERMISSION = { granted: "System notifications: allowed", denied: "System n
   default: "System notifications: not enabled yet", unsupported: "System notifications are unavailable on this device." };
 const KIND_SETTINGS = [
   ["mention", "Mentions and assignments", "Someone mentions you or @all, asks for your decision, or assigns a page or task to you."],
+  ["task", "Task updates", "A task you created or assigned was completed."],
   ["comment", "Comments", "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined."],
   ["edit", "Edits", "Another member edits text you wrote or a page you own."],
   ["decision", "Decision results", "A decision you could vote on has an outcome."],
@@ -129,7 +150,6 @@ const memberList = api => { try { return api?.getMembers?.() || []; } catch { re
 const basename = path => path.split("/").at(-1).replace(/\.md$/i, "");
 const platform = () => (Platform?.isMacOS ? "mac" : Platform?.isWin ? "windows" : "other");
 const record = (api, kind, id) => { try { return id ? api?.get?.(kind, id) || null : null; } catch { return null; } };
-const records = (api, kind) => { try { return api?.list?.(kind) || []; } catch { return []; } };
 const reduced = element => Boolean(element.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 // The review UI shared with Board and Decisions (state and round chips, step buttons, the trajectory), loaded on first use.
 const reviewUi = () => __orbitUse("orbit-collab-core/trajectory.js");
@@ -170,11 +190,6 @@ function relativeTime(at, now = Date.now()) {
   const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, span]) => size >= span) || ["minute", 60];
   try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); }
   catch { return new Date(at).toLocaleString(language()); }
-}
-function dayGroup(at, now = Date.now()) {
-  const today = new Date(now); today.setHours(0, 0, 0, 0);
-  const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
-  return at >= today.getTime() ? "Today" : at >= yesterday.getTime() ? "Yesterday" : "Earlier";
 }
 function dueText(value) {
   const date = /^\d{4}-\d\d-\d\d$/.test(value) ? new Date(`${value}T00:00:00`) : new Date(value);
@@ -254,13 +269,13 @@ class ReminderView extends ItemView {
     if (!this.alive || generation !== this.generation) return;
     this.actor = actor;
     const shell = this.shell?.list.isConnected ? this.shell : (this.shell = this.build()), plugin = this.plugin, now = Date.now();
-    // Activity folds a group's rows that came close together into one entry (the same on every device); an entry is
-    // read when all its rows are.
-    const state = plugin.delivery?.state || {}, rowsNow = error ? [] : plugin.activity(actor);
-    const activity = cluster(rowsNow, { foldMinutes: state.foldMinutes || 30, threadMinutes: state.threadFoldMinutes || 5 }).map(entry => ({ ...entry, read: entry.rows.every(row => row.read) }));
-    // Open to-dos (listed now, or finished elsewhere and not archived yet) by urgency; archived ones newest first.
+    // Activity: the feed's entries and the mention reminders it has no row for, newest first.
+    const activity = error ? [] : plugin.activityEntries(actor, api, rows);
+    // Open to-dos (listed now, or finished elsewhere and not archived yet) newest first, by when this device first showed
+    // them; archived ones by when they were archived.
     const lists = error ? { open: [], archived: [] } : plugin.todoList(rows, api, actor, now);
-    const todo = lists.open.sort((a, b) => Number(Boolean(a.ended)) - Number(Boolean(b.ended)) || urgency(a, b));
+    const seen = error ? new Map() : plugin.arrivals(actor, lists.open);
+    const todo = lists.open.map(row => ({ ...row, at: seen.get(row.id) })).sort((a, b) => b.at - a.at || urgency(a, b));
     const data = { actor, api, error, activity, todo, archived: lists.archived, tab: plugin.tab(), unread: activity.filter(row => !row.read).length,
       todoUnread: todo.filter(row => !plugin.todoRead(row.id)).length, roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
     this.renderHeader(shell, data); this.renderStatus(shell, data);
@@ -407,40 +422,38 @@ class ReminderView extends ItemView {
     const row = id && [...(this.shell?.list.querySelectorAll(".orbit-notify-row") || [])].find(item => item.dataset.id === id);
     return row?.querySelector(selector) || element;
   }
-  // Rows that leave their section (read, unread or done) fold away before the list is replaced, so the rows below close
-  // the gap instead of jumping; a day group that empties folds as one block. Nothing moves when reduced motion is preferred.
+  // Rows that leave their pane (read, archived, restored) fold away before the list is replaced, so the rows below close
+  // the gap instead of jumping. Nothing moves when reduced motion is preferred.
   async depart(list, data) {
     if (data.error || list.dataset.tab !== data.tab || reduced(list)) return this.leaving;
     const sections = this.sections(data), rows = [...list.querySelectorAll(".orbit-notify-row[data-section]")]
       .filter(row => !row.classList.contains("is-leaving") && row.getClientRects().length && sections.get(row.dataset.id) !== row.dataset.section);
     if (rows.length) {
-      const blocks = new Set(rows.map(row => {
-        const group = row.closest(".orbit-notify-group");
-        return group && [...group.querySelectorAll(".orbit-notify-row")].every(item => rows.includes(item)) ? group : row;
-      }));
-      for (const block of blocks) block.style.height = `${block.offsetHeight}px`;
+      for (const row of rows) row.style.height = `${row.offsetHeight}px`;
       void list.offsetHeight;
-      for (const block of blocks) block.classList.add("is-leaving");
+      for (const row of rows) row.classList.add("is-leaving");
       this.leaving = new Promise(resolve => setTimeout(resolve, LEAVE_MS));
     }
     return this.leaving;
   }
-  // The section each row belongs to in this render: unread or read.
+  // The pane each row belongs to in this render. A to-do keeps its place when it is read; only archiving and restoring
+  // move it. An activity row moves to Read when it is read or archived.
   sections(data) {
     const map = new Map();
-    // A to-do keeps its place when it is read; only archiving and restoring move it.
-    if (data.tab === "todo") { for (const row of data.todo) map.set(row.id, "open"); for (const row of data.archived) map.set(row.id, "archived"); }
-    else for (const row of data.activity) map.set(row.id, row.read ? "read" : "unread");
+    if (data.tab === "todo") { for (const row of data.todo) map.set(row.id, todoSection(row)); for (const row of data.archived) map.set(row.id, "archived"); }
+    else for (const row of data.activity) map.set(row.id, row.read ? "read" : activitySection(row));
     return map;
   }
   renderList(shell, data) {
     this.menus = new Map();
     const list = shell.list, doc = list.ownerDocument, active = doc.activeElement, focus = list.contains(active) ? this.focusPoint(list, active) : null;
     const fragment = doc.createDocumentFragment(), fills = [];
+    // Each pane scrolls by itself: its position survives the refresh while the tab stays the same.
+    const scrolls = new Map(list.dataset.tab === data.tab ? [...list.querySelectorAll(".orbit-ui-pane[data-pane]")].map(pane => [pane.dataset.pane, pane.querySelector(".orbit-ui-pane-body")?.scrollTop || 0]) : []);
     if (data.error) node(fragment, "div", t("Notifications appear here once Orbit Identity is ready."), "orbit-ui-empty");
-    else if (data.tab === "todo") this.renderTodo(fragment, data, fills);
-    else this.renderActivity(fragment, data, fills);
+    else this.renderPanes(fragment, data, fills);
     list.replaceChildren(fragment); list.dataset.tab = data.error ? "" : data.tab;
+    for (const pane of list.querySelectorAll(".orbit-ui-pane[data-pane]")) { const top = scrolls.get(pane.dataset.pane), body = pane.querySelector(".orbit-ui-pane-body"); if (top && body) body.scrollTop = top; }
     this.arrive(list, data.tab);
     if (focus) this.refocus(list, focus);
     // Excerpts of this render are kept; the rest unload once every excerpt of this render has settled.
@@ -455,20 +468,24 @@ class ReminderView extends ItemView {
     }
     this.shown = { tab, sections };
   }
-  // Where keyboard focus was: a row (or one of its controls) with its neighbors, or the read group's header.
+  // Where keyboard focus was: a row (or one of its controls) with its neighbors, a pane's header or a divider.
   focusPoint(list, active) {
     const row = active.closest?.(".orbit-notify-row");
-    if (!row) return active.dataset?.action === "read-group" ? { group: active.closest("details")?.dataset.group || "" } : null;
+    if (!row) return ["pane", "divider"].includes(active.dataset?.action) ? { pane: active.dataset.pane || "", action: active.dataset.action } : null;
     const rows = [...list.querySelectorAll(".orbit-notify-row")].filter(item => item.getClientRects().length), index = rows.indexOf(row);
-    return { id: row.dataset.id, action: active === row ? "" : active.dataset?.action || "", near: [rows[index + 1], rows[index - 1]].filter(Boolean).map(item => item.dataset.id) };
+    return { id: row.dataset.id, section: row.dataset.section, action: active === row ? "" : active.dataset?.action || "", near: [rows[index + 1], rows[index - 1]].filter(Boolean).map(item => item.dataset.id) };
   }
-  // Focus stays in the list: on the same row, else on a neighbor of a row that moved away, else on the read group.
+  // Focus stays in the list: on the same row, else on a neighbor of a row that moved away, else on its pane's header.
   refocus(list, focus) {
-    if (focus.group !== undefined) { list.querySelector(`details[data-group="${focus.group}"] > summary`)?.focus({ preventScroll: true }); return; }
+    const header = pane => [...list.querySelectorAll('[data-action="pane"]')].find(item => item.dataset.pane === pane && item.tabIndex >= 0);
+    if (focus.pane !== undefined) {
+      const same = [...list.querySelectorAll(`[data-action="${focus.action}"]`)].find(item => item.dataset.pane === focus.pane && item.tabIndex >= 0);
+      (same || header(focus.pane) || list.querySelector('[data-action="pane"][tabindex="0"]'))?.focus({ preventScroll: true }); return;
+    }
     const visible = id => [...list.querySelectorAll(".orbit-notify-row")].find(item => item.dataset.id === id && item.getClientRects().length);
     const row = visible(focus.id);
     if (row) { ((focus.action && row.querySelector(`[data-action="${focus.action}"]`)) || row).focus({ preventScroll: true }); return; }
-    (focus.near.map(visible).find(Boolean) || list.querySelector("details.orbit-notify-read > summary"))?.focus({ preventScroll: true });
+    (focus.near.map(visible).find(Boolean) || header(focus.section) || list.querySelector('[data-action="pane"][tabindex="0"]'))?.focus({ preventScroll: true });
   }
   empty(parent, icon, text) { const box = node(parent, "div", undefined, "orbit-ui-empty orbit-notify-empty"); glyph(box, icon, ""); node(box, "p", t(text)); }
   limit(key) { return this.limits[key] ?? PAGE; }
@@ -477,49 +494,100 @@ class ReminderView extends ItemView {
     const footer = node(parent, "div", undefined, "orbit-notify-footer");
     textButton(footer, "Show {count} older", () => { this.limits[key] = this.limit(key) + PAGE; void this.render(); }, "mod-quiet").textContent = t("Show {count} older", { count: hidden });
   }
-  renderActivity(parent, data, fills) {
-    if (!data.activity.length) return this.empty(parent, "bell", "No new activity: mentions, replies and edits to your text appear here.");
-    const unread = data.activity.filter(row => !row.read), read = data.activity.filter(row => row.read);
-    if (!unread.length) node(parent, "p", t("No unread activity."), "orbit-notify-caught-up");
-    const shown = unread.slice(0, this.limit("activity")), counts = new Map();
-    for (const row of shown) counts.set(dayGroup(row.at), (counts.get(dayGroup(row.at)) || 0) + 1);
-    let rows = null, current = "";
-    for (const row of shown) {
-      const group = dayGroup(row.at);
-      if (group !== current) { current = group; rows = this.group(parent, group, counts.get(group)); }
-      this.activityRow(rows, row, data, fills);
-    }
-    this.more(parent, unread.length - shown.length, "activity");
-    if (read.length) this.readGroup(parent, "activity", read, (list, row) => this.activityRow(list, row, data, fills));
-  }
-  group(parent, label, count) {
-    const section = node(parent, "section", undefined, "orbit-notify-group"), header = node(section, "h3", undefined, "orbit-notify-group-header");
-    header.id = `${this.uid}-day-${label}`; node(header, "span", t(label)); node(header, "span", String(count), "orbit-ui-count");
-    const rows = node(section, "div", undefined, "orbit-notify-rows"); rows.setAttribute("role", "list"); rows.setAttribute("aria-labelledby", header.id);
-    return rows;
-  }
-  // Read activity (and archived to-dos) fold into one group below the others, collapsed by default; its open state is
-  // remembered per device, like the tab. Its rows render when it opens.
-  readGroup(parent, tab, rows, draw, label = "Read") {
-    const plugin = this.plugin, group = node(parent, "details", undefined, "orbit-ui-section orbit-notify-read"); group.dataset.group = tab;
-    const summary = node(group, "summary", undefined, "orbit-ui-section-header orbit-notify-read-header"); summary.dataset.action = "read-group"; summary.id = `${this.uid}-read-${tab}`;
-    node(summary, "span", t(label), "orbit-ui-section-title"); node(summary, "span", String(rows.length), "orbit-ui-count");
-    const list = node(group, "div", undefined, "orbit-notify-rows"); list.setAttribute("role", "list"); list.setAttribute("aria-labelledby", summary.id);
-    const key = `${tab}-read`;
-    const fill = lazy => {
-      if (list.childElementCount) return;
-      const shown = rows.slice(0, this.limit(key));
+  // Both tabs are a stack of section panes (notify-sections.js) above their last pane, Read in Activity and Archived in
+  // To-do. A pane is a header (chip, count, chevron) and a body that scrolls by itself, newest first. Empty panes fold to
+  // their header; open panes share the height by the member's shares (equal by default); the last pane starts folded.
+  // Folds and shares are this device's (Notify's device settings). Rows of a folded pane are drawn when it opens.
+  renderPanes(parent, data, fills) {
+    const tab = data.tab, todo = tab === "todo", plugin = this.plugin, { sections, last } = PANES[tab];
+    const groups = new Map([...sections, last].map(id => [id, []]));
+    if (todo) { for (const row of data.todo) groups.get(todoSection(row) || "tasks").push(row); groups.get(last).push(...data.archived); }
+    else for (const entry of data.activity) groups.get(entry.read ? last : activitySection(entry))?.push(entry);
+    const box = node(parent, "div", undefined, "orbit-ui-panes orbit-notify-panes");
+    const draw = (list, row) => (todo ? this.todoRow(list, row, data, fills) : this.activityRow(list, row, data, fills));
+    let opened = 0;
+    for (const [id, rows] of groups) {
+      if (box.childElementCount) this.divider(box, id);
+      const open = rows.length > 0 && plugin.paneOpen(tab, id, id === last);
+      const pane = node(box, "section", undefined, `orbit-ui-pane orbit-notify-pane${open ? "" : " is-folded"}${rows.length ? "" : " is-empty"}`);
+      pane.dataset.pane = id; if (open) { pane.style.flexGrow = String(plugin.paneShare(tab, id)); opened++; }
+      const header = this.paneHeader(pane, tab, id, rows.length, open), body = node(pane, "div", undefined, "orbit-ui-pane-body orbit-notify-pane-body");
+      body.id = `${this.uid}-pane-${id}`; header.setAttribute("aria-controls", body.id);
+      if (!open) continue;
+      const list = node(body, "div", undefined, "orbit-notify-rows"); list.setAttribute("role", "list"); list.setAttribute("aria-labelledby", `${this.uid}-pane-title-${id}`);
+      const key = `${tab}-${id}`, shown = rows.slice(0, this.limit(key));
       for (const row of shown) draw(list, row);
-      this.more(group, rows.length - shown.length, key);
-      // Rows drawn on opening join the sections of this render, so the next render does not fade them in again.
-      if (lazy) for (const item of list.querySelectorAll(".orbit-notify-row[data-section]")) this.shown?.sections.set(item.dataset.id, item.dataset.section);
-    };
-    group.open = plugin.groupOpen(tab);
-    if (group.open) fill(false);
-    group.addEventListener("toggle", () => {
-      if (group.open) fill(true);
-      plugin.setGroupOpen(tab, group.open);
-    });
+      this.more(body, rows.length - shown.length, key);
+    }
+    // With every pane folded, the free space says why.
+    box.classList.toggle("is-collapsed", !opened);
+    if (!opened) {
+      const box$ = node(parent, "div", undefined, "orbit-notify-panes-empty");
+      const any = [...groups.values()].some(rows => rows.length);
+      if (todo) this.empty(box$, "circle-check", any ? "Nothing to do. Archived to-dos stay below for 30 days." : "Nothing to do: tasks assigned to you, votes and pages to review appear here.");
+      else this.empty(box$, "bell", any ? "No unread activity." : "No new activity: mentions, replies and edits to your text appear here.");
+    }
+    this.resizable(box, tab);
+  }
+  // A pane's header folds or opens it (click, Enter or Space); an empty pane stays folded and is skipped by Tab.
+  paneHeader(pane, tab, id, count, open) {
+    const [label, tone] = PANE_LABELS[id] || [id, ""], header = node(pane, "div", undefined, "orbit-ui-pane-header orbit-notify-pane-header");
+    header.dataset.action = "pane"; header.dataset.pane = id; header.setAttribute("role", "button"); header.setAttribute("aria-expanded", String(open));
+    const title = node(header, "span", t(label), tone ? "orbit-ui-chip orbit-notify-pane-chip" : "orbit-ui-pane-title"); title.id = `${this.uid}-pane-title-${id}`;
+    if (tone) title.dataset.tone = tone;
+    node(header, "span", String(count), "orbit-ui-count");
+    if (!count) { header.setAttribute("aria-disabled", "true"); header.tabIndex = -1; return header; }
+    header.tabIndex = 0;
+    const toggle = () => { this.plugin.setPaneOpen(tab, id, !open); void this.render(); };
+    header.addEventListener("click", toggle);
+    header.addEventListener("keydown", event => { if ((event.key === "Enter" || event.key === " ") && event.target === header) { event.preventDefault(); toggle(); } });
+    return header;
+  }
+  divider(box, id) {
+    const line = node(box, "div", undefined, "orbit-ui-pane-divider"); line.dataset.action = "divider"; line.dataset.pane = id;
+    line.setAttribute("role", "separator"); line.setAttribute("aria-orientation", "horizontal"); line.setAttribute("aria-label", t("Drag to resize the sections"));
+    return line;
+  }
+  // A divider resizes the nearest open panes above and below it: drag it (Escape cancels), use the arrow keys, or
+  // double-click it to share their height equally again. The new shares are saved when the drag ends.
+  resizable(box, tab) {
+    const panes = [...box.querySelectorAll(":scope > .orbit-ui-pane")], open = pane => !pane.classList.contains("is-folded");
+    for (const line of box.querySelectorAll(":scope > .orbit-ui-pane-divider")) {
+      const index = panes.indexOf(line.nextElementSibling), above = panes.slice(0, index).reverse().find(open), below = panes.slice(index).find(open);
+      if (!above || !below) { line.classList.add("is-inert"); line.setAttribute("aria-hidden", "true"); continue; }
+      line.tabIndex = 0; line.setAttribute("aria-valuemin", "0"); line.setAttribute("aria-valuemax", "100");
+      const share = pane => Number(pane.style.flexGrow) || 1;
+      const value = () => line.setAttribute("aria-valuenow", String(Math.round((100 * share(above)) / (share(above) + share(below)))));
+      value();
+      // Heights follow the shares (flex-basis 0), so a new height for the upper pane gives its new share of the pair.
+      const resize = (start, delta) => {
+        const total = start.a + start.b, sum = start.sa + start.sb, height = Math.min(Math.max(start.a + delta, PANE_MIN), Math.max(PANE_MIN, total - PANE_MIN));
+        const next = Math.min(Math.max((sum * height) / total, SHARE_MIN), sum - SHARE_MIN);
+        above.style.flexGrow = String(next); below.style.flexGrow = String(sum - next); value();
+      };
+      const measure = () => ({ a: above.getBoundingClientRect().height, b: below.getBoundingClientRect().height, sa: share(above), sb: share(below) });
+      const save = () => this.plugin.setPaneShares(tab, { [above.dataset.pane]: share(above), [below.dataset.pane]: share(below) });
+      line.addEventListener("pointerdown", event => {
+        if (event.button !== 0) return;
+        event.preventDefault(); const start = measure(), y = event.clientY;
+        try { line.setPointerCapture(event.pointerId); } catch { /* Moves still arrive while the pointer is over the line. */ }
+        line.classList.add("is-dragging"); box.classList.add("is-resizing");
+        const move = next => resize(start, next.clientY - y);
+        const stop = commit => {
+          line.removeEventListener("pointermove", move); line.removeEventListener("pointerup", up); line.removeEventListener("pointercancel", cancel); line.ownerDocument.removeEventListener("keydown", escape, true);
+          line.classList.remove("is-dragging"); box.classList.remove("is-resizing");
+          if (commit) save(); else { above.style.flexGrow = String(start.sa); below.style.flexGrow = String(start.sb); value(); }
+        };
+        const up = () => stop(true), cancel = () => stop(false);
+        const escape = key => { if (key.key === "Escape") { key.preventDefault(); key.stopPropagation(); stop(false); } };
+        line.addEventListener("pointermove", move); line.addEventListener("pointerup", up); line.addEventListener("pointercancel", cancel); line.ownerDocument.addEventListener("keydown", escape, true);
+      });
+      line.addEventListener("keydown", event => {
+        if (!["ArrowUp", "ArrowDown"].includes(event.key)) return;
+        event.preventDefault(); resize(measure(), event.key === "ArrowUp" ? -PANE_STEP : PANE_STEP); save();
+      });
+      line.addEventListener("dblclick", () => { const sum = share(above) + share(below); above.style.flexGrow = below.style.flexGrow = String(sum / 2); value(); save(); });
+    }
   }
   row(parent, id, className, section) {
     const item = node(parent, "div", undefined, `orbit-notify-row ${className}`.trim()); item.dataset.id = id; item.dataset.section = section; item.tabIndex = 0; item.setAttribute("role", "listitem");
@@ -536,10 +604,6 @@ class ReminderView extends ItemView {
     });
     item.addEventListener("keydown", event => { if (event.key === "Enter" && event.target === item) { event.preventDefault(); open({ currentTarget: item }); } });
   }
-  avatar(lead, login, api, icon) {
-    if (login && typeof api?.renderPerson === "function") { try { api.renderPerson(lead, login); return; } catch { /* Falls back to the icon. */ } }
-    glyph(lead, icon || "user");
-  }
   // Context after the action: chips for priority, due dates and states; plain text for section, round and size.
   context(meta, parts = []) {
     for (const part of parts) {
@@ -551,45 +615,63 @@ class ReminderView extends ItemView {
       if (part.tone) element.dataset.tone = part.tone;
     }
   }
-  // An activity row: line 1 says who did what and when; line 2 names the item (《note》 › heading, a task or a decision)
-  // with its context; an optional rendered excerpt (two lines, changed words highlighted) follows. Quiet actions appear
-  // on hover. A folded entry stands for its rows: opening or marking it covers them all.
+  // An activity card, in To-do's anatomy: the kind chip and the item (《note》 › heading, a task or a decision) as its
+  // title; one meta line with who did what and when, and context (size, due date); a live excerpt (two lines, changed
+  // words highlighted); Archive as the one action (it marks the row read and moves it to Read); the overflow menu. A
+  // click opens the row's place and marks it read. A folded entry stands for its rows: opening or archiving covers them
+  // all. A mention reminder (one the Git feed has no row for) reads and opens like its to-do did.
   activityRow(parent, row, data, fills) {
-    const { actor, api } = data, plugin = this.plugin, facts = plugin.facts(row, true, api), target = facts.target, ids = (row.rows || [row]).map(item => item.id);
-    const { item, lead, main } = this.row(parent, row.id, `${row.read ? "is-read" : "is-unread"}${target.gone ? " is-gone" : ""}`, row.read ? "read" : "unread");
+    const { actor, api } = data, plugin = this.plugin, reminder = row.reminder || null, ids = (row.rows || [row]).map(item => item.id);
+    const facts = reminder ? plugin.facts(reminder, false, api) : plugin.facts(row, true, api), target = facts.target || { kind: reminder?.kind || "none" }, gone = Boolean(target.gone);
+    const { item, lead, main } = this.row(parent, row.id, `is-card ${row.read ? "is-read" : "is-unread"}${gone ? " is-gone" : ""}`, row.read ? "read" : activitySection(row));
     if (!row.read) { const dot = node(lead, "span", undefined, "orbit-ui-dot orbit-notify-dot"); dot.setAttribute("aria-label", t("Unread")); dot.setAttribute("role", "img"); }
-    if (row.kind === "notice") glyph(lead, KIND_ICONS.notice); else this.avatar(lead, row.sender, api, KIND_ICONS[target.kind]);
-    const head = node(main, "div", undefined, "orbit-notify-headline"), actions = node(head, "div", undefined, "orbit-notify-actions"), line = node(head, "span", undefined, "orbit-notify-phrase");
-    const time = node(head, "span", relativeTime(row.at), "orbit-notify-time"); time.title = new Date(row.at).toLocaleString(language());
+    lead.classList.add("is-slim");
     const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
     // The row and its item go to the same place (the navigation matrix); a notice has nothing to open.
-    const openTopic = this.rowAction(actor, api, error, async () => { const result = await plugin.openActivity(actor, row.id, api); plugin.markActivity(ids, true); return result; });
-    const name = displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent");
-    headline(line, row.kind === "notice" ? activityText(row, "") : activityText(row, NAME, "", facts), name, "");
-    this.label(item, line);
-    const where = node(main, "div", undefined, "orbit-ui-meta orbit-notify-where"); main.insertBefore(where, error);
-    if (facts.note && !target.unavailable && !target.gone) this.itemButton(where, facts, target, openTopic);
-    else if (target.unavailable) this.topic(where, target, openTopic);
-    this.context(where, facts.context);
-    if (row.count > 1 && row.kind !== "summary") node(where, "span", t("+{count} more", { count: row.count - 1 }), "orbit-notify-more");
-    if (target.gone) node(where, "span", t("Content deleted"), "orbit-notify-gone");
-    if (row.delivery === "failed") node(where, "span", t("Banner not delivered"), "orbit-notify-warning");
-    if (!where.childElementCount) where.remove();
+    const open = this.rowAction(actor, api, error, async () => {
+      if (reminder) return plugin.openMention(actor, row, api);
+      const result = await plugin.openActivity(actor, row.id, api); plugin.markActivity(ids, true); return result;
+    });
+    const archive = this.rowAction(actor, api, error, () => plugin.markActivity(ids, true)), unread = this.rowAction(actor, api, error, () => plugin.markActivity(ids, false));
+    // Line 1: the kind chip and the item; the overflow button at the end.
+    const top = node(main, "div", undefined, "orbit-notify-card-top"); main.insertBefore(top, error);
+    const [chip, tone] = activityChip(row), pill = node(top, "span", t(chip), "orbit-ui-chip orbit-notify-kind"); pill.dataset.tone = tone;
+    const title = node(top, "span", this.activityTitle(row, facts, target), "orbit-notify-card-title"); this.label(item, title);
+    if (target.path) title.title = target.path;
+    // Line 2: who did what, when, then context.
+    const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
+    if (row.kind !== "notice") {
+      const phrase = node(meta, "span", undefined, "orbit-notify-phrase");
+      if (reminder) headline(phrase, reminderText(reminder, NAME, "", facts), displayName(reminder.sender || facts.sender, data.roster), "");
+      else headline(phrase, activityText(row, NAME, "", facts), displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent"), "");
+    }
+    const time = node(meta, "span", relativeTime(row.at), "orbit-notify-time"); time.title = new Date(row.at).toLocaleString(language());
+    if (!reminder) this.context(meta, facts.context);
+    if (row.count > 1 && row.kind !== "summary") node(meta, "span", t("+{count} more", { count: row.count - 1 }), "orbit-notify-more");
+    if (gone) node(meta, "span", t("Content deleted"), "orbit-notify-gone");
+    if (row.delivery === "failed") node(meta, "span", t("Banner not delivered"), "orbit-notify-warning");
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
-    const toggle = iconButton(actions, "check", row.read ? "Mark as unread" : "Mark as read", this.rowAction(actor, api, error, () => plugin.markActivity(ids, !row.read)), "mod-small");
-    toggle.dataset.action = "read"; toggle.setAttribute("aria-pressed", String(row.read));
-    this.clickable(item, openTopic);
-    if (!target.gone) fills.push(this.fill(slot, row, data));
+    const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
+    if (!row.read) textButton(bar, "Archive", archive, "mod-primary").dataset.action = "archive";
+    else bar.remove();
+    const menu = [];
+    if (row.kind !== "notice") menu.push([reminder?.category === "comment-mention" || row.kind === "comment" ? "Reply" : "Open", reminder?.category === "comment-mention" || row.kind === "comment" ? "reply" : "arrow-up-right", () => open({}), "open"]);
+    if (row.read) menu.push(["Mark as unread", "circle-dot", () => unread({}), "unread"]);
+    else menu.push(["Archive", "archive", () => archive({}), "archive"]);
+    this.overflow(main, menu, error);
+    item.classList.add("has-overflow");
+    if (row.kind !== "notice") this.clickable(item, open); else item.classList.add("is-static");
+    if (reminder) fills.push(this.fill(slot, reminder, data, true));
+    else if (!gone) fills.push(this.fill(slot, row, data));
   }
-  // The item of a row as one quiet link: 《note》 › heading for a page, 「title」 for a task or decision.
-  itemButton(parent, facts, target, open) {
-    const link = node(parent, "button", undefined, "orbit-notify-item"); link.type = "button";
-    glyph(link, KIND_ICONS[target.kind] || "file-text", "orbit-notify-item-icon");
-    node(link, "span", target.kind === "page" ? t("“{note}”", { note: plainTitle(facts.note, 60) }) : quote(facts.note), "orbit-notify-item-name");
-    if (facts.section) { node(link, "span", "›", "orbit-notify-crumb-sep"); node(link, "span", facts.section, "orbit-notify-item-section"); }
-    if (target.path) link.title = target.path;
-    link.addEventListener("click", event => { event.stopPropagation(); open(event); });
-    return link;
+  // The card title of an activity row: the note (with the heading of the row's line), the task's or decision's title, a
+  // release's title, or the notice itself.
+  activityTitle(row, facts, target) {
+    if (row.reminder) return plainTitle(facts.item || row.reminder.title || "", 120) || t("Untitled");
+    if (row.kind === "notice") return activityText(row, "");
+    if (target.unavailable && !target.gone) return t(target.kind === "task" ? "Task no longer available" : target.kind === "decision" ? "Decision no longer available" : "Page no longer available");
+    const name = plainTitle(facts.note || facts.item || facts.title || "", 120);
+    return (facts.section ? `${name} › ${facts.section}` : name) || t("Untitled");
   }
   // The meta line's page as a folder breadcrumb, or a note that the target is gone. It opens that target.
   topic(meta, target, open) {
@@ -607,25 +689,13 @@ class ReminderView extends ItemView {
     } else { node(link, "span", plainTitle(target.title, 120), "orbit-notify-crumb-page"); link.title = plainTitle(target.title, 300); }
     link.addEventListener("click", event => { event.stopPropagation(); open(event); });
   }
-  // To-dos stay where they are when read (their dot clears); finished ones show their state until archived. Archiving is
-  // manual, or part of the action that completes the work; archived to-dos fold below for 30 days.
-  renderTodo(parent, data, fills) {
-    if (!data.todo.length && !data.archived.length) return this.empty(parent, "circle-check", "Nothing to do: tasks assigned to you, votes and pages to review appear here.");
-    if (!data.todo.length) node(parent, "p", t("Nothing to do. Archived to-dos stay below for 30 days."), "orbit-notify-caught-up");
-    else {
-      const shown = data.todo.slice(0, this.limit("todo")), rows = node(parent, "div", undefined, "orbit-notify-rows orbit-notify-todo"); rows.setAttribute("role", "list");
-      for (const row of shown) this.todoRow(rows, row, data, fills);
-      this.more(parent, data.todo.length - shown.length, "todo");
-    }
-    if (data.archived.length) this.readGroup(parent, "archived", data.archived, (list, row) => this.todoRow(list, row, data, fills), "Archived");
-  }
   // A to-do card: a kind chip (one tone per kind) and the item as its title, one meta line (who asked, due date, state),
   // one primary action, and an overflow menu for everything else. A sync conflict shows Orbit Sync's own conflict card.
   todoRow(parent, row, data, fills) {
     const { actor, api } = data, plugin = this.plugin, archived = Boolean(row.archivedAt), ended = row.ended || "", read = archived || plugin.todoRead(row.id);
     const facts = plugin.facts(row, false, api), person = row.sender || facts.sender;
     const [chip, tone] = todoKind(row), late = !ended && overdue(row), receipt = plugin.delivery?.receipt(actor, row.id), snoozed = !ended && !archived && receipt?.status === "snoozed" && receipt.until > Date.now();
-    const { item, lead, main } = this.row(parent, row.id, `is-todo ${read ? "is-read" : "is-unread"}${snoozed ? " is-snoozed" : ""}${ended || archived ? " is-ended" : ""}`, archived ? "archived" : "open");
+    const { item, lead, main } = this.row(parent, row.id, `is-card is-todo ${read ? "is-read" : "is-unread"}${snoozed ? " is-snoozed" : ""}${ended || archived ? " is-ended" : ""}`, archived ? "archived" : todoSection(row) || "tasks");
     if (!read) { const dot = node(lead, "span", undefined, "orbit-ui-dot orbit-notify-dot"); dot.setAttribute("aria-label", t("Unread")); dot.setAttribute("role", "img"); }
     lead.classList.add("is-slim");
     const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
@@ -666,7 +736,7 @@ class ReminderView extends ItemView {
     if (snoozed) node(meta, "span", t("Snoozed until {time}", { time: dueText(new Date(receipt.until).toISOString()) }));
     if (archived) { const time = node(meta, "span", t("Archived {time}", { time: relativeTime(row.archivedAt) })); time.title = new Date(row.archivedAt).toLocaleString(language()); }
     // A task written in a note shows that note; other items already name their page.
-    const path = row.kind === "task" && !CANDIDATES.has(row.category) && row.sourcePath && !isPersonalTaskPath(row.sourcePath) && !row.sourcePath.startsWith("Agent/") ? row.sourcePath : "";
+    const path = row.kind === "task" && row.sourcePath && !isPersonalTaskPath(row.sourcePath) && !row.sourcePath.startsWith("Agent/") && !inStore(row.sourcePath) ? row.sourcePath : "";
     if (path) this.topic(meta, { kind: "page", path, line: 0, unavailable: !plugin.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path) },
       this.rowAction(actor, api, error, () => plugin.openTopic(actor, null, { kind: "page", path, line: 0 }, api)));
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
@@ -683,7 +753,7 @@ class ReminderView extends ItemView {
     item.classList.add("has-overflow");
     // One click goes to the to-do's place (the navigation matrix) and clears its dot after it got there; the row stays.
     this.clickable(item, this.rowAction(actor, api, error, async () => { const result = await plugin.openReminder(actor, row.id, api, row); plugin.markTodos([row.id], true, { quiet: true }); return result; }));
-    if (row.category === "comment-mention" || CANDIDATES.has(row.category) || row.kind === "sync" || (row.sender && row.commentId)) fills.push(this.fill(slot, row, data, true));
+    if (row.kind === "sync" || (row.sender && row.commentId)) fills.push(this.fill(slot, row, data, true));
   }
   // The overflow button: a menu of [label, icon, run] entries.
   // The overflow button: a menu of [label, icon, run, action] entries. Each menu item carries `data-orbit-action`, and
@@ -701,8 +771,8 @@ class ReminderView extends ItemView {
     button.dataset.action = "more"; button.setAttribute("aria-haspopup", "menu");
   }
   // Each to-do offers the action that completes it, with its linked effect: a review verdict or "revised" (Identity updates
-  // the review decision, the page's status and its "Agent 撰写" banner), a task set to done or given a due date, a mention
-  // converted into a task, a vote, a reply, a sync conflict resolved, an update installed. The completing action is the
+  // the review decision, the page's status and its "Agent 撰写" banner), a task set to done or given a due date, a vote,
+  // a reply, a sync conflict resolved, an update installed. Mentions are news, not work: they live in Activity. The completing action is the
   // card's one button; secondary steps go to the overflow menu. Progress shows on the button and errors on the row; an
   // action that finishes the work archives the to-do in the same click.
   todoActions(bar, row, data, facts, error, menu) {
@@ -735,8 +805,7 @@ class ReminderView extends ItemView {
           })({}));
         } catch (failure) { error.textContent = t(failure?.message || "Orbit notifications are unavailable."); }
       }, "due"]);
-    } else if (CANDIDATES.has(category)) add("convert", "Convert to task", async () => Boolean(await plugin.convert(actor, api, row.targetId)), { primary: true, archive: true });
-    else if (category === "vote") add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { primary: true, archive: true });
+    } else if (category === "vote") add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { primary: true, archive: true });
     else if (category === "draft") add("start", "Start voting", () => plugin.openDecision(row.targetId), { primary: true });
     else if (category === "expired" && !facts.archived) add("close", "End voting", () => plugin.openDecision(row.targetId), { primary: true, archive: true });
     else if (category === "sync-conflict") add("resolve", "Resolve", () => plugin.openConflict(row.targetId), { primary: true });
@@ -855,7 +924,13 @@ class NotifySettings extends PluginSettingTab {
       const note = node(container, "div", undefined, "orbit-notify-team"); glyph(note, locked ? "lock" : "users", "");
       node(note, "span", locked ? t("Team settings · managed by {maintainers}", { maintainers: names || t("the maintainers") }) : t("Team settings: your changes here apply to every member."));
     }
-    const toggle = (name, description, value, onChange) => new Setting(container).setName(t(name)).setDesc(t(description)).addToggle(control => control.setValue(value).setDisabled(locked).onChange(onChange));
+    const toggle = (name, description, value, onChange, held = false) => new Setting(container).setName(t(name)).setDesc(t(description)).addToggle(control => control.setValue(value).setDisabled(locked || held).onChange(onChange));
+    // Builds before Orbit Collab 0.0.6 refuse a Notify state that names the `task` kind, which is left out while it is on,
+    // and the preferences reach every member through Orbit Sync: Task updates stays on until every member runs 0.0.6
+    // (Identity's store readiness, the same check that holds the store's move).
+    let waiting = [];
+    try { waiting = this.app.plugins?.plugins?.["orbit-identity"]?.storeReadiness?.()?.waiting || []; } catch { waiting = []; }
+    const held = kind => kind === "task" && state.kinds.task !== false && waiting.length > 0;
     new Setting(container).setName(t("System banners")).setHeading();
     toggle("Show system banners", "On by default. Banners appear in the system notification center. When off, notifications still arrive here; new ones raise one banner when you turn this on again.", state.enabled, value => save({ enabled: value }));
     this.check = new Setting(container).setName(t("Banner test")); this.renderCheck();
@@ -863,7 +938,10 @@ class NotifySettings extends PluginSettingTab {
     if (permission === "default") access.addButton(control => control.setButtonText(t("Enable system notifications")).onClick(() => this.run(async () => { await plugin.permission(); this.display(); })));
     toggle("Show previews in banners", "Off by default. Banners always name the item and who acted; this adds the start of the text (a comment, the line that mentions you) as plain text. Previews can appear on the lock screen.", state.previews, value => save({ previews: value }));
     new Setting(container).setName(t("Notify me about")).setHeading();
-    for (const [kind, name, description] of KIND_SETTINGS) toggle(name, description, state.kinds[kind], value => save({ kinds: { [kind]: value } }));
+    for (const [kind, name, description] of KIND_SETTINGS.filter(([kind]) => KINDS.includes(kind))) {
+      const setting = toggle(name, description, state.kinds[kind] !== false, value => save({ kinds: { [kind]: value } }), held(kind));
+      if (held(kind)) setting.descEl.createDiv({ text: t("You can turn this off once every member runs Orbit Collab 0.0.6 or later (waiting: {members}).", { members: waiting.map(login => `@${login}`).join("、") }) });
+    }
     new Setting(container).setName(t("Grouping")).setHeading();
     new Setting(container).setName(t("Fold window (minutes)")).setDesc(t("Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes."))
       .addSlider(slider => slider.setLimits(5, 240, 5).setValue(state.foldMinutes).setDynamicTooltip().setDisabled(locked).onChange(value => { clearTimeout(this.foldTimer); this.foldTimer = setTimeout(() => save({ foldMinutes: value }), 400); }));
@@ -890,6 +968,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async onload() {
     this.active = true; this.lastError = ""; this.device = this.loadDevice();
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
+    // Account state, release records and event files follow the vault's store layout; a switch redraws the views.
+    await followLayout(this, async () => { this.releaseCache?.clear(); await reloadAccountStates(); this.changed(); });
     this.notifier = createNotifier({ Notification: globalThis.Notification, onError: result => { if (this.active) { this.lastError = result.message; this.changed(); } } });
     try {
       const saved = await this.loadData();
@@ -1004,11 +1084,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     else if (!reveal) throw new Error(item ? "Update Orbit Sync to resolve this conflict." : "This sync conflict was resolved.");
     return result;
   }
-  // Release records (`Agent/collaboration/releases/<tool>-v<version>.json`), written by a maintainer when a suite release is
+  // Release records (`<store>/releases/<tool>-v<version>.json`, records/releases/ in layout 2), written by a maintainer when a suite release is
   // installed. A record counts only when its `by` is a maintainer in tools/obsidian/sync.json and the Git author of the
   // commit that added the file is that maintainer. Parsed records are cached by file stamp; Git is only read.
   async releases() {
-    const adapter = this.app?.vault?.adapter, folder = `${STORE}/releases`, cache = (this.releaseCache ||= new Map());
+    const adapter = this.app?.vault?.adapter, folder = place("releases"), cache = (this.releaseCache ||= new Map());
     try { if (!adapter?.getBasePath?.() || !await adapter.exists(folder)) return []; } catch { return []; }
     let maintainers = [];
     try { const config = JSON.parse(await adapter.read("tools/obsidian/sync.json")); maintainers = Array.isArray(config?.maintainers) ? config.maintainers.filter(validLogin) : []; } catch { maintainers = []; }
@@ -1120,16 +1200,25 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     catch (error) { if (this.active) { this.lastError = error?.message || "Orbit notifications are unavailable."; if (showError) new Notice(t(this.lastError)); this.changed(); } }
   }
   // Device-local storage (`orbit-notify-device`) keeps only what belongs to this device: the banner test answer, which
-  // accounts it migrated, and the titles of shown to-dos (titles are the member's view of shared records and never enter
-  // account state). Values from earlier builds load; their marks move to account state once (migrate).
+  // accounts it migrated, the titles of shown to-dos (titles are the member's view of shared records and never enter
+  // account state), the inbox's panes (folds and shares per tab) and when this device first showed each to-do. Values from earlier builds load; their marks move to account state once (migrate).
   loadDevice() {
     let value = null;
     try { value = typeof this.app.loadLocalStorage === "function" ? this.app.loadLocalStorage(DEVICE) : JSON.parse(globalThis.localStorage?.getItem(`${this.app.appId}-${DEVICE}`) || "null"); }
     catch { value = null; }
     const map = field => (value?.[field] && typeof value[field] === "object" && !Array.isArray(value[field]) ? value[field] : {});
     const titles = Object.entries(map("titles")).filter(([id, title]) => HASH.test(id) && typeof title === "string").slice(-SNAPSHOT_MAX).map(([id, title]) => [id, title.slice(0, 300)]);
+    // Panes: per tab, which sections the member folded or opened and their shares of the height.
+    const panes = {};
+    for (const tab of Object.keys(PANES)) {
+      const item = value?.panes?.[tab], open = {}, shares = {}, fields = name => (item?.[name] && typeof item[name] === "object" && !Array.isArray(item[name]) ? item[name] : {});
+      for (const [id, flag] of Object.entries(fields("open"))) if (PANE_ID.test(id) && typeof flag === "boolean") open[id] = flag;
+      for (const [id, share] of Object.entries(fields("shares"))) if (PANE_ID.test(id) && Number.isFinite(share) && share >= SHARE_MIN && share <= SHARE_MAX) shares[id] = share;
+      panes[tab] = { open, shares };
+    }
+    const seen = Object.entries(map("seen")).filter(([id, at]) => HASH.test(id) && Number.isSafeInteger(at) && at > 0).slice(-SEEN_MAX);
     return { check: ["untested", "pending", "seen", "missed"].includes(value?.check) ? value.check : "untested", at: Number.isSafeInteger(value?.at) ? value.at : 0,
-      migrated: Object.fromEntries(Object.entries(map("migrated")).filter(([login, done]) => validLogin(login) && done === true)), titles: Object.fromEntries(titles),
+      migrated: Object.fromEntries(Object.entries(map("migrated")).filter(([login, done]) => validLogin(login) && done === true)), titles: Object.fromEntries(titles), panes, seen: Object.fromEntries(seen),
       // What earlier builds kept here, read once by migrate().
       legacy: { tab: value?.tab, readOpen: map("readOpen"), todoRead: map("todoRead"), archived: map("archived"), snapshots: map("snapshots") } };
   }
@@ -1145,7 +1234,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // The member's account state (namespace `notify`): what every device of one GitHub account must agree on. Keys:
   // `r:<row>` activity read (1) or unread (0) · `feed:readBefore` rows up to this time count as read · `t:<id>` to-do read ·
   // `a:<id>` and `as:<subject>` to-do archived at (ms) · `s:<id>` content-free snapshot of a shown to-do · `z:<id>` snoozed
-  // until (ms) · `b:<id>` banner delivered · `ui:tab`, `ui:open:<group>` the inbox's tab and folded groups.
+  // until (ms) · `b:<id>` banner delivered · `ui:tab` the inbox's tab. (`ui:open:<group>`, the folded Read groups of
+  // earlier builds, is no longer read: panes are per device.) A mention reminder shown in Activity uses `r:<id>` too.
   // The loaded account (ensureAccount follows the current actor on every snapshot and refresh), else memory.
   store(actor = this.account?.login) {
     if (this.account && this.account.login === actor && this.account.store) return this.account.store;
@@ -1207,11 +1297,34 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     for (const [key, value, time] of writes) { try { store.set(key, value, time); } catch { /* A malformed legacy value is skipped. */ } }
     this.saveDevice({ migrated: { ...this.device.migrated, [actor]: true } }, { quiet: true });
   }
-  // The inbox's tab and folded groups follow the account.
+  // The inbox's tab follows the account; its panes are this device's (a phone and a desktop differ in height).
   tab() { return this.store().get("ui:tab") === "todo" ? "todo" : "activity"; }
   setTab(id) { this.store().set("ui:tab", id === "todo" ? "todo" : "activity"); this.changed(); }
-  groupOpen(group) { return this.store().get(`ui:open:${group}`) === true; }
-  setGroupOpen(group, open) { if (this.groupOpen(group) !== open) this.store().set(`ui:open:${group}`, open); }
+  // A pane is open unless the member folded it; the last pane (Read, Archived) is folded unless the member opened it.
+  paneOpen(tab, id, last = false) { const value = this.device.panes?.[tab]?.open?.[id]; return typeof value === "boolean" ? value : !last; }
+  setPaneOpen(tab, id, open) { this.savePanes(tab, item => ({ ...item, open: { ...item.open, [id]: Boolean(open) } })); }
+  paneShare(tab, id) { const value = this.device.panes?.[tab]?.shares?.[id]; return Number.isFinite(value) ? value : 1; }
+  setPaneShares(tab, shares) {
+    const clean = Object.fromEntries(Object.entries(shares).filter(([id, value]) => PANE_ID.test(id) && Number.isFinite(value)).map(([id, value]) => [id, Math.min(Math.max(value, SHARE_MIN), SHARE_MAX)]));
+    this.savePanes(tab, item => ({ ...item, shares: { ...item.shares, ...clean } }));
+  }
+  savePanes(tab, change) {
+    if (!Object.hasOwn(PANES, tab)) return;
+    const panes = this.device.panes || {}, item = panes[tab] || { open: {}, shares: {} };
+    this.saveDevice({ panes: { ...panes, [tab]: change(item) } }, { quiet: true });
+  }
+  // When this device first showed each row (to-dos and mention reminders carry no time of their own): the delivery
+  // receipt's time when there is one (it says when the reminder arrived), else now. Kept for the newest SEEN_MAX rows.
+  arrivals(actor, rows, { record: keep = true } = {}) {
+    const seen = this.device.seen || {}, added = {}, times = new Map(), now = Date.now();
+    for (const row of rows) {
+      let at = seen[row.id];
+      if (!Number.isSafeInteger(at)) { const receipt = this.delivery?.receipt(actor, row.id)?.at; at = Number.isSafeInteger(receipt) && receipt <= now ? receipt : now; added[row.id] = at; }
+      times.set(row.id, at);
+    }
+    if (keep && Object.keys(added).length) this.saveDevice({ seen: Object.fromEntries(Object.entries({ ...seen, ...added }).sort((a, b) => a[1] - b[1]).slice(-SEEN_MAX)) }, { quiet: true });
+    return times;
+  }
   // An activity row is read when a device of the account marked it, or when it is older than the account's feed start.
   activityRead(row, store = this.store()) {
     const mark = store.get(`r:${row.id}`);
@@ -1220,6 +1333,70 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return (Number.isSafeInteger(before) && row.at <= before) || row.read === true;
   }
   activity(actor) { const store = this.store(actor), api = this.provider(); return (this.delivery?.inbox(actor) || []).map(row => ({ ...this.liveRow(row, api), read: this.activityRead(row, store) })); }
+  // The Activity tab's entries, newest first: the feed's rows, folded into entries the same way on every device (an entry
+  // is read when all its rows are), and each mention reminder the feed has no row for (mentionEntries).
+  activityEntries(actor, api, reminders, { record: keep = true } = {}) {
+    const state = this.delivery?.state || {}, rows = this.activity(actor);
+    const entries = cluster(rows, { foldMinutes: state.foldMinutes || 30, threadMinutes: state.threadFoldMinutes || 5 }).map(entry => ({ ...entry, read: entry.rows.every(row => row.read) }));
+    return [...entries, ...this.mentionEntries(actor, api, reminders, rows, { record: keep })].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id)));
+  }
+  // Each mention is listed once: by the Git feed's row (a mention line, or a comment that mentions the member), else by
+  // Identity's mention reminder, for pages the feed does not read (member task pages, boards) and while the feed is
+  // behind or down. A reminder entry is read when a device of the account marked it (read or archived in Activity, or
+  // read or archived while earlier builds listed it as a to-do), when this device recorded it before it started
+  // delivering (baseline), or when it is older than the account's feed start.
+  mentionEntries(actor, api, reminders, rows, { record: keep = true } = {}) {
+    const list = (reminders || []).filter(row => isMention(row) && !row.acknowledged);
+    if (!list.length) return [];
+    const comments = new Set(), lines = new Set(), ids = new Set(), store = this.store(actor);
+    for (const row of rows) {
+      if (row.kind === "comment" && row.commentId) comments.add(row.commentId);
+      if (row.kind !== "mention") continue;
+      ids.add(row.id);
+      for (const path of new Set([row.path, row.origin])) if (path && row.line > 0) lines.add(`${path}\u0000${row.line}`);
+    }
+    let lineKey = null;
+    try { ({ lineKey } = __orbitUse("orbit-collab-core/activity.js")); } catch { lineKey = null; }
+    const covered = row => {
+      if (row.commentId) return comments.has(row.commentId);
+      const source = record(api, "task", row.targetId)?.source;
+      if (!source?.path) return false;
+      const first = Number.isSafeInteger(source.line) ? source.line : -1, end = Number.isSafeInteger(source.endLine) ? Math.min(source.endLine, first + 50) : first;
+      for (let line = first; line >= 0 && line <= end; line++) if (lines.has(`${source.path}\u0000${line + 1}`)) return true;
+      // The feed keys a mention by its line's text, so a candidate whose line moved is still found.
+      if (typeof lineKey === "function" && typeof source.text === "string") {
+        for (const text of source.text.split("\n").slice(0, 50)) {
+          if (!text.includes("@")) continue;
+          const key = lineKey(text);
+          for (let occurrence = 0; occurrence < 5; occurrence++) if (ids.has(rowId(actor, "mention", source.path, key, occurrence))) return true;
+        }
+      }
+      return false;
+    };
+    // The feed announces what it reads (delivery's rule for quiet reminders): every comment mention while it works, and a
+    // mention in a page it reads while it works or while another member is still editing that page (it holds the change
+    // until the session ends). Those reminders wait for the feed's row instead of showing early.
+    const healthy = this.feed?.healthy?.(actor) === true;
+    const announced = row => {
+      if (row.category === "comment-mention" || (!row.category && row.commentId)) return healthy;
+      const path = row.sourcePath || record(api, "task", row.targetId)?.source?.path || "";
+      let holding = false;
+      try { holding = Boolean(path) && this.feed?.held?.(actor, path) === true; } catch { holding = false; }
+      return this.analyzed(path) && (healthy || holding);
+    };
+    const shown = list.filter(row => !covered(row) && !announced(row)), times = this.arrivals(actor, shown, { record: keep }), before = store.get("feed:readBefore");
+    return shown.map(row => {
+      const comment = row.commentId ? record(api, "comment", row.commentId) : null, written = Date.parse(comment?.history?.[0]?.at || "");
+      const at = Number.isFinite(written) ? written : times.get(row.id), mark = store.get(`r:${row.id}`);
+      const read = mark === 1 || mark === 0 ? mark === 1
+        : this.todoRead(row.id) || this.archivedAt(row, store) !== undefined || this.delivery?.receipt(actor, row.id)?.status === "baseline" || (Number.isSafeInteger(before) && at <= before);
+      const comment$ = row.category === "comment-mention" || Boolean(row.commentId);
+      const entry = { id: row.id, group: `reminder:${row.id}`, kind: comment$ ? "comment" : "mention", reason: comment$ ? "comment-mention" : row.category === "decision-request-candidate" ? "decision-request" : "mention",
+        category: row.category || "comment-mention", at, count: 1, read, reminder: row, ...(row.sender ? { sender: row.sender, senders: [row.sender] } : { senders: [] }) };
+      entry.rows = [entry];
+      return entry;
+    });
+  }
   // Where a page that a row names lives now: the path itself while it exists, else where Identity's moves say the document
   // went (renames and folder moves, from Git and this session), else the stored path ("no longer available").
   livePath(path, api) {
@@ -1297,7 +1474,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // `record: false` computes the same lists without any write (no snapshots, touches, prunes or titles): the status bar
   // count reads it, so counting never adds account-state writes or Git commits. Only the tab's own render records.
   todoList(rows, api, actor, now = Date.now(), { record: keep = true } = {}) {
-    const store = this.store(actor), listed = this.todos(rows, api), acknowledged = rows.filter(row => row.acknowledged);
+    const store = this.store(actor), listed = this.todos(rows), acknowledged = rows.filter(row => row.acknowledged && !isMention(row));
     const subject = row => `${row.kind}:${row.targetId}`, subjects = new Set([...listed, ...acknowledged].map(subject)), ids = new Set([...listed, ...acknowledged].map(row => row.id));
     const titles = { ...this.device.titles }, writes = {};
     let titlesDirty = false;
@@ -1331,21 +1508,39 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       const item = this.snapshotRow(id, store);
       if (!item) continue;
       const archivedAt = this.archivedAt(item, store), seen = store.stamp(key), stale = now - (archivedAt ?? seen) >= ARCHIVE_KEEP;
-      if (stale || subjects.has(subject(item)) || item.kind === "release") {
+      const drop = () => {
         writes[key] = null; if (store.get(`a:${id}`) !== undefined) writes[`a:${id}`] = null;
         if (titles[id]) { delete titles[id]; titlesDirty = true; }
-        continue;
-      }
+      };
+      if (stale || subjects.has(subject(item)) || item.kind === "release") { drop(); continue; }
+      // A mention shown as a to-do by an earlier build is not a to-do any more. Its snapshot stays until it expires (a
+      // device on an earlier build would only write it again), and its archive mark keeps it read in Activity.
+      if (isMention(item)) continue;
+      // A to-do whose subject is gone (a deleted task, decision, comment or page) leaves at once, archived or not. Its
+      // snapshot and archive mark go when the deletion is certain (deleteConfirmed); a record that is only missing for
+      // a moment (a rescan) keeps them, and its to-do comes back with it.
+      const ended = this.endState(item, api, actor);
+      if (ended === "removed") { if (this.deleteConfirmed(item, api)) drop(); continue; }
       kept.push(item);
       // A reminder acknowledged through Identity is archived there (no Restore here) and keeps its snapshot's time.
-      if (item.acknowledged) done.push({ ...item, archivedAt: archivedAt ?? seen, ended: this.endState(item, api, actor) });
-      else if (archivedAt !== undefined) done.push({ ...item, archivedAt, ended: this.endState(item, api, actor) });
-      else open.push({ ...item, ended: this.endState(item, api, actor) });
+      if (item.acknowledged) done.push({ ...item, archivedAt: archivedAt ?? seen, ended });
+      else if (archivedAt !== undefined) done.push({ ...item, archivedAt, ended });
+      else open.push({ ...item, ended });
     }
     if (kept.length > SNAPSHOT_MAX) for (const item of kept.sort((a, b) => b.at - a.at).slice(SNAPSHOT_MAX)) writes[`s:${item.id}`] = null;
     if (keep && Object.keys(writes).length) { try { store.setMany(writes); } catch (error) { console.error("Orbit Notify", error); } }
     if (keep && titlesDirty) this.saveDevice({ titles: Object.fromEntries(Object.entries(titles).slice(-SNAPSHOT_MAX)) }, { quiet: true });
     return { open, archived: done.sort((a, b) => b.archivedAt - a.archivedAt) };
+  }
+  // Whether a removed subject is certainly gone, not just unread for a moment: a page or task note that no longer exists
+  // in the vault, or a decision or comment thread hidden by its deletion receipt.
+  deleteConfirmed(item, api) {
+    const missing = path => typeof path === "string" && Boolean(path) && !this.app.vault.getAbstractFileByPath(path);
+    if (item.kind === "page") return missing(item.targetId);
+    if (item.kind === "task") return missing(item.sourcePath) || this.gone(api, "task", item.targetId, false, "");
+    if (item.kind === "decision") return this.gone(api, "decision", item.targetId, false, "");
+    if (item.kind === "document") return this.gone(api, "comment", item.targetId, false, "") || Boolean(item.commentId && (this.gone(api, "comment", item.commentId, false, "") || record(api, "comment", item.commentId)?.values?.deleted === true));
+    return false;
   }
   // Why a to-do that is no longer listed went away, from the live records.
   endState(item, api, actor) {
@@ -1377,17 +1572,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     return "ended";
   }
-  // Pending to-dos: acknowledged ones (an earlier build's "Remove from To-do") stay hidden, and a mention converted into a
-  // task gives way to that task's own to-do.
-  todos(rows, api) {
-    let converted = null;
-    return rows.filter(row => {
-      if (row.acknowledged) return false;
-      if (!CANDIDATES.has(row.category)) return true;
-      converted ||= new Set(records(api, "task").filter(item => item.source?.managed && item.values?.sourceId).map(item => item.values.sourceId));
-      return !converted.has(row.targetId);
-    });
-  }
+  // Pending to-dos: acknowledged ones (an earlier build's "Remove from To-do") stay hidden, and mentions are not to-dos
+  // (Activity shows them).
+  todos(rows) { return rows.filter(row => !row.acknowledged && !isMention(row)); }
   // The status bar's to-do count: the To-do tab's open list (same rows, filters, archive and read marks), computed without
   // writes. Hidden while nothing is open or the identity is not ready; Identity's reminder count stands in without Notify.
   startCount() {
@@ -1494,7 +1681,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async markAllRead() {
     if (!this.delivery) throw new Error("Notification receipts are unavailable.");
-    const { actor } = await this.snapshot(); this.markActivity(this.activity(actor).filter(row => !row.read).map(row => row.id), true);
+    const { actor, api, rows } = await this.snapshot();
+    this.markActivity(this.activityEntries(actor, api, rows).flatMap(entry => entry.rows).filter(row => !row.read).map(row => row.id), true);
   }
   async snooze(id, milliseconds, expectedActor) {
     if (!this.delivery) throw new Error("Notification receipts are unavailable.");
@@ -1514,7 +1702,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   // The Git feed never reads Orbit store files or member task pages for mentions, so mention candidates there keep their banners.
   analyzed(path) {
-    if (!path || path.startsWith("Agent/collaboration/") || isPersonalTaskPath(path)) return false;
+    if (!path || inStore(path) || isPersonalTaskPath(path)) return false;
     try { const file = this.app.vault.getAbstractFileByPath(path); return !["personal-tasks", "personal-board"].includes(file && this.app.metadataCache.getFileCache(file)?.frontmatter?.orbit_kind); }
     catch { return false; }
   }
@@ -1530,7 +1718,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return Boolean(missing && eventId && this.deleted(eventId));
   }
   deleted(eventId) {
-    try { return !(typeof eventId === "string" && eventId && this.app.vault.getAbstractFileByPath(`${ROOT}/${eventId}.json`)); }
+    try { return !(typeof eventId === "string" && eventId && recordFile(this.app, "events", eventId)); }
     catch { return true; }
   }
   // What a row points at, live from the vault and records. gone: its comment or decision was deleted.
@@ -1734,7 +1922,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // The event file a feed row came from: the Git feed can run ahead of Identity's journal, so a banner preview or a
   // fresh inbox row reads the event's own patch until the journal has loaded the record.
   async eventPatch(row, entity, entityId) {
-    const file = typeof row.eventId === "string" && row.eventId ? this.app.vault.getAbstractFileByPath(`${ROOT}/${row.eventId}.json`) : null;
+    const file = typeof row.eventId === "string" && row.eventId ? recordFile(this.app, "events", row.eventId) : null;
     if (!file || file.extension !== "json") return null;
     try {
       const event = JSON.parse(await this.app.vault.cachedRead(file));
@@ -1768,8 +1956,15 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!this.current(actor, api)) throw new Error("Identity changed. Open the current reminder inbox instead.");
     if (!id) return this.openInbox();
     if (this.delivery?.inbox(actor).some(row => row.id === id)) return this.openActivity(actor, id, api);
-    const result = await this.openReminder(actor, id, api);
-    this.markTodos([id], true, { quiet: true });
+    const { rows } = await this.snapshot(), result = await this.openReminder(actor, id, api);
+    if (isMention(rows.find(row => row.id === id))) this.markActivity([id], true); else this.markTodos([id], true, { quiet: true });
+    return result;
+  }
+  // A mention reminder in Activity opens like its to-do did (the mentioned line, the comment thread), then reads.
+  async openMention(actor, entry, api) {
+    const result = await this.openReminder(actor, entry.id, api, entry.reminder);
+    if (!this.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
+    this.markActivity([entry.id], true);
     return result;
   }
   // One click on an activity row (or its headline item) goes to its place by the navigation matrix, then marks it read.
@@ -1812,6 +2007,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (row.kind === "assignment") return nav.revealPage(this.app, page(row.path));
     const path = page(row.path);
     if (row.kind === "summary") return revealInNote(this.app, { path });
+    // An edit that carries its change opens the note with the changed passages flashed; changes.js falls back to the
+    // row's line itself. Only an error there falls back to the plain open below.
+    if (row.kind === "edit" && row.change && typeof row.change === "object") {
+      try { await revealChange(this.app, row.change, { line }); return null; } catch { /* The plain open below. */ }
+    }
     const file = this.app.vault.getAbstractFileByPath(path), text = await this.app.vault.cachedRead(file), at = await this.lineTarget(row, text, api);
     // A mention that is no longer on the page still opens the page where it was.
     if (!at) return this.noted(await revealInNote(this.app, { path, line }), this.nearNote(path));
@@ -1862,14 +2062,6 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   completeTask(actor, api, id) { return this.updateTask(actor, api, id, { status: "done" }); }
   setDue(actor, api, id, due) { return this.updateTask(actor, api, id, { due }); }
   pickDue(anchor, row, onPick) { __orbitUse("orbit-collab-core/date-picker.js").openDatePicker(anchor, { value: row.due || "", onPick }); }
-  // Converting opens the Board's conversion dialog; it resolves with the new task, or null when cancelled.
-  async convert(actor, api, id) {
-    if (!this.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
-    const board = this.app.plugins?.plugins?.["orbit-board"], source = record(api, "task", id);
-    if (typeof board?.promote !== "function" || !this.boardApi()) throw new Error("Enable Orbit Board to convert this mention.");
-    if (!source) throw new Error("This mention is no longer available.");
-    return board.promote(source);
-  }
   // A to-do opens by the navigation matrix: a listed reminder as it is now, a finished one (shown) from its snapshot, so a
   // completed task or a closed vote still opens its details. A page is opened only while it is in scope.
   async openReminder(actor, id, api, shown = null) {
@@ -1917,23 +2109,28 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async markReadIds(ids, read = true) {
     const list = this.checkIds(ids);
     if (typeof read !== "boolean") throw new Error("read must be true or false.");
-    const { actor } = await this.snapshot(), activity = new Map(this.activity(actor).map(row => [row.id, row]));
+    const { actor, api, rows: reminders } = await this.snapshot(), activity = this.activityMap(actor, api, reminders);
     const rows = list.filter(id => activity.has(id) && activity.get(id).read !== read), todos = list.filter(id => !activity.has(id) && this.todoRead(id) !== read);
     if (rows.length) this.markActivity(rows, read);
     if (todos.length) this.markTodos(todos, read);
     return { updated: rows.length + todos.length };
   }
+  // Every activity row (feed rows and mention reminders) by ID, as Activity shows it now.
+  activityMap(actor, api, reminders) { return new Map(this.activityEntries(actor, api, reminders, { record: false }).flatMap(entry => entry.rows).map(row => [row.id, row])); }
+  // Archiving an activity row marks it read (it moves to Read); restoring marks it unread again.
   async archiveIds(ids) {
-    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot(), lists = this.todoList(rows, api, actor);
-    const open = new Map(lists.open.map(row => [row.id, row])), wanted = list.filter(id => open.has(id));
+    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot(), lists = this.todoList(rows, api, actor), activity = this.activityMap(actor, api, rows);
+    const open = new Map(lists.open.map(row => [row.id, row])), wanted = list.filter(id => open.has(id)), news = list.filter(id => activity.has(id) && !activity.get(id).read);
     if (wanted.length) this.archiveTodos(wanted, [...open.values()]);
-    return { updated: wanted.length };
+    if (news.length) this.markActivity(news, true);
+    return { updated: wanted.length + news.length };
   }
   async restoreIds(ids) {
-    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot(), lists = this.todoList(rows, api, actor);
-    const archived = new Set(lists.archived.filter(row => !row.acknowledged).map(row => row.id)), wanted = list.filter(id => archived.has(id));
+    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot(), lists = this.todoList(rows, api, actor), activity = this.activityMap(actor, api, rows);
+    const archived = new Set(lists.archived.filter(row => !row.acknowledged).map(row => row.id)), wanted = list.filter(id => archived.has(id)), news = list.filter(id => activity.get(id)?.read === true);
     for (const id of wanted) this.restoreTodo(id);
-    return { updated: wanted.length };
+    if (news.length) this.markActivity(news, false);
+    return { updated: wanted.length + news.length };
   }
   menuView() { return this.app.workspace.getLeavesOfType?.(VIEW)?.[0]?.view || null; }
   menuActions(id) { return (this.menuView()?.menus?.get(id) || []).map(({ action, label }) => ({ action, label })); }
@@ -1979,13 +2176,19 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const status = this.delivery.receipt(actor, id)?.status;
     return { id, status: ["submitted", "folded", "failed"].includes(status) ? status : this.delivery.state.enabled ? "pending" : "disabled" };
   }
-  // Rows without text: no titles, no summaries. To-do rows carry this device's read mark.
+  // Rows without text: no titles, no summaries. Every row names its section (notify-sections.js). Activity lists the
+  // feed's rows and the mention reminders it shows (with `category` and the reminder's `targetId`); to-do rows carry the
+  // account's read and archive marks.
   async listRequest() {
     const { actor, api, rows } = await this.snapshot(), receipts = this.delivery?.state.actors[actor]?.receipts || {};
-    const strip = ({ title, summary, ...row }) => row;
+    const strip = ({ title, summary, reminder, rows: _rows, ...row }) => row;
     const status = this.feed?.status || {};
+    const activity = [...this.activityMap(actor, api, rows).values()].map(row => {
+      const extra = row.reminder ? { targetId: row.reminder.targetId, sourcePath: row.reminder.sourcePath || "", ...(row.reminder.commentId ? { commentId: row.reminder.commentId } : {}) } : {};
+      return { ...strip(row), ...extra, section: activitySection(row) };
+    });
     return { actor, feed: { state: status.state || "idle", reason: status.reason || "", at: status.at || 0, cursor: this.delivery?.cursor(actor)?.head || "" },
-      activity: this.activity(actor).map(strip), todo: this.todos(rows, api).map(row => ({ ...strip(row), delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: this.archivedAt(row) !== undefined })) };
+      activity, todo: this.todos(rows).map(row => ({ ...strip(row), section: todoSection(row) || "tasks", delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: this.archivedAt(row) !== undefined })) };
   }
   onunload() {
     this.active = false; clearTimeout(this.timer); clearTimeout(this.moreTimer); clearTimeout(this.countTimer); this.countEl = null; this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null;
@@ -2397,7 +2600,8 @@ module.exports = { openDatePicker, dateField, formatDate, parseDate };
 // The first catalog that has a key wins; each key lives in exactly one catalog.
 const catalogs = [__orbitUse("orbit-collab-core/locales/ui-dialogs.js"), __orbitUse("orbit-collab-core/locales/common.js"), __orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/identity.js"), __orbitUse("orbit-collab-core/locales/decisions.js"), __orbitUse("orbit-collab-core/locales/comments.js"),
   __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"), __orbitUse("orbit-collab-core/locales/reviews.js"),
-  __orbitUse("orbit-collab-core/locales/notify.js"), __orbitUse("orbit-collab-core/locales/sync.js"), __orbitUse("orbit-collab-core/locales/sync-config.js")];
+  __orbitUse("orbit-collab-core/locales/notify.js"), __orbitUse("orbit-collab-core/locales/sync.js"), __orbitUse("orbit-collab-core/locales/sync-config.js"), __orbitUse("orbit-collab-core/locales/storage.js"), __orbitUse("orbit-collab-core/locales/board-links.js"),
+  __orbitUse("orbit-collab-core/locales/notify-sections.js"), __orbitUse("orbit-collab-core/locales/changes.js"), __orbitUse("orbit-collab-core/locales/properties.js")];
 let localeProvider = () => "zh-CN";
 function configureI18n(provider) { localeProvider = provider; }
 function language() { return localeProvider() === "en" ? "en" : "zh-CN"; }
@@ -2409,6 +2613,159 @@ function t(source, values = {}) {
   return result.replace(/\{(\w+)\}/g, (match, key) => Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match);
 }
 module.exports = { t, language, configureI18n };
+
+},
+"orbit-collab-core/locales/properties.js": (module, exports) => {
+"use strict";
+
+// Orbit Collab 0.0.6: automatic document properties and contributions that follow the net change.
+module.exports = {
+};
+
+},
+"orbit-collab-core/locales/changes.js": (module, exports) => {
+"use strict";
+
+// Orbit Collab 0.0.6: document changes, the changes button, the diff view and edit highlights.
+module.exports = {
+  // Notify: a task you created was completed (Activity, kind task).
+  "{name} completed your task {item}": "{name} 完成了你的任务{item}",
+  "{name} completed your task": "{name} 完成了你的任务",
+  // Comments: the changes button beside the comment chip and in the open rail's header.
+  "Show changes by other members": "查看其他成员的修改",
+  "Show changes by other members (new changes)": "查看其他成员的修改（有新修改）",
+  // The diff view.
+  "Changes to {name}": "「{name}」的修改",
+  "Changes": "修改",
+  "Loading changes…": "正在读取修改…",
+  "No other member has changed this note yet.": "还没有其他成员修改过这篇笔记。",
+  "Git could not read this note's history.": "Git 无法读取这篇笔记的历史。",
+  "Changes need a desktop vault that is a Git repository.": "查看修改需要桌面端的库，且库是一个 Git 仓库。",
+  "This change is unavailable.": "这次修改已无法读取。",
+  "This note is over 1 MiB, so its changes are not shown.": "这篇笔记超过 1 MiB，不显示修改。",
+  "Since you last looked": "自上次查看以来",
+  "Changes since you last looked": "自上次查看以来的修改",
+  "{count} changes": "{count} 次修改",
+  "New": "新",
+  "{name} · {time}": "{name} · {time}",
+  "Highlight in the note": "在笔记中高亮",
+  "{count} unchanged lines": "{count} 行未改动",
+  "No difference: the text is as it was before this change.": "没有差异：内容已与修改前相同。",
+};
+
+},
+"orbit-collab-core/locales/notify-sections.js": (module, exports) => {
+"use strict";
+
+// Orbit Collab 0.0.6: Notify's To-do and Activity sections, their panes and the activity card actions.
+module.exports = {
+  // Section panes (the others reuse Tasks, Decisions, Reviews, Mentions, Comments, Edits, Read and Archived).
+  "Sync & updates": "同步与更新",
+  "Updates": "通知",
+  "Drag to resize the sections": "拖动调整分区高度",
+  // Activity cards: kind chips and the open action.
+  "Changed": "修改",
+  "Assigned": "分配",
+  "Agent": "Agent",
+  "Notice": "提示",
+  "Open": "打开",
+  // Settings: finished tasks.
+  "Task updates": "任务动态",
+  "You can turn this off once every member runs Orbit Collab 0.0.6 or later (waiting: {members}).": "所有成员都运行 Orbit Collab 0.0.6 或更高版本后才能关闭（等待：{members}）。",
+  "A task you created or assigned was completed.": "你创建或分配的任务已完成。",
+};
+
+},
+"orbit-collab-core/locales/board-links.js": (module, exports) => {
+"use strict";
+
+// Orbit Collab 0.0.6: Board's list rows with drag ordering, drag-to-subtask, mention links and discussion states.
+module.exports = {
+  // Discussions: every topic kind resolves when each of its conversations is resolved.
+  "Resolve my comments": "解决我的评论",
+  "Resolve your comments; the others' comments stay open until their authors resolve them.": "解决你发起的评论；其他人发起的评论在他们解决之前保持未解决。",
+  // Drag a task onto another to make it a subtask.
+  "Make subtask": "成为子任务",
+  "Make subtask of…": "设为子任务…",
+  "Make top-level task": "设为顶层任务",
+  "This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.": "这条待办行的父任务由它在笔记中的列表缩进决定。请在笔记中调整缩进，或先把它转为任务。",
+  "Only a formal task can hold subtasks.": "只有正式任务才能包含子任务。",
+  "A task cannot become a subtask of itself or of one of its own subtasks.": "任务不能成为它自己或它的子任务的子任务。",
+  // List rows with drag ordering.
+  "Change order": "调整顺序",
+  "Move up": "上移",
+  "Move down": "下移",
+  "Remove": "移除",
+  "Unlink document": "取消关联文档",
+  "Remove from parent": "移出父任务",
+  "Remove prerequisite": "移除前置任务",
+  // Linking a mention to an existing task.
+  "Unlink mention": "取消关联提及",
+  "Linked mentions": "关联提及",
+  "Unavailable mention": "不可用的提及",
+  "The mention was edited away or its note is gone.": "这条提及已被改掉，或所在笔记已不存在。",
+  "Open the linked task": "打开关联的任务",
+  "Link to task": "关联到任务",
+  "Linked to task": "已关联到任务",
+  "Only tasks in member task notes can link mentions.": "只有成员任务笔记中的任务才能关联提及。",
+  "This mention changed. Refresh and review it before linking it.": "这条提及已更改。请刷新并查看后再关联。",
+  "This mention was converted to a task already.": "这条提及已经转为任务。",
+  "This mention is linked to another task already. Unlink it there first.": "这条提及已关联到另一个任务。请先在那里取消关联。",
+  "Link up to 100 distinct mentions.": "最多关联 100 条不同的提及。",
+  "Provide the mention id and the taskId.": "请提供提及的 id 和 taskId。",
+  "Invalid personal task mentions.": "个人任务的关联提及无效。",
+};
+
+},
+"orbit-collab-core/locales/storage.js": (module, exports) => {
+"use strict";
+
+// Orbit Collab 0.0.6: the store layout, its switch in Identity's team settings, the move and its notices.
+module.exports = {
+  "Store layout": "存储结构",
+  "Where Orbit keeps the team's shared records. Shared with every member through the vault.": "Orbit 存放团队共享记录的位置。通过仓库与所有成员共享。",
+  "Layout 1": "结构 1",
+  "Layout 2": "结构 2",
+  "The shared records are in {path} at the vault root, grouped into team, records, log, state and reports. Moved by {name} on {date}.": "共享记录位于仓库根目录的 {path}，分为 team、records、log、state 和 reports 五组。由 {name} 于 {date} 迁移。",
+  "The shared records are in {path} at the vault root, grouped into team, records, log, state and reports.": "共享记录位于仓库根目录的 {path}，分为 team、records、log、state 和 reports 五组。",
+  "The shared records are in {path}. Orbit Collab 0.0.6 can move them to {target} at the vault root, grouped by kind, once every member runs 0.0.6 or later. Older builds read only {path}.": "共享记录位于 {path}。所有成员都升级到 Orbit Collab 0.0.6 或更高版本后，可以把它们按类别迁移到仓库根目录的 {target}。旧版本只读取 {path}。",
+  "{count} file(s) that older Orbit builds wrote are still in {path}.": "旧版 Orbit 写入的 {count} 个文件仍在 {path}。",
+  "Orbit moves them into place on its own; a file that differs from its copy stays for review.": "Orbit 会自动把它们移到正确位置；与新位置副本不同的文件会保留原处，等待检查。",
+  "Moving Orbit's shared records: {done} of {total} files…": "正在迁移 Orbit 的共享记录：{done} / {total} 个文件…",
+  "Moving Orbit's shared records to {path}…": "正在把 Orbit 的共享记录迁移到 {path}…",
+  "Pausing Orbit Sync before the move…": "迁移前正在暂停 Orbit Sync…",
+  "A store move stopped before it finished, so Orbit Sync stays paused on the tie-breaker's device.": "存储迁移未完成，因此拍板成员设备上的 Orbit Sync 保持暂停。",
+  "The tie-breaker moves the store again to finish it.": "拍板成员再次迁移存储即可完成。",
+  "{count} file(s) kept both copies because of a name clash:": "{count} 个文件因重名而保留了两份副本：",
+  "Members ready for layout 2": "可使用结构 2 的成员",
+  "Device {device} still runs {build}.": "设备 {device} 仍在运行 {build}。",
+  "No device has recorded its build yet.": "还没有设备记录它的版本。",
+  "Move the store": "迁移存储",
+  "Finish the move": "完成迁移",
+  "Move anyway": "仍然迁移",
+  "Choose the team's tie-breaker first: only the tie-breaker moves the store.": "请先选择团队的拍板成员：只有拍板成员可以迁移存储。",
+  "Pauses Orbit Sync, moves every file into {target} as one commit, then resumes the sync. Every member's Orbit switches after their next sync.": "暂停 Orbit Sync，把所有文件作为一次提交迁移到 {target}，然后恢复同步。每位成员的 Orbit 会在下次同步后切换。",
+  "Only the tie-breaker @{login} can move the store.": "只有拍板成员 @{login} 可以迁移存储。",
+  "{members} still run an older Orbit build, which reads only {path}. Until they update, their Orbit shows none of the moved records and writes new ones into the old folder.": "{members} 仍在使用旧版 Orbit，它只读取 {path}。在他们升级之前，他们的 Orbit 看不到已迁移的记录，并会把新记录写入旧文件夹。",
+  "Ask them to update Orbit first; each name turns ready once its device runs 0.0.6.": "请先让他们升级 Orbit；设备运行 0.0.6 后，对应成员会显示为已就绪。",
+  "store.migrate takes only force (true or false).": "store.migrate 只接受 force（true 或 false）。",
+  "The store is already moving. Please wait.": "存储正在迁移，请稍候。",
+  "The shared records are already in {path}.": "共享记录已经位于 {path}。",
+  "Fix the collaboration journal's diagnostics before moving the store.": "请先修复协作日志的诊断问题，再迁移存储。",
+  "Orbit knows no team members yet, so it cannot check that everyone is ready. The store stays where it is.": "Orbit 还不知道任何团队成员，无法确认所有人都已准备好。存储保持不变。",
+  "Not every member runs Orbit Collab 0.0.6 or later yet: {members}. Wait until they update Orbit, or pass force: true.": "还有成员没有使用 Orbit Collab 0.0.6 或更高版本：{members}。请等待他们升级 Orbit，或传入 force: true。",
+  "Orbit Sync must sync this device to move the store, so the team receives the move as one commit.": "迁移存储需要由 Orbit Sync 同步本设备，这样团队会以一次提交收到迁移。",
+  "Orbit Sync did not pause, so the store did not move.": "Orbit Sync 未能暂停，因此存储没有迁移。",
+  "{count} file(s) could not be moved, so the store keeps its old layout and Orbit Sync stays paused: {files}. Fix them, then move the store again.": "{count} 个文件无法迁移，因此存储保持旧结构，Orbit Sync 保持暂停：{files}。修复后请再次迁移存储。",
+  "Orbit moved its shared records to {path}. {count} file(s) kept both copies because of a name clash; see Identity's settings.": "Orbit 已把共享记录迁移到 {path}。{count} 个文件因重名保留了两份副本，请在 Identity 设置中查看。",
+  "Orbit moved its shared records to {path}.": "Orbit 已把共享记录迁移到 {path}。",
+  "Resume Orbit Sync by hand: {error}": "请手动恢复 Orbit Sync：{error}",
+  "{count} file(s) in {legacy} differ from their copy in {path} and stay where they are for review: {files}": "{legacy} 中有 {count} 个文件与 {path} 中的副本不同，已保留在原处等待检查：{files}",
+  "Orbit could not tidy the old store folder: {error}": "Orbit 无法整理旧的存储文件夹：{error}",
+  "Orbit is moving its shared records to the new store layout. Try again in a moment.": "Orbit 正在把共享记录迁移到新的存储结构，请稍后再试。",
+  "A page link needs an existing Markdown page outside archive, private and hidden folders and outside the Orbit store.": "页面链接需要指向一个已有的 Markdown 页面，且不在归档、私有、隐藏文件夹或 Orbit 存储中。",
+  "insert.path must be a Markdown page outside archive, private and hidden folders and outside the Orbit store.": "insert.path 必须是不在归档、私有、隐藏文件夹或 Orbit 存储中的 Markdown 页面。",
+};
 
 },
 "orbit-collab-core/locales/sync-config.js": (module, exports) => {
@@ -2818,7 +3175,7 @@ module.exports = {
   "Mentions and assignments": "提及与分配",
   "Someone mentions you or @all, asks for your decision, or assigns a page or task to you.": "有人提到你或 @所有人、请你做决定，或把页面或任务分配给你。",
   "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined.": "对你写的内容、你的页面、任务或决策的评论，对你的回复，以及你参与的讨论串中的回复。",
-  "Edits": "编辑",
+  "Edits": "修改",
   "Another member edits text you wrote or a page you own.": "其他成员修改了你写的内容，或编辑了你作为作者或所有者的页面。",
   "Decision results": "决策结果",
   "A decision you could vote on has an outcome.": "你可以参与投票的决策公布了结果。",
@@ -3385,8 +3742,8 @@ module.exports = {
   "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.": "协作日志的活跃条目已达 50,000 条。请将已结束的讨论串标记为已解决，结束旧决策，或删除不再需要的内容；Orbit 随后会把已完结的历史记录移入历史记录包。如果反复出现这种情况，请检查是否有工具在循环写入。",
   "An item has more than 5,000 changes and was left out; its files stay in the vault for review.": "有一项内容的修改超过 5,000 次，已被略过；相关文件仍保留在仓库中，便于检查。",
   "A history pack file could not be read and was skipped; it stays in the vault for review.": "有一个历史记录包文件无法读取，已跳过；它仍保留在仓库中，便于检查。",
-  "Git ignores Agent/collaboration/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了 Agent/collaboration/packs/，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
-  "Git ignores Agent/collaboration/history/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了 Agent/collaboration/history/packs/，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
+  "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了日志的历史记录包文件夹，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
+  "Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了历史记录包文件夹 {path}，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
   "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.": "该内容已修改 1,000 次，现为只读。请复制为新内容后继续编辑。",
   "Configure and refresh a GitHub noreply identity before writing.": "写入前请配置并刷新 GitHub noreply 身份。",
   "Invalid record kind or ID.": "记录类型或 ID 无效。",
@@ -3900,7 +4257,7 @@ module.exports = {
   // Status lines and errors
   "Read-only: {message} Use More > Refresh after repairing the journal.": "只读：{message} 修复协作日志后，请在“更多”中点击“刷新”。",
   "Read-only: enable Orbit Identity with API v1 and refresh its Git identity, then use Refresh here. Any displayed results are a previous snapshot.": "只读：请启用 Orbit Identity（API v1）并刷新 Git 身份，然后点击刷新。当前显示的是之前的快照。",
-  "Decision not found. Sync the shared Agent/collaboration/events/ files with your usual Git workflow, then use Refresh. No replacement is created automatically.": "未找到这项决策。请用平时的 Git 流程同步共享的 Agent/collaboration/events/ 文件，然后刷新。不会自动创建替代记录。",
+  "Decision not found. Sync the shared {path} files with your usual Git workflow, then use Refresh. No replacement is created automatically.": "未找到这项决策。请用平时的 Git 流程同步共享的 {path} 文件，然后刷新。不会自动创建替代记录。",
   "Read-only: the identity journal reports {count} diagnostic(s). Repair the original event files and refresh Orbit Identity. Do not delete history to silence errors.": "只读：协作日志中有 {count} 个问题。请修复原始事件文件后刷新 Orbit Identity，不要靠删除历史记录来消除错误。",
   "Read-only: this decision has unresolved conflicts. Resolve them in the journal before voting; definitions cannot be edited here.": "只读：这项决策有未解决的冲突。请先在协作日志中解决冲突再投票；这里不能修改问题和选项。",
   "Enable Orbit Identity with API v1, then refresh this decision.": "请启用 Orbit Identity（API v1），然后刷新这项决策。",
@@ -4078,7 +4435,7 @@ module.exports = {
   "Drawings keep their own properties; nothing was changed.": "绘图文件保留自己的属性，未做任何修改。",
   "Split Explorer is still loading. Try again in a moment.": "分区资源管理器仍在加载，请稍后再试。",
   "Automatically record document authors": "自动记录文档作者",
-  "Notes you create on this device in the Human section record you as author at once. When you edit a note's text in the Human section, you join its authors and its update date becomes today, without interrupting your typing. Notes from Git and imports are never relabeled.": "在本机人类分区新建的笔记会立即记录你为作者。你在人类分区编辑笔记正文时，会自动加入作者并把更新日期设为今天，不会打断输入。从 Git 拉取或导入的笔记不会被改动。",
+  "Notes you create on this device in the Human section record you as author at once. When you change a note's text in the Human section, you join its authors and its update date becomes today, without interrupting your typing; if you undo the change, both go back. In the Agent section only the dates follow your edits. Notes from Git and imports are never relabeled.": "在本机人类分区新建的笔记会立即记录你为作者。你修改人类分区笔记的正文后，会自动加入作者并把更新日期设为今天，不会打断输入；如果你把改动撤销或删回原样，这两项也会一并还原。智能体分区的笔记只更新日期。从 Git 拉取或导入的笔记不会被改动。",
   "Enable local reminders": "启用本机提醒",
   "Enable the matching collaboration plugin to open this reminder.": "请启用对应的协作插件，再打开这条提醒。",
   "Local reminders are not ready.": "本机提醒尚未就绪。",
@@ -4809,7 +5166,7 @@ module.exports = {
   "For example: Open tasks this week": "例如：本周未完成的任务",
   "You can't update this view, so a copy will be saved.": "你不能更新这个视图，将另存为副本。",
   "Scan scope": "扫描范围",
-  "The Board and notifications read only these folders. Agent/collaboration/tasks is always included; hidden, private and archive folders are always skipped.": "看板和通知只读取这些文件夹。Agent/collaboration/tasks 始终包含；隐藏、私有和归档文件夹始终跳过。",
+  "The Board and notifications read only these folders. {path} is always included; hidden, private and archive folders are always skipped.": "看板和通知只读取这些文件夹。{path} 始终包含；隐藏、私有和归档文件夹始终跳过。",
   "One folder per line, for example Projects/Launch": "每行一个文件夹，例如 Projects/Launch",
   "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.": "每行一个文件夹（相对于仓库根目录），不支持通配符。留空表示扫描整个仓库。",
   "Whole vault. Or one folder per line, for example Projects/Launch": "整个仓库。也可以每行填一个文件夹，例如 Projects/Launch",
@@ -4835,8 +5192,9 @@ module.exports = {
 
 // Activity rows for Orbit Notify (Orbit-Tools/docs/orbit-notifications-design.md, sections 3 and 4): the net change from
 // base to head made by other members, classified for one reader. Rows hold kinds, logins, paths, lines, IDs and times, never text.
-const { validLogin, validateFields, ROOT, LEGACY_ROOT, RECHECK_FIELDS } = __orbitUse("orbit-collab-core/core.js");
-const { STORE, digest, safePath, protectedPath, within, mentionSpans, resolveAssignments, splitFrontmatter } = __orbitUse("orbit-collab-core/markdown.js");
+const { validLogin, validateFields, LEGACY_ROOT, RECHECK_FIELDS } = __orbitUse("orbit-collab-core/core.js");
+const { storePath, recordPath, recordAt, inStore } = __orbitUse("orbit-collab-core/store-layout.js");
+const { digest, safePath, protectedPath, within, mentionSpans, resolveAssignments, splitFrontmatter } = __orbitUse("orbit-collab-core/markdown.js");
 const { documentAuthors, documentOwner } = __orbitUse("orbit-collab-core/document-metadata.js");
 const { resolveAnchor, commentTopic, normalized } = __orbitUse("orbit-collab-core/comment-anchor.js");
 const { isPersonalTaskPath, parsePersonalTasks } = __orbitUse("orbit-collab-core/personal-tasks.js");
@@ -4844,10 +5202,16 @@ const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-collab-core/review-state.j
 // Content keys (short digests, never text) let navigation and excerpts find a row's lines again after later edits.
 const { contentKeys } = __orbitUse("orbit-collab-core/reveal.js");
 const { parseTrailers, HOLD_MS, STALE_MS, GROUP_GAP_MS } = __orbitUse("orbit-collab-core/editing.js");
+// The line diff (Myers) lives in diff.js, shared with Notify's excerpts and the diff view of document changes.
+const { diffKeys } = __orbitUse("orbit-collab-core/diff.js");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const EVENT = new RegExp(`^${ROOT}/[0-9a-f-]{36}\\.json$`);
+// Journal event files in either store layout: events/<id>.json (layout 1) or log/events/<YYYY-MM>/<id>.json (layout 2).
+const EVENT = { test: path => typeof path === "string" && (new RegExp(`^${storePath(1, "events")}/[0-9a-f-]{36}\\.json$`).test(path)
+  || new RegExp(`^${storePath(2, "events")}/\\d{4}-(?:0[1-9]|1[0-2])/[0-9a-f-]{36}\\.json$`).test(path)) };
+// Where an event's file belongs in the layout of `path`.
+const eventHome = (path, event) => path.startsWith(`${storePath(2, "events")}/`) ? recordPath(2, "events", event.id, event.at) : `${storePath(1, "events")}/${event.id}.json`;
 const BOARD = /^团队\/成员与分工\/[^/]+\/个人看板\.md$/;
 const MANAGED = new Set(["personal-tasks", "personal-board"]);
 // The scanner's decision tags (markdown.js); a tag inside inline code never marks a request.
@@ -4856,7 +5220,7 @@ const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![
 const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g;
 const FRONTMATTER = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const REGULAR = /^100(?:644|755)$/;
-const MAX_EVENT = 65536, CHUNK = 100, MAX_EDITS = 1000, SIMILAR = 0.8;
+const MAX_EVENT = 65536, CHUNK = 100, SIMILAR = 0.8;
 const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
 const plain = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const byTime = (a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id));
@@ -4897,7 +5261,7 @@ function parseEvent(path, blob) {
     if (typeof blob?.text !== "string" || Buffer.byteLength(blob.text, "utf8") > MAX_EVENT) return null;
     const event = JSON.parse(blob.text);
     if (!plain(event) || Object.keys(event).sort().join(",") !== "actor,at,entity,entityId,id,parents,patch,schema" || event.schema !== 1 || !UUID.test(event.id)
-      || path !== `${ROOT}/${event.id}.json` || !validLogin(event.actor) || !iso(event.at) || !entityId(event.entity, event.entityId) || !plain(event.patch)
+      || path !== eventHome(path, event) || !validLogin(event.actor) || !iso(event.at) || !entityId(event.entity, event.entityId) || !plain(event.patch)
       || !Array.isArray(event.parents) || event.parents.length > 1000 || new Set(event.parents).size !== event.parents.length
       || event.parents.some(id => typeof id !== "string" || !UUID.test(id) || id === event.id)) return null;
     const creation = !event.parents.length;
@@ -4914,48 +5278,6 @@ function dice(a, b) {
   for (let i = 0; i < b.length - 1; i++) { const gram = b.slice(i, i + 2), left = grams.get(gram); if (left) { hits++; grams.set(gram, left - 1); } }
   return (2 * hits) / (a.length + b.length - 2);
 }
-// Myers O(ND) diff over normalized line keys: hunks of half-open ranges { a0, a1, b0, b1 }. Past MAX_EDITS edits,
-// the region between the common prefix and suffix becomes one hunk.
-function diffKeys(a, b) {
-  const ids = new Map(), intern = key => { let id = ids.get(key); if (id === undefined) { id = ids.size; ids.set(key, id); } return id; };
-  const A = Int32Array.from(a, intern), B = Int32Array.from(b, intern);
-  let start = 0, endA = A.length, endB = B.length;
-  while (start < endA && start < endB && A[start] === B[start]) start++;
-  while (endA > start && endB > start && A[endA - 1] === B[endB - 1]) { endA--; endB--; }
-  const n = endA - start, m = endB - start, whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
-  if (!n && !m) return [];
-  if (!n || !m) return whole;
-  const max = Math.min(n + m, MAX_EDITS), offset = max + 1, v = new Int32Array(2 * max + 3), trace = [];
-  for (let d = 0; d <= max; d++) {
-    trace.push(v.slice(offset - d - 1, offset + d + 2));
-    for (let k = -d; k <= d; k += 2) {
-      let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1, y = x - k;
-      while (x < n && y < m && A[start + x] === B[start + y]) { x++; y++; }
-      v[offset + k] = x;
-      if (x >= n && y >= m) return hunks(trace, d, n, m, start);
-    }
-  }
-  return whole;
-}
-function hunks(trace, edits, n, m, start) {
-  const matches = []; let x = n, y = m;
-  for (let d = edits; d > 0; d--) {
-    const window = trace[d], at = k => window[k + d + 1], k = x - y;
-    const previous = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1, px = at(previous), py = px - previous;
-    const sx = previous === k - 1 ? px + 1 : px, sy = sx - k;
-    while (x > sx && y > sy) { x--; y--; matches.push([x, y]); }
-    x = px; y = py;
-  }
-  while (x > 0 && y > 0) { x--; y--; matches.push([x, y]); }
-  const result = []; let pa = 0, pb = 0;
-  for (const [i, j] of matches.reverse()) {
-    if (i > pa || j > pb) result.push({ a0: start + pa, a1: start + i, b0: start + pb, b1: start + j });
-    pa = i + 1; pb = j + 1;
-  }
-  if (pa < n || pb < m) result.push({ a0: start + pa, a1: start + n, b0: start + pb, b1: start + m });
-  return result;
-}
-
 async function planBatch({ git, cursor }) {
   const head = await git.head();
   if (!head) return { action: "none", head: null };
@@ -5002,7 +5324,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   // The observing reader is never the sender of a row.
   const add = row => { if (row.sender !== actor && !rows.has(row.id)) rows.set(row.id, row); };
   const permitted = path => { try { return allowed(path) === true; } catch { return false; } };
-  const visible = path => typeof path === "string" && safePath(path) && !protectedPath(path) && !within(path, STORE) && permitted(path);
+  const visible = path => typeof path === "string" && safePath(path) && !protectedPath(path) && !inStore(path) && permitted(path);
   const managed = path => isPersonalTaskPath(path) || BOARD.test(path);
 
   // Git pairs a rename only above its similarity threshold. An edited move into or out of a place the reader cannot see
@@ -5102,10 +5424,12 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
 
   const loaded = [];
   if (eventFiles.length) {
-    const legacy = `${base}:${LEGACY_ROOT}/`, legacySpec = change => legacy + change.path.slice(ROOT.length + 1);
-    // A mirror of a legacy event that the repository already held at base is not new. Existence only: nothing is read.
-    const mirrors = await git.blobs(eventFiles.map(({ change }) => legacySpec(change)), { check: true });
-    const fresh = eventFiles.filter(({ change }) => { const found = mirrors.get(legacySpec(change)); return !found || found.missing; });
+    // A mirror of a legacy event that the repository already held at base is not new, nor is an event that the store
+    // move (or a later tidy) carried from Agent/collaboration/events/ into layout 2. Existence only: nothing is read.
+    const name = change => change.path.slice(change.path.lastIndexOf("/") + 1);
+    const specs = change => [`${base}:${LEGACY_ROOT}/${name(change)}`, ...(change.path.startsWith(`${storePath(2, "events")}/`) ? [`${base}:${storePath(1, "events")}/${name(change)}`] : [])];
+    const mirrors = await git.blobs(eventFiles.flatMap(({ change }) => specs(change)), { check: true });
+    const fresh = eventFiles.filter(({ change }) => specs(change).every(spec => { const found = mirrors.get(spec); return !found || found.missing; }));
     const bodies = fresh.length ? await git.blobs(fresh.map(({ change }) => `${head}:${change.path}`)) : new Map();
     // An event equal to its copy in a history pack was written back (a restore, a repair or a write to a packed topic):
     // it is old, not new. It still serves as an ancestor of the batch's new events; a late event no pack holds is new.
@@ -5251,12 +5575,24 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     if (Array.isArray(eligible) && eligible.length && !eligible.includes(actor)) return;
     row("decision-edited", rowId(actor, "decision-edited", id, event.id));
   };
+  // Another member set a task the reader created to done: one row per completion (a reopened task that is done again
+  // announces again). Task permissions let editors and assignees write a task, so the owner is the record's creator.
+  const taskEvent = async event => {
+    const id = event.entityId, patch = event.patch;
+    if (!has(patch, "status") || patch.status !== "done" || !event.parents.length || hiddenOf("task", id)) return;
+    const values = valuesOf("task", id) || {};
+    if (values.owner !== actor || values.archived === true || priorOf(event, "task", id).status === "done") return;
+    add({ id: rowId(actor, "task-completed", id, event.id), group: `task-done:${id}`, kind: "task", reason: "completed-your-task", sender: event.actor, senders: [event.actor],
+      path: typeof values.sourcePath === "string" ? values.sourcePath : "", line: 0, eventId: event.id, commentId: "", topicKind: "task", topicId: id, decisionId: "",
+      agent: false, request: false, at: Date.parse(event.at), count: 1, head });
+  };
   for (const event of loaded.sort(byTime)) {
     if (event.actor === actor) continue;
     try {
       if (event.entity === "comment") await commentEvent(event);
       else if (event.entity === "decision") await decisionEvent(event);
-    } catch (error) { if (fatal(error)) throw error; notice("git-failed", `${ROOT}/${event.id}.json`, head); }
+      else if (event.entity === "task") await taskEvent(event);
+    } catch (error) { if (fatal(error)) throw error; notice("git-failed", recordAt("events", event.id, event.at), head); }
   }
 
   const self = roster.find(member => String(member?.id || member?.login || "").toLowerCase() === actor) || {};
@@ -5321,10 +5657,12 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const keysAt = (line, endLine = line) => { try { return texts.next !== null && line > 0 ? contentKeys(texts.next, line - 1, Math.max(line, endLine) - 1) : {}; } catch { return {}; } };
     const docRow = (kind, reason, author, { id, line = 0, endLine = 0, request = false, added = 0, removed = 0, keys = {}, since = "" }) => {
       if (!fromChange(author)) return;
-      const sender = author?.login || "";
+      const sender = author?.login || "", at = only?.at || latestAt(who, author);
+      // An edit row carries its change (changes.js): the net diff base..head that the diff view shows and the note flashes.
+      const change = kind === "edit" && sender && since ? { change: { path, base: since, head, editor: sender, at: new Date(at).toISOString() } } : {};
       add({ id, group: `doc:${path}:${sender}`, kind, reason, sender, senders: sender ? [sender] : [], path, line, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "",
-        agent, request, at: only?.at || latestAt(who, author), count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
-        ...(endLine > line ? { endLine } : {}), ...keys, ...(since ? { base: since } : {}) });
+        agent, request, at, count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
+        ...(endLine > line ? { endLine } : {}), ...keys, ...(since ? { base: since } : {}), ...change });
     };
 
     // Mentions: the reader's count must rise; the new occurrences come from lines whose text is not in the old line multiset.
@@ -5346,7 +5684,8 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       }
     }
     // Edits need the authors of replacement lines when a hunk removes text, or on the reader's own page.
-    const edits = before ? significant : [], pageOwner = Boolean(before) && ownsPage((after || before).properties);
+    // The page's owner and authors before or after the change: an editor who removes them from Author still tells them.
+    const edits = before ? significant : [], pageOwner = Boolean(before) && (ownsPage(before.properties) || Boolean(after && ownsPage(after.properties)));
     const removing = edits.some(h => range(h.a0, h.a1).some(i => before.keys[i]));
     const addedLines = after && (removing || pageOwner) ? edits.flatMap(h => range(h.b0, h.b1).filter(j => after.keys[j])) : [];
     const gained = Boolean(after) && resolveAssignments(after.properties.orbit_assignees, roster).includes(actor)
@@ -5457,23 +5796,34 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   // task's lines (blamed at head). A task keeps its ID when it moves between member files, so every old block in the
   // batch counts as the task's earlier state; an unreadable block never guesses.
   const blocks = text => { if (text === null) return []; try { return parsePersonalTasks(text)?.tasks || []; } catch { return null; } };
-  const tasked = taskTexts.map(item => ({ ...item, before: blocks(item.old), after: blocks(item.next) })), earlier = new Map();
-  for (const { before } of tasked) for (const task of before || []) earlier.set(task.data.id, task.data.assignees);
+  // A task block of the reader's that another member set to done gives a completed-your-task row the same way.
+  const tasked = taskTexts.map(item => ({ ...item, before: blocks(item.old), after: blocks(item.next) })), earlier = new Map(), earlierStatus = new Map();
+  for (const { before } of tasked) for (const task of before || []) { earlier.set(task.data.id, task.data.assignees); earlierStatus.set(task.data.id, task.data.status); }
   for (const { change, who, next, before, after } of tasked) {
     if (!before || !after) continue;
-    const fresh = after.filter(({ data }) => data.assignees.includes(actor) && !data.archived && !["done", "canceled"].includes(data.status) && !(earlier.get(data.id) || []).includes(actor));
+    const assigned = after.filter(({ data }) => data.assignees.includes(actor) && !data.archived && !["done", "canceled"].includes(data.status) && !(earlier.get(data.id) || []).includes(actor));
+    const completed = after.filter(({ data }) => data.owner === actor && !data.archived && data.status === "done" && earlierStatus.has(data.id) && earlierStatus.get(data.id) !== "done");
+    const fresh = [...assigned.map(task => ({ task, done: false })), ...completed.map(task => ({ task, done: true }))];
     if (!fresh.length) continue;
     try {
       const starts = lineStarts(next), lineOf = offset => lineAt(starts, offset) + 1;
       const authors = new Set(who.map(entry => entry.login || `email:${entry.email}`));
       const sole = authors.size === 1 && !who.some(entry => entry.login === actor) ? { login: who[0].login, email: who[0].email } : null;
       // The metadata line holds the assignees, the readable meta line names them, the checkbox line holds the title.
-      const picks = fresh.map(task => { const meta = /^[^\r\n]*<!-- orbit-meta -->/m.exec(task.text); return { task, lines: [lineOf(task.start), ...(meta ? [lineOf(task.start + meta.index)] : []), lineOf(task.primaryStart)] }; });
+      const picks = fresh.map(({ task, done }) => { const meta = /^[^\r\n]*<!-- orbit-meta -->/m.exec(task.text); return { task, done, lines: [lineOf(task.start), ...(meta ? [lineOf(task.start + meta.index)] : []), lineOf(task.primaryStart)] }; });
       const blamed = sole ? new Map() : await git.blame(head, change.path, picks.flatMap(pick => pick.lines));
-      for (const { task, lines } of picks) {
-        const author = sole || lines.map(line => blamed.get(line) || { login: null, email: "" }).find(item => item.login !== actor);
+      for (const { task, done, lines } of picks) {
+        // The checkbox line holds the done state: its author completed the task.
+        const order = done ? [lines.at(-1), ...lines.slice(0, -1)] : lines;
+        const author = sole || order.map(line => blamed.get(line) || { login: null, email: "" }).find(item => item.login !== actor);
         if (!author || !fromChange(author)) continue;
         const sender = author.login || "";
+        if (done) {
+          add({ id: rowId(actor, "task-completed", task.data.id, only ? only.key : head), group: `task-done:${task.data.id}`, kind: "task", reason: "completed-your-task", sender, senders: sender ? [sender] : [],
+            path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: false, request: false,
+            at: only?.at || latestAt(who, author), count: 1, head });
+          continue;
+        }
         add({ id: rowId(actor, "assigned-task", task.data.id), group: `task:${task.data.id}`, kind: "assignment", reason: "assigned-task", sender, senders: sender ? [sender] : [],
           path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: false, request: false,
           at: only?.at || latestAt(who, author), count: 1, head });
@@ -5582,7 +5932,104 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
 
 // lineKey lets the inbox find a mention row's line again by its ID after edits above it.
 // diffKeys serves Notify's edit excerpts, which diff a block's old and new lines and words with the same algorithm.
-module.exports = { planBatch, analyzeBatch, groupChanges, rowId, lineKey, diffKeys };
+// Whether two versions of a page say the same, by the rules edits are judged by: the body after front matter, with Orbit
+// markers, white space and link destinations left out. The feed withdraws an edit row only when its episode's base and
+// newest version say the same (the editor restored the text), never merely because a re-analysis found no row.
+function sameText(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const body = text => { const raw = String(text).replace(/\r\n?/g, "\n").replace(/^\uFEFF/, ""), match = FRONTMATTER.exec(raw); return match ? raw.slice(match[0].length) : raw; };
+  const plainText = text => squash(body(text).split("\n").map(lineKey).map(linkless));
+  return plainText(a) === plainText(b);
+}
+module.exports = { planBatch, analyzeBatch, groupChanges, rowId, lineKey, diffKeys, sameText };
+
+},
+"orbit-collab-core/diff.js": (module, exports) => {
+"use strict";
+
+// Myers O(ND) diff, shared by the activity classifier (activity.js), Notify's edit excerpts and document changes
+// (changes.js). Inputs are arrays of keys (normalized lines, words); the result is hunks of half-open ranges
+// { a0, a1, b0, b1 } where a[a0..a1) became b[b0..b1). Past MAX_EDITS edits, the region between the common prefix and
+// suffix becomes one hunk, so a huge rewrite never costs more than a bounded amount of work.
+const MAX_EDITS = 1000;
+
+function diffKeys(a, b, maxEdits = MAX_EDITS) {
+  const ids = new Map(), intern = key => { let id = ids.get(key); if (id === undefined) { id = ids.size; ids.set(key, id); } return id; };
+  const A = Int32Array.from(a, intern), B = Int32Array.from(b, intern);
+  let start = 0, endA = A.length, endB = B.length;
+  while (start < endA && start < endB && A[start] === B[start]) start++;
+  while (endA > start && endB > start && A[endA - 1] === B[endB - 1]) { endA--; endB--; }
+  const n = endA - start, m = endB - start, whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
+  if (!n && !m) return [];
+  if (!n || !m) return whole;
+  const max = Math.min(n + m, maxEdits), offset = max + 1, v = new Int32Array(2 * max + 3), trace = [];
+  for (let d = 0; d <= max; d++) {
+    trace.push(v.slice(offset - d - 1, offset + d + 2));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1, y = x - k;
+      while (x < n && y < m && A[start + x] === B[start + y]) { x++; y++; }
+      v[offset + k] = x;
+      if (x >= n && y >= m) return hunks(trace, d, n, m, start);
+    }
+  }
+  return whole;
+}
+function hunks(trace, edits, n, m, start) {
+  const matches = []; let x = n, y = m;
+  for (let d = edits; d > 0; d--) {
+    const window = trace[d], at = k => window[k + d + 1], k = x - y;
+    const previous = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1, px = at(previous), py = px - previous;
+    const sx = previous === k - 1 ? px + 1 : px, sy = sx - k;
+    while (x > sx && y > sy) { x--; y--; matches.push([x, y]); }
+    x = px; y = py;
+  }
+  while (x > 0 && y > 0) { x--; y--; matches.push([x, y]); }
+  const result = []; let pa = 0, pb = 0;
+  for (const [i, j] of matches.reverse()) {
+    if (i > pa || j > pb) result.push({ a0: start + pa, a1: start + i, b0: start + pb, b1: start + j });
+    pa = i + 1; pb = j + 1;
+  }
+  if (pa < n || pb < m) result.push({ a0: start + pa, a1: start + n, b0: start + pb, b1: start + m });
+  return result;
+}
+
+// Words for word-level highlights: runs of letters or digits, single CJK characters (Chinese has no spaces), runs of
+// white space and single other characters. Joined again they give the text back exactly.
+const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}_]+|\s+|[^\s\p{L}\p{N}_]/gu;
+function words(text) { return String(text ?? "").match(WORD) || []; }
+// The changed character ranges of two lines (or blocks): { removed: [[from, to]] in a, added: [[from, to]] in b }.
+// White space never counts as a change on its own.
+function wordRanges(a, b, maxEdits = 400) {
+  const left = words(a), right = words(b), removed = [], added = [];
+  const offsets = list => { const starts = [0]; for (const word of list) starts.push(starts.at(-1) + word.length); return starts; };
+  const sa = offsets(left), sb = offsets(right);
+  const push = (list, starts, tokens, from, to) => {
+    while (from < to && !tokens[from].trim()) from++;
+    while (to > from && !tokens[to - 1].trim()) to--;
+    if (to > from) list.push([starts[from], starts[to]]);
+  };
+  for (const h of diffKeys(left, right, maxEdits)) { push(removed, sa, left, h.a0, h.a1); push(added, sb, right, h.b0, h.b1); }
+  return { removed, added };
+}
+// A line diff for display: hunks over the raw lines with their word ranges where a hunk replaced lines one for one or
+// a few for a few. Lines compare with trailing white space and CR removed.
+function lineDiff(before, after) {
+  const a = String(before ?? "").replace(/\r\n?/g, "\n").split("\n"), b = String(after ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const key = line => line.replace(/\s+$/, "");
+  const list = diffKeys(a.map(key), b.map(key));
+  for (const h of list) {
+    const gone = h.a1 - h.a0, fresh = h.b1 - h.b0;
+    h.words = null;
+    // Pair the replaced lines in order; a long block keeps whole-line highlights (cheap, and clearer).
+    if (gone && fresh && gone <= 40 && fresh <= 40) {
+      h.words = [];
+      for (let i = 0; i < Math.min(gone, fresh); i++) h.words.push({ a: h.a0 + i, b: h.b0 + i, ...wordRanges(a[h.a0 + i], b[h.b0 + i]) });
+    }
+  }
+  return { a, b, hunks: list };
+}
+
+module.exports = { diffKeys, words, wordRanges, lineDiff, MAX_EDITS };
 
 },
 "orbit-collab-core/editing.js": (module, exports) => {
@@ -5606,8 +6053,11 @@ const SESSION = /^[0-9a-f]{12}$/;
 const LINE = /^Orbit-Editing: ([0-9a-f]{12}) ([^\s#]+)(?:#(\S*))?$/;
 // Sender: a pause this long without typing in the section ends the session.
 const SESSION_IDLE_MS = 2 * 60000;
-// Receivers: a session whose last commit arrived this long ago has ended; its held notifications go out as one.
-const HOLD_MS = 4 * 60000;
+// Receivers: a session whose last commit arrived this long ago has ended; its held notifications go out as one. A
+// minute without new commits is enough: Orbit Sync commits every few seconds while the member types, so a pause this
+// long means the text is no longer half-typed. When the member resumes in the same session, the commits join the
+// announced change and update its row in place, without a second banner (Notify's edit rows, changes.js).
+const HOLD_MS = 60000;
 // Receivers: a session whose last commit is older than this (commit time), e.g. pulled after a long time offline, has
 // ended already.
 const STALE_MS = 15 * 60000;
@@ -5675,6 +6125,8 @@ const { normalize, blocks, widenLines } = __orbitUse("orbit-collab-core/excerpt.
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 
 const FLASH_MS = 1800, STYLE_ID = "orbit-reveal-style", FLASH = "orbit-reveal-flash";
+// The highlight of a document change: longer, in green, lines and words (changes.js).
+const CHANGE_MS = 6000, CHANGE = "orbit-change-flash";
 const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-[\s\S]*?-->/g;
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 const KEY = /^[0-9a-f]{16}$/;
@@ -5799,7 +6251,10 @@ function resolveTarget(text, target = {}) {
 
 // The flash style, once per document (popout windows have their own).
 function ensureStyle(doc) {
-  if (!doc || doc.getElementById?.(STYLE_ID)) return;
+  // A bundle from before the change highlight may have added the style first: its copy lacks the change rules.
+  const existing = doc?.getElementById?.(STYLE_ID);
+  if (!doc || (existing && existing.textContent.includes(CHANGE))) return;
+  existing?.remove?.();
   const style = doc.createElement("style");
   style.id = STYLE_ID;
   style.textContent = `@keyframes orbit-reveal-fade {
@@ -5808,7 +6263,20 @@ function ensureStyle(doc) {
 }
 .${FLASH} { animation: orbit-reveal-fade var(--orbit-reveal-ms, ${FLASH_MS}ms) ease-out forwards; border-radius: var(--radius-s, 4px); }
 .cm-line.${FLASH} { border-radius: 0; }
+/* Document changes (changes.js): what another member added or changed, in green, for a few seconds. */
+@keyframes orbit-change-fade {
+  0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }
+  100% { background-color: transparent; }
+}
+.${CHANGE} { animation: orbit-change-fade var(--orbit-reveal-ms, ${CHANGE_MS}ms) ease-out forwards; border-radius: 3px; }
+.cm-line.${CHANGE} { border-radius: 0; box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }
+.${CHANGE}.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }
+@keyframes orbit-change-word {
+  0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }
+  100% { background-color: transparent; }
+}
 @media (prefers-reduced-motion: reduce) {
+  .${CHANGE}, .${CHANGE}.is-word { animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22); }
   .${FLASH} { animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent); outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
   .cm-line.${FLASH} { outline: none; }
 }`;
@@ -5816,16 +6284,16 @@ function ensureStyle(doc) {
 }
 
 // Flashes an element (row, card, comment): scrolls it into view and adds the shared flash class for flashMs.
-function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center" } = {}) {
+function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center", className = FLASH } = {}) {
   if (!element?.classList) return false;
   ensureStyle(element.ownerDocument);
   try { if (scroll) element.scrollIntoView?.({ block, behavior: "auto" }); } catch { /* Detached element. */ }
-  element.classList.remove(FLASH);
+  element.classList.remove(className);
   void element.offsetWidth; // Restart the animation when the same element flashes twice.
   element.style?.setProperty?.("--orbit-reveal-ms", `${flashMs}ms`);
-  element.classList.add(FLASH);
+  element.classList.add(className);
   clearTimeout(element.__orbitRevealTimer);
-  element.__orbitRevealTimer = setTimeout(() => { element.classList.remove(FLASH); element.style?.removeProperty?.("--orbit-reveal-ms"); }, flashMs);
+  element.__orbitRevealTimer = setTimeout(() => { element.classList.remove(className); element.style?.removeProperty?.("--orbit-reveal-ms"); }, flashMs);
   return true;
 }
 
@@ -5877,6 +6345,59 @@ function flashEditor(cm, { from, to, line, endLine, range }, flashMs, center = t
   cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
 }
 
+// Change highlights in Source and Live Preview: whole lines ({ lines: [0-based] }) and word ranges ({ marks: [{ line,
+// from, to }] with columns in that line), fading over flashMs; the first one is scrolled into the middle. Returns how many
+// decorations were placed.
+function flashChanges(cm, { lines = [], marks = [] } = {}, flashMs = CHANGE_MS, center = true) {
+  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
+  ensureStyle(cm.dom?.ownerDocument);
+  if (!kit.installed.has(cm)) {
+    if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
+    kit.installed.add(cm);
+  }
+  const style = { attributes: { style: `--orbit-reveal-ms: ${flashMs}ms` } }, decorations = [], starts = [];
+  for (const line of new Set(lines)) {
+    if (!Number.isInteger(line) || line < 0 || line >= doc.lines) continue;
+    const from = doc.line(line + 1).from;
+    decorations.push(kit.Decoration.line({ class: CHANGE, ...style }).range(from)); starts.push(from);
+  }
+  for (const mark of marks) {
+    if (!Number.isInteger(mark?.line) || mark.line < 0 || mark.line >= doc.lines) continue;
+    const info = doc.line(mark.line + 1), lead = mark.line === 0 ? shift : 0;
+    const from = Math.min(info.to, info.from + lead + mark.from), to = Math.min(info.to, info.from + lead + mark.to);
+    if (to > from) { decorations.push(kit.Decoration.mark({ class: `${CHANGE} is-word`, ...style }).range(from, to)); starts.push(from); }
+  }
+  if (!decorations.length) return 0;
+  const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
+  if (center) effects.push(kit.EditorView.scrollIntoView(Math.min(...starts), { y: "center" }));
+  cm.dispatch({ effects });
+  clearTimeout(cm.__orbitRevealTimer);
+  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
+  return decorations.length;
+}
+// Change highlights in Reading view: the rendered sections that hold any of the lines (0-based), the first one scrolled
+// into view. Sections render lazily, so the first line is scrolled to first and the rest are found as they appear.
+async function flashSections(view, lines, flashMs = CHANGE_MS) {
+  const wanted = [...new Set(lines)].filter(Number.isInteger).sort((a, b) => a - b);
+  if (!wanted.length) return 0;
+  const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
+  const frame = () => new Promise(resolve => (win.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
+  try { view.previewMode?.applyScroll?.(wanted[0]); } catch { /* Older hosts scroll through eState only. */ }
+  ensureStyle(view.containerEl?.ownerDocument);
+  const started = Date.now(), done = new Set();
+  let first = true;
+  while (Date.now() - started < 1000) {
+    await frame();
+    for (const section of view.previewMode?.renderer?.sections || []) {
+      const span = sectionLines(section), el = section?.el;
+      if (!span || !el || done.has(el) || !el.isConnected || !el.offsetHeight || !wanted.some(line => line >= span.start && line <= span.end)) continue;
+      done.add(el);
+      flashElement(el, { flashMs, scroll: first, block: "center", className: CHANGE }); first = false;
+    }
+    if (done.size && Date.now() - started > 300) break;
+  }
+  return done.size;
+}
 // A rendered section's lines: hosts expose lineStart/lineEnd or start/end positions ({ line }), depending on the version.
 const sectionLines = section => {
   const start = Number.isInteger(section?.lineStart) ? section.lineStart : section?.start?.line, end = Number.isInteger(section?.lineEnd) ? section.lineEnd : section?.end?.line;
@@ -5955,7 +6476,7 @@ async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey
   return { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
 }
 
-module.exports = { revealInNote, flashElement, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH };
+module.exports = { revealInNote, flashElement, flashChanges, flashSections, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH, CHANGE, CHANGE_MS };
 
 },
 "orbit-collab-core/excerpt.js": (module, exports) => {
@@ -6294,7 +6815,9 @@ const { documentAuthors, documentOwner } = __orbitUse("orbit-collab-core/documen
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const STATES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
-const STORE = "Agent/collaboration";
+const { LEGACY_ROOT, inStore, place, currentLayout } = __orbitUse("orbit-collab-core/store-layout.js");
+// The layout 1 store root, kept for callers that predate layouts. Resolve places through store-layout.js (place, inStore).
+const STORE = LEGACY_ROOT;
 // Applies only while no settings.json exists; a configured scope is never changed automatically.
 const DEFAULT_SCOPE = Object.freeze({ version: 1, rosterSource: "", watchedFolders: [""],
   excludedFolders: ["templates", "attachments", "tools", "memory", "guides", "materials", "collaboration", "Agent/templates", "Agent/attachments"], maxFiles: 5000, maxFileBytes: 1048576 });
@@ -6335,9 +6858,12 @@ function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
 function within(path, folder) { return folder === "" || path === folder || path.startsWith(`${folder}/`); }
 function inScope(path, scope, managed = true) {
   if (!safePath(path)) return false;
+  const storeTask = managed && within(path, place("tasks")) && !path.endsWith("/README.md");
+  // Layout 2's root, collaboration/, is a default exclusion; the store's task folder is scanned whatever the scope says.
+  if (storeTask && currentLayout() === 2) return true;
   if ((scope.excludedFolders || []).some(folder => within(path, folder))) return false;
-  if (managed && ((within(path, `${STORE}/tasks`) && !path.endsWith("/README.md")) || isPersonalTaskPath(path))) return true;
-  if (within(path, STORE)) return false;
+  if (managed && (storeTask || isPersonalTaskPath(path))) return true;
+  if (inStore(path)) return false;
   return (scope.watchedFolders || []).some(folder => within(path, folder));
 }
 function validateScope(value) {
@@ -6733,6 +7259,204 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
 module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
 
 },
+"orbit-collab-core/store-layout.js": (module, exports) => {
+"use strict";
+// Where the suite keeps its records (Orbit Collab 0.0.6). Layout 1 keeps every record flat in Agent/collaboration/, as
+// every build before 0.0.6 does. Layout 2 is the store at the vault root, collaboration/, grouped by what the records are:
+//
+//   collaboration/
+//     store.json        the layout marker (below)
+//     team/             team settings and people: team.json, scope.json (layout 1: settings.json), members.json, folders/
+//     records/          what people open: tasks/ and tasks.base, decisions/, canvases/, releases/
+//     log/              the append-only log: events/<YYYY-MM>/, history/<YYYY-MM>/, packs/events/, packs/history/,
+//                       purged/, flags/
+//     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/
+//     reports/          agent run reports
+//
+// A vault uses layout 2 once collaboration/store.json exists. The maintainer's device writes it last, after it moved the
+// store (store.migrate), so every build reads the layout from the vault itself and every device agrees after one pull.
+// Builds before 0.0.6 know only layout 1, so the move waits until every member runs a build that reads layout 2.
+// In layout 2 the journal events and the history observations sit in one folder per month: the UTC month of the record's
+// own time (`at`), so every device files a record in the same folder.
+// Pure path helpers with no Obsidian imports: Orbit Sync's engine, the agent bridge and Node tests use them as well.
+
+const LEGACY_ROOT = "Agent/collaboration", ROOT = "collaboration", MARKER = `${ROOT}/store.json`, LAYOUTS = Object.freeze([1, 2]);
+// Every place in the store by key: [layout 1, layout 2], relative to the layout's root. Folders have no trailing slash.
+const PLACES = Object.freeze({
+  readme: ["README.md", "README.md"],
+  scope: ["settings.json", "team/scope.json"],
+  team: ["team.json", "team/team.json"],
+  members: ["members.json", "team/members.json"],
+  memberFolders: ["member-folders", "team/folders"],
+  tasks: ["tasks", "records/tasks"],
+  tasksBase: ["tasks.base", "records/tasks.base"],
+  decisions: ["decisions", "records/decisions"],
+  canvases: ["canvases", "records/canvases"],
+  releases: ["releases", "records/releases"],
+  events: ["events", "log/events"],
+  history: ["history", "log/history"],
+  packs: ["packs", "log/packs/events"],
+  historyPacks: ["history/packs", "log/packs/history"],
+  purged: ["purged", "log/purged"],
+  flags: ["flags", "log/flags"],
+  accounts: ["accounts", "state/accounts"],
+  devices: ["devices", "state/devices"],
+  anchors: ["anchors", "state/anchors"],
+  index: ["index", "state/index"],
+  conflicts: ["conflicts", "state/conflicts"],
+  reports: ["reports", "reports"],
+});
+// The group folders of layout 2, each with its README, in the order the store's README lists them.
+const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
+// Places whose records layout 2 files by month.
+const MONTHLY = Object.freeze(["events", "history"]);
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+
+const within = (path, folder) => typeof path === "string" && (path === folder || path.startsWith(`${folder}/`));
+function rootOf(layout) {
+  if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
+  return layout === 2 ? ROOT : LEGACY_ROOT;
+}
+// The full vault path of a place in a layout.
+function storePath(layout, key) {
+  const place = PLACES[key];
+  if (!place) throw new Error(`Unknown Orbit store place ${key}.`);
+  return `${rootOf(layout)}/${place[layout - 1]}`;
+}
+// Every place of a layout as { key: path }.
+function storePaths(layout) { return Object.freeze(Object.fromEntries(Object.keys(PLACES).map(key => [key, storePath(layout, key)]))); }
+// The UTC month (YYYY-MM) of an ISO time, or "" when the time is not one.
+function monthOf(at) {
+  const time = typeof at === "string" ? Date.parse(at) : NaN;
+  return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 7) : "";
+}
+// Where a record file goes: `<place>/<id>.json`, and in layout 2 `<place>/<YYYY-MM>/<id>.json` for monthly places.
+// A record without a valid time cannot be filed by month and fails.
+function recordPath(layout, key, id, at, extension = "json") {
+  const base = storePath(layout, key);
+  if (layout !== 2 || !MONTHLY.includes(key)) return `${base}/${id}.${extension}`;
+  const month = monthOf(at);
+  if (!month) throw new Error(`A ${key} record needs a valid time to be filed by month.`);
+  return `${base}/${month}/${id}.${extension}`;
+}
+// Whether a folder name is a month folder of a monthly place.
+const monthFolder = name => MONTH.test(String(name || ""));
+// The layout a vault uses, from Obsidian's vault index (synchronous; plugins call it after the vault loaded).
+function layoutOf(app) {
+  try {
+    const file = app?.vault?.getAbstractFileByPath?.(MARKER);
+    return file && file.extension === "json" ? 2 : 1;
+  } catch { return 1; }
+}
+// The same from the adapter (asynchronous; for code that runs before the vault index, and for Node adapters).
+async function layoutAt(adapter) {
+  try { return (await adapter.exists(MARKER)) ? 2 : 1; } catch { return 1; }
+}
+// Whether a path lies inside the store, in either layout (both may exist while a vault moves).
+function inStore(path) { return within(path, LEGACY_ROOT) || within(path, ROOT); }
+// Whether a path lies inside the store of one layout.
+function inLayout(path, layout) { return within(path, rootOf(layout)); }
+// Which place a path belongs to: { layout, key, rest } with `rest` the path below the place (month folder included),
+// or null outside the store. Longer places win, so history/packs is not history.
+function placeOf(path) {
+  if (typeof path !== "string") return null;
+  for (const layout of [2, 1]) {
+    const root = rootOf(layout);
+    if (!within(path, root)) continue;
+    const relative = path === root ? "" : path.slice(root.length + 1);
+    let best = null;
+    for (const [key, place] of Object.entries(PLACES)) {
+      const folder = place[layout - 1];
+      if (!within(relative, folder) || (best && best.folder.length >= folder.length)) continue;
+      best = { key, folder };
+    }
+    if (best) return { layout, key: best.key, rest: relative === best.folder ? "" : relative.slice(best.folder.length + 1) };
+    return { layout, key: "", rest: relative };
+  }
+  return null;
+}
+// The layout 2 path of a layout 1 file, for the move. `at` is the record's own time; monthly records (events and
+// history observations) need it, every other file keeps its name below its new place. Files outside the known places
+// keep their path below the new root. Returns "" for paths outside the legacy store.
+function migratedPath(legacyPath, at = "") {
+  const place = placeOf(legacyPath);
+  if (!place || place.layout !== 1) return "";
+  if (!place.key) return `${ROOT}/${place.rest}`;
+  const base = storePath(2, place.key);
+  if (!place.rest) return base;
+  if (MONTHLY.includes(place.key) && /^[^/]+\.json$/.test(place.rest) && place.rest !== "README.json") {
+    const month = monthOf(at);
+    if (!month) throw new Error(`${legacyPath} has no valid time, so it cannot be filed by month.`);
+    return `${base}/${month}/${place.rest}`;
+  }
+  return `${base}/${place.rest}`;
+}
+
+
+// The layout this copy of the core works in. Every plugin bundles its own copy of this module and sets it from the vault
+// when it loads (followLayout), so code that resolves a place at call time (place, recordAt, storeRoot) follows a switch
+// without a reload. Node code (tests, the agent bridge) keeps layout 1 unless it sets another one.
+let active = 1;
+const currentLayout = () => active;
+function setLayout(layout) { rootOf(layout); const changed = layout !== active; active = layout; return changed; }
+const storeRoot = () => rootOf(active);
+const place = key => storePath(active, key);
+const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, extension);
+// Whether a path is a store record of the active layout: `<place>/<id>.<extension>`, and in layout 2 also below a month
+// folder of a monthly place. Returns the file name (`<id>.<extension>`) or "".
+function recordName(key, path) {
+  const base = place(key);
+  if (typeof path !== "string" || !path.startsWith(`${base}/`)) return "";
+  const rest = path.slice(base.length + 1), parts = rest.split("/");
+  if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
+  return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
+}
+// The vault file of a record by ID in the active layout (Obsidian's index), or null. In layout 2 a monthly record may sit
+// in any month folder, so the month folders are looked through when the record's time is not known.
+function recordFile(app, key, id, extension = "json") {
+  try {
+    const vault = app.vault, base = place(key);
+    if (active !== 2 || !MONTHLY.includes(key)) return vault.getAbstractFileByPath(`${base}/${id}.${extension}`) || null;
+    for (const folder of vault.getAbstractFileByPath(base)?.children || []) {
+      if (!Array.isArray(folder.children) || !monthFolder(folder.name)) continue;
+      const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
+      if (file) return file;
+    }
+  } catch { /* An unloading vault has no index. */ }
+  return null;
+}
+// Sets the layout from the vault at load and follows it afterwards: when collaboration/store.json appears or goes (the
+// move on this device, or a pull), the layout changes at once and `onSwitch(layout)` refreshes what the plugin cached.
+// The marker is the last file of the move, so every moved file is already there when it appears. A plugin that must not
+// register vault events before the layout is ready calls initLayout in onload and watchLayout later.
+async function initLayout(app) {
+  // Obsidian's index answers at once when it already lists the marker; the adapter confirms it.
+  setLayout(layoutOf(app));
+  setLayout(await layoutAt(app?.vault?.adapter));
+  return active;
+}
+function watchLayout(plugin, onSwitch = null) {
+  const app = plugin.app;
+  let checking = Promise.resolve();
+  const check = () => (checking = checking.then(async () => {
+    if (!setLayout(await layoutAt(app?.vault?.adapter))) return;
+    try { await onSwitch?.(active); } catch (error) { console.error("Orbit: switching the store layout", error); }
+  }));
+  plugin.layoutCheck = check;
+  if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") for (const name of ["create", "delete", "rename"]) {
+    plugin.registerEvent(app.vault.on(name, (file, old) => { if (file?.path === MARKER || old === MARKER) void check(); }));
+  }
+  return check;
+}
+async function followLayout(plugin, onSwitch = null) {
+  watchLayout(plugin, onSwitch);
+  return initLayout(plugin.app);
+}
+
+module.exports = { LEGACY_ROOT, ROOT, MARKER, LAYOUTS, PLACES, GROUPS, MONTHLY, rootOf, storePath, storePaths, monthOf, recordPath, monthFolder,
+  layoutOf, layoutAt, inStore, inLayout, placeOf, migratedPath, currentLayout, setLayout, storeRoot, place, recordAt, recordName, recordFile, initLayout, watchLayout, followLayout };
+
+},
 "orbit-collab-core/personal-tasks.js": (module, exports) => {
 "use strict";
 // This module owns only delimited task blocks. Text outside those blocks is never regenerated.
@@ -6823,6 +7547,9 @@ function validateMetadata(data) {
   for (const field of ["labels", "blockedBy"]) if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(value => typeof value !== "string" || value.length > 100 || (field === "blockedBy" && !ID.test(value))))) throw new Error(`Invalid personal task ${field}.`);
   // Optional linked documents. Older builds ignore the field and keep it when they rewrite the metadata.
   if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(path => !safeNotePath(path)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
+  // Optional linked mentions (Orbit Collab 0.0.6): candidate IDs in the member's chosen order. Builds before 0.0.6 do
+  // not read the field, and keep it when they rewrite the metadata ({ ...data, ...patch }).
+  if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
   if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
   if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
 }
@@ -7016,20 +7743,24 @@ const { PERMISSIONS, assertCanEdit } = __orbitUse("orbit-collab-core/permissions
 const { validateAnchor } = __orbitUse("orbit-collab-core/comment-anchor.js");
 const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-collab-core/review-state.js");
 
-const ROOT = "Agent/collaboration/events";
+const { place, recordAt, recordName, currentLayout, monthFolder } = __orbitUse("orbit-collab-core/store-layout.js");
+
+// Store places resolve at call time by the vault's layout (store-layout.js): layout 1 keeps them in Agent/collaboration/,
+// layout 2 in collaboration/log/ and collaboration/team/ (events by month).
+const ROOT_OF = () => place("events");
 const LEGACY_ROOT = ".orbit-collab/events";
 // Deletion receipts: content-free files naming the records hidden from every view. Their events stay in `events/` (or a
 // history pack) and Git, so removing a receipt restores them. Receipts written before 2026-10-21 came with removed events.
-const PURGED_ROOT = "Agent/collaboration/purged";
+const PURGED_OF = () => place("purged");
 const PURGEABLE = ["comment", "decision"];
 // Flag files: content-free marks on single records; "archived" freezes a decision and lists it apart. Builds that
 // predate flags never read this folder and show the record as before. A "tiebreak" flag (decision format 2) also
 // carries the tie-breaker's `choice`; the owner's device then closes the vote with it.
-const FLAGS_ROOT = "Agent/collaboration/flags";
+const FLAGS_OF = () => place("flags");
 const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
 // Team settings and device readiness (Identity reads and writes both). Builds before decision format 2 never read them.
-const TEAM_PATH = "Agent/collaboration/team.json";
-const DEVICES_ROOT = "Agent/collaboration/devices";
+const TEAM_OF = () => place("team");
+const DEVICES_OF = () => place("devices");
 // The highest decision format this build reads. Format 2 adds definition edits, decision links and tie-break flags;
 // every build of this core accepts them, and writes them only once team.json switches the team to format 2.
 const DECISION_FORMAT = 2;
@@ -7039,7 +7770,10 @@ const ARCHIVED = "This decision is archived. Restore it before changing it, voti
 // History packs: settled topics (decisions that are not open, resolved threads, old deletions) leave `events/` for
 // immutable pairs of a body (the events exactly as their loose files held them) and a small index. Startup reads only
 // the indexes; a body is read when something needs its records. Builds that predate packs never read this folder.
-const PACKS_ROOT = "Agent/collaboration/packs";
+const PACKS_OF = () => place("packs");
+// Where an event file goes: events/<id>.json in layout 1, log/events/<YYYY-MM>/<id>.json (the UTC month of `at`) in 2.
+const eventPath = (event) => recordAt("events", event.id, event.at);
+const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
 const VERSION = 1;
 // Writes stop only for a runaway active set (loose events of visible records); deleting and packing free room, and the
 // patches that let a topic settle stay allowed.
@@ -7059,7 +7793,8 @@ const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve f
 const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
 const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
 const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
-const PACKS_IGNORED = "Git ignores Agent/collaboration/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
+// Layout-neutral: the diagnostic's path names the folder.
+const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // A UUID string; RegExp.test alone would accept a one-element array.
 const isUuid = (value) => typeof value === "string" && UUID.test(value);
@@ -7561,7 +8296,7 @@ function tiebreakOf(record, flags, team, notes, ballots = []) {
   let found = null;
   for (const flag of flags) {
     if (flag.flag !== "tiebreak" || flag.at <= since) continue;
-    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_ROOT}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
+    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_OF()}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
     // Flags arrive earliest first, so the last valid one wins.
     if (tiedAt(record, ballots, team, Date.parse(flag.at)).includes(flag.choice)) found = { choice: flag.choice, actor: flag.actor, at: flag.at, flag: flag.id };
   }
@@ -7817,7 +8552,7 @@ class Journal {
         return;
       }
       next = await this.assemble({ purged, flagged, packs, loose, team }, errors);
-    } catch (error) { errors.push({ path: ROOT, message: error.message }); }
+    } catch (error) { errors.push({ path: ROOT_OF(), message: error.message }); }
     // The change signature: event IDs (compared as a set, not stringified), error messages, receipt, flag and pack IDs,
     // warm topics, the team settings, and a counter for an event file whose content changed in place.
     const ids = next?.events || new Map();
@@ -7850,6 +8585,16 @@ class Journal {
     ensure(Buffer.byteLength(body, "utf8") <= limit, tooLarge);
     return body;
   }
+  // Layout 2 files events by month: the root holds only month folders (and its README), each month folder only files.
+  async monthListing(root, nested) {
+    assertPhysicalPath(this.adapter.getBasePath?.(), root);
+    if (!await this.adapter.exists(root)) return [];
+    const listing = await this.adapter.list(root), out = [];
+    ensure(listing.folders.every((folder) => monthFolder(folder.slice(root.length + 1))), nested);
+    out.push(...listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`));
+    for (const folder of [...listing.folders].sort()) out.push(...await this.listing(folder, nested));
+    return out;
+  }
   async listing(root, nested, options) {
     assertPhysicalPath(this.adapter.getBasePath?.(), root, options);
     if (!await this.adapter.exists(root)) return [];
@@ -7875,10 +8620,10 @@ class Journal {
     if (gone) this.generations[generation]++;
   }
   async readReceipts(errors, load, receipts, purged, hiddenBy) {
-    for (const path of (await this.listing(PURGED_ROOT, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort()) {
+    for (const path of (await this.listing(PURGED_OF(), "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort()) {
       try {
-        const file = path.slice(PURGED_ROOT.length + 1);
-        ensure(path.startsWith(`${PURGED_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
+        const file = path.slice(PURGED_OF().length + 1);
+        ensure(path.startsWith(`${PURGED_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
         const receipt = await this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (text) => {
           const value = JSON.parse(text);
           receiptEnvelope(value);
@@ -7895,10 +8640,10 @@ class Journal {
     }
   }
   async readFlags(errors, load, flagged) {
-    for (const path of (await this.listing(FLAGS_ROOT, "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort()) {
+    for (const path of (await this.listing(FLAGS_OF(), "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort()) {
       try {
-        const file = path.slice(FLAGS_ROOT.length + 1);
-        ensure(path.startsWith(`${FLAGS_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
+        const file = path.slice(FLAGS_OF().length + 1);
+        ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
         const flag = await this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (text) => {
           const value = JSON.parse(text);
           flagEnvelope(value);
@@ -7917,10 +8662,10 @@ class Journal {
   // (an unreadable index falls back to its body).
   async readPacks(errors, load, packs, notes) {
     const names = [];
-    for (const path of (await this.listing(PACKS_ROOT, "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort()) {
-      const file = path.slice(PACKS_ROOT.length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
-      if (path.startsWith(`${PACKS_ROOT}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
-      if (!path.startsWith(`${PACKS_ROOT}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
+    for (const path of (await this.listing(PACKS_OF(), "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort()) {
+      const file = path.slice(PACKS_OF().length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
+      if (path.startsWith(`${PACKS_OF()}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
+      if (!path.startsWith(`${PACKS_OF()}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
       names.push(file);
       if (!packs.has(match[1])) packs.set(match[1], {});
       const pack = packs.get(match[1]);
@@ -7931,7 +8676,7 @@ class Journal {
     if (names.join("|") !== this.packListing) { this.packListing = names.join("|"); this.generations.meta++; }
     for (const [id, pack] of packs) {
       if (!pack.body || pack.index) continue;
-      const path = `${PACKS_ROOT}/${id}.json`;
+      const path = `${PACKS_OF()}/${id}.json`;
       try {
         pack.index = await this.cachedPack(path, load, MAX_PACK_BYTES + 1, "History pack is too large.", (text) => {
           const body = packBody(JSON.parse(text), text, `${id}.json`);
@@ -7954,8 +8699,9 @@ class Journal {
     let files = 0, kept = 0;
     // Unchanged files are not read again; with Obsidian's index the check is synchronous, so an unchanged reload costs
     // a listing and one lookup per file.
-    for (const root of [LEGACY_ROOT, ROOT]) {
-      const paths = await this.listing(root, "Unexpected nested journal folder. Preserve it and inspect before writing.", { allowHiddenRoots: [".orbit-collab"] });
+    for (const root of [LEGACY_ROOT, ROOT_OF()]) {
+      const nested = "Unexpected nested journal folder. Preserve it and inspect before writing.";
+      const paths = root === LEGACY_ROOT || currentLayout() !== 2 ? await this.listing(root, nested, { allowHiddenRoots: [".orbit-collab"] }) : await this.monthListing(root, nested);
       listed.push(paths);
       for (const path of paths) {
         files++;
@@ -7989,7 +8735,7 @@ class Journal {
   // One event file, read because it is new, changed or has no stat. A file without a stat (an adapter without one, or a
   // dot folder Obsidian does not index) keeps its cached event while its content is the same.
   async readEvent(root, path, hit, info, base, load) {
-    const file = path.slice(root.length + 1);
+    const file = root === LEGACY_ROOT ? path.slice(root.length + 1) : recordName("events", path);
     ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
     assertPhysicalPath(base, path, { allowHiddenRoots: [".orbit-collab"] });
     const event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info));
@@ -8080,7 +8826,7 @@ class Journal {
           if (!copy) events.set(event.id, event);
           else if (copy !== event && this.verified.get(copy) !== event) {
             if (stable(copy) === stable(event)) this.verified.set(copy, event);
-            else errors.push({ path: `${PACKS_ROOT}/${pack}.json`, message: "Event copies disagree; preserve both and review." });
+            else errors.push({ path: `${PACKS_OF()}/${pack}.json`, message: "Event copies disagree; preserve both and review." });
           }
           if (!packed.has(event.id)) packed.set(event.id, event);
           // The topics under which packs hold the event: a loose copy only leaves when a pack lists it under its own topic.
@@ -8106,7 +8852,7 @@ class Journal {
       const result = this.projection(key, group), target = purged.has(key) ? hidden : records;
       if (result.record) target.set(key, result.record);
       // Hidden records only label receipts for restoring; a broken one never blocks the journal.
-      else if (target === records) errors.push({ path: ROOT, message: `${key}: ${result.error}` });
+      else if (target === records) errors.push({ path: ROOT_OF(), message: `${key}: ${result.error}` });
     }
     if (this.projections.size > groups.size) for (const key of this.projections.keys()) if (!groups.has(key)) this.projections.delete(key);
     // A tie-break counts only while its choice is still tied, so its decision's ballots are tallied (rare: tied votes).
@@ -8152,7 +8898,7 @@ class Journal {
   async packEvents(needs, packs) {
     const out = new Map(), failures = [], base = this.adapter.getBasePath?.();
     for (const [id, keys] of needs) {
-      const path = `${PACKS_ROOT}/${id}.json`;
+      const path = `${PACKS_OF()}/${id}.json`;
       try {
         let info;
         try { info = await this.statOf(path); } catch { info = undefined; }
@@ -8453,8 +9199,8 @@ class Journal {
       ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
       // Validate the proposed history before creating the immutable event.
       project(kind, id, [...(previous?.history || []), event]);
-      await this.ensureFolder(ROOT);
-      const path = `${ROOT}/${event.id}.json`;
+      const path = eventPath(event);
+      await this.ensureFolder(parentOf(path));
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
       ensure(this.actor() === actor, "Identity changed before the journal append.");
@@ -8491,8 +9237,10 @@ class Journal {
     for (const reaction of this.list("reaction")) if (keys.has(`comment/${reaction.values.commentId}`)) keys.add(`reaction/${reaction.id}`);
     return [...keys];
   }
+  // Creates a store folder and its parents (layout 1: Agent, Agent/collaboration, the folder).
   async ensureFolder(root) {
-    for (const folder of ["Agent", "Agent/collaboration", root]) {
+    const parts = root.split("/");
+    for (const folder of parts.map((_, index) => parts.slice(0, index + 1).join("/"))) {
       if (!await this.adapter.exists(folder)) {
         try { await this.adapter.mkdir(folder); }
         catch (error) { if (!await this.adapter.exists(folder)) throw error; }
@@ -8524,11 +9272,11 @@ class Journal {
     let written = 0;
     for (const key of keys) for (const event of causalOrder(this.groups.get(key) || [])) {
       if (this.loose.has(event.id)) continue;
-      if (!written) await this.ensureFolder(ROOT);
-      const path = `${ROOT}/${event.id}.json`, body = `${JSON.stringify(event, null, 2)}\n`;
+      const path = eventPath(event), body = `${JSON.stringify(event, null, 2)}\n`;
       assertPhysicalPath(base, path);
       if (await this.adapter.exists(path)) continue;
       ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
+      await this.ensureFolder(parentOf(path));
       await this.adapter.write(path, body);
       written++;
     }
@@ -8558,7 +9306,7 @@ class Journal {
       ensure(receipt.entities.some(([kind, id]) => this.hiddenRecords.has(`${kind}/${id}`) || this.isColdKey(`${kind}/${id}`)), "These items' events are no longer in the vault. Restore them from Git history.");
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the restore.");
-      const path = `${PURGED_ROOT}/${receipt.id}.json`;
+      const path = `${PURGED_OF()}/${receipt.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(await this.adapter.exists(path), "This deletion no longer exists. Refresh to see the current list.");
       await this.unpack(named());
@@ -8584,8 +9332,8 @@ class Journal {
       flagEnvelope(flag);
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before archiving.");
-      await this.ensureFolder(FLAGS_ROOT);
-      const path = `${FLAGS_ROOT}/${flag.id}.json`;
+      await this.ensureFolder(FLAGS_OF());
+      const path = `${FLAGS_OF()}/${flag.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
       await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
@@ -8605,7 +9353,7 @@ class Journal {
       ensure(this.actor() === actor, "Identity changed before restoring.");
       for (const flag of this.flagged.get(`${kind}/${id}`) || []) {
         if (flag.flag !== "archived") continue;
-        const path = `${FLAGS_ROOT}/${flag.id}.json`;
+        const path = `${FLAGS_OF()}/${flag.id}.json`;
         assertPhysicalPath(this.adapter.getBasePath?.(), path);
         if (await this.adapter.exists(path)) await this.adapter.remove(path);
       }
@@ -8641,8 +9389,8 @@ class Journal {
       flagEnvelope(flag);
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the tie-break.");
-      await this.ensureFolder(FLAGS_ROOT);
-      const path = `${FLAGS_ROOT}/${flag.id}.json`;
+      await this.ensureFolder(FLAGS_OF());
+      const path = `${FLAGS_OF()}/${flag.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
       await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
@@ -8668,8 +9416,8 @@ class Journal {
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the deletion.");
       await this.unpack(keys);
-      await this.ensureFolder(PURGED_ROOT);
-      const receiptPath = `${PURGED_ROOT}/${receipt.id}.json`;
+      await this.ensureFolder(PURGED_OF());
+      const receiptPath = `${PURGED_OF()}/${receipt.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
       ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
       await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
@@ -8840,8 +9588,8 @@ class Journal {
     const indexText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, count: events.length, bytes: textBytes(bodyText) })}\n`;
     ensure(textBytes(bodyText) <= MAX_PACK_BYTES && textBytes(indexText) <= MAX_INDEX_BYTES, "History pack is too large.");
     packBody(JSON.parse(bodyText), bodyText, `${id}.json`, packIndex(JSON.parse(indexText), `${id}.index.json`));
-    await this.ensureFolder(PACKS_ROOT);
-    const bodyPath = `${PACKS_ROOT}/${id}.json`, indexPath = `${PACKS_ROOT}/${id}.index.json`;
+    await this.ensureFolder(PACKS_OF());
+    const bodyPath = `${PACKS_OF()}/${id}.json`, indexPath = `${PACKS_OF()}/${id}.index.json`;
     for (const path of [bodyPath, indexPath, `${bodyPath}.tmp`, `${indexPath}.tmp`]) {
       assertPhysicalPath(base, path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
@@ -8863,11 +9611,11 @@ class Journal {
   }
   // Pack files that an interrupted pass left under temporary names, older than a day.
   async removeTemporary(now) {
-    if (!await this.adapter.exists(PACKS_ROOT)) return 0;
+    if (!await this.adapter.exists(PACKS_OF())) return 0;
     const base = this.adapter.getBasePath?.();
     let removed = 0;
-    for (const path of (await this.adapter.list(PACKS_ROOT)).files) {
-      if (!/^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(path.slice(PACKS_ROOT.length + 1))) continue;
+    for (const path of (await this.adapter.list(PACKS_OF())).files) {
+      if (!/^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(path.slice(PACKS_OF().length + 1))) continue;
       const info = await this.statOf(path);
       if (!info || !(now - info.mtime > DAY)) continue;
       assertPhysicalPath(base, path);
@@ -8908,7 +9656,7 @@ class Journal {
   async removeLoose(events, summary) {
     const base = this.adapter.getBasePath?.();
     for (const event of retireOrder(events)) {
-      const path = `${ROOT}/${event.id}.json`;
+      const path = this.rootPaths.get(event.id) || eventPath(event);
       assertPhysicalPath(base, path);
       if (!await this.adapter.exists(path)) continue;
       ensure(stable(JSON.parse(await this.adapter.read(path))) === stable(event), "Event copies disagree; preserve both and review.");
@@ -8957,10 +9705,10 @@ class Journal {
         for (const pack of plan.packs) written.push(await this.writePack(pack, actor));
         for (const pack of written) { summary.packs.push(pack.id); summary.events += pack.events.length; }
         // Removing loose files only makes sense when Git shares the packs.
-        const files = [...written.flatMap((pack) => pack.files), ...[...plan.holders].flatMap((id) => [`${PACKS_ROOT}/${id}.json`, `${PACKS_ROOT}/${id}.index.json`])];
+        const files = [...written.flatMap((pack) => pack.files), ...[...plan.holders].flatMap((id) => [`${PACKS_OF()}/${id}.json`, `${PACKS_OF()}/${id}.index.json`])];
         let ignored = false;
         try { ignored = (await this.checkIgnore(files)) === true; } catch { ignored = false; }
-        this.passNotes = ignored ? [{ path: `${PACKS_ROOT}/`, message: PACKS_IGNORED }] : [];
+        this.passNotes = ignored ? [{ path: `${PACKS_OF()}/`, message: PACKS_IGNORED() }] : [];
         if (ignored) return { ...summary, reason: "ignored" };
         await this.removeLoose([...written.flatMap((pack) => pack.events), ...plan.packed], summary);
         summary.topics = plan.topics;
@@ -8973,9 +9721,14 @@ class Journal {
 }
 
 module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision, definitionChangedAt,
-  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, ROOT, LEGACY_ROOT, PURGED_ROOT, PURGEABLE, FLAGS_ROOT, FLAGGABLE,
-  PACKS_ROOT, MAX_ACTIVE_EVENTS, gitIgnores, DEFINITION, RECHECK_FIELDS, LINK_RELATIONS, DECISION_FORMAT, TEAM_PATH, DEVICES_ROOT, TEAM_DEFAULTS, validateTeam, validateDevice,
-  tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS };
+  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, LEGACY_ROOT, PURGEABLE, FLAGGABLE,
+  MAX_ACTIVE_EVENTS, gitIgnores, DEFINITION, RECHECK_FIELDS, LINK_RELATIONS, DECISION_FORMAT, TEAM_DEFAULTS, validateTeam, validateDevice,
+  tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS, eventPath };
+// The store paths by the active layout, read at access time; `const { ROOT } = require(...)` keeps the value it read, so
+// code that runs after a plugin loaded calls the functions or reads these properties when it needs them.
+for (const [name, get] of Object.entries({ ROOT: ROOT_OF, PURGED_ROOT: PURGED_OF, FLAGS_ROOT: FLAGS_OF, PACKS_ROOT: PACKS_OF, TEAM_PATH: TEAM_OF, DEVICES_ROOT: DEVICES_OF })) {
+  Object.defineProperty(module.exports, name, { get, enumerable: true });
+}
 
 },
 "orbit-collab-core/comment-anchor.js": (module, exports) => {
@@ -9545,6 +10298,15 @@ class GitHistory {
     for (const commit of commits) Object.assign(commit, counts.get(commit.sha) || { added: 0, removed: 0 });
     return commits;
   }
+  // One note's commits, oldest first, following renames, in git.log's details shape ({ sha, email, login, at, parents,
+  // message, paths }; paths holds the note's entry, its earlier name in oldPath): the changes of the diff view. At most
+  // `limit` of the newest commits (up to 500).
+  async noteLog(path, limit = 200) {
+    const file = repoPath(path), count = Number.isSafeInteger(limit) ? Math.min(500, Math.max(1, limit)) : 200;
+    const { stdout } = await this.run(["log", "--follow", "--no-merges", `-n${count}`, "-M", "--name-status", "-z", "--no-color", "--no-show-signature",
+      `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B`, "HEAD", "--", file], { maxBuffer: LARGE });
+    return parseLog(stdout.toString("utf8"), true).reverse();
+  }
   // paths (optional) limits the diff to those repository paths; give both names of a rename to keep it paired.
   async diff(base, head, paths = []) {
     const only = [...new Set(Array.from(paths || [], repoPath))];
@@ -9868,9 +10630,11 @@ const CAP = 15000, RECENT = 300;
 // Banner previews stay short: the native adapter caps the body at 500 characters, and a lock screen shows less. Items
 // (the titles that notifications name) are cut to about 40 characters.
 const ITEM_CHARS = 40, EXCERPT_CHARS = 120;
-const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent"]);
+// `task` (task updates: a task you created was completed) came with Orbit Collab 0.0.6. Builds before it refuse a
+// `kinds` object that names it, so a saved state leaves `task` out while it is on (the default); see persist().
+const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent", "task"]), LEGACY_KINDS = KINDS.slice(0, 6);
 const STATUSES = ["baseline", "pending", "submitted", "folded", "snoozed", "failed"];
-const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent", "release"];
+const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent", "release", "task"];
 // The activity feed's format: rows of feed 2 are keyed by editing change, so every device of a reader derives the same
 // rows. A bucket of an older feed is rebuilt once (FEED below).
 const FEED = 2;
@@ -9886,7 +10650,7 @@ const DECISION_REASONS = new Set(["expired", "decision-tie", "decision-unanswere
 const TASK_REMINDERS = new Set(["assignment", "deadline"]);
 // While the Git feed is healthy it announces these events with a sender, so their reminders stay quiet.
 const QUIET = new Set(["mention-candidate", "decision-request-candidate", "comment-mention"]);
-const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release" };
+const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release", task: "task" };
 const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review" };
 // The words of every notification name who did what to which item. Each pair is the inbox headline, with the quoted
 // item as {item}, and the banner body, whose banner title is the item itself. Activity reasons: comment relations accept
@@ -9912,6 +10676,7 @@ const REASONS = [
   ["decision-result", ["Decision {item} closed: {outcome}", "Decision closed: {outcome}"]],
   ["agent-finished", ["Your agent asks you to review {item}", "Your agent finished a task: please review"]],
   ["release-published", ["{name} released {item}", "{name} released {title}"]],
+  ["completed-your-task", ["{name} completed your task {item}", "{name} completed your task"]],
 ];
 const TEMPLATES = Object.fromEntries(REASONS.flatMap(([code, pair, alias]) => [[code, pair], ...(alias ? [[alias, pair]] : [])]));
 const UPDATED = ["{name} updated {item}", "{name} updated something that concerns you"], CLOSED = ["Decision {item} closed", "Decision closed"];
@@ -9980,10 +10745,20 @@ const FIELDS = {
   // never text); rows stored before these fields existed load as they are.
   endLine: value => Number.isSafeInteger(value) && value >= 0, lineKey: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
   blockKey: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
+  // An edit row's change (changes.js): the note, the net diff's base and head commits, the editor and the head's time.
+  change: value => validChange(value),
 };
+function validChange(value) {
+  return object(value) && Object.keys(value).sort().join(",") === "at,base,editor,head,path" && typeof value.path === "string" && value.path.length > 0 && value.path.length <= 1024
+    && (value.base === "" || SHA_TEXT(value.base)) && SHA_TEXT(value.head) && validLogin(value.editor) && typeof value.at === "string" && Number.isFinite(Date.parse(value.at)) && value.at.length <= 40;
+}
 const REQUIRED = ["id", "group", "kind", "reason", "at", "count", "read"];
 const SETTINGS = { enabled: value => typeof value === "boolean", previews: value => typeof value === "boolean", foldMinutes: minutes(5), threadFoldMinutes: minutes(1),
   kinds: value => object(value) && Object.entries(value).every(([kind, on]) => KINDS.includes(kind) && typeof on === "boolean") };
+// The kinds as stored: `task` stays out while it is on, so builds before 0.0.6 still read a file (or the team settings
+// Orbit Sync shares) that this build wrote; a missing `task` reads as on.
+const storedKinds = kinds => { const copy = { ...kinds }; if (copy.task !== false) delete copy.task; return copy; };
+const withKinds = kinds => ({ ...Object.fromEntries(KINDS.map(kind => [kind, true])), ...kinds });
 function initialState() {
   return { schema: 3, enabled: true, previews: false, foldMinutes: 30, threadFoldMinutes: 5, kinds: Object.fromEntries(KINDS.map(kind => [kind, true])), actors: {} };
 }
@@ -9996,7 +10771,7 @@ function validCursor(value) {
 function validateState(value) {
   if (!object(value) || Object.keys(value).sort().join(",") !== "actors,enabled,foldMinutes,kinds,previews,schema,threadFoldMinutes" || value.schema !== 3
     || !SETTINGS.enabled(value.enabled) || !SETTINGS.previews(value.previews) || !SETTINGS.foldMinutes(value.foldMinutes) || !SETTINGS.threadFoldMinutes(value.threadFoldMinutes)
-    || !SETTINGS.kinds(value.kinds) || Object.keys(value.kinds).length !== KINDS.length || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
+    || !SETTINGS.kinds(value.kinds) || !LEGACY_KINDS.every(kind => Object.hasOwn(value.kinds, kind)) || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
   for (const [actor, bucket] of Object.entries(value.actors)) {
     if (!validLogin(actor) || !object(bucket) || Object.keys(bucket).sort().join(",") !== "cursor,feed,folds,inbox,rebaseline,receipts,recent" || typeof bucket.rebaseline !== "boolean"
       || !Number.isSafeInteger(bucket.feed) || bucket.feed < 1 || !Array.isArray(bucket.recent) || bucket.recent.length > RECENT || !bucket.recent.every(validRecent)
@@ -10008,7 +10783,8 @@ function validateState(value) {
       if (!HASH.test(id) || !object(entry) || Object.keys(entry).sort().join(",") !== "at,status,until" || !STATUSES.includes(entry.status) || !stamp(entry.at) || !stamp(entry.until)) throw new Error("Invalid notification receipt.");
     }
   }
-  return clone(value);
+  const result = clone(value); result.kinds = withKinds(result.kinds);
+  return result;
 }
 // Schema 1 kept receipts only. Its receipts stay; current reminders are rebaselined quietly at the next refresh,
 // because reminder IDs became stable per subject in schema 2. Schema 2 buckets gain `feed: 1`, so the activity feed
@@ -10053,7 +10829,7 @@ function inboxRow(input, now) {
     let value = input[key];
     if (key === "senders" && Array.isArray(value)) value = [...new Set(value.filter(validLogin))].slice(0, 50);
     if (value === undefined || value === null || value === "" || value === false || value === 0 || (Array.isArray(value) && !value.length) || !FIELDS[key](value)) continue;
-    row[key] = Array.isArray(value) ? [...value] : value;
+    row[key] = Array.isArray(value) ? [...value] : object(value) ? clone(value) : value;
   }
   return row;
 }
@@ -10193,7 +10969,7 @@ class NotificationDelivery {
     this.queue = Promise.resolve(); this.disposed = false;
   }
   serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
-  async persist(next) { validateState(next); await this.save(clone(next)); this.state = next; }
+  async persist(next) { validateState(next); const saved = clone(next); saved.kinds = storedKinds(saved.kinds); await this.save(saved); this.state = next; }
   cursor(actor) { return this.state.actors[actor]?.cursor || null; }
   receipt(actor, id) { return this.state.actors[actor]?.receipts[id] || null; }
   inbox(actor) { const bucket = this.state.actors[actor]; return bucket ? bucket.inbox.map(row => ({ ...clone(row), delivery: bucket.receipts[row.id]?.status || "" })) : []; }
@@ -10211,7 +10987,7 @@ class NotificationDelivery {
     return this.serial(async () => {
       if (!object(patch) || !Object.keys(patch).length || Object.entries(patch).some(([key, value]) => !Object.hasOwn(SETTINGS, key) || !SETTINGS[key](value))) throw new Error("Invalid notification preferences.");
       const next = { ...clone(this.state), ...clone(patch) };
-      if (patch.kinds) next.kinds = { ...this.state.kinds, ...patch.kinds };
+      if (patch.kinds) next.kinds = withKinds({ ...this.state.kinds, ...patch.kinds });
       await this.persist(next);
     });
   }
@@ -10223,12 +10999,23 @@ class NotificationDelivery {
     return this.serial(async () => {
       if (!validLogin(actor) || !this.current(actor, context)) return { status: "unavailable", added: 0, folded: 0, duplicates: 0 };
       const rows = batch?.rows ?? [], notices = batch?.notices ?? [];
-      if (!object(batch) || !Array.isArray(rows) || !Array.isArray(notices) || (batch.cursor !== undefined && !validCursor(batch.cursor))) throw new Error("Invalid activity batch.");
+      if (!object(batch) || !Array.isArray(rows) || !Array.isArray(notices) || (batch.cursor !== undefined && !validCursor(batch.cursor))
+        || (batch.remove !== undefined && !Array.isArray(batch.remove))) throw new Error("Invalid activity batch.");
       const now = this.clock(), next = clone(this.state), fresh = !Object.hasOwn(next.actors, actor), bucket = next.actors[actor] || (next.actors[actor] = emptyActor()), created = new Map();
       const was = { cursor: JSON.stringify(bucket.cursor), feed: bucket.feed, size: bucket.inbox.length };
       // A rebuild starts from an empty inbox; receipts stay, so rows whose IDs did not change stay silent.
       if (batch.reset === true) bucket.inbox = [];
       let added = 0, folded = 0, duplicates = 0, updated = 0;
+      // Rows whose subject went away again (an edit the editor undid: its net diff is empty) leave with their receipts,
+      // so the same change growing again later brings its row back. A replayed batch removes it again.
+      if (Array.isArray(batch.remove) && batch.remove.length) {
+        const gone = new Set(batch.remove.filter(id => FIELDS.id(id)));
+        const kept = bucket.inbox.filter(row => !gone.has(row.id));
+        if (kept.length !== bucket.inbox.length) {
+          for (const row of bucket.inbox) if (gone.has(row.id)) delete bucket.receipts[row.id];
+          bucket.inbox = kept; updated++;
+        }
+      }
       if (Array.isArray(batch.recent)) {
         const recent = batch.recent.filter(validRecent).slice(-RECENT);
         if (JSON.stringify(recent) !== JSON.stringify(bucket.recent)) { bucket.recent = recent; updated++; }
@@ -10408,7 +11195,7 @@ class NotificationDelivery {
   markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
-module.exports = { NotificationDelivery, initialState, validateState, migrateState, validRecent, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };
+module.exports = { NotificationDelivery, initialState, validateState, migrateState, validRecent, validChange, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };
 
 },
 "orbit-collab-core/reminders.js": (module, exports) => {
@@ -10454,8 +11241,10 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   // Agent pages under review: reviewers act on pending and revised pages, the page's authors on requested changes.
   const reviews = pages.filter(page => typeof page?.path === "string").map(page => ({ page, info: reviewState(page.frontmatter) })).filter(({ info }) => info);
   const reviewed = new Set(reviews.filter(({ info }) => info.reviewers.includes(actor)).map(({ page }) => page.path));
-  // A mention or request already turned into a task (sourceId) or a decision (taskId) is one to-do: the result's.
-  const converted = new Set([...tasks.map(r => r.values?.sourceId), ...decisions.map(r => r.values?.taskId)].filter(Boolean));
+  // A mention or request already turned into a task (sourceId), linked to an existing task (mentions) or turned into a
+  // decision (taskId) is one to-do: the result's.
+  const converted = new Set([...tasks.flatMap(r => [r.values?.sourceId, ...(Array.isArray(r.values?.mentions) ? r.values.mentions : [])]),
+    ...decisions.map(r => r.values?.taskId)].filter(Boolean));
   // A page's review decision is that review's vote: the page's review row is its one to-do. A page links it through
   // orbit_review_decision; an approved or out-of-scope page is recognized by the decision's own shape.
   const reviewDecisions = new Set(reviews.map(({ info }) => info.decisionId).filter(Boolean));
@@ -10870,9 +11659,10 @@ module.exports = { ReminderService, collectReminders, openReminderTarget, reveal
 // tombstone stays until it expires, so an older value elsewhere cannot come back). Values are content-free by contract:
 // IDs, logins, paths, times and small flags, never note or comment text. Other members can read these files; they are
 // collaboration records, not secrets.
-const { STORE, assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { place } = __orbitUse("orbit-collab-core/store-layout.js");
 
-const ACCOUNTS_ROOT = `${STORE}/accounts`;
+const ACCOUNTS_ROOT_OF = () => place("accounts");
 const SCHEMA = 1;
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -10883,7 +11673,7 @@ const FILE = /^([a-z][a-z0-9-]{0,31})--([0-9a-f-]{36})\.json$/;
 // account never reaches MAX_BYTES, where readers would ignore the file.
 const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
 
-const accountFolder = login => `${ACCOUNTS_ROOT}/${login}`;
+const accountFolder = login => `${ACCOUNTS_ROOT_OF()}/${login}`;
 const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
 const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 // JSON values only (no undefined, functions, NaN or Infinity), small enough to keep the files small.
@@ -10936,6 +11726,21 @@ class AccountState {
     this.merged = new Map();   // key -> { value, at, device }
     this.generations = new Map();
     this.loading = null; this.timer = null; this.writing = Promise.resolve(); this.dirty = false; this.disposed = false; this.refs = [];
+    LIVE.add(this);
+  }
+  // The store layout switched: Git deleted the legacy files (so `others` lost them) and wrote the new ones before the
+  // marker, while name() still matched layout 1. Every file of the account is read again from the current folder, and
+  // keys whose merged value changed are reported like remote changes.
+  async reload() {
+    if (this.disposed) return;
+    for (const name of this.others.keys()) this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    const before = this.merged;
+    this.others.clear(); this.loading = null;
+    await this.load();
+    if (this.disposed) return;
+    const changed = new Set();
+    for (const key of new Set([...before.keys(), ...this.merged.keys()])) if (JSON.stringify(before.get(key)?.value ?? null) !== JSON.stringify(this.merged.get(key)?.value ?? null)) changed.add(key);
+    if (changed.size) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
   }
   get adapter() { return this.app.vault.adapter; }
   get folder() { return accountFolder(this.login); }
@@ -11107,7 +11912,7 @@ class AccountState {
   async writeText(text) {
     const adapter = this.adapter, path = this.path, base = adapter.getBasePath?.();
     assertPhysicalPath(base, path);
-    for (const folder of [ACCOUNTS_ROOT, this.folder]) if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
+    for (const folder of [ACCOUNTS_ROOT_OF(), this.folder]) if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
     try { if (await adapter.exists(path) && await adapter.read(path) === text) return; } catch { /* Rewritten below. */ }
     let written = false;
     if (base) {
@@ -11126,7 +11931,7 @@ class AccountState {
   async dispose() {
     if (this.disposed) return;
     try { if (this.dirty) await this.flush(); else await this.writing; } catch { /* Reported by flush. */ }
-    this.disposed = true;
+    this.disposed = true; LIVE.delete(this);
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     for (const ref of this.refs) { try { this.app.vault.offref(ref); } catch { /* Already gone. */ } }
     this.refs = []; this.others.clear(); this.merged.clear();
@@ -11142,7 +11947,12 @@ function deviceIdOf(app) {
   } catch { return null; }
 }
 
-module.exports = { AccountState, ACCOUNTS_ROOT, accountFolder, accountPath, validateFile, deviceIdOf };
+// Every live account state of this bundle, so a store layout switch reloads them all (reloadAccountStates).
+const LIVE = new Set();
+function reloadAccountStates() { return Promise.all([...LIVE].map(state => state.reload().catch(() => {}))); }
+module.exports = { AccountState, reloadAccountStates, accountFolder, accountPath, validateFile, deviceIdOf };
+// Read at access time: the place follows the vault's store layout.
+Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, enumerable: true });
 
 },
 "orbit-collab-core/trajectory.js": (module, exports) => {
@@ -12124,7 +12934,14 @@ module.exports = { openTrajectory, renderTrajectory, decisionTimeline, openDecis
 // being edited are held: they are neither shown nor announced until they end. Journal events (comments, decisions) keep
 // their event IDs and are analyzed as they arrive. The cursor is the newest commit before which every change has ended
 // and been analyzed; a device without one (a new device, or the first run of feed 2) backfills the last 30 days quietly.
-const { archivedPath, STORE, within, safePath } = __orbitUse("orbit-collab-core/markdown.js");
+//
+// Edit rows (Orbit Collab 0.0.6): one row per page and editor while the reader has not read it. A later change by the same
+// editor joins that row's episode: it is analyzed as one net diff from the episode's base (the version before the
+// editor's first change) to the newest commit and updates the row in place (same ID: no second banner). When that net
+// diff is empty, because the editor restored the text, the row leaves the inbox. A read row ends its episode; the next
+// change starts a new row.
+const { archivedPath, within, safePath } = __orbitUse("orbit-collab-core/markdown.js");
+const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { rowId, FEED } = __orbitUse("orbit-collab-core/notifications.js");
 const BACKOFF = [5000, 30000, 120000, 300000], PART = 200, GRACE = 120000, DAY = 86400000, BACKFILL_DAYS = 30;
 // A batch over 2,000 paths or 30 seconds is split; a single commit is analyzed whatever its size.
@@ -12135,6 +12952,8 @@ const RUN_BUDGET = 15000, POOL = 4, BULK = 20, INGEST_EVERY = 40, ARRIVALS = 500
 // Analyzed changes are remembered (data.json `recent`) for RECENT_MS by commit time, at most RECENT_MAX: later commits that
 // belong to one of them join it and update its row in place.
 const RECENT_MS = 6 * 3600000, RECENT_MAX = 300;
+// An unread edit row takes later changes of its page and editor for at most a day (the inbox's unread fold).
+const EPISODE_MS = DAY;
 const FATAL = ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"];
 const idle = actor => ({ state: "idle", reason: "", actor, at: 0, failures: 0, since: 0, freshUntil: 0, catchingUp: false });
 class ActivityFeed {
@@ -12171,7 +12990,7 @@ class ActivityFeed {
   }
   allowed(path, api) { try { return Boolean(api.workspace?.allowedSource?.(path)) && !archivedPath(path, this.app); } catch { return false; } }
   // Paths that can carry document activity: visible, in scope, outside the Orbit store.
-  relevant(path, api) { return typeof path === "string" && safePath(path) && !within(path, STORE) && this.allowed(path, api); }
+  relevant(path, api) { return typeof path === "string" && safePath(path) && !inStore(path) && this.allowed(path, api); }
   async once(actor, api, { force = false } = {}) {
     if (this.disposed) return {};
     if (this.status.actor !== actor) { this.status = idle(actor); this.retryAt = 0; }
@@ -12229,7 +13048,7 @@ class ActivityFeed {
     return result;
   }
   // One window base..head: journal events first, then every finished change that is not analyzed yet, then the cursor.
-  async window(actor, api, git, { analyzeBatch, groupChanges }, { base, head, quiet }) {
+  async window(actor, api, git, { analyzeBatch, groupChanges, sameText }, { base, head, quiet }) {
     const memory = this.memory, started = this.clock();
     if (memory.window?.base !== base || memory.window?.head !== head) memory.window = { base, head, commits: await git.log(base, head, { details: true }) };
     const commits = memory.window.commits, index = new Map(commits.map((commit, at) => [commit.sha, at])), now = this.clock();
@@ -12265,9 +13084,11 @@ class ActivityFeed {
     const doneKey = unit => `${unit.key}\0${unit.type === "bulk" ? unit.commit.sha : `${unit.paths[0]}\0${unit.last}`}`;
     const waiting = units.filter(unit => unit.finished && unit.sender !== actor && !memory.done.has(doneKey(unit)));
     memory.held = new Set(units.filter(unit => unit.type === "change" && !unit.finished && unit.sender !== actor).flatMap(unit => unit.paths));
-    let rows = [], notices = [], next = 0, more = false;
+    let rows = [], notices = [], remove = [], next = 0, more = false;
     let memoryDirty = false;
-    const flush = async () => { if (rows.length || notices.length || memoryDirty) { const batch = { rows, notices, quiet, recent: memoryList() }; rows = []; notices = []; memoryDirty = false; await this.ingest(actor, api, batch); } };
+    const flush = async () => {
+      if (rows.length || notices.length || remove.length || memoryDirty) { const batch = { rows, notices, remove, quiet, recent: memoryList() }; rows = []; notices = []; remove = []; memoryDirty = false; await this.ingest(actor, api, batch); }
+    };
     const one = async unit => {
       if (!unit.base) return;
       if (unit.type === "bulk") {
@@ -12278,7 +13099,26 @@ class ActivityFeed {
       const from = index.get(unit.first) ?? 0, to = index.get(unit.last) ?? commits.length - 1, names = new Set(unit.paths);
       const span = commits.slice(from, to + 1).filter(commit => (commit.paths || []).some(entry => names.has(entry.path) || names.has(entry.oldPath)));
       const part = await analyze(unit.base, unit.last, { scope: { paths: unit.paths, sender: unit.sender, key: unit.key, at: unit.at, events: false }, commits: span, limits: UNLIMITED });
-      rows.push(...part.rows); notices.push(...part.notices);
+      const episode = this.episode(actor, unit, rows);
+      let edits = part.rows.filter(row => row.kind === "edit");
+      if (episode) {
+        // The episode's net diff, from the version before the editor's first change: every commit since then counts, so
+        // Git reads the whole range (blame still tells other members' lines apart).
+        const names = [...new Set([...unit.paths, episode.path, episode.change.path])];
+        const net = await analyze(episode.change.base, unit.last, { scope: { paths: names, sender: unit.sender, key: unit.key, at: unit.at, events: false }, limits: UNLIMITED });
+        edits = net.rows.filter(row => row.kind === "edit").slice(0, 1).map(row => ({ ...row, id: episode.id }));
+        notices.push(...net.notices);
+      }
+      // A change that joined an episode drops the row it made on its own before (it grew into the episode's row). When the
+      // analysis finds no edit row, the row goes only if the editor's change is really undone: the page at the episode's
+      // base says the same as at the newest commit. Otherwise (a deletion while the reader also edited the page, a change
+      // that does not touch the reader's lines) the existing row stays as it is. Rows of this run that are not ingested
+      // yet are replaced or dropped here too.
+      const own = unit.paths.map(path => rowId(actor, "edit", path, unit.sender, unit.key)), kept = new Set(edits.map(row => row.id));
+      const undone = !edits.length && await this.restored(git, sameText, episode ? episode.change.base : unit.base, unit.last, [...unit.paths, ...(episode ? [episode.path, episode.change.path] : [])]);
+      const gone = edits.length || undone ? [...own, ...(episode ? [episode.id] : [])].filter(id => !kept.has(id)) : [], drop = new Set([...gone, ...kept]);
+      rows = rows.filter(row => !drop.has(row.id));
+      rows.push(...part.rows.filter(row => row.kind !== "edit"), ...edits); notices.push(...part.notices); remove.push(...gone);
     };
     const failed = (unit, error) => {
       if (FATAL.includes(error?.code)) throw error;
@@ -12287,7 +13127,14 @@ class ActivityFeed {
     while (next < waiting.length) {
       if (this.disposed || !this.current(actor, api)) throw new Error("Identity changed during Git analysis; the cursor was kept.");
       if (this.clock() - started > RUN_BUDGET) { more = true; break; }
-      const slice = waiting.slice(next, next + POOL); next += slice.length;
+      // Changes of one page and editor run one after the other, so a later one finds the row of the earlier one (its episode).
+      const slice = [], busy = new Set();
+      while (next < waiting.length && slice.length < POOL) {
+        const unit = waiting[next], keys = unit.type === "change" ? unit.paths.map(path => `${unit.sender}\0${path}`) : [];
+        if (slice.length && keys.some(key => busy.has(key))) break;
+        for (const key of keys) busy.add(key);
+        slice.push(unit); next++;
+      }
       const outcomes = await Promise.allSettled(slice.map(unit => one(unit)));
       outcomes.forEach((outcome, at) => { if (outcome.status === "rejected") failed(slice[at], outcome.reason); memory.done.add(doneKey(slice[at])); remember(slice[at]); memoryDirty = true; });
       if (rows.length + notices.length >= INGEST_EVERY) await flush();
@@ -12302,6 +13149,32 @@ class ActivityFeed {
     else if (!settled && !cursor) await this.ingest(actor, api, { cursor: { head: base, at: this.clock() } });
     if (quiet) memory.backfill = null;
     return { more };
+  }
+  // Whether the note reads the same at base and head (sameText): its first name found at each commit. A missing version
+  // (created, deleted) or an unreadable one is never "the same".
+  async restored(git, sameText, base, head, names) {
+    if (!base || !head || typeof sameText !== "function") return false;
+    const list = [...new Set(names.filter(Boolean))], specs = list.flatMap(path => [`${base}:${path}`, `${head}:${path}`]);
+    let blobs;
+    try { blobs = await git.blobs(specs); } catch (error) { if (FATAL.includes(error?.code)) throw error; return false; }
+    const first = commit => list.map(path => blobs.get(`${commit}:${path}`)).find(blob => typeof blob?.text === "string")?.text;
+    return sameText(first(base), first(head));
+  }
+  // The unread edit row of the change's page and editor that the change joins, or null: same sender (a login), one of the
+  // change's paths, a base to diff from, not the change's own row, at most EPISODE_MS older than the change, and unread on
+  // every device of the account (the read marks). Read timing can differ between devices for a moment; once the marks
+  // arrive every device agrees again for later changes.
+  episode(actor, unit, pending = []) {
+    if (!unit.sender || unit.sender.startsWith("email:")) return null;
+    const bucket = this.delivery.state.actors[actor];
+    // Rows of this run that are not ingested yet count first (they are unread).
+    const listed = new Set(pending.map(row => row.id)), inbox = [...pending, ...(bucket?.inbox || []).filter(row => !listed.has(row.id))];
+    const names = new Set(unit.paths), own = new Set(unit.paths.map(path => rowId(actor, "edit", path, unit.sender, unit.key)));
+    const read = row => { if (listed.has(row.id)) return false; try { return Boolean(this.delivery.shared?.read?.(row)); } catch { return row.read === true; } };
+    const first = unit.firstAt || unit.at;
+    const found = inbox.filter(row => row.kind === "edit" && row.sender === unit.sender && (names.has(row.path) || names.has(row.change?.path)) && row.change?.base
+      && !own.has(row.id) && row.at <= unit.at && first - row.at < EPISODE_MS && !read(row)).sort((a, b) => b.at - a.at)[0];
+    return found || null;
   }
   // The newest commit of the chain base -> head that has none of the open changes' first commits among its ancestors
   // (that only grows towards base, so a binary search finds it); head when nothing is open, null when none qualifies.
@@ -12365,6 +13238,506 @@ class ActivityFeed {
   dispose() { this.disposed = true; }
 }
 module.exports = { ActivityFeed };
+
+},
+"orbit-collab-core/changes.js": (module, exports) => {
+"use strict";
+// Document changes (Orbit Collab 0.0.6): what other members changed in a note, the net diff of a change, and the
+// temporary highlight of changed passages. The contract between Orbit Notify (edit rows), Orbit Comments (the changes
+// button beside the comment chip, and the diff view) and Orbit Identity.
+//
+// A change, as Notify's edit rows carry it (`row.change`) and as the functions below take it:
+//   { path, base, head, editor, at }
+//   path    the note's vault path at `head`
+//   base    the commit before the editor's first change of this editing episode ("" when the editor created the note)
+//   head    the newest commit of the episode
+//   editor  the editor's GitHub login
+//   at      the ISO time of `head`
+//
+// revealChange(app, change, options?) → Promise<boolean>
+//   Opens `change.path` (reusing a leaf that shows it) and flashes the passages that base → head added or changed for a
+//   few seconds, the first one scrolled into view. Resolves false, after opening the note at `options.line` (0-based,
+//   as reveal.js counts lines; else its top), when the commits are unavailable or nothing changed; the note is opened in
+//   every case where it exists, so callers never open it again.
+// openChanges(app, path, options?) → Promise<void>
+//   Opens the diff view of a note: its changes by editor and time, newest first, and the net diff of the selected one.
+//   `options.change` selects a change first.
+//
+// Further helpers: listChanges(app, path) reads a note's changes from Git (read-only), lastSeen/markSeen keep when the
+// member last looked at a note's changes (device-local, per account), and readChange(app, change) reads both versions.
+// Git is only read: rev-parse, log, diff and cat-file.
+const { normalize } = __orbitUse("orbit-collab-core/excerpt.js");
+const { lineDiff, diffKeys } = __orbitUse("orbit-collab-core/diff.js");
+const { GitHistory, gitBinary } = __orbitUse("orbit-collab-core/git-history.js");
+const { parseTrailers } = __orbitUse("orbit-collab-core/editing.js");
+const { revealInNote, flashChanges, flashSections, CHANGE_MS } = __orbitUse("orbit-collab-core/reveal.js");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+// The diff view groups one editor's consecutive commits to the note less than VIEW_GAP apart into one change, so a
+// morning's editing reads as one entry even when it spanned several sessions.
+const VIEW_GAP = 30 * 60000, LIMIT = 100, SHOWN = 40, CONTEXT = 3, SEEN_KEY = "orbit-changes-seen", SEEN_MAX = 1000;
+const STYLE_ID = "orbit-changes-style";
+
+function validChange(change) {
+  return Boolean(change) && typeof change === "object" && typeof change.path === "string" && change.path.length > 0
+    && (change.base === "" || SHA.test(change.base || "")) && SHA.test(change.head || "");
+}
+async function withGit(app, work) {
+  const root = app?.vault?.adapter?.getBasePath?.();
+  if (typeof root !== "string" || !root) throw new Error(t("Changes need a desktop vault that is a Git repository."));
+  const git = new GitHistory({ root, gitPath: await gitBinary(app) });
+  try { return await work(git); } finally { try { git.dispose(); } catch { /* Already closed. */ } }
+}
+const blobText = (blobs, spec) => { const blob = spec ? blobs.get(spec) : null; return typeof blob?.text === "string" ? normalize(blob.text) : null; };
+
+// Where HEAD is now and which paths changed since `from` (both names of a rename): { head, paths } with paths null when
+// that cannot be told (no `from`, rewritten history). Read only: rev-parse and diff --raw.
+async function movedPaths(app, from) {
+  return withGit(app, async git => {
+    const head = await git.head();
+    if (!head || !SHA.test(from || "") || from === head) return { head, paths: from === head ? new Set() : null };
+    if (!(await git.exists(from))) return { head, paths: null };
+    const paths = new Set();
+    for (const entry of await git.diff(from, head)) { paths.add(entry.path); if (entry.oldPath) paths.add(entry.oldPath); }
+    return { head, paths };
+  });
+}
+// A note's changes, newest first: [{ path, oldPath, base, head, editor, at, firstAt, commits }]. path is the note's name
+// at head, oldPath its name at base ("" when the change created it). Commits by authors without a GitHub noreply address
+// count with editor "".
+async function listChanges(app, path, { limit = LIMIT } = {}) {
+  return withGit(app, async git => {
+    const commits = await git.noteLog(path, limit), changes = [];
+    let open = null;
+    for (const commit of commits) {
+      const entry = commit.paths[0] || { status: "M", path, oldPath: path }, editor = commit.login || "";
+      const session = parseTrailers(commit.message).find(item => item.path === entry.path)?.session || "";
+      // A change holds only its editor's work: it ends where another commit (a merge, another member's commit to any
+      // file) came in between, so base..head never carries someone else's merged text.
+      const joins = open && open.editor === editor && editor && commit.parents[0] === open.head && (commit.at - open.last < VIEW_GAP || (session && session === open.session));
+      if (!joins) {
+        open = { path: entry.path, oldPath: entry.status === "A" ? "" : entry.oldPath || entry.path, base: entry.status === "A" ? "" : commit.parents[0] || "",
+          head: commit.sha, editor, at: commit.at, firstAt: commit.at, last: commit.at, session, commits: 0 };
+        changes.push(open);
+      }
+      open.path = entry.path; open.head = commit.sha; open.last = commit.at; open.at = commit.at; open.session = session || open.session; open.commits++;
+      if (entry.status === "D") open = null;
+    }
+    return changes.reverse().map(({ last, session, at, firstAt, ...change }) => ({ ...change, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString() }));
+  });
+}
+// Both versions of a change as LF text: { before, after, oldPath } (before is "" for a created note, after null when
+// head no longer has the note). The name at base comes from the change, else from Git's rename detection.
+async function readChange(app, change) {
+  if (!validChange(change)) throw new Error(t("This change is unavailable."));
+  return withGit(app, async git => {
+    let oldPath = typeof change.oldPath === "string" ? change.oldPath : change.path;
+    const specs = [change.base && oldPath ? `${change.base}:${oldPath}` : "", `${change.head}:${change.path}`].filter(Boolean);
+    let blobs = await git.blobs(specs);
+    if (change.base && oldPath && blobs.get(`${change.base}:${oldPath}`)?.missing) {
+      const moved = (await git.diff(change.base, change.head)).find(entry => entry.path === change.path && entry.status === "R");
+      oldPath = moved?.oldPath || "";
+      if (oldPath) blobs = new Map([...blobs, ...await git.blobs([`${change.base}:${oldPath}`])]);
+    }
+    const before = change.base && oldPath ? blobText(blobs, `${change.base}:${oldPath}`) : "", after = blobText(blobs, `${change.head}:${change.path}`);
+    if (before === null && blobs.get(`${change.base}:${oldPath}`)?.tooLarge) throw new Error(t("This note is over 1 MiB, so its changes are not shown."));
+    return { before: before ?? "", after, oldPath };
+  });
+}
+// The sizes of many changes in one Git read: Map(change → { added, removed }); a change whose versions cannot be read
+// (a rename not recorded in the change, a large file) is left out.
+async function changeSizes(app, changes) {
+  const valid = changes.filter(validChange), result = new Map();
+  if (!valid.length) return result;
+  return withGit(app, async git => {
+    const specs = valid.flatMap(change => [change.base && change.oldPath ? `${change.base}:${change.oldPath}` : "", `${change.head}:${change.path}`]).filter(Boolean);
+    const blobs = await git.blobs(specs);
+    for (const change of valid) {
+      const before = change.base && change.oldPath ? blobText(blobs, `${change.base}:${change.oldPath}`) : "", after = blobText(blobs, `${change.head}:${change.path}`);
+      if (before !== null && after !== null) result.set(change, sizes(lineDiff(before, after)));
+    }
+    return result;
+  });
+}
+// Lines added and removed (blank lines do not count).
+function sizes(diff) {
+  let added = 0, removed = 0;
+  for (const h of diff.hunks) {
+    for (let i = h.a0; i < h.a1; i++) if (diff.a[i].trim()) removed++;
+    for (let j = h.b0; j < h.b1; j++) if (diff.b[j].trim()) added++;
+  }
+  return { added, removed };
+}
+// The front matter's last line (0-based, -1 without one): highlights skip it (Identity keeps Author and updated there).
+function frontmatterEnd(lines) {
+  if (lines[0] !== "---") return -1;
+  for (let i = 1; i < lines.length; i++) if (lines[i] === "---" || lines[i] === "...") return i;
+  return -1;
+}
+// What head added or changed, in head's lines: { lines: [line], marks: [{ line, from, to }] } (words of lines that were
+// replaced one for one, whole lines otherwise), and where a pure deletion happened (`gaps`).
+function headMarks(diff) {
+  const lines = new Set(), marks = [], gaps = [], skip = frontmatterEnd(diff.b);
+  for (const h of diff.hunks) {
+    if (h.b1 === h.b0) { gaps.push(h.b0); continue; }
+    const paired = new Map((h.words || []).map(pair => [pair.b, pair]));
+    for (let j = h.b0; j < h.b1; j++) {
+      if (j <= skip || !diff.b[j].trim()) continue;
+      const pair = paired.get(j);
+      if (pair && pair.added.length && pair.added.every(([from, to]) => to - from < diff.b[j].length)) for (const [from, to] of pair.added) marks.push({ line: j, from, to });
+      else if (!pair || pair.added.length || pair.removed.length) lines.add(j);
+    }
+  }
+  return { lines: [...lines], marks, gaps: gaps.filter(line => line > skip) };
+}
+// Head's lines in the current text (a second diff when the note changed since head): line → current line, for the
+// lines that are still the same.
+function lineMap(head, current) {
+  const map = new Map();
+  if (head.length === current.length && head.every((line, index) => line === current[index])) { head.forEach((_, index) => map.set(index, index)); return map; }
+  const key = line => line.replace(/\s+$/, "");
+  let a = 0, b = 0;
+  for (const h of [...diffKeys(head.map(key), current.map(key)), { a0: head.length, a1: head.length, b0: current.length, b1: current.length }]) {
+    while (a < h.a0 && b < h.b0) map.set(a++, b++);
+    a = h.a1; b = h.b1;
+  }
+  return map;
+}
+
+// ----- Seen marks: when the member last looked at a note's changes, on this device, per account. -----
+function seenStore(app) {
+  let value = null;
+  try { value = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(SEEN_KEY) : null; } catch { value = null; }
+  if (value && typeof value === "object" && value.notes && typeof value.notes === "object" && Number.isSafeInteger(value.since)) return value;
+  // The first run here: changes before now count as seen, so an update does not mark every old change as new.
+  const fresh = { since: Date.now(), notes: {} }; saveSeen(app, fresh);
+  return fresh;
+}
+function saveSeen(app, value) {
+  const entries = Object.entries(value.notes).filter(([, at]) => Number.isSafeInteger(at)).sort((a, b) => b[1] - a[1]).slice(0, SEEN_MAX);
+  try { app?.saveLocalStorage?.(SEEN_KEY, { since: value.since, notes: Object.fromEntries(entries) }); } catch { /* Seen marks are a convenience. */ }
+}
+// When `actor` last looked at `path`'s changes (ms): when they opened the diff view or (Orbit Comments) the note.
+function lastSeen(app, actor, path) {
+  const store = seenStore(app), at = store.notes[`${actor || ""}\0${path}`];
+  return Number.isSafeInteger(at) ? at : store.since;
+}
+function markSeen(app, actor, path, at = Date.now()) {
+  const store = seenStore(app); store.notes[`${actor || ""}\0${path}`] = at; saveSeen(app, store);
+}
+
+// ----- Highlight in the note -----
+async function revealChange(app, change, options = {}) {
+  const line = Number.isSafeInteger(options?.line) && options.line >= 0 ? options.line : undefined;
+  const fallback = async () => {
+    try { if (change?.path && app.vault.getAbstractFileByPath(change.path)) await revealInNote(app, { path: change.path, line, flash: line !== undefined }); }
+    catch { /* The note is gone; the caller says so. */ }
+    return false;
+  };
+  if (!validChange(change) || !app?.vault?.getAbstractFileByPath?.(change.path)) return fallback();
+  let texts;
+  try { texts = await readChange(app, change); } catch { return fallback(); }
+  if (texts.after === null) return fallback();
+  const diff = lineDiff(texts.before, texts.after), found = headMarks(diff);
+  if (!found.lines.length && !found.marks.length && !found.gaps.length) return fallback();
+  const first = Math.min(...[...found.lines, ...found.marks.map(mark => mark.line), ...found.gaps]);
+  // Open at the first change without the ordinary flash; the change highlight follows once the view shows the note.
+  let opened;
+  try { opened = await revealInNote(app, { path: change.path, line: first, flash: false }, { focus: options.focus !== false }); } catch { return fallback(); }
+  if (!opened?.ok) return fallback();
+  const leaf = app.workspace.getLeavesOfType?.("markdown").find(item => item.view?.file?.path === change.path), view = leaf?.view, mode = view?.getMode?.();
+  let current;
+  if (mode === "source" && view.editor?.cm) current = normalize(view.editor.cm.state.doc.toString());
+  else { try { current = normalize(await app.vault.cachedRead(view?.file || app.vault.getAbstractFileByPath(change.path))); } catch { current = texts.after; } }
+  const map = lineMap(diff.b, current.split("\n"));
+  const lines = found.lines.map(item => map.get(item)).filter(Number.isInteger);
+  // A deletion shows where the text was: the line after it (or before it at the end).
+  for (const gap of found.gaps) { const at = map.get(Math.min(gap, diff.b.length - 1)) ?? map.get(gap - 1); if (Number.isInteger(at) && !found.lines.length && !found.marks.length) lines.push(at); }
+  const marks = found.marks.map(mark => ({ ...mark, line: map.get(mark.line) })).filter(mark => Number.isInteger(mark.line));
+  const ms = Number.isSafeInteger(options?.flashMs) ? options.flashMs : CHANGE_MS;
+  try {
+    if (mode === "source" && view.editor?.cm) return flashChanges(view.editor.cm, { lines, marks }, ms) > 0;
+    if (mode === "preview") return (await flashSections(view, [...lines, ...marks.map(mark => mark.line)], ms)) > 0;
+  } catch { /* The note is open; nothing to flash. */ }
+  return false;
+}
+
+// ----- The diff view -----
+function el(parent, tag, className = "", text) {
+  const node = parent.ownerDocument.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  parent.appendChild(node); return node;
+}
+function ensureStyle(doc) {
+  if (!doc || doc.getElementById?.(STYLE_ID)) return;
+  const style = doc.createElement("style"); style.id = STYLE_ID;
+  style.textContent = `.modal.orbit-ui-modal.orbit-changes-modal { --orbit-ui-modal-width: 960px; }
+.orbit-changes { display: grid; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); gap: 12px; min-height: min(60vh, 520px); }
+.orbit-changes-list { display: flex; flex-direction: column; gap: 2px; max-height: min(66vh, 620px); overflow-y: auto; padding-inline-end: 4px; }
+.orbit-changes-item { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px 8px; width: 100%; height: auto; padding: 6px 8px; border: 1px solid transparent; border-radius: var(--radius-m, 8px); background: none; box-shadow: none; color: var(--text-normal); text-align: start; cursor: pointer; }
+.orbit-changes-item:hover { background: var(--background-modifier-hover); }
+.orbit-changes-item.is-selected { border-color: hsla(var(--interactive-accent-hsl), .45); background: hsla(var(--interactive-accent-hsl), .1); }
+.orbit-changes-item:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus, 0 0 0 2px var(--interactive-accent)); }
+.orbit-changes-who { display: inline-flex; grid-row: span 2; }
+.orbit-changes-who .orbit-person { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }
+.orbit-changes-since-icon { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: hsla(var(--interactive-accent-hsl), .16); color: var(--text-accent); }
+.orbit-changes-since-icon svg { width: 13px; height: 13px; }
+.orbit-changes-name { overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-changes-meta { display: flex; gap: 6px; color: var(--text-muted); font-size: 11.5px; white-space: nowrap; }
+.orbit-changes-size { font-variant-numeric: tabular-nums; }
+.orbit-changes-size .is-added { color: var(--color-green); }
+.orbit-changes-size .is-removed { color: var(--color-red); }
+.orbit-changes-unseen { width: 7px; height: 7px; border-radius: 50%; background: var(--interactive-accent); align-self: center; }
+.orbit-changes-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.orbit-changes-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.orbit-changes-head-title { flex: 1 1 auto; min-width: 0; font-weight: 600; }
+.orbit-changes-diff { max-height: min(60vh, 560px); overflow: auto; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m, 8px); background: var(--background-primary); font: 12.5px / 1.55 var(--font-monospace); }
+.orbit-changes-line { display: grid; grid-template-columns: 3.2em 3.2em 1.4em minmax(0, 1fr); min-width: max-content; }
+.orbit-changes-line > span { padding-inline: 4px; white-space: pre-wrap; }
+.orbit-changes-line > .orbit-changes-number { color: var(--text-faint); text-align: end; user-select: none; }
+.orbit-changes-line > .orbit-changes-sign { color: var(--text-faint); text-align: center; user-select: none; }
+.orbit-changes-line.is-added { background: rgba(var(--color-green-rgb), .1); }
+.orbit-changes-line.is-added > .orbit-changes-sign { color: var(--color-green); }
+.orbit-changes-line.is-removed { background: rgba(var(--color-red-rgb), .09); }
+.orbit-changes-line.is-removed > .orbit-changes-text { color: var(--text-muted); text-decoration: line-through; text-decoration-color: rgba(var(--color-red-rgb), .6); }
+.orbit-changes-line.is-removed > .orbit-changes-sign { color: var(--color-red); }
+.orbit-changes-text ins { border-radius: 3px; background: rgba(var(--color-green-rgb), .3); color: inherit; text-decoration: none; }
+.orbit-changes-text del { border-radius: 3px; background: rgba(var(--color-red-rgb), .26); color: inherit; }
+.orbit-changes-fold { display: block; width: 100%; height: auto; padding: 2px 8px; border: 0; border-block: 1px dashed var(--background-modifier-border); border-radius: 0; background: var(--background-secondary); box-shadow: none; color: var(--text-muted); font: 11.5px / 1.6 var(--font-interface); text-align: start; cursor: pointer; }
+.orbit-changes-fold:hover { color: var(--text-normal); }
+.orbit-changes-note { color: var(--text-muted); font-size: 12.5px; }
+@media (max-width: 720px) {
+  .orbit-changes { grid-template-columns: minmax(0, 1fr); }
+  .orbit-changes-list { flex-direction: row; max-height: none; overflow-x: auto; }
+  .orbit-changes-item { width: auto; min-width: 180px; }
+}`;
+  (doc.head || doc.documentElement)?.appendChild(style);
+}
+const label = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
+function when(at) {
+  const time = Date.parse(at || "");
+  if (!Number.isFinite(time)) return "";
+  const seconds = Math.round((time - Date.now()) / 1000), size = Math.abs(seconds);
+  if (size < 45) return t("Just now");
+  const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, step]) => size >= step) || ["minute", 60];
+  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); } catch { return new Date(time).toLocaleString(); }
+}
+function sizeText(parent, size) {
+  const box = el(parent, "span", "orbit-changes-size");
+  if (!size) return box;
+  el(box, "span", "is-added", `+${size.added}`); box.append(" "); el(box, "span", "is-removed", `−${size.removed}`);
+  return box;
+}
+// One line with its word highlights (ranges of changed characters) as <ins> or <del>.
+function lineText(parent, text, ranges, tag) {
+  const span = el(parent, "span", "orbit-changes-text");
+  let at = 0;
+  for (const [from, to] of ranges || []) { if (from > at) span.append(text.slice(at, from)); el(span, tag, "", text.slice(from, to)); at = to; }
+  if (at < text.length) span.append(text.slice(at));
+  if (!text) span.append("​");
+  return span;
+}
+// The net diff as rows: changed lines with CONTEXT unchanged lines around them; a longer unchanged run folds into a
+// button that shows it. Line numbers are those of base (left) and head (right).
+function renderDiff(container, diff) {
+  container.replaceChildren();
+  if (!diff.hunks.length) { el(container, "p", "orbit-changes-note", t("No difference: the text is as it was before this change.")).style.padding = "8px 10px"; return; }
+  const row = (target, kind, oldNo, newNo, text, ranges) => {
+    const line = el(target, "div", `orbit-changes-line is-${kind}`);
+    el(line, "span", "orbit-changes-number", oldNo ? String(oldNo) : ""); el(line, "span", "orbit-changes-number", newNo ? String(newNo) : "");
+    el(line, "span", "orbit-changes-sign", kind === "added" ? "+" : kind === "removed" ? "−" : "");
+    lineText(line, text, ranges, kind === "added" ? "ins" : "del");
+  };
+  // Unchanged head lines from..to; `shift` turns a head line into its base line.
+  const same = (target, from, to, shift) => { for (let j = from; j < to; j++) row(target, "context", j - shift + 1, j + 1, diff.b[j]); };
+  const fold = (from, to, shift) => {
+    if (to <= from) return;
+    const button = el(container, "button", "orbit-changes-fold", t("{count} unchanged lines", { count: to - from })); button.type = "button";
+    button.addEventListener("click", () => {
+      const holder = container.ownerDocument.createElement("div"); holder.className = "orbit-changes-unfolded";
+      same(holder, from, to, shift); button.replaceWith(holder);
+    });
+  };
+  // An unchanged run between two hunks (or before the first, after the last): CONTEXT lines on each side that touches
+  // a hunk, the rest folded.
+  const run = (from, to, shift, before, after) => {
+    const head = before ? Math.min(to, from + CONTEXT) : from, tail = after ? Math.max(head, to - CONTEXT) : to;
+    same(container, from, head, shift); fold(head, tail, shift); same(container, tail, to, shift);
+  };
+  let b = 0, shift = 0;
+  diff.hunks.forEach((h, index) => {
+    run(b, h.b0, shift, index > 0, true);
+    const removed = new Map((h.words || []).map(pair => [pair.a, pair])), added = new Map((h.words || []).map(pair => [pair.b, pair]));
+    for (let i = h.a0; i < h.a1; i++) row(container, "removed", i + 1, 0, diff.a[i], removed.get(i)?.removed);
+    for (let j = h.b0; j < h.b1; j++) row(container, "added", 0, j + 1, diff.b[j], added.get(j)?.added);
+    shift += (h.b1 - h.b0) - (h.a1 - h.a0); b = h.b1;
+  });
+  run(b, diff.b.length, shift, true, false);
+}
+
+function identityApi(app) { const api = app?.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; }
+function actorOf(app) { try { const login = identityApi(app)?.getActor?.(); return typeof login === "string" && LOGIN.test(login) ? login : ""; } catch { return ""; } }
+
+async function openChanges(app, path, options = {}) {
+  const { Modal, setIcon } = require("obsidian");
+  if (typeof path !== "string" || !path) throw new Error(t("This change is unavailable."));
+  const actor = actorOf(app), since = Number.isSafeInteger(options?.since) ? options.since : lastSeen(app, actor, path);
+  class ChangesModal extends Modal {
+    onOpen() {
+      this.modalEl.classList.add("orbit-ui-modal", "orbit-changes-modal");
+      ensureStyle(this.modalEl.ownerDocument);
+      const name = path.split("/").at(-1).replace(/\.md$/i, "");
+      this.titleEl?.setText?.(t("Changes to {name}", { name }));
+      this.modalEl.setAttribute("aria-label", t("Changes to {name}", { name }));
+      const root = el(this.contentEl, "div", "orbit-changes");
+      this.list = el(root, "div", "orbit-changes-list"); this.list.setAttribute("role", "listbox"); this.list.setAttribute("aria-label", t("Changes"));
+      this.main = el(root, "section", "orbit-changes-main");
+      el(this.list, "p", "orbit-changes-note", t("Loading changes…"));
+      this.cache = new Map();
+      this.list.addEventListener("keydown", event => {
+        if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+        const items = [...this.list.querySelectorAll(".orbit-changes-item")], at = items.indexOf(this.list.ownerDocument.activeElement);
+        const next = items[Math.max(0, Math.min(items.length - 1, at + (event.key === "ArrowDown" ? 1 : -1)))];
+        if (next) { event.preventDefault(); next.focus(); next.click(); }
+      });
+      void this.load();
+    }
+    onClose() { this.contentEl.replaceChildren(); this.closed = true; }
+    async load() {
+      let all;
+      try { all = await listChanges(app, path); } catch (error) { this.fail(error); return; }
+      if (this.closed) return;
+      markSeen(app, actor, path); options.onSeen?.();
+      const others = all.filter(change => change.editor !== actor).slice(0, SHOWN), unseen = others.filter(change => Date.parse(change.at) > since);
+      const latest = all[0];
+      this.entries = [];
+      // Every change by others since the member last looked, as one net diff up to the note's newest commit.
+      if (unseen.length && latest) {
+        const oldest = unseen.at(-1);
+        this.entries.push({ since: true, change: { path: latest.path, oldPath: oldest.oldPath, base: oldest.base, head: latest.head, editor: "", at: latest.at }, count: unseen.length });
+      }
+      for (const change of others) this.entries.push({ change, unseen: unseen.includes(change) });
+      const wanted = options?.change;
+      if (validChange(wanted) && !this.entries.some(entry => entry.change.head === wanted.head && entry.change.base === wanted.base)) {
+        const known = others.find(change => change.head === wanted.head);
+        this.entries.unshift({ change: { ...wanted, oldPath: known?.oldPath ?? wanted.path } });
+      }
+      this.renderList();
+      // Sizes for the list, in one Git read; the selected change's own diff fills its size in any case.
+      void changeSizes(app, this.entries.map(entry => entry.change)).then(found => {
+        if (this.closed) return;
+        for (const entry of this.entries) {
+          const size = found.get(entry.change);
+          if (!size || entry.size) continue;
+          entry.size = size; const fresh = sizeText(entry.sizeEl.parentNode, size); entry.sizeEl.replaceWith(fresh); entry.sizeEl = fresh;
+        }
+      }, () => {});
+      const pick = validChange(wanted) ? this.entries.find(entry => entry.change.head === wanted.head && (entry.change.base === wanted.base || !wanted.base)) : null;
+      if (!this.entries.length) { this.main.replaceChildren(); el(this.main, "div", "orbit-ui-empty", t("No other member has changed this note yet.")); return; }
+      void this.select(pick || this.entries[0]);
+    }
+    fail(error) {
+      if (this.closed) return;
+      this.list.replaceChildren(); this.main.replaceChildren();
+      el(this.main, "div", "orbit-ui-banner", error?.message || t("Git could not read this note's history.")).dataset.tone = "error";
+    }
+    renderList() {
+      const api = identityApi(app), members = (() => { try { return api?.getMembers?.() || []; } catch { return []; } })();
+      this.list.replaceChildren(); this.items = new Map();
+      for (const entry of this.entries) {
+        const item = el(this.list, "button", "orbit-changes-item"); item.type = "button"; item.setAttribute("role", "option");
+        const who = el(item, "span", "orbit-changes-who");
+        if (entry.since) setIcon(el(who, "span", "orbit-changes-since-icon"), "history");
+        else { try { api?.renderPerson?.(who, entry.change.editor, { members }); } catch { /* Avatars are optional. */ } }
+        const title = el(item, "span", "orbit-changes-name", entry.since ? t("Since you last looked") : label(members, entry.change.editor));
+        const meta = el(item, "span", "orbit-changes-meta");
+        if (entry.since) el(meta, "span", "", t("{count} changes", { count: entry.count }));
+        else el(meta, "time", "", when(entry.change.at)).dateTime = entry.change.at;
+        entry.sizeEl = sizeText(meta, entry.size);
+        if (entry.unseen) { const dot = el(meta, "span", "orbit-changes-unseen"); dot.setAttribute("aria-label", t("New")); }
+        item.setAttribute("aria-label", `${title.textContent} · ${meta.textContent}`);
+        item.addEventListener("click", () => { void this.select(entry); });
+        this.items.set(entry, item);
+      }
+    }
+    async diffOf(entry) {
+      const key = `${entry.change.base}:${entry.change.head}:${entry.change.path}`;
+      if (!this.cache.has(key)) this.cache.set(key, readChange(app, entry.change).then(texts => lineDiff(texts.before, texts.after ?? "")));
+      return this.cache.get(key);
+    }
+    async select(entry) {
+      this.selected = entry;
+      for (const [other, item] of this.items) { item.classList.toggle("is-selected", other === entry); item.setAttribute("aria-selected", String(other === entry)); }
+      const api = identityApi(app), members = (() => { try { return api?.getMembers?.() || []; } catch { return []; } })();
+      this.main.replaceChildren();
+      const head = el(this.main, "header", "orbit-changes-head");
+      el(head, "span", "orbit-changes-head-title", entry.since ? t("Changes since you last looked") : t("{name} · {time}", { name: label(members, entry.change.editor), time: when(entry.change.at) }));
+      const sizeHolder = el(head, "span", "");
+      const reveal = el(head, "button", "orbit-ui-btn mod-primary mod-small"); reveal.type = "button";
+      setIcon(el(reveal, "span", ""), "highlighter"); el(reveal, "span", "", t("Highlight in the note"));
+      reveal.addEventListener("click", () => { this.close(); void revealChange(app, entry.change).then(ok => { if (!ok) options.onUnavailable?.(); }); });
+      const body = el(this.main, "div", "orbit-changes-diff"); el(body, "p", "orbit-changes-note", t("Loading changes…")).style.padding = "8px 10px";
+      let diff;
+      try { diff = await this.diffOf(entry); } catch (error) { if (this.selected === entry) { body.replaceChildren(); el(body, "p", "orbit-changes-note", error?.message || t("Git could not read this note's history.")).style.padding = "8px 10px"; } return; }
+      if (this.closed || this.selected !== entry) return;
+      entry.size = sizes(diff); sizeText(sizeHolder, entry.size);
+      const listed = entry.sizeEl; if (listed && !listed.childNodes.length) { const fresh = sizeText(listed.parentNode, entry.size); listed.replaceWith(fresh); entry.sizeEl = fresh; }
+      renderDiff(body, diff);
+      body.querySelector(".orbit-changes-line.is-added, .orbit-changes-line.is-removed")?.scrollIntoView?.({ block: "center" });
+    }
+  }
+  // Opened after the current event (a click on the changes button) has finished, so nothing in that event reaches it.
+  await new Promise(resolve => setTimeout(resolve, 0));
+  new ChangesModal(app).open();
+}
+
+module.exports = { revealChange, openChanges, listChanges, movedPaths, readChange, changeSizes, lastSeen, markSeen, headMarks, lineMap, sizes, validChange };
+
+},
+"orbit-collab-core/notify-sections.js": (module, exports) => {
+"use strict";
+// The sections of Orbit Notify's two tabs (Orbit Collab 0.0.6). To-do holds the work that waits for the member over
+// days: tasks, decisions and reviews, plus sync conflicts and suite updates. Activity holds short-lived news: mentions,
+// comments, edits, and updates such as an assignment, a finished task, a decision result or an agent notice. Mentions
+// are news, not work: they never appear in To-do, and they are archived, not converted, there (Board's Mentions tab
+// converts a mention into a task or links it to an existing one). Every row belongs to exactly one section.
+const TODO_SECTIONS = Object.freeze(["tasks", "decisions", "reviews", "system"]);
+const ACTIVITY_SECTIONS = Object.freeze(["mentions", "comments", "edits", "updates"]);
+// Reminder categories (Identity's reminder inbox and Notify's own) by To-do section.
+const TODO_CATEGORIES = Object.freeze({
+  tasks: ["assignment", "deadline"],
+  decisions: ["vote", "draft", "expired", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended"],
+  reviews: ["page-review", "page-rereview", "page-revise", "document-review"],
+  system: ["sync-conflict", "release-update"],
+});
+// Reminder categories that are mentions: they leave To-do and show in Activity's Mentions section.
+const MENTION_CATEGORIES = Object.freeze(["mention-candidate", "decision-request-candidate", "comment-mention"]);
+// Activity reasons that are mentions, whatever the row's kind: a mention in a comment is a comment row of the Git feed,
+// and it belongs to Mentions, not Comments.
+const MENTION_REASONS = Object.freeze(["mention", "mention-all", "decision-request", "comment-mention", "comment-mention-all"]);
+// Activity row kinds (notifications.js ROW_KINDS) by Activity section. `task` rows announce a finished task.
+const ACTIVITY_KINDS = Object.freeze({
+  mentions: ["mention"],
+  comments: ["comment"],
+  edits: ["edit", "summary"],
+  updates: ["assignment", "task", "decision", "agent", "release", "notice"],
+});
+const find = (table, value) => Object.keys(table).find(section => table[section].includes(value)) || "";
+// The To-do section of a reminder row, or "" for a row that is not a to-do (a mention).
+// Rows without a category fall back by kind (an older Identity's comment mentions carried only a sender and a comment).
+function todoSection(row) {
+  if (MENTION_CATEGORIES.includes(row?.category) || (row?.category === undefined && row?.sender && row?.commentId)) return "";
+  return find(TODO_CATEGORIES, row?.category) || { decision: "decisions", page: "reviews", sync: "system", release: "system" }[row?.kind] || "tasks";
+}
+// The Activity section of an activity row, or of a mention reminder shown in Activity.
+function activitySection(row) {
+  if (MENTION_CATEGORIES.includes(row?.category) || MENTION_REASONS.includes(row?.reason)) return "mentions";
+  return find(ACTIVITY_KINDS, row?.kind) || "updates";
+}
+
+module.exports = { TODO_SECTIONS, ACTIVITY_SECTIONS, TODO_CATEGORIES, MENTION_CATEGORIES, MENTION_REASONS, ACTIVITY_KINDS, todoSection, activitySection };
 
 },
 "orbit-collab-core/native-notification.js": (module, exports) => {

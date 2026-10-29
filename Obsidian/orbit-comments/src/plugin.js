@@ -11,13 +11,18 @@ const { SelectionToolbar } = require("../../orbit-collab-core/comment-selection"
 const { createCommentsExtension } = require("./editor-extension");
 const { trackReadingSelection, sectionTop } = require("./reading-selection");
 const { readingRail } = require("./margin");
+const { listChanges, movedPaths, openChanges, lastSeen, markSeen } = require("../../orbit-collab-core/changes");
+const { watchHead } = require("../../orbit-collab-core/git-history");
 const { CommentPopover } = require("./popover");
 const { settingsFrom, addSettingsTab } = require("./settings");
 const { t, configureI18n } = require("../../orbit-collab-core/i18n");
+const { followLayout } = require("../../orbit-collab-core/store-layout");
 // The retired comments sidebar's view type: leaves a saved layout still holds are closed on start (R5).
 const RETIRED_VIEW = "orbit-comments";
 const CHANGED = "Source or identity changed. Capture the passage again.";
 const FLASH_MS = 1700, SETTLE_MS = 1500;
+// A note's changes are read from Git again this long after HEAD moved (a pull or Orbit Sync's own commit).
+const CHANGES_DELAY = 3000;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag); el.className = className;
@@ -49,6 +54,8 @@ class OrbitCommentsPlugin extends Plugin {
     this.popover = new CommentPopover(this); this.reattaching = null;
     this.settings = settingsFrom(null);
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
+    // Anchor hints live in the store layout's anchors folder: after a switch they are read again from there.
+    await followLayout(this, () => { const hints = this.service?.hints; if (hints && !hints.disposed) { hints.loading = null; void hints.load(); } });
     try { if (typeof this.loadData === "function") this.settings = settingsFrom(await this.loadData()); } catch { /* Unreadable local data keeps the defaults. */ }
     if (!this.active) return;
     this.registerEditorExtension(createCommentsExtension(this));
@@ -107,7 +114,79 @@ class OrbitCommentsPlugin extends Plugin {
       react: (id, value, options) => comments().react(id, value, options),
       reactions: id => comments().reactions(id) });
     this.ensureProvider();
-    this.app.workspace.onLayoutReady(() => { if (!this.active) return; this.layoutReady = true; this.retireSidebar(); this.ensureProvider(); this.announce(); this.updateBubbles(); });
+    this.app.workspace.onLayoutReady(() => {
+      if (!this.active) return; this.layoutReady = true; this.retireSidebar(); this.ensureProvider(); this.announce(); this.updateBubbles();
+      // HEAD moved: the notes on screen may have new changes by other members.
+      const root = this.app.vault.adapter?.getBasePath?.();
+      if (root) {
+        try { this.stopHead = watchHead({ root, onChange: () => this.changesMoved() }); } catch { this.stopHead = null; }
+        void movedPaths(this.app, null).then(({ head }) => { if (this.active && !this.changesHead) this.changesHead = head; }, () => {});
+      }
+    });
+    // A note no longer shown on any leaf ends its visit: the next open compares against this look.
+    this.registerEvent(this.app.workspace.on("layout-change", () => this.endVisits()));
+  }
+  // ----- Changes by other members (changes.js): the margin's changes button and the diff view -----
+  // The cached changes of a note ({ others, all }), or null until Git was read; reading starts here when needed. A stale
+  // entry (HEAD moved) keeps answering while it is read again, so the button does not flicker.
+  changesOf(path) {
+    if (!this.active || typeof path !== "string" || !/\.md$/i.test(path) || archivedPath(path, this.app)) return null;
+    const cache = (this.changeCache ||= new Map()), entry = cache.get(path) || {}, actor = this.provider()?.getActor?.() || "";
+    // Other members' changes, by the current identity (it may load after the first read).
+    const answer = value => (value ? { all: value.all, others: actor ? value.all.filter(change => change.editor && change.editor !== actor) : [] } : null);
+    if ((entry.value && !entry.stale) || entry.loading) return answer(entry.value);
+    const token = {}; cache.set(path, { ...entry, loading: token });
+    const settle = value => {
+      if (!this.active || cache.get(path)?.loading !== token) return;
+      cache.set(path, { value, stale: false, loading: null });
+      this.changesShown(path);
+      // A note shown in Reading view without comments gets its rail once Git says others changed it.
+      if (value?.all?.length && !this.readingRailFor(path)) this.syncReadingRails();
+    };
+    void listChanges(this.app, path).then(all => settle({ all }), () => settle(entry.value || { all: [] }));
+    return answer(entry.value);
+  }
+  readingRailFor(path) { for (const [view, rail] of this.readingRails || []) if (rail.alive && view.file?.path === path) return rail; return null; }
+  changesShown(path) { for (const rail of this.rails || []) if (rail.alive && rail.path === path) { rail.syncChanges(path); rail.applyState(); rail.place(); } }
+  changesMoved() {
+    if (!this.active) return;
+    clearTimeout(this.changesTimer);
+    this.changesTimer = setTimeout(() => { void this.changesRefresh(); }, CHANGES_DELAY);
+  }
+  // One diff of the paths HEAD's move touched decides which cached notes are read again: those shown now at once (their
+  // old answer stays meanwhile), others when they show. Without a known previous HEAD every note counts as touched.
+  async changesRefresh() {
+    if (!this.active) return;
+    let moved = { head: null, paths: null };
+    try { moved = await movedPaths(this.app, this.changesHead); } catch { /* Every note counts as touched. */ }
+    if (!this.active) return;
+    if (moved.head) this.changesHead = moved.head;
+    const touched = path => !moved.paths || moved.paths.has(path) || (this.changeCache?.get(path)?.value?.all || []).some(change => moved.paths.has(change.oldPath));
+    const shown = new Set([...(this.rails || [])].filter(rail => rail.alive && rail.path).map(rail => rail.path)), cache = this.changeCache || new Map();
+    for (const [path, entry] of [...cache]) {
+      if (!touched(path)) continue;
+      if (shown.has(path)) cache.set(path, { ...entry, stale: true, loading: null }); else cache.delete(path);
+    }
+    for (const path of shown) if (cache.get(path)?.stale) this.changesOf(path);
+  }
+  // What counts as seen on this visit: the member's last look before the note was opened. Opening a note is a look, so
+  // the next visit starts from now; the dot stays for this visit until the diff view opens.
+  changesSince(path) {
+    const visits = (this.visits ||= new Map());
+    if (!visits.has(path)) {
+      const actor = this.provider()?.getActor?.() || "";
+      visits.set(path, lastSeen(this.app, actor, path)); markSeen(this.app, actor, path);
+    }
+    return visits.get(path);
+  }
+  endVisits() {
+    if (!this.visits?.size) return;
+    const open = new Set(this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view?.file?.path).filter(Boolean));
+    for (const path of [...this.visits.keys()]) if (!open.has(path)) this.visits.delete(path);
+  }
+  async openNoteChanges(path) {
+    const since = this.changesSince(path);
+    await openChanges(this.app, path, { since, onSeen: () => { this.visits?.set(path, Date.now()); this.changesShown(path); } });
   }
   provider() { const api = this.app.plugins?.plugins?.["orbit-identity"]?.api; return this.active && api?.version === 1 && api.comments?.version === 1 ? api : null; }
   requireProvider() { this.ensureProvider?.(); const api = this.provider(); if (!api) throw new Error("Enable matching Orbit Identity before using document comments."); return api; }
@@ -432,10 +511,14 @@ class OrbitCommentsPlugin extends Plugin {
     return [...(this.readingSections.get(path) || [])].filter(entry => entry.el.isConnected && scroller.contains(entry.el) && same(entry.info.text));
   }
   sectionTop(entry, snapshot, from) { return sectionTop(entry.el, entry.info, snapshot, from); }
-  syncReadingRails(allowed) {
+  // Reading views get a rail on comment documents and on any other note that other members changed (its changes button);
+  // editing views have one on every note.
+  syncReadingRails(allowed = this.readingAllowed || new Set()) {
+    this.readingAllowed = allowed;
     const wanted = new Set();
     if (this.active && this.settings.margin) for (const { view } of this.app.workspace.getLeavesOfType("markdown")) {
-      if (view?.getMode?.() !== "preview" || !allowed.has(view.file?.path)) continue;
+      const path = view?.file?.path;
+      if (view?.getMode?.() !== "preview" || !(allowed.has(path) || this.changesOf(path)?.others?.length)) continue;
       const scroller = view.contentEl?.querySelector?.(".markdown-reading-view .markdown-preview-view, .markdown-preview-view");
       if (!scroller) continue;
       wanted.add(view);
@@ -562,6 +645,7 @@ class OrbitCommentsPlugin extends Plugin {
     const unregister = this.unregister; this.unregister = null; this.registeredWith = null; this.service = null; this.announced = null;
     try { unregister?.(); } catch { /* Identity unloaded first and disposed the service. */ }
     this.reattaching = null;
+    try { this.stopHead?.(); } catch { /* Already stopped. */ } this.stopHead = null; clearTimeout(this.changesTimer); this.changeCache?.clear();
   }
 }
 module.exports = OrbitCommentsPlugin;

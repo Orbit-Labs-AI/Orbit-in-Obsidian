@@ -24,7 +24,8 @@ const obsidian = require("obsidian");
 const { Modal, setIcon } = obsidian;
 const { t } = require("./i18n");
 const { dateField } = require("./date-picker");
-const { STORE, archivedPath, within } = require("./markdown");
+const { archivedPath, within } = require("./markdown");
+const { inStore } = require("./store-layout");
 const { safeNotePath } = require("./core");
 
 const STATUS_TONES = { backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "purple", done: "green", canceled: "gray", archived: "gray" };
@@ -252,7 +253,7 @@ function pickDecision(app, { decisions = [], selected = "", onApply, title } = {
 }
 // Markdown notes a task or decision may link: never Archive, private, hidden or ignored notes, nor Orbit's own data.
 function linkableNotes(app) {
-  const orbitData = file => within(file.path, STORE) || ORBIT_KINDS.includes(app.metadataCache?.getFileCache?.(file)?.frontmatter?.orbit_kind);
+  const orbitData = file => inStore(file.path) || ORBIT_KINDS.includes(app.metadataCache?.getFileCache?.(file)?.frontmatter?.orbit_kind);
   return (app.vault?.getMarkdownFiles?.() || []).filter(file => safeNotePath(file.path) && !archivedPath(file.path, app) && !orbitData(file));
 }
 function pickNotes(app, { exclude = [], selected = [], max, note, title, onApply } = {}) {

@@ -1,12 +1,24 @@
 "use strict";
-// Observation history in Agent/collaboration/history: the part of an index item worth recording, which devices record
+// Observation history in the store's history place (store-layout.js; by month in layout 2): the part of an index item worth recording, which devices record
 // a change, and an indexed reader over loose records and immutable packs. A record keeps the shape
 // {schema: 1, id, observedBy, at, action, actor, before, after, note}. Builds before 2026-10-21 list only
 // history/*.json, so packs stay invisible to them and leave them fewer, recent files.
 const { newId, validLogin, gitIgnores } = require("./core");
-const { STORE, assertPhysicalPath } = require("./markdown");
+const { assertPhysicalPath } = require("./markdown");
+const { place, recordAt, currentLayout, monthFolder } = require("./store-layout");
+const { t } = require("./i18n");
 
-const HISTORY_ROOT = `${STORE}/history`, PACK_ROOT = `${HISTORY_ROOT}/packs`;
+// Layout 1: history/ and history/packs/; layout 2: log/history/<YYYY-MM>/ and log/packs/history/.
+const HISTORY_ROOT_OF = () => place("history"), PACK_ROOT_OF = () => place("historyPacks");
+const baseName = file => file.slice(file.lastIndexOf("/") + 1);
+// The files directly in the history folder and, in layout 2, in its month folders; other nesting is not read.
+async function historyFiles(adapter) {
+  const root = HISTORY_ROOT_OF();
+  if (!await adapter.exists(root)) return null;
+  const listing = await adapter.list(root), files = [...listing.files];
+  if (currentLayout() === 2) for (const folder of listing.folders) if (monthFolder(baseName(folder))) files.push(...(await adapter.list(folder)).files);
+  return files;
+}
 const DAY_MS = 86400000, MIB = 1048576;
 // A device packs its own records once 200 of them are older than 30 days; a pack holds at most 5,000 records and 8 MiB.
 const PACK_LIMITS = Object.freeze({ minAge: 30 * DAY_MS, minFiles: 200, maxRecords: 5000, maxBytes: 8 * MIB });
@@ -77,7 +89,7 @@ function recordProblem(record, name) {
 const sameKeys = (value, keys) => plain(value) && Object.keys(value).length === keys.length && keys.every(key => Object.prototype.hasOwnProperty.call(value, key));
 const inOrder = list => list.every((item, index) => !index || compare(list[index - 1].at, item.at) < 0 || (list[index - 1].at === item.at && compare(list[index - 1].id, item.id) < 0));
 function parsePackIndex(raw, file) {
-  const match = PACK_INDEX.exec(file.slice(PACK_ROOT.length + 1)), index = JSON.parse(raw);
+  const match = PACK_INDEX.exec(file.slice(PACK_ROOT_OF().length + 1)), index = JSON.parse(raw);
   ensure(match && sameKeys(index, ["schema", "id", "observer", "at", "entries", "count", "bytes"]) && index.schema === 1 && index.id === match[1]
     && validLogin(index.observer) && isoTime(index.at), "invalid pack index header");
   ensure(Array.isArray(index.entries) && index.entries.length === index.count && index.count >= 1 && index.count <= PACK_LIMITS.maxRecords
@@ -86,7 +98,7 @@ function parsePackIndex(raw, file) {
     && typeof entry.action === "string" && entry.action && Array.isArray(entry.items) && entry.items.every(item => typeof item === "string")
     && new Set(entry.items).size === entry.items.length && typeof entry.taskId === "string", "invalid pack index entry");
   ensure(inOrder(index.entries), "pack index entries are not sorted by time and ID");
-  return { ...index, file, body: `${PACK_ROOT}/${index.id}.json` };
+  return { ...index, file, body: `${PACK_ROOT_OF()}/${index.id}.json` };
 }
 // A body is one line of compact JSON that must agree with its index record by record.
 function parsePackBody(raw, pack) {
@@ -124,24 +136,25 @@ class HistoryStore {
     let raw;
     try { raw = await this.read(file); } catch (error) { if (!await this.adapter.exists(file)) return undefined; throw error; }
     let record = null; try { record = JSON.parse(raw); } catch { /* reported below */ }
-    const problem = recordProblem(record, file.slice(HISTORY_ROOT.length + 1, -".json".length));
+    const problem = recordProblem(record, baseName(file).slice(0, -".json".length));
     if (problem) { this.problems.set(file, problem); return null; }
     return record;
   }
   // Lists both folders and reads only names not seen before: history files are immutable.
   async refresh() {
     const adapter = this.adapter;
-    if (!await adapter.exists(HISTORY_ROOT)) { this.loose.clear(); this.packs.clear(); return; }
-    const files = (await adapter.list(HISTORY_ROOT)).files.filter(path => path.startsWith(`${HISTORY_ROOT}/`) && LOOSE.test(path.slice(HISTORY_ROOT.length + 1)));
+    const listed = await historyFiles(adapter);
+    if (!listed) { this.loose.clear(); this.packs.clear(); return; }
+    const files = listed.filter(path => path.startsWith(`${HISTORY_ROOT_OF()}/`) && LOOSE.test(baseName(path)));
     const present = new Set(files), fresh = files.filter(file => !this.loose.has(file));
     for (const file of this.loose.keys()) if (!present.has(file)) this.loose.delete(file);
     for (let start = 0; start < fresh.length; start += 16) await Promise.all(fresh.slice(start, start + 16).map(async file => {
       const record = await this.readLoose(file);
       if (record !== undefined) this.loose.set(file, record && { ...entryOf(record), observedBy: record.observedBy, file });
     }));
-    const indexes = await adapter.exists(PACK_ROOT) ? (await adapter.list(PACK_ROOT)).files.filter(path => path.startsWith(`${PACK_ROOT}/`) && PACK_INDEX.test(path.slice(PACK_ROOT.length + 1))) : [];
-    const listed = new Set(indexes);
-    for (const file of this.packs.keys()) if (!listed.has(file)) this.packs.delete(file);
+    const indexes = await adapter.exists(PACK_ROOT_OF()) ? (await adapter.list(PACK_ROOT_OF())).files.filter(path => path.startsWith(`${PACK_ROOT_OF()}/`) && PACK_INDEX.test(path.slice(PACK_ROOT_OF().length + 1))) : [];
+    const known = new Set(indexes);
+    for (const file of this.packs.keys()) if (!known.has(file)) this.packs.delete(file);
     for (const file of indexes) if (!this.packs.has(file)) {
       let pack = null;
       try { pack = parsePackIndex(await this.read(file), file); } catch (error) { if (!await adapter.exists(file)) continue; this.problems.set(file, error.message); }
@@ -199,7 +212,7 @@ class HistoryStore {
   async writePack(observer, records, at) {
     const id = newId(), body = `${JSON.stringify({ schema: 1, id, observer, at, records })}\n`;
     const index = `${JSON.stringify({ schema: 1, id, observer, at, entries: records.map(entryOf), count: records.length, bytes: Buffer.byteLength(body) })}\n`;
-    const bodyPath = `${PACK_ROOT}/${id}.json`, indexPath = `${PACK_ROOT}/${id}.index.json`;
+    const bodyPath = `${PACK_ROOT_OF()}/${id}.json`, indexPath = `${PACK_ROOT_OF()}/${id}.index.json`;
     for (const path of [bodyPath, indexPath]) {
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       if (await this.adapter.exists(path)) throw new Error("History pack UUID collision; nothing was overwritten.");
@@ -214,9 +227,11 @@ class HistoryStore {
   // Removes `<id>.json.tmp` files older than a day: a crash between a record's write and its rename left them, and no
   // reader lists them. Returns how many were removed.
   async removeTemporary(now, check) {
-    if (!await this.adapter.exists(HISTORY_ROOT) || typeof this.adapter.stat !== "function") return 0;
+    if (typeof this.adapter.stat !== "function") return 0;
+    const listed = await historyFiles(this.adapter);
+    if (!listed) return 0;
     let removed = 0;
-    for (const file of (await this.adapter.list(HISTORY_ROOT)).files.filter(path => path.startsWith(`${HISTORY_ROOT}/`) && TEMPORARY.test(path.slice(HISTORY_ROOT.length + 1)))) {
+    for (const file of listed.filter(path => path.startsWith(`${HISTORY_ROOT_OF()}/`) && TEMPORARY.test(baseName(path)))) {
       const stat = await this.adapter.stat(file);
       if (!stat || !(now - stat.mtime > DAY_MS)) continue;
       await check(); assertPhysicalPath(this.adapter.getBasePath?.(), file); await this.adapter.remove(file); removed++;
@@ -233,7 +248,7 @@ class HistoryStore {
       let guarded = false;
       const guard = async pack => {
         if (guarded) return;
-        if (await ignored([pack.file, pack.body]) === true) throw new Error("Git ignores Agent/collaboration/history/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.");
+        if (await ignored([pack.file, pack.body]) === true) throw new Error(t("Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.", { path: `${PACK_ROOT_OF()}/` }));
         guarded = true;
       };
       ensure(validLogin(observer), "Packing needs a valid observer login.");
@@ -257,10 +272,13 @@ class HistoryStore {
         await check(); const { pack, records: stored } = await this.writePack(observer, chunk, new Date(now).toISOString());
         summary.packs.push(pack.id); summary.packed += stored.length;
         await guard(pack);
-        for (const record of stored) { await check(); if (await this.removeLoose(`${HISTORY_ROOT}/${record.id}.json`, record)) summary.removed++; }
+        for (const record of stored) { await check(); if (await this.removeLoose(recordAt("history", record.id, record.at), record)) summary.removed++; }
       }
       return summary;
     });
   }
 }
-module.exports = { HistoryStore, observedItem, involved, stable, entryOf, HISTORY_ROOT, PACK_ROOT, PACK_LIMITS };
+module.exports = { HistoryStore, observedItem, involved, stable, entryOf, PACK_LIMITS };
+// Read at access time: the places follow the vault's store layout.
+Object.defineProperty(module.exports, "HISTORY_ROOT", { get: HISTORY_ROOT_OF, enumerable: true });
+Object.defineProperty(module.exports, "PACK_ROOT", { get: PACK_ROOT_OF, enumerable: true });

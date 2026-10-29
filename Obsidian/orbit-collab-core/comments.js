@@ -4,7 +4,8 @@ const { newId, validateFields, validLogin } = require("./core");
 const { digest, mentions, archivedPath } = require("./markdown");
 const { canEdit, assertCanEdit } = require("./permissions");
 const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash } = require("./comment-anchor");
-const { AnchorHints, HINTS_ROOT, makeHint } = require("./anchor-hints");
+const anchorHints = require("./anchor-hints");
+const { AnchorHints, makeHint } = anchorHints;
 const { quoteMarkdown } = require("./excerpt");
 const clone = value => JSON.parse(JSON.stringify(value));
 const conflict = record => Object.keys(record?.conflicts || {}).length > 0;
@@ -589,6 +590,19 @@ const headingsOf = source => (Array.isArray(source?.headings) ? source.headings 
   .map(item => typeof item === "string" ? item : item?.text ?? item?.heading ?? item?.title ?? "").map(item => String(item).trim()).filter(Boolean);
 const createdAt = record => record?.history?.[0]?.at || "";
 const touchedAt = record => record?.history?.at(-1)?.at || "";
+// A topic's state for every kind: resolved when it has live root comments and every one of them is resolved. A
+// document thread has one root (its record, also when soft-deleted with live replies); task and decision topics have
+// one root per conversation started there. `roots` lists the live roots ({ id, owner, resolved, heads }) so a view can
+// offer Resolve or Reopen to the owners of the roots that would change (only a comment's owner writes it).
+function topicState(kind, record, comments) {
+  if (kind === "document") {
+    const root = record && !conflict(record) ? [{ id: record.id, owner: record.values.owner || "", resolved: Boolean(record.values.resolved), heads: [...(record.heads || [])] }] : [];
+    return { resolved: Boolean(record?.values.resolved), roots: root };
+  }
+  const roots = comments.filter(r => !r.values.parentId && !r.values.deleted && !conflict(r))
+    .map(r => ({ id: r.id, owner: r.values.owner || "", resolved: Boolean(r.values.resolved), heads: [...(r.heads || [])] }));
+  return { resolved: roots.length > 0 && roots.every(root => root.resolved), roots };
+}
 
 // Posts data. `kind` is task | mention | request | decision | document; `topicKind` is the
 // comment topic (task | decision | document) that renderDiscussion and drafts use.
@@ -628,9 +642,10 @@ function discussionTopics({ tasks = [], decisions = [], comments = [], actor, me
     const kind = group.kind === "task" && ["mention", "request"].includes(record?.nativeKind) ? record.nativeKind : group.kind;
     return { ...group, kind, topicKind: group.kind, record, source, originalPath, path: source.path || originalPath || "", headings: headingsOf(group.kind === "document" ? null : record?.source),
       title: title || "Unavailable topic", people: [...people], participants, authors, mentioned: [...mentioned],
-      commentCount: live.length, lastActivity, latest: ordered.at(-1) || null, relevance, relevantTo: target || "", resolved: Boolean(record?.values.resolved) };
+      commentCount: live.length, lastActivity, latest: ordered.at(-1) || null, relevance, relevantTo: target || "", ...topicState(group.kind, record, group.comments) };
   }).filter(group => (!path || (group.source.path || group.originalPath) === path)
     && (!member || (who && (member === "@unassigned" ? !group.participants.length : group.people.includes(who))))
     && (!query || [group.title, group.source.path, group.originalPath, ...group.comments.filter(r => !r.values.deleted && !conflict(r)).map(r => r.values.text)].some(value => (value || "").toLocaleLowerCase().includes(query))));
 }
-module.exports = { CommentsService, discussionTopics, recentDeletion, UNDO_MS, HINTS_ROOT };
+module.exports = { CommentsService, discussionTopics, topicState, recentDeletion, UNDO_MS };
+Object.defineProperty(module.exports, "HINTS_ROOT", { get: () => anchorHints.HINTS_ROOT, enumerable: true });

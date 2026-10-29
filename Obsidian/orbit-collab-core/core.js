@@ -7,20 +7,24 @@ const { PERMISSIONS, assertCanEdit } = require("./permissions");
 const { validateAnchor } = require("./comment-anchor");
 const { OPTIONS: REVIEW_OPTIONS } = require("./review-state");
 
-const ROOT = "Agent/collaboration/events";
+const { place, recordAt, recordName, currentLayout, monthFolder } = require("./store-layout");
+
+// Store places resolve at call time by the vault's layout (store-layout.js): layout 1 keeps them in Agent/collaboration/,
+// layout 2 in collaboration/log/ and collaboration/team/ (events by month).
+const ROOT_OF = () => place("events");
 const LEGACY_ROOT = ".orbit-collab/events";
 // Deletion receipts: content-free files naming the records hidden from every view. Their events stay in `events/` (or a
 // history pack) and Git, so removing a receipt restores them. Receipts written before 2026-10-21 came with removed events.
-const PURGED_ROOT = "Agent/collaboration/purged";
+const PURGED_OF = () => place("purged");
 const PURGEABLE = ["comment", "decision"];
 // Flag files: content-free marks on single records; "archived" freezes a decision and lists it apart. Builds that
 // predate flags never read this folder and show the record as before. A "tiebreak" flag (decision format 2) also
 // carries the tie-breaker's `choice`; the owner's device then closes the vote with it.
-const FLAGS_ROOT = "Agent/collaboration/flags";
+const FLAGS_OF = () => place("flags");
 const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
 // Team settings and device readiness (Identity reads and writes both). Builds before decision format 2 never read them.
-const TEAM_PATH = "Agent/collaboration/team.json";
-const DEVICES_ROOT = "Agent/collaboration/devices";
+const TEAM_OF = () => place("team");
+const DEVICES_OF = () => place("devices");
 // The highest decision format this build reads. Format 2 adds definition edits, decision links and tie-break flags;
 // every build of this core accepts them, and writes them only once team.json switches the team to format 2.
 const DECISION_FORMAT = 2;
@@ -30,7 +34,10 @@ const ARCHIVED = "This decision is archived. Restore it before changing it, voti
 // History packs: settled topics (decisions that are not open, resolved threads, old deletions) leave `events/` for
 // immutable pairs of a body (the events exactly as their loose files held them) and a small index. Startup reads only
 // the indexes; a body is read when something needs its records. Builds that predate packs never read this folder.
-const PACKS_ROOT = "Agent/collaboration/packs";
+const PACKS_OF = () => place("packs");
+// Where an event file goes: events/<id>.json in layout 1, log/events/<YYYY-MM>/<id>.json (the UTC month of `at`) in 2.
+const eventPath = (event) => recordAt("events", event.id, event.at);
+const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
 const VERSION = 1;
 // Writes stop only for a runaway active set (loose events of visible records); deleting and packing free room, and the
 // patches that let a topic settle stay allowed.
@@ -50,7 +57,8 @@ const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve f
 const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
 const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
 const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
-const PACKS_IGNORED = "Git ignores Agent/collaboration/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
+// Layout-neutral: the diagnostic's path names the folder.
+const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // A UUID string; RegExp.test alone would accept a one-element array.
 const isUuid = (value) => typeof value === "string" && UUID.test(value);
@@ -552,7 +560,7 @@ function tiebreakOf(record, flags, team, notes, ballots = []) {
   let found = null;
   for (const flag of flags) {
     if (flag.flag !== "tiebreak" || flag.at <= since) continue;
-    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_ROOT}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
+    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_OF()}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
     // Flags arrive earliest first, so the last valid one wins.
     if (tiedAt(record, ballots, team, Date.parse(flag.at)).includes(flag.choice)) found = { choice: flag.choice, actor: flag.actor, at: flag.at, flag: flag.id };
   }
@@ -808,7 +816,7 @@ class Journal {
         return;
       }
       next = await this.assemble({ purged, flagged, packs, loose, team }, errors);
-    } catch (error) { errors.push({ path: ROOT, message: error.message }); }
+    } catch (error) { errors.push({ path: ROOT_OF(), message: error.message }); }
     // The change signature: event IDs (compared as a set, not stringified), error messages, receipt, flag and pack IDs,
     // warm topics, the team settings, and a counter for an event file whose content changed in place.
     const ids = next?.events || new Map();
@@ -841,6 +849,16 @@ class Journal {
     ensure(Buffer.byteLength(body, "utf8") <= limit, tooLarge);
     return body;
   }
+  // Layout 2 files events by month: the root holds only month folders (and its README), each month folder only files.
+  async monthListing(root, nested) {
+    assertPhysicalPath(this.adapter.getBasePath?.(), root);
+    if (!await this.adapter.exists(root)) return [];
+    const listing = await this.adapter.list(root), out = [];
+    ensure(listing.folders.every((folder) => monthFolder(folder.slice(root.length + 1))), nested);
+    out.push(...listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`));
+    for (const folder of [...listing.folders].sort()) out.push(...await this.listing(folder, nested));
+    return out;
+  }
   async listing(root, nested, options) {
     assertPhysicalPath(this.adapter.getBasePath?.(), root, options);
     if (!await this.adapter.exists(root)) return [];
@@ -866,10 +884,10 @@ class Journal {
     if (gone) this.generations[generation]++;
   }
   async readReceipts(errors, load, receipts, purged, hiddenBy) {
-    for (const path of (await this.listing(PURGED_ROOT, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort()) {
+    for (const path of (await this.listing(PURGED_OF(), "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort()) {
       try {
-        const file = path.slice(PURGED_ROOT.length + 1);
-        ensure(path.startsWith(`${PURGED_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
+        const file = path.slice(PURGED_OF().length + 1);
+        ensure(path.startsWith(`${PURGED_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
         const receipt = await this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (text) => {
           const value = JSON.parse(text);
           receiptEnvelope(value);
@@ -886,10 +904,10 @@ class Journal {
     }
   }
   async readFlags(errors, load, flagged) {
-    for (const path of (await this.listing(FLAGS_ROOT, "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort()) {
+    for (const path of (await this.listing(FLAGS_OF(), "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort()) {
       try {
-        const file = path.slice(FLAGS_ROOT.length + 1);
-        ensure(path.startsWith(`${FLAGS_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
+        const file = path.slice(FLAGS_OF().length + 1);
+        ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
         const flag = await this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (text) => {
           const value = JSON.parse(text);
           flagEnvelope(value);
@@ -908,10 +926,10 @@ class Journal {
   // (an unreadable index falls back to its body).
   async readPacks(errors, load, packs, notes) {
     const names = [];
-    for (const path of (await this.listing(PACKS_ROOT, "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort()) {
-      const file = path.slice(PACKS_ROOT.length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
-      if (path.startsWith(`${PACKS_ROOT}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
-      if (!path.startsWith(`${PACKS_ROOT}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
+    for (const path of (await this.listing(PACKS_OF(), "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort()) {
+      const file = path.slice(PACKS_OF().length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
+      if (path.startsWith(`${PACKS_OF()}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
+      if (!path.startsWith(`${PACKS_OF()}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
       names.push(file);
       if (!packs.has(match[1])) packs.set(match[1], {});
       const pack = packs.get(match[1]);
@@ -922,7 +940,7 @@ class Journal {
     if (names.join("|") !== this.packListing) { this.packListing = names.join("|"); this.generations.meta++; }
     for (const [id, pack] of packs) {
       if (!pack.body || pack.index) continue;
-      const path = `${PACKS_ROOT}/${id}.json`;
+      const path = `${PACKS_OF()}/${id}.json`;
       try {
         pack.index = await this.cachedPack(path, load, MAX_PACK_BYTES + 1, "History pack is too large.", (text) => {
           const body = packBody(JSON.parse(text), text, `${id}.json`);
@@ -945,8 +963,9 @@ class Journal {
     let files = 0, kept = 0;
     // Unchanged files are not read again; with Obsidian's index the check is synchronous, so an unchanged reload costs
     // a listing and one lookup per file.
-    for (const root of [LEGACY_ROOT, ROOT]) {
-      const paths = await this.listing(root, "Unexpected nested journal folder. Preserve it and inspect before writing.", { allowHiddenRoots: [".orbit-collab"] });
+    for (const root of [LEGACY_ROOT, ROOT_OF()]) {
+      const nested = "Unexpected nested journal folder. Preserve it and inspect before writing.";
+      const paths = root === LEGACY_ROOT || currentLayout() !== 2 ? await this.listing(root, nested, { allowHiddenRoots: [".orbit-collab"] }) : await this.monthListing(root, nested);
       listed.push(paths);
       for (const path of paths) {
         files++;
@@ -980,7 +999,7 @@ class Journal {
   // One event file, read because it is new, changed or has no stat. A file without a stat (an adapter without one, or a
   // dot folder Obsidian does not index) keeps its cached event while its content is the same.
   async readEvent(root, path, hit, info, base, load) {
-    const file = path.slice(root.length + 1);
+    const file = root === LEGACY_ROOT ? path.slice(root.length + 1) : recordName("events", path);
     ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
     assertPhysicalPath(base, path, { allowHiddenRoots: [".orbit-collab"] });
     const event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info));
@@ -1071,7 +1090,7 @@ class Journal {
           if (!copy) events.set(event.id, event);
           else if (copy !== event && this.verified.get(copy) !== event) {
             if (stable(copy) === stable(event)) this.verified.set(copy, event);
-            else errors.push({ path: `${PACKS_ROOT}/${pack}.json`, message: "Event copies disagree; preserve both and review." });
+            else errors.push({ path: `${PACKS_OF()}/${pack}.json`, message: "Event copies disagree; preserve both and review." });
           }
           if (!packed.has(event.id)) packed.set(event.id, event);
           // The topics under which packs hold the event: a loose copy only leaves when a pack lists it under its own topic.
@@ -1097,7 +1116,7 @@ class Journal {
       const result = this.projection(key, group), target = purged.has(key) ? hidden : records;
       if (result.record) target.set(key, result.record);
       // Hidden records only label receipts for restoring; a broken one never blocks the journal.
-      else if (target === records) errors.push({ path: ROOT, message: `${key}: ${result.error}` });
+      else if (target === records) errors.push({ path: ROOT_OF(), message: `${key}: ${result.error}` });
     }
     if (this.projections.size > groups.size) for (const key of this.projections.keys()) if (!groups.has(key)) this.projections.delete(key);
     // A tie-break counts only while its choice is still tied, so its decision's ballots are tallied (rare: tied votes).
@@ -1143,7 +1162,7 @@ class Journal {
   async packEvents(needs, packs) {
     const out = new Map(), failures = [], base = this.adapter.getBasePath?.();
     for (const [id, keys] of needs) {
-      const path = `${PACKS_ROOT}/${id}.json`;
+      const path = `${PACKS_OF()}/${id}.json`;
       try {
         let info;
         try { info = await this.statOf(path); } catch { info = undefined; }
@@ -1444,8 +1463,8 @@ class Journal {
       ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
       // Validate the proposed history before creating the immutable event.
       project(kind, id, [...(previous?.history || []), event]);
-      await this.ensureFolder(ROOT);
-      const path = `${ROOT}/${event.id}.json`;
+      const path = eventPath(event);
+      await this.ensureFolder(parentOf(path));
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
       ensure(this.actor() === actor, "Identity changed before the journal append.");
@@ -1482,8 +1501,10 @@ class Journal {
     for (const reaction of this.list("reaction")) if (keys.has(`comment/${reaction.values.commentId}`)) keys.add(`reaction/${reaction.id}`);
     return [...keys];
   }
+  // Creates a store folder and its parents (layout 1: Agent, Agent/collaboration, the folder).
   async ensureFolder(root) {
-    for (const folder of ["Agent", "Agent/collaboration", root]) {
+    const parts = root.split("/");
+    for (const folder of parts.map((_, index) => parts.slice(0, index + 1).join("/"))) {
       if (!await this.adapter.exists(folder)) {
         try { await this.adapter.mkdir(folder); }
         catch (error) { if (!await this.adapter.exists(folder)) throw error; }
@@ -1515,11 +1536,11 @@ class Journal {
     let written = 0;
     for (const key of keys) for (const event of causalOrder(this.groups.get(key) || [])) {
       if (this.loose.has(event.id)) continue;
-      if (!written) await this.ensureFolder(ROOT);
-      const path = `${ROOT}/${event.id}.json`, body = `${JSON.stringify(event, null, 2)}\n`;
+      const path = eventPath(event), body = `${JSON.stringify(event, null, 2)}\n`;
       assertPhysicalPath(base, path);
       if (await this.adapter.exists(path)) continue;
       ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
+      await this.ensureFolder(parentOf(path));
       await this.adapter.write(path, body);
       written++;
     }
@@ -1549,7 +1570,7 @@ class Journal {
       ensure(receipt.entities.some(([kind, id]) => this.hiddenRecords.has(`${kind}/${id}`) || this.isColdKey(`${kind}/${id}`)), "These items' events are no longer in the vault. Restore them from Git history.");
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the restore.");
-      const path = `${PURGED_ROOT}/${receipt.id}.json`;
+      const path = `${PURGED_OF()}/${receipt.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(await this.adapter.exists(path), "This deletion no longer exists. Refresh to see the current list.");
       await this.unpack(named());
@@ -1575,8 +1596,8 @@ class Journal {
       flagEnvelope(flag);
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before archiving.");
-      await this.ensureFolder(FLAGS_ROOT);
-      const path = `${FLAGS_ROOT}/${flag.id}.json`;
+      await this.ensureFolder(FLAGS_OF());
+      const path = `${FLAGS_OF()}/${flag.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
       await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
@@ -1596,7 +1617,7 @@ class Journal {
       ensure(this.actor() === actor, "Identity changed before restoring.");
       for (const flag of this.flagged.get(`${kind}/${id}`) || []) {
         if (flag.flag !== "archived") continue;
-        const path = `${FLAGS_ROOT}/${flag.id}.json`;
+        const path = `${FLAGS_OF()}/${flag.id}.json`;
         assertPhysicalPath(this.adapter.getBasePath?.(), path);
         if (await this.adapter.exists(path)) await this.adapter.remove(path);
       }
@@ -1632,8 +1653,8 @@ class Journal {
       flagEnvelope(flag);
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the tie-break.");
-      await this.ensureFolder(FLAGS_ROOT);
-      const path = `${FLAGS_ROOT}/${flag.id}.json`;
+      await this.ensureFolder(FLAGS_OF());
+      const path = `${FLAGS_OF()}/${flag.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
       await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
@@ -1659,8 +1680,8 @@ class Journal {
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the deletion.");
       await this.unpack(keys);
-      await this.ensureFolder(PURGED_ROOT);
-      const receiptPath = `${PURGED_ROOT}/${receipt.id}.json`;
+      await this.ensureFolder(PURGED_OF());
+      const receiptPath = `${PURGED_OF()}/${receipt.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
       ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
       await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
@@ -1831,8 +1852,8 @@ class Journal {
     const indexText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, count: events.length, bytes: textBytes(bodyText) })}\n`;
     ensure(textBytes(bodyText) <= MAX_PACK_BYTES && textBytes(indexText) <= MAX_INDEX_BYTES, "History pack is too large.");
     packBody(JSON.parse(bodyText), bodyText, `${id}.json`, packIndex(JSON.parse(indexText), `${id}.index.json`));
-    await this.ensureFolder(PACKS_ROOT);
-    const bodyPath = `${PACKS_ROOT}/${id}.json`, indexPath = `${PACKS_ROOT}/${id}.index.json`;
+    await this.ensureFolder(PACKS_OF());
+    const bodyPath = `${PACKS_OF()}/${id}.json`, indexPath = `${PACKS_OF()}/${id}.index.json`;
     for (const path of [bodyPath, indexPath, `${bodyPath}.tmp`, `${indexPath}.tmp`]) {
       assertPhysicalPath(base, path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
@@ -1854,11 +1875,11 @@ class Journal {
   }
   // Pack files that an interrupted pass left under temporary names, older than a day.
   async removeTemporary(now) {
-    if (!await this.adapter.exists(PACKS_ROOT)) return 0;
+    if (!await this.adapter.exists(PACKS_OF())) return 0;
     const base = this.adapter.getBasePath?.();
     let removed = 0;
-    for (const path of (await this.adapter.list(PACKS_ROOT)).files) {
-      if (!/^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(path.slice(PACKS_ROOT.length + 1))) continue;
+    for (const path of (await this.adapter.list(PACKS_OF())).files) {
+      if (!/^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(path.slice(PACKS_OF().length + 1))) continue;
       const info = await this.statOf(path);
       if (!info || !(now - info.mtime > DAY)) continue;
       assertPhysicalPath(base, path);
@@ -1899,7 +1920,7 @@ class Journal {
   async removeLoose(events, summary) {
     const base = this.adapter.getBasePath?.();
     for (const event of retireOrder(events)) {
-      const path = `${ROOT}/${event.id}.json`;
+      const path = this.rootPaths.get(event.id) || eventPath(event);
       assertPhysicalPath(base, path);
       if (!await this.adapter.exists(path)) continue;
       ensure(stable(JSON.parse(await this.adapter.read(path))) === stable(event), "Event copies disagree; preserve both and review.");
@@ -1948,10 +1969,10 @@ class Journal {
         for (const pack of plan.packs) written.push(await this.writePack(pack, actor));
         for (const pack of written) { summary.packs.push(pack.id); summary.events += pack.events.length; }
         // Removing loose files only makes sense when Git shares the packs.
-        const files = [...written.flatMap((pack) => pack.files), ...[...plan.holders].flatMap((id) => [`${PACKS_ROOT}/${id}.json`, `${PACKS_ROOT}/${id}.index.json`])];
+        const files = [...written.flatMap((pack) => pack.files), ...[...plan.holders].flatMap((id) => [`${PACKS_OF()}/${id}.json`, `${PACKS_OF()}/${id}.index.json`])];
         let ignored = false;
         try { ignored = (await this.checkIgnore(files)) === true; } catch { ignored = false; }
-        this.passNotes = ignored ? [{ path: `${PACKS_ROOT}/`, message: PACKS_IGNORED }] : [];
+        this.passNotes = ignored ? [{ path: `${PACKS_OF()}/`, message: PACKS_IGNORED() }] : [];
         if (ignored) return { ...summary, reason: "ignored" };
         await this.removeLoose([...written.flatMap((pack) => pack.events), ...plan.packed], summary);
         summary.topics = plan.topics;
@@ -1964,6 +1985,11 @@ class Journal {
 }
 
 module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision, definitionChangedAt,
-  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, ROOT, LEGACY_ROOT, PURGED_ROOT, PURGEABLE, FLAGS_ROOT, FLAGGABLE,
-  PACKS_ROOT, MAX_ACTIVE_EVENTS, gitIgnores, DEFINITION, RECHECK_FIELDS, LINK_RELATIONS, DECISION_FORMAT, TEAM_PATH, DEVICES_ROOT, TEAM_DEFAULTS, validateTeam, validateDevice,
-  tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS };
+  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, LEGACY_ROOT, PURGEABLE, FLAGGABLE,
+  MAX_ACTIVE_EVENTS, gitIgnores, DEFINITION, RECHECK_FIELDS, LINK_RELATIONS, DECISION_FORMAT, TEAM_DEFAULTS, validateTeam, validateDevice,
+  tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS, eventPath };
+// The store paths by the active layout, read at access time; `const { ROOT } = require(...)` keeps the value it read, so
+// code that runs after a plugin loaded calls the functions or reads these properties when it needs them.
+for (const [name, get] of Object.entries({ ROOT: ROOT_OF, PURGED_ROOT: PURGED_OF, FLAGS_ROOT: FLAGS_OF, PACKS_ROOT: PACKS_OF, TEAM_PATH: TEAM_OF, DEVICES_ROOT: DEVICES_OF })) {
+  Object.defineProperty(module.exports, name, { get, enumerable: true });
+}

@@ -235,4 +235,4 @@ node --test scripts/release-policy.test.mjs
 
 ## 许可证
 
-[MIT](../../LICENSE) © Orbit Labs contributors。变更见[更新日志](CHANGELOG.zh-CN.md)。
+[MIT](../../LICENSE) © Orbit Labs。变更见[更新日志](CHANGELOG.zh-CN.md)。

@@ -47,7 +47,8 @@ const { decisionsPanel, DecisionSummaryModal, decisionState } = __orbitUse("orbi
 const { postsPanel } = __orbitUse("orbit-board/src/posts-panel.js");
 const { reviewsPanel } = __orbitUse("orbit-board/src/reviews-panel.js");
 const { reviewState } = __orbitUse("orbit-collab-core/review-state.js");
-const { formatFrequency } = __orbitUse("orbit-collab-core/pickers.js");
+const { formatFrequency, pickTasks, taskItem } = __orbitUse("orbit-collab-core/pickers.js");
+const { place, followLayout } = __orbitUse("orbit-collab-core/store-layout.js");
 
 const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Posts"]];
 // Mentions and Posts start on the current member; Tasks, Reviews and Decisions start on All.
@@ -369,7 +370,7 @@ class OrbitBoardView extends ItemView {
     const snapshot = this.plugin.snapshot(), exportable = ["tasks", "mentions"].includes(this.mode);
     openMenu(this.plugin, [
       { title: "Refresh", icon: "refresh-cw", action: async () => { const api = await this.plugin.readyProvider(); await api.workspace?.scan(); this.plugin.notify(); } },
-      { title: "Open task Bases", icon: "table-2", action: async () => { const api = this.plugin.provider(); await api.workspace.ensureStore(); await this.app.workspace.openLinkText("Agent/collaboration/tasks.base", "", false); } },
+      { title: "Open task Bases", icon: "table-2", action: async () => { const api = this.plugin.provider(); await api.workspace.ensureStore(); await this.app.workspace.openLinkText(place("tasksBase"), "", false); } },
       { title: "Export visible items to Canvas", icon: "layout-dashboard", disabled: !exportable, action: () => this.exportCanvas() },
       { title: "Scan scope…", icon: "folder-search", action: () => new ScopeModal(this.plugin).open() },
       "separator",
@@ -750,6 +751,8 @@ class OrbitBoardPlugin extends Plugin {
     this.prefs = prefsFrom(null);
     try { if (typeof this.loadData === "function") this.prefs = prefsFrom(await this.loadData()); } catch { /* Unreadable local data keeps the defaults. */ }
     this.teamPrefs = this.prefs;
+    // Store paths (the task Bases file, decision notes) follow the vault's store layout; a switch redraws the views.
+    await followLayout(this, () => this.notify());
     // The role or the policy changed: the View options hint follows.
     this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => {
       for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) leaf.view?.renderTeamHint?.();
@@ -1023,6 +1026,23 @@ class OrbitBoardPlugin extends Plugin {
     return openConvertTask(this, current);
   }
 
+  // "Link to task": a mention joins an existing task (in a member task note) instead of becoming a new one. The task
+  // picker lists formal tasks; tasks outside member task notes, or that the member may not edit, show why they cannot
+  // take it. A refusal shows in the picker.
+  async linkMention(record) {
+    const api = await this.readyProvider(true), current = api.get("task", record.id);
+    if (!current || conflicted(current) || !same(current.heads, record.heads)) throw new Error("This mention changed. Refresh and review it before linking it.");
+    const actor = api.getActor(), tasks = this.snapshot().tasks.filter(task => !MENTION_KINDS.includes(task.nativeKind) && !conflicted(task));
+    const describe = task => !task.source?.personal ? { ...taskItem(task), disabled: true, hint: t("Only tasks in member task notes can link mentions.") }
+      : !canEdit(task, actor) ? { ...taskItem(task), disabled: true, hint: t("You do not have permission to edit this item.") } : taskItem(task);
+    pickTasks(this.app, { tasks, title: t("Link to task"), applyLabel: t("Link"), describe, onApply: async id => {
+      const live = await this.readyProvider(true), task = live.get("task", id);
+      if (!task) throw new Error("Native task not found; refresh the watched folders.");
+      await live.workspace.linkMention(record.id, id, task.heads);
+      this.notify();
+    } });
+  }
+
   async openDecision(id, options = {}) {
     const api = this.app.plugins?.plugins?.["orbit-decisions"]?.api;
     if (api?.version === 1 && typeof api.openDecision === "function") return api.openDecision(id, options);
@@ -1103,6 +1123,204 @@ class OrbitBoardPlugin extends Plugin {
 module.exports = OrbitBoardPlugin;
 
 },
+"orbit-collab-core/store-layout.js": (module, exports) => {
+"use strict";
+// Where the suite keeps its records (Orbit Collab 0.0.6). Layout 1 keeps every record flat in Agent/collaboration/, as
+// every build before 0.0.6 does. Layout 2 is the store at the vault root, collaboration/, grouped by what the records are:
+//
+//   collaboration/
+//     store.json        the layout marker (below)
+//     team/             team settings and people: team.json, scope.json (layout 1: settings.json), members.json, folders/
+//     records/          what people open: tasks/ and tasks.base, decisions/, canvases/, releases/
+//     log/              the append-only log: events/<YYYY-MM>/, history/<YYYY-MM>/, packs/events/, packs/history/,
+//                       purged/, flags/
+//     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/
+//     reports/          agent run reports
+//
+// A vault uses layout 2 once collaboration/store.json exists. The maintainer's device writes it last, after it moved the
+// store (store.migrate), so every build reads the layout from the vault itself and every device agrees after one pull.
+// Builds before 0.0.6 know only layout 1, so the move waits until every member runs a build that reads layout 2.
+// In layout 2 the journal events and the history observations sit in one folder per month: the UTC month of the record's
+// own time (`at`), so every device files a record in the same folder.
+// Pure path helpers with no Obsidian imports: Orbit Sync's engine, the agent bridge and Node tests use them as well.
+
+const LEGACY_ROOT = "Agent/collaboration", ROOT = "collaboration", MARKER = `${ROOT}/store.json`, LAYOUTS = Object.freeze([1, 2]);
+// Every place in the store by key: [layout 1, layout 2], relative to the layout's root. Folders have no trailing slash.
+const PLACES = Object.freeze({
+  readme: ["README.md", "README.md"],
+  scope: ["settings.json", "team/scope.json"],
+  team: ["team.json", "team/team.json"],
+  members: ["members.json", "team/members.json"],
+  memberFolders: ["member-folders", "team/folders"],
+  tasks: ["tasks", "records/tasks"],
+  tasksBase: ["tasks.base", "records/tasks.base"],
+  decisions: ["decisions", "records/decisions"],
+  canvases: ["canvases", "records/canvases"],
+  releases: ["releases", "records/releases"],
+  events: ["events", "log/events"],
+  history: ["history", "log/history"],
+  packs: ["packs", "log/packs/events"],
+  historyPacks: ["history/packs", "log/packs/history"],
+  purged: ["purged", "log/purged"],
+  flags: ["flags", "log/flags"],
+  accounts: ["accounts", "state/accounts"],
+  devices: ["devices", "state/devices"],
+  anchors: ["anchors", "state/anchors"],
+  index: ["index", "state/index"],
+  conflicts: ["conflicts", "state/conflicts"],
+  reports: ["reports", "reports"],
+});
+// The group folders of layout 2, each with its README, in the order the store's README lists them.
+const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
+// Places whose records layout 2 files by month.
+const MONTHLY = Object.freeze(["events", "history"]);
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+
+const within = (path, folder) => typeof path === "string" && (path === folder || path.startsWith(`${folder}/`));
+function rootOf(layout) {
+  if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
+  return layout === 2 ? ROOT : LEGACY_ROOT;
+}
+// The full vault path of a place in a layout.
+function storePath(layout, key) {
+  const place = PLACES[key];
+  if (!place) throw new Error(`Unknown Orbit store place ${key}.`);
+  return `${rootOf(layout)}/${place[layout - 1]}`;
+}
+// Every place of a layout as { key: path }.
+function storePaths(layout) { return Object.freeze(Object.fromEntries(Object.keys(PLACES).map(key => [key, storePath(layout, key)]))); }
+// The UTC month (YYYY-MM) of an ISO time, or "" when the time is not one.
+function monthOf(at) {
+  const time = typeof at === "string" ? Date.parse(at) : NaN;
+  return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 7) : "";
+}
+// Where a record file goes: `<place>/<id>.json`, and in layout 2 `<place>/<YYYY-MM>/<id>.json` for monthly places.
+// A record without a valid time cannot be filed by month and fails.
+function recordPath(layout, key, id, at, extension = "json") {
+  const base = storePath(layout, key);
+  if (layout !== 2 || !MONTHLY.includes(key)) return `${base}/${id}.${extension}`;
+  const month = monthOf(at);
+  if (!month) throw new Error(`A ${key} record needs a valid time to be filed by month.`);
+  return `${base}/${month}/${id}.${extension}`;
+}
+// Whether a folder name is a month folder of a monthly place.
+const monthFolder = name => MONTH.test(String(name || ""));
+// The layout a vault uses, from Obsidian's vault index (synchronous; plugins call it after the vault loaded).
+function layoutOf(app) {
+  try {
+    const file = app?.vault?.getAbstractFileByPath?.(MARKER);
+    return file && file.extension === "json" ? 2 : 1;
+  } catch { return 1; }
+}
+// The same from the adapter (asynchronous; for code that runs before the vault index, and for Node adapters).
+async function layoutAt(adapter) {
+  try { return (await adapter.exists(MARKER)) ? 2 : 1; } catch { return 1; }
+}
+// Whether a path lies inside the store, in either layout (both may exist while a vault moves).
+function inStore(path) { return within(path, LEGACY_ROOT) || within(path, ROOT); }
+// Whether a path lies inside the store of one layout.
+function inLayout(path, layout) { return within(path, rootOf(layout)); }
+// Which place a path belongs to: { layout, key, rest } with `rest` the path below the place (month folder included),
+// or null outside the store. Longer places win, so history/packs is not history.
+function placeOf(path) {
+  if (typeof path !== "string") return null;
+  for (const layout of [2, 1]) {
+    const root = rootOf(layout);
+    if (!within(path, root)) continue;
+    const relative = path === root ? "" : path.slice(root.length + 1);
+    let best = null;
+    for (const [key, place] of Object.entries(PLACES)) {
+      const folder = place[layout - 1];
+      if (!within(relative, folder) || (best && best.folder.length >= folder.length)) continue;
+      best = { key, folder };
+    }
+    if (best) return { layout, key: best.key, rest: relative === best.folder ? "" : relative.slice(best.folder.length + 1) };
+    return { layout, key: "", rest: relative };
+  }
+  return null;
+}
+// The layout 2 path of a layout 1 file, for the move. `at` is the record's own time; monthly records (events and
+// history observations) need it, every other file keeps its name below its new place. Files outside the known places
+// keep their path below the new root. Returns "" for paths outside the legacy store.
+function migratedPath(legacyPath, at = "") {
+  const place = placeOf(legacyPath);
+  if (!place || place.layout !== 1) return "";
+  if (!place.key) return `${ROOT}/${place.rest}`;
+  const base = storePath(2, place.key);
+  if (!place.rest) return base;
+  if (MONTHLY.includes(place.key) && /^[^/]+\.json$/.test(place.rest) && place.rest !== "README.json") {
+    const month = monthOf(at);
+    if (!month) throw new Error(`${legacyPath} has no valid time, so it cannot be filed by month.`);
+    return `${base}/${month}/${place.rest}`;
+  }
+  return `${base}/${place.rest}`;
+}
+
+
+// The layout this copy of the core works in. Every plugin bundles its own copy of this module and sets it from the vault
+// when it loads (followLayout), so code that resolves a place at call time (place, recordAt, storeRoot) follows a switch
+// without a reload. Node code (tests, the agent bridge) keeps layout 1 unless it sets another one.
+let active = 1;
+const currentLayout = () => active;
+function setLayout(layout) { rootOf(layout); const changed = layout !== active; active = layout; return changed; }
+const storeRoot = () => rootOf(active);
+const place = key => storePath(active, key);
+const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, extension);
+// Whether a path is a store record of the active layout: `<place>/<id>.<extension>`, and in layout 2 also below a month
+// folder of a monthly place. Returns the file name (`<id>.<extension>`) or "".
+function recordName(key, path) {
+  const base = place(key);
+  if (typeof path !== "string" || !path.startsWith(`${base}/`)) return "";
+  const rest = path.slice(base.length + 1), parts = rest.split("/");
+  if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
+  return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
+}
+// The vault file of a record by ID in the active layout (Obsidian's index), or null. In layout 2 a monthly record may sit
+// in any month folder, so the month folders are looked through when the record's time is not known.
+function recordFile(app, key, id, extension = "json") {
+  try {
+    const vault = app.vault, base = place(key);
+    if (active !== 2 || !MONTHLY.includes(key)) return vault.getAbstractFileByPath(`${base}/${id}.${extension}`) || null;
+    for (const folder of vault.getAbstractFileByPath(base)?.children || []) {
+      if (!Array.isArray(folder.children) || !monthFolder(folder.name)) continue;
+      const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
+      if (file) return file;
+    }
+  } catch { /* An unloading vault has no index. */ }
+  return null;
+}
+// Sets the layout from the vault at load and follows it afterwards: when collaboration/store.json appears or goes (the
+// move on this device, or a pull), the layout changes at once and `onSwitch(layout)` refreshes what the plugin cached.
+// The marker is the last file of the move, so every moved file is already there when it appears. A plugin that must not
+// register vault events before the layout is ready calls initLayout in onload and watchLayout later.
+async function initLayout(app) {
+  // Obsidian's index answers at once when it already lists the marker; the adapter confirms it.
+  setLayout(layoutOf(app));
+  setLayout(await layoutAt(app?.vault?.adapter));
+  return active;
+}
+function watchLayout(plugin, onSwitch = null) {
+  const app = plugin.app;
+  let checking = Promise.resolve();
+  const check = () => (checking = checking.then(async () => {
+    if (!setLayout(await layoutAt(app?.vault?.adapter))) return;
+    try { await onSwitch?.(active); } catch (error) { console.error("Orbit: switching the store layout", error); }
+  }));
+  plugin.layoutCheck = check;
+  if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") for (const name of ["create", "delete", "rename"]) {
+    plugin.registerEvent(app.vault.on(name, (file, old) => { if (file?.path === MARKER || old === MARKER) void check(); }));
+  }
+  return check;
+}
+async function followLayout(plugin, onSwitch = null) {
+  watchLayout(plugin, onSwitch);
+  return initLayout(plugin.app);
+}
+
+module.exports = { LEGACY_ROOT, ROOT, MARKER, LAYOUTS, PLACES, GROUPS, MONTHLY, rootOf, storePath, storePaths, monthOf, recordPath, monthFolder,
+  layoutOf, layoutAt, inStore, inLayout, placeOf, migratedPath, currentLayout, setLayout, storeRoot, place, recordAt, recordName, recordFile, initLayout, watchLayout, followLayout };
+
+},
 "orbit-collab-core/pickers.js": (module, exports) => {
 "use strict";
 // Field controls shared by Board, Decisions and Notify: each field gets the control its function needs instead of
@@ -1130,7 +1348,8 @@ const obsidian = require("obsidian");
 const { Modal, setIcon } = obsidian;
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 const { dateField } = __orbitUse("orbit-collab-core/date-picker.js");
-const { STORE, archivedPath, within } = __orbitUse("orbit-collab-core/markdown.js");
+const { archivedPath, within } = __orbitUse("orbit-collab-core/markdown.js");
+const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { safeNotePath } = __orbitUse("orbit-collab-core/core.js");
 
 const STATUS_TONES = { backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "purple", done: "green", canceled: "gray", archived: "gray" };
@@ -1358,7 +1577,7 @@ function pickDecision(app, { decisions = [], selected = "", onApply, title } = {
 }
 // Markdown notes a task or decision may link: never Archive, private, hidden or ignored notes, nor Orbit's own data.
 function linkableNotes(app) {
-  const orbitData = file => within(file.path, STORE) || ORBIT_KINDS.includes(app.metadataCache?.getFileCache?.(file)?.frontmatter?.orbit_kind);
+  const orbitData = file => inStore(file.path) || ORBIT_KINDS.includes(app.metadataCache?.getFileCache?.(file)?.frontmatter?.orbit_kind);
   return (app.vault?.getMarkdownFiles?.() || []).filter(file => safeNotePath(file.path) && !archivedPath(file.path, app) && !orbitData(file));
 }
 function pickNotes(app, { exclude = [], selected = [], max, note, title, onApply } = {}) {
@@ -1781,20 +2000,24 @@ const { PERMISSIONS, assertCanEdit } = __orbitUse("orbit-collab-core/permissions
 const { validateAnchor } = __orbitUse("orbit-collab-core/comment-anchor.js");
 const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-collab-core/review-state.js");
 
-const ROOT = "Agent/collaboration/events";
+const { place, recordAt, recordName, currentLayout, monthFolder } = __orbitUse("orbit-collab-core/store-layout.js");
+
+// Store places resolve at call time by the vault's layout (store-layout.js): layout 1 keeps them in Agent/collaboration/,
+// layout 2 in collaboration/log/ and collaboration/team/ (events by month).
+const ROOT_OF = () => place("events");
 const LEGACY_ROOT = ".orbit-collab/events";
 // Deletion receipts: content-free files naming the records hidden from every view. Their events stay in `events/` (or a
 // history pack) and Git, so removing a receipt restores them. Receipts written before 2026-10-21 came with removed events.
-const PURGED_ROOT = "Agent/collaboration/purged";
+const PURGED_OF = () => place("purged");
 const PURGEABLE = ["comment", "decision"];
 // Flag files: content-free marks on single records; "archived" freezes a decision and lists it apart. Builds that
 // predate flags never read this folder and show the record as before. A "tiebreak" flag (decision format 2) also
 // carries the tie-breaker's `choice`; the owner's device then closes the vote with it.
-const FLAGS_ROOT = "Agent/collaboration/flags";
+const FLAGS_OF = () => place("flags");
 const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
 // Team settings and device readiness (Identity reads and writes both). Builds before decision format 2 never read them.
-const TEAM_PATH = "Agent/collaboration/team.json";
-const DEVICES_ROOT = "Agent/collaboration/devices";
+const TEAM_OF = () => place("team");
+const DEVICES_OF = () => place("devices");
 // The highest decision format this build reads. Format 2 adds definition edits, decision links and tie-break flags;
 // every build of this core accepts them, and writes them only once team.json switches the team to format 2.
 const DECISION_FORMAT = 2;
@@ -1804,7 +2027,10 @@ const ARCHIVED = "This decision is archived. Restore it before changing it, voti
 // History packs: settled topics (decisions that are not open, resolved threads, old deletions) leave `events/` for
 // immutable pairs of a body (the events exactly as their loose files held them) and a small index. Startup reads only
 // the indexes; a body is read when something needs its records. Builds that predate packs never read this folder.
-const PACKS_ROOT = "Agent/collaboration/packs";
+const PACKS_OF = () => place("packs");
+// Where an event file goes: events/<id>.json in layout 1, log/events/<YYYY-MM>/<id>.json (the UTC month of `at`) in 2.
+const eventPath = (event) => recordAt("events", event.id, event.at);
+const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
 const VERSION = 1;
 // Writes stop only for a runaway active set (loose events of visible records); deleting and packing free room, and the
 // patches that let a topic settle stay allowed.
@@ -1824,7 +2050,8 @@ const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve f
 const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
 const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
 const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
-const PACKS_IGNORED = "Git ignores Agent/collaboration/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
+// Layout-neutral: the diagnostic's path names the folder.
+const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // A UUID string; RegExp.test alone would accept a one-element array.
 const isUuid = (value) => typeof value === "string" && UUID.test(value);
@@ -2326,7 +2553,7 @@ function tiebreakOf(record, flags, team, notes, ballots = []) {
   let found = null;
   for (const flag of flags) {
     if (flag.flag !== "tiebreak" || flag.at <= since) continue;
-    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_ROOT}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
+    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_OF()}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
     // Flags arrive earliest first, so the last valid one wins.
     if (tiedAt(record, ballots, team, Date.parse(flag.at)).includes(flag.choice)) found = { choice: flag.choice, actor: flag.actor, at: flag.at, flag: flag.id };
   }
@@ -2582,7 +2809,7 @@ class Journal {
         return;
       }
       next = await this.assemble({ purged, flagged, packs, loose, team }, errors);
-    } catch (error) { errors.push({ path: ROOT, message: error.message }); }
+    } catch (error) { errors.push({ path: ROOT_OF(), message: error.message }); }
     // The change signature: event IDs (compared as a set, not stringified), error messages, receipt, flag and pack IDs,
     // warm topics, the team settings, and a counter for an event file whose content changed in place.
     const ids = next?.events || new Map();
@@ -2615,6 +2842,16 @@ class Journal {
     ensure(Buffer.byteLength(body, "utf8") <= limit, tooLarge);
     return body;
   }
+  // Layout 2 files events by month: the root holds only month folders (and its README), each month folder only files.
+  async monthListing(root, nested) {
+    assertPhysicalPath(this.adapter.getBasePath?.(), root);
+    if (!await this.adapter.exists(root)) return [];
+    const listing = await this.adapter.list(root), out = [];
+    ensure(listing.folders.every((folder) => monthFolder(folder.slice(root.length + 1))), nested);
+    out.push(...listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`));
+    for (const folder of [...listing.folders].sort()) out.push(...await this.listing(folder, nested));
+    return out;
+  }
   async listing(root, nested, options) {
     assertPhysicalPath(this.adapter.getBasePath?.(), root, options);
     if (!await this.adapter.exists(root)) return [];
@@ -2640,10 +2877,10 @@ class Journal {
     if (gone) this.generations[generation]++;
   }
   async readReceipts(errors, load, receipts, purged, hiddenBy) {
-    for (const path of (await this.listing(PURGED_ROOT, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort()) {
+    for (const path of (await this.listing(PURGED_OF(), "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort()) {
       try {
-        const file = path.slice(PURGED_ROOT.length + 1);
-        ensure(path.startsWith(`${PURGED_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
+        const file = path.slice(PURGED_OF().length + 1);
+        ensure(path.startsWith(`${PURGED_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
         const receipt = await this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (text) => {
           const value = JSON.parse(text);
           receiptEnvelope(value);
@@ -2660,10 +2897,10 @@ class Journal {
     }
   }
   async readFlags(errors, load, flagged) {
-    for (const path of (await this.listing(FLAGS_ROOT, "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort()) {
+    for (const path of (await this.listing(FLAGS_OF(), "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort()) {
       try {
-        const file = path.slice(FLAGS_ROOT.length + 1);
-        ensure(path.startsWith(`${FLAGS_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
+        const file = path.slice(FLAGS_OF().length + 1);
+        ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
         const flag = await this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (text) => {
           const value = JSON.parse(text);
           flagEnvelope(value);
@@ -2682,10 +2919,10 @@ class Journal {
   // (an unreadable index falls back to its body).
   async readPacks(errors, load, packs, notes) {
     const names = [];
-    for (const path of (await this.listing(PACKS_ROOT, "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort()) {
-      const file = path.slice(PACKS_ROOT.length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
-      if (path.startsWith(`${PACKS_ROOT}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
-      if (!path.startsWith(`${PACKS_ROOT}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
+    for (const path of (await this.listing(PACKS_OF(), "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort()) {
+      const file = path.slice(PACKS_OF().length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
+      if (path.startsWith(`${PACKS_OF()}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
+      if (!path.startsWith(`${PACKS_OF()}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
       names.push(file);
       if (!packs.has(match[1])) packs.set(match[1], {});
       const pack = packs.get(match[1]);
@@ -2696,7 +2933,7 @@ class Journal {
     if (names.join("|") !== this.packListing) { this.packListing = names.join("|"); this.generations.meta++; }
     for (const [id, pack] of packs) {
       if (!pack.body || pack.index) continue;
-      const path = `${PACKS_ROOT}/${id}.json`;
+      const path = `${PACKS_OF()}/${id}.json`;
       try {
         pack.index = await this.cachedPack(path, load, MAX_PACK_BYTES + 1, "History pack is too large.", (text) => {
           const body = packBody(JSON.parse(text), text, `${id}.json`);
@@ -2719,8 +2956,9 @@ class Journal {
     let files = 0, kept = 0;
     // Unchanged files are not read again; with Obsidian's index the check is synchronous, so an unchanged reload costs
     // a listing and one lookup per file.
-    for (const root of [LEGACY_ROOT, ROOT]) {
-      const paths = await this.listing(root, "Unexpected nested journal folder. Preserve it and inspect before writing.", { allowHiddenRoots: [".orbit-collab"] });
+    for (const root of [LEGACY_ROOT, ROOT_OF()]) {
+      const nested = "Unexpected nested journal folder. Preserve it and inspect before writing.";
+      const paths = root === LEGACY_ROOT || currentLayout() !== 2 ? await this.listing(root, nested, { allowHiddenRoots: [".orbit-collab"] }) : await this.monthListing(root, nested);
       listed.push(paths);
       for (const path of paths) {
         files++;
@@ -2754,7 +2992,7 @@ class Journal {
   // One event file, read because it is new, changed or has no stat. A file without a stat (an adapter without one, or a
   // dot folder Obsidian does not index) keeps its cached event while its content is the same.
   async readEvent(root, path, hit, info, base, load) {
-    const file = path.slice(root.length + 1);
+    const file = root === LEGACY_ROOT ? path.slice(root.length + 1) : recordName("events", path);
     ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
     assertPhysicalPath(base, path, { allowHiddenRoots: [".orbit-collab"] });
     const event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info));
@@ -2845,7 +3083,7 @@ class Journal {
           if (!copy) events.set(event.id, event);
           else if (copy !== event && this.verified.get(copy) !== event) {
             if (stable(copy) === stable(event)) this.verified.set(copy, event);
-            else errors.push({ path: `${PACKS_ROOT}/${pack}.json`, message: "Event copies disagree; preserve both and review." });
+            else errors.push({ path: `${PACKS_OF()}/${pack}.json`, message: "Event copies disagree; preserve both and review." });
           }
           if (!packed.has(event.id)) packed.set(event.id, event);
           // The topics under which packs hold the event: a loose copy only leaves when a pack lists it under its own topic.
@@ -2871,7 +3109,7 @@ class Journal {
       const result = this.projection(key, group), target = purged.has(key) ? hidden : records;
       if (result.record) target.set(key, result.record);
       // Hidden records only label receipts for restoring; a broken one never blocks the journal.
-      else if (target === records) errors.push({ path: ROOT, message: `${key}: ${result.error}` });
+      else if (target === records) errors.push({ path: ROOT_OF(), message: `${key}: ${result.error}` });
     }
     if (this.projections.size > groups.size) for (const key of this.projections.keys()) if (!groups.has(key)) this.projections.delete(key);
     // A tie-break counts only while its choice is still tied, so its decision's ballots are tallied (rare: tied votes).
@@ -2917,7 +3155,7 @@ class Journal {
   async packEvents(needs, packs) {
     const out = new Map(), failures = [], base = this.adapter.getBasePath?.();
     for (const [id, keys] of needs) {
-      const path = `${PACKS_ROOT}/${id}.json`;
+      const path = `${PACKS_OF()}/${id}.json`;
       try {
         let info;
         try { info = await this.statOf(path); } catch { info = undefined; }
@@ -3218,8 +3456,8 @@ class Journal {
       ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
       // Validate the proposed history before creating the immutable event.
       project(kind, id, [...(previous?.history || []), event]);
-      await this.ensureFolder(ROOT);
-      const path = `${ROOT}/${event.id}.json`;
+      const path = eventPath(event);
+      await this.ensureFolder(parentOf(path));
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
       ensure(this.actor() === actor, "Identity changed before the journal append.");
@@ -3256,8 +3494,10 @@ class Journal {
     for (const reaction of this.list("reaction")) if (keys.has(`comment/${reaction.values.commentId}`)) keys.add(`reaction/${reaction.id}`);
     return [...keys];
   }
+  // Creates a store folder and its parents (layout 1: Agent, Agent/collaboration, the folder).
   async ensureFolder(root) {
-    for (const folder of ["Agent", "Agent/collaboration", root]) {
+    const parts = root.split("/");
+    for (const folder of parts.map((_, index) => parts.slice(0, index + 1).join("/"))) {
       if (!await this.adapter.exists(folder)) {
         try { await this.adapter.mkdir(folder); }
         catch (error) { if (!await this.adapter.exists(folder)) throw error; }
@@ -3289,11 +3529,11 @@ class Journal {
     let written = 0;
     for (const key of keys) for (const event of causalOrder(this.groups.get(key) || [])) {
       if (this.loose.has(event.id)) continue;
-      if (!written) await this.ensureFolder(ROOT);
-      const path = `${ROOT}/${event.id}.json`, body = `${JSON.stringify(event, null, 2)}\n`;
+      const path = eventPath(event), body = `${JSON.stringify(event, null, 2)}\n`;
       assertPhysicalPath(base, path);
       if (await this.adapter.exists(path)) continue;
       ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
+      await this.ensureFolder(parentOf(path));
       await this.adapter.write(path, body);
       written++;
     }
@@ -3323,7 +3563,7 @@ class Journal {
       ensure(receipt.entities.some(([kind, id]) => this.hiddenRecords.has(`${kind}/${id}`) || this.isColdKey(`${kind}/${id}`)), "These items' events are no longer in the vault. Restore them from Git history.");
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the restore.");
-      const path = `${PURGED_ROOT}/${receipt.id}.json`;
+      const path = `${PURGED_OF()}/${receipt.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(await this.adapter.exists(path), "This deletion no longer exists. Refresh to see the current list.");
       await this.unpack(named());
@@ -3349,8 +3589,8 @@ class Journal {
       flagEnvelope(flag);
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before archiving.");
-      await this.ensureFolder(FLAGS_ROOT);
-      const path = `${FLAGS_ROOT}/${flag.id}.json`;
+      await this.ensureFolder(FLAGS_OF());
+      const path = `${FLAGS_OF()}/${flag.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
       await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
@@ -3370,7 +3610,7 @@ class Journal {
       ensure(this.actor() === actor, "Identity changed before restoring.");
       for (const flag of this.flagged.get(`${kind}/${id}`) || []) {
         if (flag.flag !== "archived") continue;
-        const path = `${FLAGS_ROOT}/${flag.id}.json`;
+        const path = `${FLAGS_OF()}/${flag.id}.json`;
         assertPhysicalPath(this.adapter.getBasePath?.(), path);
         if (await this.adapter.exists(path)) await this.adapter.remove(path);
       }
@@ -3406,8 +3646,8 @@ class Journal {
       flagEnvelope(flag);
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the tie-break.");
-      await this.ensureFolder(FLAGS_ROOT);
-      const path = `${FLAGS_ROOT}/${flag.id}.json`;
+      await this.ensureFolder(FLAGS_OF());
+      const path = `${FLAGS_OF()}/${flag.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
       await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
@@ -3433,8 +3673,8 @@ class Journal {
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the deletion.");
       await this.unpack(keys);
-      await this.ensureFolder(PURGED_ROOT);
-      const receiptPath = `${PURGED_ROOT}/${receipt.id}.json`;
+      await this.ensureFolder(PURGED_OF());
+      const receiptPath = `${PURGED_OF()}/${receipt.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
       ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
       await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
@@ -3605,8 +3845,8 @@ class Journal {
     const indexText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, count: events.length, bytes: textBytes(bodyText) })}\n`;
     ensure(textBytes(bodyText) <= MAX_PACK_BYTES && textBytes(indexText) <= MAX_INDEX_BYTES, "History pack is too large.");
     packBody(JSON.parse(bodyText), bodyText, `${id}.json`, packIndex(JSON.parse(indexText), `${id}.index.json`));
-    await this.ensureFolder(PACKS_ROOT);
-    const bodyPath = `${PACKS_ROOT}/${id}.json`, indexPath = `${PACKS_ROOT}/${id}.index.json`;
+    await this.ensureFolder(PACKS_OF());
+    const bodyPath = `${PACKS_OF()}/${id}.json`, indexPath = `${PACKS_OF()}/${id}.index.json`;
     for (const path of [bodyPath, indexPath, `${bodyPath}.tmp`, `${indexPath}.tmp`]) {
       assertPhysicalPath(base, path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
@@ -3628,11 +3868,11 @@ class Journal {
   }
   // Pack files that an interrupted pass left under temporary names, older than a day.
   async removeTemporary(now) {
-    if (!await this.adapter.exists(PACKS_ROOT)) return 0;
+    if (!await this.adapter.exists(PACKS_OF())) return 0;
     const base = this.adapter.getBasePath?.();
     let removed = 0;
-    for (const path of (await this.adapter.list(PACKS_ROOT)).files) {
-      if (!/^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(path.slice(PACKS_ROOT.length + 1))) continue;
+    for (const path of (await this.adapter.list(PACKS_OF())).files) {
+      if (!/^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(path.slice(PACKS_OF().length + 1))) continue;
       const info = await this.statOf(path);
       if (!info || !(now - info.mtime > DAY)) continue;
       assertPhysicalPath(base, path);
@@ -3673,7 +3913,7 @@ class Journal {
   async removeLoose(events, summary) {
     const base = this.adapter.getBasePath?.();
     for (const event of retireOrder(events)) {
-      const path = `${ROOT}/${event.id}.json`;
+      const path = this.rootPaths.get(event.id) || eventPath(event);
       assertPhysicalPath(base, path);
       if (!await this.adapter.exists(path)) continue;
       ensure(stable(JSON.parse(await this.adapter.read(path))) === stable(event), "Event copies disagree; preserve both and review.");
@@ -3722,10 +3962,10 @@ class Journal {
         for (const pack of plan.packs) written.push(await this.writePack(pack, actor));
         for (const pack of written) { summary.packs.push(pack.id); summary.events += pack.events.length; }
         // Removing loose files only makes sense when Git shares the packs.
-        const files = [...written.flatMap((pack) => pack.files), ...[...plan.holders].flatMap((id) => [`${PACKS_ROOT}/${id}.json`, `${PACKS_ROOT}/${id}.index.json`])];
+        const files = [...written.flatMap((pack) => pack.files), ...[...plan.holders].flatMap((id) => [`${PACKS_OF()}/${id}.json`, `${PACKS_OF()}/${id}.index.json`])];
         let ignored = false;
         try { ignored = (await this.checkIgnore(files)) === true; } catch { ignored = false; }
-        this.passNotes = ignored ? [{ path: `${PACKS_ROOT}/`, message: PACKS_IGNORED }] : [];
+        this.passNotes = ignored ? [{ path: `${PACKS_OF()}/`, message: PACKS_IGNORED() }] : [];
         if (ignored) return { ...summary, reason: "ignored" };
         await this.removeLoose([...written.flatMap((pack) => pack.events), ...plan.packed], summary);
         summary.topics = plan.topics;
@@ -3738,9 +3978,14 @@ class Journal {
 }
 
 module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision, definitionChangedAt,
-  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, ROOT, LEGACY_ROOT, PURGED_ROOT, PURGEABLE, FLAGS_ROOT, FLAGGABLE,
-  PACKS_ROOT, MAX_ACTIVE_EVENTS, gitIgnores, DEFINITION, RECHECK_FIELDS, LINK_RELATIONS, DECISION_FORMAT, TEAM_PATH, DEVICES_ROOT, TEAM_DEFAULTS, validateTeam, validateDevice,
-  tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS };
+  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, LEGACY_ROOT, PURGEABLE, FLAGGABLE,
+  MAX_ACTIVE_EVENTS, gitIgnores, DEFINITION, RECHECK_FIELDS, LINK_RELATIONS, DECISION_FORMAT, TEAM_DEFAULTS, validateTeam, validateDevice,
+  tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS, eventPath };
+// The store paths by the active layout, read at access time; `const { ROOT } = require(...)` keeps the value it read, so
+// code that runs after a plugin loaded calls the functions or reads these properties when it needs them.
+for (const [name, get] of Object.entries({ ROOT: ROOT_OF, PURGED_ROOT: PURGED_OF, FLAGS_ROOT: FLAGS_OF, PACKS_ROOT: PACKS_OF, TEAM_PATH: TEAM_OF, DEVICES_ROOT: DEVICES_OF })) {
+  Object.defineProperty(module.exports, name, { get, enumerable: true });
+}
 
 },
 "orbit-collab-core/review-state.js": (module, exports) => {
@@ -3887,7 +4132,9 @@ const { documentAuthors, documentOwner } = __orbitUse("orbit-collab-core/documen
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const STATES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
-const STORE = "Agent/collaboration";
+const { LEGACY_ROOT, inStore, place, currentLayout } = __orbitUse("orbit-collab-core/store-layout.js");
+// The layout 1 store root, kept for callers that predate layouts. Resolve places through store-layout.js (place, inStore).
+const STORE = LEGACY_ROOT;
 // Applies only while no settings.json exists; a configured scope is never changed automatically.
 const DEFAULT_SCOPE = Object.freeze({ version: 1, rosterSource: "", watchedFolders: [""],
   excludedFolders: ["templates", "attachments", "tools", "memory", "guides", "materials", "collaboration", "Agent/templates", "Agent/attachments"], maxFiles: 5000, maxFileBytes: 1048576 });
@@ -3928,9 +4175,12 @@ function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
 function within(path, folder) { return folder === "" || path === folder || path.startsWith(`${folder}/`); }
 function inScope(path, scope, managed = true) {
   if (!safePath(path)) return false;
+  const storeTask = managed && within(path, place("tasks")) && !path.endsWith("/README.md");
+  // Layout 2's root, collaboration/, is a default exclusion; the store's task folder is scanned whatever the scope says.
+  if (storeTask && currentLayout() === 2) return true;
   if ((scope.excludedFolders || []).some(folder => within(path, folder))) return false;
-  if (managed && ((within(path, `${STORE}/tasks`) && !path.endsWith("/README.md")) || isPersonalTaskPath(path))) return true;
-  if (within(path, STORE)) return false;
+  if (managed && (storeTask || isPersonalTaskPath(path))) return true;
+  if (inStore(path)) return false;
   return (scope.watchedFolders || []).some(folder => within(path, folder));
 }
 function validateScope(value) {
@@ -4416,6 +4666,9 @@ function validateMetadata(data) {
   for (const field of ["labels", "blockedBy"]) if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(value => typeof value !== "string" || value.length > 100 || (field === "blockedBy" && !ID.test(value))))) throw new Error(`Invalid personal task ${field}.`);
   // Optional linked documents. Older builds ignore the field and keep it when they rewrite the metadata.
   if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(path => !safeNotePath(path)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
+  // Optional linked mentions (Orbit Collab 0.0.6): candidate IDs in the member's chosen order. Builds before 0.0.6 do
+  // not read the field, and keep it when they rewrite the metadata ({ ...data, ...patch }).
+  if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
   if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
   if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
 }
@@ -4605,7 +4858,8 @@ module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, sta
 // The first catalog that has a key wins; each key lives in exactly one catalog.
 const catalogs = [__orbitUse("orbit-collab-core/locales/ui-dialogs.js"), __orbitUse("orbit-collab-core/locales/common.js"), __orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/identity.js"), __orbitUse("orbit-collab-core/locales/decisions.js"), __orbitUse("orbit-collab-core/locales/comments.js"),
   __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"), __orbitUse("orbit-collab-core/locales/reviews.js"),
-  __orbitUse("orbit-collab-core/locales/notify.js"), __orbitUse("orbit-collab-core/locales/sync.js"), __orbitUse("orbit-collab-core/locales/sync-config.js")];
+  __orbitUse("orbit-collab-core/locales/notify.js"), __orbitUse("orbit-collab-core/locales/sync.js"), __orbitUse("orbit-collab-core/locales/sync-config.js"), __orbitUse("orbit-collab-core/locales/storage.js"), __orbitUse("orbit-collab-core/locales/board-links.js"),
+  __orbitUse("orbit-collab-core/locales/notify-sections.js"), __orbitUse("orbit-collab-core/locales/changes.js"), __orbitUse("orbit-collab-core/locales/properties.js")];
 let localeProvider = () => "zh-CN";
 function configureI18n(provider) { localeProvider = provider; }
 function language() { return localeProvider() === "en" ? "en" : "zh-CN"; }
@@ -4617,6 +4871,159 @@ function t(source, values = {}) {
   return result.replace(/\{(\w+)\}/g, (match, key) => Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match);
 }
 module.exports = { t, language, configureI18n };
+
+},
+"orbit-collab-core/locales/properties.js": (module, exports) => {
+"use strict";
+
+// Orbit Collab 0.0.6: automatic document properties and contributions that follow the net change.
+module.exports = {
+};
+
+},
+"orbit-collab-core/locales/changes.js": (module, exports) => {
+"use strict";
+
+// Orbit Collab 0.0.6: document changes, the changes button, the diff view and edit highlights.
+module.exports = {
+  // Notify: a task you created was completed (Activity, kind task).
+  "{name} completed your task {item}": "{name} 完成了你的任务{item}",
+  "{name} completed your task": "{name} 完成了你的任务",
+  // Comments: the changes button beside the comment chip and in the open rail's header.
+  "Show changes by other members": "查看其他成员的修改",
+  "Show changes by other members (new changes)": "查看其他成员的修改（有新修改）",
+  // The diff view.
+  "Changes to {name}": "「{name}」的修改",
+  "Changes": "修改",
+  "Loading changes…": "正在读取修改…",
+  "No other member has changed this note yet.": "还没有其他成员修改过这篇笔记。",
+  "Git could not read this note's history.": "Git 无法读取这篇笔记的历史。",
+  "Changes need a desktop vault that is a Git repository.": "查看修改需要桌面端的库，且库是一个 Git 仓库。",
+  "This change is unavailable.": "这次修改已无法读取。",
+  "This note is over 1 MiB, so its changes are not shown.": "这篇笔记超过 1 MiB，不显示修改。",
+  "Since you last looked": "自上次查看以来",
+  "Changes since you last looked": "自上次查看以来的修改",
+  "{count} changes": "{count} 次修改",
+  "New": "新",
+  "{name} · {time}": "{name} · {time}",
+  "Highlight in the note": "在笔记中高亮",
+  "{count} unchanged lines": "{count} 行未改动",
+  "No difference: the text is as it was before this change.": "没有差异：内容已与修改前相同。",
+};
+
+},
+"orbit-collab-core/locales/notify-sections.js": (module, exports) => {
+"use strict";
+
+// Orbit Collab 0.0.6: Notify's To-do and Activity sections, their panes and the activity card actions.
+module.exports = {
+  // Section panes (the others reuse Tasks, Decisions, Reviews, Mentions, Comments, Edits, Read and Archived).
+  "Sync & updates": "同步与更新",
+  "Updates": "通知",
+  "Drag to resize the sections": "拖动调整分区高度",
+  // Activity cards: kind chips and the open action.
+  "Changed": "修改",
+  "Assigned": "分配",
+  "Agent": "Agent",
+  "Notice": "提示",
+  "Open": "打开",
+  // Settings: finished tasks.
+  "Task updates": "任务动态",
+  "You can turn this off once every member runs Orbit Collab 0.0.6 or later (waiting: {members}).": "所有成员都运行 Orbit Collab 0.0.6 或更高版本后才能关闭（等待：{members}）。",
+  "A task you created or assigned was completed.": "你创建或分配的任务已完成。",
+};
+
+},
+"orbit-collab-core/locales/board-links.js": (module, exports) => {
+"use strict";
+
+// Orbit Collab 0.0.6: Board's list rows with drag ordering, drag-to-subtask, mention links and discussion states.
+module.exports = {
+  // Discussions: every topic kind resolves when each of its conversations is resolved.
+  "Resolve my comments": "解决我的评论",
+  "Resolve your comments; the others' comments stay open until their authors resolve them.": "解决你发起的评论；其他人发起的评论在他们解决之前保持未解决。",
+  // Drag a task onto another to make it a subtask.
+  "Make subtask": "成为子任务",
+  "Make subtask of…": "设为子任务…",
+  "Make top-level task": "设为顶层任务",
+  "This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.": "这条待办行的父任务由它在笔记中的列表缩进决定。请在笔记中调整缩进，或先把它转为任务。",
+  "Only a formal task can hold subtasks.": "只有正式任务才能包含子任务。",
+  "A task cannot become a subtask of itself or of one of its own subtasks.": "任务不能成为它自己或它的子任务的子任务。",
+  // List rows with drag ordering.
+  "Change order": "调整顺序",
+  "Move up": "上移",
+  "Move down": "下移",
+  "Remove": "移除",
+  "Unlink document": "取消关联文档",
+  "Remove from parent": "移出父任务",
+  "Remove prerequisite": "移除前置任务",
+  // Linking a mention to an existing task.
+  "Unlink mention": "取消关联提及",
+  "Linked mentions": "关联提及",
+  "Unavailable mention": "不可用的提及",
+  "The mention was edited away or its note is gone.": "这条提及已被改掉，或所在笔记已不存在。",
+  "Open the linked task": "打开关联的任务",
+  "Link to task": "关联到任务",
+  "Linked to task": "已关联到任务",
+  "Only tasks in member task notes can link mentions.": "只有成员任务笔记中的任务才能关联提及。",
+  "This mention changed. Refresh and review it before linking it.": "这条提及已更改。请刷新并查看后再关联。",
+  "This mention was converted to a task already.": "这条提及已经转为任务。",
+  "This mention is linked to another task already. Unlink it there first.": "这条提及已关联到另一个任务。请先在那里取消关联。",
+  "Link up to 100 distinct mentions.": "最多关联 100 条不同的提及。",
+  "Provide the mention id and the taskId.": "请提供提及的 id 和 taskId。",
+  "Invalid personal task mentions.": "个人任务的关联提及无效。",
+};
+
+},
+"orbit-collab-core/locales/storage.js": (module, exports) => {
+"use strict";
+
+// Orbit Collab 0.0.6: the store layout, its switch in Identity's team settings, the move and its notices.
+module.exports = {
+  "Store layout": "存储结构",
+  "Where Orbit keeps the team's shared records. Shared with every member through the vault.": "Orbit 存放团队共享记录的位置。通过仓库与所有成员共享。",
+  "Layout 1": "结构 1",
+  "Layout 2": "结构 2",
+  "The shared records are in {path} at the vault root, grouped into team, records, log, state and reports. Moved by {name} on {date}.": "共享记录位于仓库根目录的 {path}，分为 team、records、log、state 和 reports 五组。由 {name} 于 {date} 迁移。",
+  "The shared records are in {path} at the vault root, grouped into team, records, log, state and reports.": "共享记录位于仓库根目录的 {path}，分为 team、records、log、state 和 reports 五组。",
+  "The shared records are in {path}. Orbit Collab 0.0.6 can move them to {target} at the vault root, grouped by kind, once every member runs 0.0.6 or later. Older builds read only {path}.": "共享记录位于 {path}。所有成员都升级到 Orbit Collab 0.0.6 或更高版本后，可以把它们按类别迁移到仓库根目录的 {target}。旧版本只读取 {path}。",
+  "{count} file(s) that older Orbit builds wrote are still in {path}.": "旧版 Orbit 写入的 {count} 个文件仍在 {path}。",
+  "Orbit moves them into place on its own; a file that differs from its copy stays for review.": "Orbit 会自动把它们移到正确位置；与新位置副本不同的文件会保留原处，等待检查。",
+  "Moving Orbit's shared records: {done} of {total} files…": "正在迁移 Orbit 的共享记录：{done} / {total} 个文件…",
+  "Moving Orbit's shared records to {path}…": "正在把 Orbit 的共享记录迁移到 {path}…",
+  "Pausing Orbit Sync before the move…": "迁移前正在暂停 Orbit Sync…",
+  "A store move stopped before it finished, so Orbit Sync stays paused on the tie-breaker's device.": "存储迁移未完成，因此拍板成员设备上的 Orbit Sync 保持暂停。",
+  "The tie-breaker moves the store again to finish it.": "拍板成员再次迁移存储即可完成。",
+  "{count} file(s) kept both copies because of a name clash:": "{count} 个文件因重名而保留了两份副本：",
+  "Members ready for layout 2": "可使用结构 2 的成员",
+  "Device {device} still runs {build}.": "设备 {device} 仍在运行 {build}。",
+  "No device has recorded its build yet.": "还没有设备记录它的版本。",
+  "Move the store": "迁移存储",
+  "Finish the move": "完成迁移",
+  "Move anyway": "仍然迁移",
+  "Choose the team's tie-breaker first: only the tie-breaker moves the store.": "请先选择团队的拍板成员：只有拍板成员可以迁移存储。",
+  "Pauses Orbit Sync, moves every file into {target} as one commit, then resumes the sync. Every member's Orbit switches after their next sync.": "暂停 Orbit Sync，把所有文件作为一次提交迁移到 {target}，然后恢复同步。每位成员的 Orbit 会在下次同步后切换。",
+  "Only the tie-breaker @{login} can move the store.": "只有拍板成员 @{login} 可以迁移存储。",
+  "{members} still run an older Orbit build, which reads only {path}. Until they update, their Orbit shows none of the moved records and writes new ones into the old folder.": "{members} 仍在使用旧版 Orbit，它只读取 {path}。在他们升级之前，他们的 Orbit 看不到已迁移的记录，并会把新记录写入旧文件夹。",
+  "Ask them to update Orbit first; each name turns ready once its device runs 0.0.6.": "请先让他们升级 Orbit；设备运行 0.0.6 后，对应成员会显示为已就绪。",
+  "store.migrate takes only force (true or false).": "store.migrate 只接受 force（true 或 false）。",
+  "The store is already moving. Please wait.": "存储正在迁移，请稍候。",
+  "The shared records are already in {path}.": "共享记录已经位于 {path}。",
+  "Fix the collaboration journal's diagnostics before moving the store.": "请先修复协作日志的诊断问题，再迁移存储。",
+  "Orbit knows no team members yet, so it cannot check that everyone is ready. The store stays where it is.": "Orbit 还不知道任何团队成员，无法确认所有人都已准备好。存储保持不变。",
+  "Not every member runs Orbit Collab 0.0.6 or later yet: {members}. Wait until they update Orbit, or pass force: true.": "还有成员没有使用 Orbit Collab 0.0.6 或更高版本：{members}。请等待他们升级 Orbit，或传入 force: true。",
+  "Orbit Sync must sync this device to move the store, so the team receives the move as one commit.": "迁移存储需要由 Orbit Sync 同步本设备，这样团队会以一次提交收到迁移。",
+  "Orbit Sync did not pause, so the store did not move.": "Orbit Sync 未能暂停，因此存储没有迁移。",
+  "{count} file(s) could not be moved, so the store keeps its old layout and Orbit Sync stays paused: {files}. Fix them, then move the store again.": "{count} 个文件无法迁移，因此存储保持旧结构，Orbit Sync 保持暂停：{files}。修复后请再次迁移存储。",
+  "Orbit moved its shared records to {path}. {count} file(s) kept both copies because of a name clash; see Identity's settings.": "Orbit 已把共享记录迁移到 {path}。{count} 个文件因重名保留了两份副本，请在 Identity 设置中查看。",
+  "Orbit moved its shared records to {path}.": "Orbit 已把共享记录迁移到 {path}。",
+  "Resume Orbit Sync by hand: {error}": "请手动恢复 Orbit Sync：{error}",
+  "{count} file(s) in {legacy} differ from their copy in {path} and stay where they are for review: {files}": "{legacy} 中有 {count} 个文件与 {path} 中的副本不同，已保留在原处等待检查：{files}",
+  "Orbit could not tidy the old store folder: {error}": "Orbit 无法整理旧的存储文件夹：{error}",
+  "Orbit is moving its shared records to the new store layout. Try again in a moment.": "Orbit 正在把共享记录迁移到新的存储结构，请稍后再试。",
+  "A page link needs an existing Markdown page outside archive, private and hidden folders and outside the Orbit store.": "页面链接需要指向一个已有的 Markdown 页面，且不在归档、私有、隐藏文件夹或 Orbit 存储中。",
+  "insert.path must be a Markdown page outside archive, private and hidden folders and outside the Orbit store.": "insert.path 必须是不在归档、私有、隐藏文件夹或 Orbit 存储中的 Markdown 页面。",
+};
 
 },
 "orbit-collab-core/locales/sync-config.js": (module, exports) => {
@@ -5026,7 +5433,7 @@ module.exports = {
   "Mentions and assignments": "提及与分配",
   "Someone mentions you or @all, asks for your decision, or assigns a page or task to you.": "有人提到你或 @所有人、请你做决定，或把页面或任务分配给你。",
   "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined.": "对你写的内容、你的页面、任务或决策的评论，对你的回复，以及你参与的讨论串中的回复。",
-  "Edits": "编辑",
+  "Edits": "修改",
   "Another member edits text you wrote or a page you own.": "其他成员修改了你写的内容，或编辑了你作为作者或所有者的页面。",
   "Decision results": "决策结果",
   "A decision you could vote on has an outcome.": "你可以参与投票的决策公布了结果。",
@@ -5593,8 +6000,8 @@ module.exports = {
   "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.": "协作日志的活跃条目已达 50,000 条。请将已结束的讨论串标记为已解决，结束旧决策，或删除不再需要的内容；Orbit 随后会把已完结的历史记录移入历史记录包。如果反复出现这种情况，请检查是否有工具在循环写入。",
   "An item has more than 5,000 changes and was left out; its files stay in the vault for review.": "有一项内容的修改超过 5,000 次，已被略过；相关文件仍保留在仓库中，便于检查。",
   "A history pack file could not be read and was skipped; it stays in the vault for review.": "有一个历史记录包文件无法读取，已跳过；它仍保留在仓库中，便于检查。",
-  "Git ignores Agent/collaboration/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了 Agent/collaboration/packs/，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
-  "Git ignores Agent/collaboration/history/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了 Agent/collaboration/history/packs/，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
+  "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了日志的历史记录包文件夹，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
+  "Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了历史记录包文件夹 {path}，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
   "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.": "该内容已修改 1,000 次，现为只读。请复制为新内容后继续编辑。",
   "Configure and refresh a GitHub noreply identity before writing.": "写入前请配置并刷新 GitHub noreply 身份。",
   "Invalid record kind or ID.": "记录类型或 ID 无效。",
@@ -6108,7 +6515,7 @@ module.exports = {
   // Status lines and errors
   "Read-only: {message} Use More > Refresh after repairing the journal.": "只读：{message} 修复协作日志后，请在“更多”中点击“刷新”。",
   "Read-only: enable Orbit Identity with API v1 and refresh its Git identity, then use Refresh here. Any displayed results are a previous snapshot.": "只读：请启用 Orbit Identity（API v1）并刷新 Git 身份，然后点击刷新。当前显示的是之前的快照。",
-  "Decision not found. Sync the shared Agent/collaboration/events/ files with your usual Git workflow, then use Refresh. No replacement is created automatically.": "未找到这项决策。请用平时的 Git 流程同步共享的 Agent/collaboration/events/ 文件，然后刷新。不会自动创建替代记录。",
+  "Decision not found. Sync the shared {path} files with your usual Git workflow, then use Refresh. No replacement is created automatically.": "未找到这项决策。请用平时的 Git 流程同步共享的 {path} 文件，然后刷新。不会自动创建替代记录。",
   "Read-only: the identity journal reports {count} diagnostic(s). Repair the original event files and refresh Orbit Identity. Do not delete history to silence errors.": "只读：协作日志中有 {count} 个问题。请修复原始事件文件后刷新 Orbit Identity，不要靠删除历史记录来消除错误。",
   "Read-only: this decision has unresolved conflicts. Resolve them in the journal before voting; definitions cannot be edited here.": "只读：这项决策有未解决的冲突。请先在协作日志中解决冲突再投票；这里不能修改问题和选项。",
   "Enable Orbit Identity with API v1, then refresh this decision.": "请启用 Orbit Identity（API v1），然后刷新这项决策。",
@@ -6286,7 +6693,7 @@ module.exports = {
   "Drawings keep their own properties; nothing was changed.": "绘图文件保留自己的属性，未做任何修改。",
   "Split Explorer is still loading. Try again in a moment.": "分区资源管理器仍在加载，请稍后再试。",
   "Automatically record document authors": "自动记录文档作者",
-  "Notes you create on this device in the Human section record you as author at once. When you edit a note's text in the Human section, you join its authors and its update date becomes today, without interrupting your typing. Notes from Git and imports are never relabeled.": "在本机人类分区新建的笔记会立即记录你为作者。你在人类分区编辑笔记正文时，会自动加入作者并把更新日期设为今天，不会打断输入。从 Git 拉取或导入的笔记不会被改动。",
+  "Notes you create on this device in the Human section record you as author at once. When you change a note's text in the Human section, you join its authors and its update date becomes today, without interrupting your typing; if you undo the change, both go back. In the Agent section only the dates follow your edits. Notes from Git and imports are never relabeled.": "在本机人类分区新建的笔记会立即记录你为作者。你修改人类分区笔记的正文后，会自动加入作者并把更新日期设为今天，不会打断输入；如果你把改动撤销或删回原样，这两项也会一并还原。智能体分区的笔记只更新日期。从 Git 拉取或导入的笔记不会被改动。",
   "Enable local reminders": "启用本机提醒",
   "Enable the matching collaboration plugin to open this reminder.": "请启用对应的协作插件，再打开这条提醒。",
   "Local reminders are not ready.": "本机提醒尚未就绪。",
@@ -7017,7 +7424,7 @@ module.exports = {
   "For example: Open tasks this week": "例如：本周未完成的任务",
   "You can't update this view, so a copy will be saved.": "你不能更新这个视图，将另存为副本。",
   "Scan scope": "扫描范围",
-  "The Board and notifications read only these folders. Agent/collaboration/tasks is always included; hidden, private and archive folders are always skipped.": "看板和通知只读取这些文件夹。Agent/collaboration/tasks 始终包含；隐藏、私有和归档文件夹始终跳过。",
+  "The Board and notifications read only these folders. {path} is always included; hidden, private and archive folders are always skipped.": "看板和通知只读取这些文件夹。{path} 始终包含；隐藏、私有和归档文件夹始终跳过。",
   "One folder per line, for example Projects/Launch": "每行一个文件夹，例如 Projects/Launch",
   "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.": "每行一个文件夹（相对于仓库根目录），不支持通配符。留空表示扫描整个仓库。",
   "Whole vault. Or one folder per line, for example Projects/Launch": "整个仓库。也可以每行填一个文件夹，例如 Projects/Launch",
@@ -8598,6 +9005,122 @@ function followTasks(api, tasks) {
 }
 Object.assign(module.exports, { followPath, followTasks });
 
+// Orbit list rows (kit `orbit-ui-list`, Identity's stylesheet): the related items of a task (subtasks, documents,
+// prerequisites, linked mentions) as one uniform row each, in their stored order: a grip that shows on hover, a leading
+// checkbox or icon, the title (opens the item), a meta line, a status chip, people, then ⋯ and × on hover. A list with
+// `onMove` sorts by drag (from the grip; one accent line shows where the row lands; Escape cancels) and by keyboard
+// (Move up and Move down in the row's ⋯ menu, also Alt+Arrow on a focused row). `onMove(ids, id)` receives the whole
+// new order and the moved ID; `onRemove(id)` unlinks one. Rows: { id, check: { checked, disabled, label, onChange },
+// icon, title (text) or render(node), hint, onOpen, openLabel, meta, chip: { text, tone }, people: [login], sortable, removable,
+// status }. Failures of onMove, onRemove and onChange go to `run(label, action, control)`.
+let listSerial = 0;
+function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, removeLabel = "Remove", focusKey = "list", empty = "", className = "" } = {}) {
+  const doc = parent.ownerDocument, list = element(parent, "div", `orbit-ui-list${className ? ` ${className}` : ""}`);
+  list.setAttribute("role", "list");
+  const type = `application/x-orbit-list-${++listSerial}`, ids = rows.map(row => row.id);
+  const act = (label, action, control) => run ? run(label, action, control) : plugin.run(label, action, control);
+  const sortable = row => Boolean(onMove) && rows.length > 1 && row.sortable !== false;
+  const moveTo = (id, index) => {
+    const from = ids.indexOf(id), order = ids.filter(item => item !== id);
+    const to = Math.max(0, Math.min(order.length, index));
+    order.splice(to, 0, id);
+    if (from === order.indexOf(id)) return;
+    act("Change order", () => onMove(order, id));
+  };
+  let dragged = null, line = null;
+  const clear = () => { line?.remove(); for (const node of list.querySelectorAll(".is-dragging")) node.classList.remove("is-dragging"); dragged = null; };
+  for (const [index, row] of rows.entries()) {
+    const item = element(list, "div", "orbit-ui-list-row");
+    item.setAttribute("role", "listitem"); item.dataset.id = row.id;
+    if (row.status) item.dataset.status = row.status;
+    item.classList.toggle("is-unavailable", Boolean(row.unavailable));
+    const movable = sortable(row);
+    if (movable) {
+      const grip = element(item, "span", "orbit-ui-list-grip");
+      setIcon(grip, "grip-vertical"); grip.setAttribute("aria-hidden", "true"); grip.title = t("Drag to reorder");
+      // Only the grip starts a drag, so selecting a title's text or clicking a control never moves the row.
+      item.addEventListener("pointerdown", event => { item.draggable = Boolean(event.target.closest?.(".orbit-ui-list-grip")); });
+      item.addEventListener("dragstart", event => {
+        if (!item.draggable || !event.dataTransfer) { event.preventDefault(); return; }
+        dragged = row.id; event.dataTransfer.setData(type, row.id); event.dataTransfer.effectAllowed = "move";
+        item.classList.add("is-dragging");
+      });
+      // A drag cancelled by Escape or dropped elsewhere changes nothing.
+      item.addEventListener("dragend", () => { item.draggable = false; clear(); });
+    } else if (onMove && rows.length > 1) element(item, "span", "orbit-ui-list-grip is-placeholder").setAttribute("aria-hidden", "true");
+    if (row.check) {
+      const check = input(item, "checkbox", row.check.checked); check.className = "orbit-ui-list-check";
+      check.disabled = Boolean(row.check.disabled); check.setAttribute("aria-label", row.check.label || row.hint || "");
+      check.dataset.focusKey = `${focusKey}-${row.id}-check`;
+      check.addEventListener("change", () => act("Toggle task", () => row.check.onChange(check.checked), check));
+    } else if (row.icon) setIcon(element(item, "span", "orbit-ui-list-icon"), row.icon);
+    const title = row.onOpen ? button(item, "", () => act(row.openLabel || "Open details", () => row.onOpen(row.id)), "orbit-ui-list-title") : element(item, "span", "orbit-ui-list-title");
+    title.dataset.focusKey = `${focusKey}-${row.id}-open`;
+    if (row.hint) title.title = row.hint;
+    const text = element(title, "span", "orbit-ui-list-text");
+    // Rendered Markdown inside the title button must not nest active controls.
+    if (typeof row.render === "function") row.render(text)?.setAttribute?.("inert", "");
+    else text.textContent = String(row.title ?? "");
+    if (row.meta) element(title, "span", "orbit-ui-list-meta").textContent = row.meta;
+    if (row.chip?.text) chip(item, row.chip.text, row.chip.tone || "gray", { raw: true, className: "orbit-ui-list-chip" });
+    if (row.people?.length) {
+      const people = element(item, "span", "orbit-ui-list-people");
+      for (const login of row.people.slice(0, 3)) plugin.provider?.()?.renderPerson?.(people, login);
+      if (row.people.length > 3) element(people, "span", "orbit-ui-list-more", `+${row.people.length - 3}`);
+    }
+    const actions = element(item, "span", "orbit-ui-list-actions");
+    const entries = [
+      movable && { title: "Move up", icon: "arrow-up", disabled: index === 0, action: () => moveTo(row.id, index - 1) },
+      movable && { title: "Move down", icon: "arrow-down", disabled: index === rows.length - 1, action: () => moveTo(row.id, index + 1) },
+      movable && onRemove && row.removable !== false && "separator",
+      onRemove && row.removable !== false && { title: removeLabel, icon: "x", action: () => act(removeLabel, () => onRemove(row.id)) },
+    ].filter(Boolean);
+    if (movable) {
+      const more = button(actions, "", event => openMenu(plugin, entries, event, more), "orbit-ui-icon-btn mod-small orbit-ui-list-more-btn");
+      setIcon(more, "more-horizontal"); more.title = t("More actions"); more.setAttribute("aria-label", more.title); more.setAttribute("aria-haspopup", "menu");
+      more.dataset.focusKey = `${focusKey}-${row.id}-more`;
+      item.addEventListener("contextmenu", event => { if (event.target.closest?.("a, input")) return; event.preventDefault(); openMenu(plugin, entries, event, more); });
+      item.addEventListener("keydown", event => {
+        const arrow = event.altKey && /^Arrow(Up|Down)$/.exec(event.key);
+        if (!arrow) return;
+        event.preventDefault(); moveTo(row.id, index + (/Up$/.test(event.key) ? -1 : 1));
+      });
+    }
+    if (onRemove && row.removable !== false) {
+      const label = t("Remove {name}", { name: row.title || "" });
+      const remove = button(actions, "", () => act(removeLabel, () => onRemove(row.id), remove), "orbit-ui-icon-btn mod-small orbit-ui-list-remove");
+      setIcon(remove, "x"); remove.title = t(removeLabel); remove.setAttribute("aria-label", label);
+      remove.dataset.focusKey = `${focusKey}-${row.id}-remove`;
+    }
+  }
+  if (!rows.length && empty) element(list, "p", "orbit-ui-list-empty", empty);
+  if (!onMove || rows.length < 2) return list;
+  // Drop targets: the line sits between rows at the pointer's half of the row below it.
+  const slot = event => {
+    const items = [...list.children].filter(node => node.classList?.contains("orbit-ui-list-row") && node.dataset.id !== dragged);
+    const index = items.findIndex(node => { const box = node.getBoundingClientRect(); return event.clientY < box.top + box.height / 2; });
+    return { items, index: index < 0 ? items.length : index };
+  };
+  list.addEventListener("dragover", event => {
+    if (!dragged || !event.dataTransfer?.types?.includes?.(type)) return;
+    event.preventDefault(); event.dataTransfer.dropEffect = "move";
+    const { items, index } = slot(event), below = items[index], above = items[index - 1];
+    line ||= Object.assign(doc.createElement("div"), { className: "orbit-ui-drop-line" });
+    if (line.parentNode !== list) list.appendChild(line);
+    line.style.top = `${Math.max(0, below ? below.offsetTop - 1 : above ? above.offsetTop + above.offsetHeight - 1 : 0)}px`;
+  });
+  list.addEventListener("dragleave", event => { if (!list.contains(event.relatedTarget)) line?.remove(); });
+  list.addEventListener("drop", event => {
+    if (!dragged || !event.dataTransfer?.types?.includes?.(type)) return;
+    event.preventDefault();
+    const id = dragged, { index } = slot(event);
+    clear();
+    moveTo(id, index);
+  });
+  return list;
+}
+Object.assign(module.exports, { sortableList });
+
 },
 "orbit-collab-core/excerpt.js": (module, exports) => {
 "use strict";
@@ -9805,8 +10328,21 @@ function authorsOf(topic) {
   const ordered = topic.comments.filter(comment => comment.values.owner && !conflicted(comment) && !comment.values.deleted).sort((a, b) => newest(stamp(a), stamp(b)));
   return [...new Set(ordered.map(comment => comment.values.owner))];
 }
-// Only a document thread can be resolved; other topics count as open.
-const resolvedOf = topic => topic.topicKind === "document" && Boolean(topic.resolved ?? topic.record?.values?.resolved);
+// Every kind has a state (comments.js topicState): resolved when each live root comment of the topic is resolved; a
+// document thread has one root. Providers before 0.0.6 report no `roots`: there only a document thread resolves.
+const resolvedOf = topic => Array.isArray(topic.roots) ? Boolean(topic.resolved) : topic.topicKind === "document" && Boolean(topic.resolved ?? topic.record?.values?.resolved);
+// The roots a click changes and who may click: Resolve takes the actor's own unresolved roots (only a comment's owner
+// writes it), Reopen the actor's own resolved roots. A topic resolves at once only when the actor owns every open
+// root; otherwise the label says that the others' comments stay open.
+function resolveTargets(topic, actor) {
+  if (!actor) return null;
+  const resolved = resolvedOf(topic);
+  const roots = Array.isArray(topic.roots) ? topic.roots : topic.topicKind === "document" && topic.record?.values
+    ? [{ id: topic.id, owner: topic.record.values.owner, resolved: Boolean(topic.record.values.resolved), heads: topic.record.heads }] : [];
+  const changing = roots.filter(root => root.resolved === resolved), own = changing.filter(root => root.owner === actor);
+  if (!own.length) return null;
+  return { resolved, roots: own, partial: !resolved && own.length < changing.length };
+}
 // The document a topic belongs to: a thread's note, a mention's or task's source note, a journal task's linked note.
 function documentOf(topic) {
   if (topic.topicKind === "decision") return "";
@@ -9997,16 +10533,23 @@ const postsPanel = {
     const thread = this.postThread(card, record, kind, comments);
     const readOnly = topic.ghost || (kind === "decision" && Boolean(topic.record?.archived));
     if (typeof thread?.compose === "function" && !readOnly) iconButton(this.plugin, actions, "message-square-plus", kind === "document" ? "Reply" : "Write a comment", () => thread.compose()).dataset.focusKey = `${key}-reply`;
-    // The thread's starter resolves or reopens it here as well as in its hover actions.
-    const root = kind === "document" ? topic.record : null, actor = api?.getActor?.();
-    if (root?.values && !readOnly && root.values.owner && root.values.owner === actor && typeof api?.comments?.resolve === "function") {
-      const resolved = Boolean(root.values.resolved);
-      iconButton(this.plugin, actions, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : "Mark as resolved", async () => {
-        let revision = {};
-        try { revision = api.comments.revision?.("document", id) || {}; } catch { revision = {}; }
-        await api.comments.resolve(id, !resolved, { ...revision, expectedHeads: root.heads });
+    // Resolve and Reopen for every kind, as in the thread's hover actions: the owners of the roots that would change
+    // write them (a document thread's starter; in a task or decision topic each member their own conversations).
+    const targets = !readOnly && typeof api?.comments?.resolve === "function" ? resolveTargets(topic, api?.getActor?.()) : null;
+    if (targets) {
+      const { resolved, roots, partial } = targets;
+      const control = iconButton(this.plugin, actions, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : partial ? "Resolve my comments" : "Mark as resolved", async () => {
+        for (const root of roots) {
+          // The topic's revision is read before each write: a document thread's root is the topic itself.
+          let revision = {};
+          try { revision = api.comments.revision?.(kind, id) || {}; } catch { revision = {}; }
+          const current = kind === "document" ? null : api.get?.("comment", root.id);
+          await api.comments.resolve(root.id, !resolved, { ...revision, expectedHeads: kind === "document" ? root.heads : current?.heads || root.heads });
+        }
         this.plugin.notify();
-      }).dataset.focusKey = `${key}-resolve`;
+      });
+      control.dataset.focusKey = `${key}-resolve`;
+      if (partial) control.title = t("Resolve your comments; the others' comments stay open until their authors resolve them.");
     }
     const navigate = this.postTarget(topic, comments);
     if (navigate) {
@@ -10092,7 +10635,7 @@ module.exports = { postsPanel, revealThread };
 // Also the Board's helpers for settled history: by-ID loading of a packed record and the row that shows older items.
 const { Component, TFile, setIcon } = require("obsidian");
 const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
-const { STORE } = __orbitUse("orbit-collab-core/markdown.js");
+const { place } = __orbitUse("orbit-collab-core/store-layout.js");
 const { openTrajectory, reviewsByDecision, stateChip } = __orbitUse("orbit-collab-core/trajectory.js");
 // computedState: a vote as every device computes it from its records (phase, effective deadline, counts, result).
 const { PRIORITIES, tallyDecision, decisionState: computedState } = __orbitUse("orbit-collab-core/core.js");
@@ -10444,7 +10987,7 @@ const decisionsPanel = {
     const api = app.plugins?.plugins?.["orbit-decisions"]?.api;
     let found = typeof api?.locate === "function" ? await api.locate(record.id) : null;
     if (!found) {
-      const path = `${STORE}/decisions/${record.id}.md`;
+      const path = `${place("decisions")}/${record.id}.md`;
       if (vault?.getAbstractFileByPath?.(path)) found = { path, line: 0 };
     }
     const file = found && vault?.getAbstractFileByPath?.(found.path);
@@ -10559,6 +11102,7 @@ module.exports = { decisionsPanel, DecisionSummaryModal, coldRecord, retryCold, 
 const { Modal, Component, setIcon } = require("obsidian");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 const { newId } = __orbitUse("orbit-collab-core/core.js");
+const { place } = __orbitUse("orbit-collab-core/store-layout.js");
 const { element, input, conflicted, copy, changedFields, assertUnchanged, errorText } = __orbitUse("orbit-board/src/ui.js");
 
 // Kit text button with an optional lucide icon; mods: primary, quiet, danger, small.
@@ -10755,7 +11299,7 @@ class ScopeModal extends BoardModal {
   onOpen() {
     this.mount("Scan scope", "narrow");
     const service = this.plugin.provider()?.workspace;
-    element(this.hero, "p", "orbit-board-dialog-lead", "The Board and notifications read only these folders. Agent/collaboration/tasks is always included; hidden, private and archive folders are always skipped.");
+    element(this.hero, "p", "orbit-board-dialog-lead", t("The Board and notifications read only these folders. {path} is always included; hidden, private and archive folders are always skipped.", { path: place("tasks") }));
     this.banner = this.statusLine();
     if (!service) { this.setStatus(this.banner, "Update and enable Orbit Identity first.", "error"); return; }
     const form = element(this.contentEl, "form", "orbit-board-dialog-form");
@@ -10807,6 +11351,8 @@ const { normalize, blocks, widenLines } = __orbitUse("orbit-collab-core/excerpt.
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 
 const FLASH_MS = 1800, STYLE_ID = "orbit-reveal-style", FLASH = "orbit-reveal-flash";
+// The highlight of a document change: longer, in green, lines and words (changes.js).
+const CHANGE_MS = 6000, CHANGE = "orbit-change-flash";
 const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-[\s\S]*?-->/g;
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 const KEY = /^[0-9a-f]{16}$/;
@@ -10931,7 +11477,10 @@ function resolveTarget(text, target = {}) {
 
 // The flash style, once per document (popout windows have their own).
 function ensureStyle(doc) {
-  if (!doc || doc.getElementById?.(STYLE_ID)) return;
+  // A bundle from before the change highlight may have added the style first: its copy lacks the change rules.
+  const existing = doc?.getElementById?.(STYLE_ID);
+  if (!doc || (existing && existing.textContent.includes(CHANGE))) return;
+  existing?.remove?.();
   const style = doc.createElement("style");
   style.id = STYLE_ID;
   style.textContent = `@keyframes orbit-reveal-fade {
@@ -10940,7 +11489,20 @@ function ensureStyle(doc) {
 }
 .${FLASH} { animation: orbit-reveal-fade var(--orbit-reveal-ms, ${FLASH_MS}ms) ease-out forwards; border-radius: var(--radius-s, 4px); }
 .cm-line.${FLASH} { border-radius: 0; }
+/* Document changes (changes.js): what another member added or changed, in green, for a few seconds. */
+@keyframes orbit-change-fade {
+  0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }
+  100% { background-color: transparent; }
+}
+.${CHANGE} { animation: orbit-change-fade var(--orbit-reveal-ms, ${CHANGE_MS}ms) ease-out forwards; border-radius: 3px; }
+.cm-line.${CHANGE} { border-radius: 0; box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }
+.${CHANGE}.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }
+@keyframes orbit-change-word {
+  0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }
+  100% { background-color: transparent; }
+}
 @media (prefers-reduced-motion: reduce) {
+  .${CHANGE}, .${CHANGE}.is-word { animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22); }
   .${FLASH} { animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent); outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
   .cm-line.${FLASH} { outline: none; }
 }`;
@@ -10948,16 +11510,16 @@ function ensureStyle(doc) {
 }
 
 // Flashes an element (row, card, comment): scrolls it into view and adds the shared flash class for flashMs.
-function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center" } = {}) {
+function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center", className = FLASH } = {}) {
   if (!element?.classList) return false;
   ensureStyle(element.ownerDocument);
   try { if (scroll) element.scrollIntoView?.({ block, behavior: "auto" }); } catch { /* Detached element. */ }
-  element.classList.remove(FLASH);
+  element.classList.remove(className);
   void element.offsetWidth; // Restart the animation when the same element flashes twice.
   element.style?.setProperty?.("--orbit-reveal-ms", `${flashMs}ms`);
-  element.classList.add(FLASH);
+  element.classList.add(className);
   clearTimeout(element.__orbitRevealTimer);
-  element.__orbitRevealTimer = setTimeout(() => { element.classList.remove(FLASH); element.style?.removeProperty?.("--orbit-reveal-ms"); }, flashMs);
+  element.__orbitRevealTimer = setTimeout(() => { element.classList.remove(className); element.style?.removeProperty?.("--orbit-reveal-ms"); }, flashMs);
   return true;
 }
 
@@ -11009,6 +11571,59 @@ function flashEditor(cm, { from, to, line, endLine, range }, flashMs, center = t
   cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
 }
 
+// Change highlights in Source and Live Preview: whole lines ({ lines: [0-based] }) and word ranges ({ marks: [{ line,
+// from, to }] with columns in that line), fading over flashMs; the first one is scrolled into the middle. Returns how many
+// decorations were placed.
+function flashChanges(cm, { lines = [], marks = [] } = {}, flashMs = CHANGE_MS, center = true) {
+  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
+  ensureStyle(cm.dom?.ownerDocument);
+  if (!kit.installed.has(cm)) {
+    if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
+    kit.installed.add(cm);
+  }
+  const style = { attributes: { style: `--orbit-reveal-ms: ${flashMs}ms` } }, decorations = [], starts = [];
+  for (const line of new Set(lines)) {
+    if (!Number.isInteger(line) || line < 0 || line >= doc.lines) continue;
+    const from = doc.line(line + 1).from;
+    decorations.push(kit.Decoration.line({ class: CHANGE, ...style }).range(from)); starts.push(from);
+  }
+  for (const mark of marks) {
+    if (!Number.isInteger(mark?.line) || mark.line < 0 || mark.line >= doc.lines) continue;
+    const info = doc.line(mark.line + 1), lead = mark.line === 0 ? shift : 0;
+    const from = Math.min(info.to, info.from + lead + mark.from), to = Math.min(info.to, info.from + lead + mark.to);
+    if (to > from) { decorations.push(kit.Decoration.mark({ class: `${CHANGE} is-word`, ...style }).range(from, to)); starts.push(from); }
+  }
+  if (!decorations.length) return 0;
+  const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
+  if (center) effects.push(kit.EditorView.scrollIntoView(Math.min(...starts), { y: "center" }));
+  cm.dispatch({ effects });
+  clearTimeout(cm.__orbitRevealTimer);
+  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
+  return decorations.length;
+}
+// Change highlights in Reading view: the rendered sections that hold any of the lines (0-based), the first one scrolled
+// into view. Sections render lazily, so the first line is scrolled to first and the rest are found as they appear.
+async function flashSections(view, lines, flashMs = CHANGE_MS) {
+  const wanted = [...new Set(lines)].filter(Number.isInteger).sort((a, b) => a - b);
+  if (!wanted.length) return 0;
+  const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
+  const frame = () => new Promise(resolve => (win.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
+  try { view.previewMode?.applyScroll?.(wanted[0]); } catch { /* Older hosts scroll through eState only. */ }
+  ensureStyle(view.containerEl?.ownerDocument);
+  const started = Date.now(), done = new Set();
+  let first = true;
+  while (Date.now() - started < 1000) {
+    await frame();
+    for (const section of view.previewMode?.renderer?.sections || []) {
+      const span = sectionLines(section), el = section?.el;
+      if (!span || !el || done.has(el) || !el.isConnected || !el.offsetHeight || !wanted.some(line => line >= span.start && line <= span.end)) continue;
+      done.add(el);
+      flashElement(el, { flashMs, scroll: first, block: "center", className: CHANGE }); first = false;
+    }
+    if (done.size && Date.now() - started > 300) break;
+  }
+  return done.size;
+}
 // A rendered section's lines: hosts expose lineStart/lineEnd or start/end positions ({ line }), depending on the version.
 const sectionLines = section => {
   const start = Number.isInteger(section?.lineStart) ? section.lineStart : section?.start?.line, end = Number.isInteger(section?.lineEnd) ? section.lineEnd : section?.end?.line;
@@ -11087,7 +11702,7 @@ async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey
   return { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
 }
 
-module.exports = { revealInNote, flashElement, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH };
+module.exports = { revealInNote, flashElement, flashChanges, flashSections, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH, CHANGE, CHANGE_MS };
 
 },
 "orbit-board/src/mentions-panel.js": (module, exports) => {
@@ -11155,8 +11770,12 @@ const mentionsPanel = {
       if (!groups.has(path)) groups.set(path, []);
       groups.get(path).push(record);
     }
-    // A mention is converted once a personal task records it as its source.
+    // A mention is converted once a personal task records it as its source, and linked once a task lists it in
+    // `mentions` (Link to task); the card then leads to that task either way.
     const promoted = new Map(snapshot.tasks.filter(task => task.source?.managed && task.values?.sourceId).map(task => [task.values.sourceId, task]));
+    for (const task of snapshot.tasks) if (task.source?.managed && Array.isArray(task.values?.mentions)) {
+      for (const id of task.values.mentions) if (!promoted.has(id)) promoted.set(id, { ...task, linkedMention: true });
+    }
     const byTitle = (this.sortFor?.("mentions") || "activity") === "title", names = collator();
     const ordered = [...groups].map(([path, records]) => ({ path, records, activity: byTitle ? 0 : this.mentionActivity(records, snapshot) }))
       .sort((a, b) => (byTitle ? names.compare(fileName(a.path), fileName(b.path)) : b.activity - a.activity) || a.path.localeCompare(b.path));
@@ -11282,8 +11901,8 @@ const mentionsPanel = {
     if (task) {
       const open = button(head, "", () => { void this.plugin.run("Open task", () => this.attemptMention(record.id, "Open task", () => this.plugin.openTask(task.id)), open); }, "orbit-board-converted");
       setIcon?.(element(open, "span", "orbit-board-converted-icon"), "circle-check");
-      element(open, "span", "", "Converted to task");
-      open.title = t("Open the created task"); open.setAttribute("aria-label", open.title);
+      element(open, "span", "", task.linkedMention ? "Linked to task" : "Converted to task");
+      open.title = t(task.linkedMention ? "Open the linked task" : "Open the created task"); open.setAttribute("aria-label", open.title);
       open.dataset.focusKey = `${record.id}-promote`;
     }
     element(head, "span", "orbit-board-spacer");
@@ -11291,6 +11910,7 @@ const mentionsPanel = {
     const actions = element(head, "div", "orbit-board-row-actions orbit-ui-card-actions");
     this.mentionButton(actions, record, "panel-right-open", "Open details", "details", () => this.plugin.openTask(record.id));
     if (!task) this.mentionButton(actions, record, "list-plus", "Convert to task", "promote", () => this.plugin.promote(record)).disabled = !snapshot.canWrite || conflicted(record);
+    if (!task) this.mentionButton(actions, record, "link", "Link to task", "link", () => this.plugin.linkMention(record)).disabled = !snapshot.canWrite || conflicted(record);
     this.mentionButton(actions, record, "vote", "Propose decision", "propose", () => this.plugin.propose(record.id)).disabled = !snapshot.canWrite || conflicted(record);
     this.renderPeople(head, assigneesOf(record), snapshot, null, { limit: 3, placeholder: false });
     return element(head, "span", "orbit-board-mention-comment");
@@ -11393,9 +12013,10 @@ const { STATUSES } = __orbitUse("orbit-collab-core/core.js");
 const {
   DRAG_TYPE, OTHER_ASSIGNEES, CORE_STATUSES, element, button, input, titleCase, conflicted, same, copy, taskTitle, richText,
   renderMarkdown, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, between, isOverdue, dueLabel, hierarchy,
-  subtaskProgress, taskLocation, openTaskLocation, pickAssignees, iconLabel, chip, openMenu, selectionWithin, fieldValue,
+  subtaskProgress, taskLocation, openTaskLocation, pickAssignees, iconLabel, chip, openMenu, selectionWithin, fieldValue, rank, nextRank,
 } = __orbitUse("orbit-board/src/ui.js");
 const { TaskEditorModal, documentLinks, noteName } = __orbitUse("orbit-board/src/task-modals.js");
+const { pickTasks, taskItem } = __orbitUse("orbit-collab-core/pickers.js");
 const { warmRecord, linkedDecisions } = __orbitUse("orbit-board/src/decisions-panel.js");
 
 // Status lanes sit side by side from about 880px of leaf width; the lower bound avoids flipping at the scrollbar edge.
@@ -11405,6 +12026,21 @@ const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "
 const STATUS_TONES = { backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "purple", done: "green", canceled: "gray" };
 // Clicks on these keep their own behavior and never open the source.
 const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
+
+// A drop on the middle of a card (this share of its height, centred) makes the dragged task its subtask; nearer the
+// edges it reorders.
+const INTO = 0.5;
+// Inline todo lines take their parent from their list indentation in the note; a task patch cannot set it.
+const inlineTask = task => Boolean(task?.source && !task.source.managed && !task.source.documentTask);
+// A task's subtasks at any depth; dropping a task onto one of them would close a cycle.
+function descendantsOf(id, tasks) {
+  const found = new Set(), pending = [id];
+  while (pending.length) {
+    const parent = pending.pop();
+    for (const task of tasks) if (task.values.parentId === parent && task.id !== id && !found.has(task.id)) { found.add(task.id); pending.push(task.id); }
+  }
+  return found;
+}
 
 // Group membership as rendered: a member group lists every task that names the member; other groups compare one field.
 function inGroup(task, field, key) {
@@ -11567,6 +12203,7 @@ const tasksPanel = {
       this.plugin.dragHeads = null;
       card.classList.remove("is-dragging");
       this.dropLine?.remove();
+      this.clearDropInto();
       for (const target of this.board.querySelectorAll(".is-drop-target")) target.classList.remove("is-drop-target");
       this.plugin.notify();
     });
@@ -11675,6 +12312,9 @@ const tasksPanel = {
       "separator",
       { title: "Edit task", icon: "pencil", disabled: !writable, action: () => this.openEditor(task) },
       { title: "Add subtask", icon: "list-plus", disabled: !writable, action: () => this.openEditor(null, { parentId: task.id, assignee: assigneesOf(task)[0] || "", assignees: assigneesOf(task) }) },
+      // The keyboard way to what dropping a card on another card (or on a group's free space) does.
+      !["mention", "request"].includes(task.nativeKind) && { title: "Make subtask of…", icon: "list-tree", disabled: !writable || inlineTask(task), action: () => this.chooseParent(task) },
+      value.parentId && { title: "Make top-level task", icon: "corner-left-up", disabled: !writable || inlineTask(task), action: () => this.unnestTask(task.id, task.heads) },
       ...decisions,
       !value.decisionId && { title: "Propose decision", icon: "vote", disabled: !writable, action: () => this.plugin.propose(task.id) },
       { title: "Copy link", icon: "link", action: () => this.copyTaskLink(task) },
@@ -11743,13 +12383,32 @@ const tasksPanel = {
     if (render) this.renderData();
   },
 
-  // Lanes and groups accept dragged cards; a line shows where the card lands among the visible cards.
+  // The card that a drop would make the dragged task's parent: shown with the kit's accent outline and a short hint.
+  markDropInto(card) {
+    if (this.dropInto === card) return;
+    this.clearDropInto();
+    if (!card) return;
+    this.dropInto = card; card.classList.add("is-drop-into"); card.dataset.dropHint = t("Make subtask");
+  },
+  clearDropInto() {
+    if (this.dropInto) { this.dropInto.classList.remove("is-drop-into"); delete this.dropInto.dataset.dropHint; }
+    this.dropInto = null;
+  },
+
+  // Lanes and groups accept dragged cards; a line shows where the card lands among the visible cards. On the middle of
+  // a card the drop makes the task its subtask instead; below the last card (the group's free space) a subtask becomes
+  // a top-level task again.
   acceptDrops(container, body, key, other, snapshot) {
     if (other) return;
     const cardsOf = () => body ? [...body.children].filter(node => node.classList?.contains("orbit-board-card") && node.dataset.taskId !== this.plugin.dragged) : [];
     const slot = (event) => {
       const cards = cardsOf(), index = cards.findIndex(card => { const box = card.getBoundingClientRect(); return event.clientY < box.top + box.height / 2; });
-      return { cards, index: index < 0 ? cards.length : index };
+      const into = cards.find(card => {
+        const box = card.getBoundingClientRect(), edge = box.height * (1 - INTO) / 2;
+        return event.clientX >= box.left && event.clientX <= box.right && event.clientY > box.top + edge && event.clientY < box.bottom - edge;
+      }) || null;
+      const last = cards.at(-1)?.getBoundingClientRect(), free = !body || !cards.length || (Boolean(last) && event.clientY > last.bottom);
+      return { cards, index: index < 0 ? cards.length : index, into, free };
     };
     container.addEventListener("dragover", (event) => {
       if (!this.plugin.dragged || !snapshot.canWrite) return;
@@ -11757,7 +12416,9 @@ const tasksPanel = {
       if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
       container.classList.add("is-drop-target");
       if (!body || !body.offsetParent) return;
-      const { cards, index } = slot(event), doc = body.ownerDocument;
+      const { cards, index, into } = slot(event), doc = body.ownerDocument;
+      this.markDropInto(into);
+      if (into) { this.dropLine?.remove(); return; }
       const line = this.dropLine ||= Object.assign(doc.createElement("div"), { className: "orbit-board-drop-line" });
       if (line.parentNode !== body) body.appendChild(line);
       const gap = parseFloat(doc.defaultView?.getComputedStyle?.(body).rowGap) || 0, below = cards[index], above = cards[index - 1];
@@ -11767,30 +12428,59 @@ const tasksPanel = {
     container.addEventListener("dragleave", (event) => {
       if (container.contains(event.relatedTarget)) return;
       container.classList.remove("is-drop-target");
+      if (body && this.dropInto && body.contains(this.dropInto)) this.clearDropInto();
       if (body && this.dropLine?.parentNode === body) this.dropLine.remove();
     });
     container.addEventListener("drop", (event) => {
       event.preventDefault();
       container.classList.remove("is-drop-target");
       this.dropLine?.remove();
+      this.clearDropInto();
       const id = this.plugin.dragged, expectedHeads = this.plugin.dragHeads;
       this.plugin.dragged = null;
       this.plugin.dragHeads = null;
       if (!id || event.dataTransfer?.getData(DRAG_TYPE) !== id) return;
-      const { cards, index } = slot(event);
-      void this.runTask("Move task", () => this.dropTask(id, key, cards[index]?.dataset.taskId || null, expectedHeads));
+      const { cards, index, into, free } = slot(event);
+      if (into) { void this.runTask("Make subtask", () => this.nestTask(id, into.dataset.taskId, expectedHeads)); return; }
+      void this.runTask("Move task", () => this.dropTask(id, key, cards[index]?.dataset.taskId || null, expectedHeads, free));
     });
   },
 
   // Within its own group a drop reorders (switching to Manual order first); into another group it changes the field.
-  dropTask(id, groupKey, beforeId, expectedHeads) {
+  // `free`: the drop landed in the group's free space, where a subtask becomes a top-level task again.
+  dropTask(id, groupKey, beforeId, expectedHeads, free = false) {
     const task = this.plugin.snapshot().tasks.find(record => record.id === id);
+    const unparent = free && Boolean(task?.values.parentId) && !inlineTask(task);
     if (task && inGroup(task, this.state.groupBy, groupKey)) {
+      if (unparent) return this.move(id, groupKey, null, expectedHeads, true, { parentId: "" });
       if (task.source && !task.source.managed) throw new Error("Inline tasks follow their source order.");
       if (this.sortFor("tasks") !== "rank") this.useManualOrder("Switched to Manual order so cards can be dragged into place.");
       return this.move(id, groupKey, beforeId, expectedHeads, true);
     }
-    return this.move(id, groupKey, beforeId, expectedHeads);
+    return this.move(id, groupKey, beforeId, expectedHeads, false, unparent ? { parentId: "" } : {});
+  },
+
+  // A drop on another card: the dragged task becomes its subtask, last among its subtasks (where ranks apply). Status
+  // and assignees stay; the card keeps its lane and names its parent there. Never onto itself or one of its own
+  // subtasks, never onto a mention, and never for an inline todo line (its parent is its list indentation).
+  async nestTask(id, parentId, expectedHeads) {
+    const api = await this.plugin.readyProvider(true), snapshot = this.plugin.snapshot();
+    if (!snapshot.canWrite) throw new Error(snapshot.reason);
+    const task = api.get("task", id), parent = api.get("task", parentId);
+    if (!task || conflicted(task)) throw new Error("The task is missing or has unresolved conflicts. Refresh and resolve it before moving.");
+    if (!canEdit(task, api.getActor())) throw new Error("You do not have permission to edit this item.");
+    if (!expectedHeads || !same(expectedHeads, task.heads)) throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
+    if (inlineTask(task)) throw new Error("This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.");
+    if (!parent || conflicted(parent) || ["mention", "request"].includes(parent.nativeKind)) throw new Error("Only a formal task can hold subtasks.");
+    if (parentId === id || descendantsOf(id, snapshot.tasks).has(parentId)) throw new Error("A task cannot become a subtask of itself or of one of its own subtasks.");
+    if (task.values.parentId === parentId) return;
+    const patch = { parentId };
+    if (!task.source || task.source.managed) {
+      const siblings = snapshot.tasks.filter(record => record.id !== id && record.values.parentId === parentId && !conflicted(record));
+      if (siblings.length && Math.max(...siblings.map(rank)) >= rank(task)) patch.rank = nextRank(siblings);
+    }
+    await api.mutate("task", id, patch, { expectedHeads });
+    this.plugin.notify();
   },
 
   // Icon control whose failures appear in this view's status line under the action's own label.
@@ -11810,7 +12500,26 @@ const tasksPanel = {
     new TaskEditorModal(this.plugin, record, defaults, { manualRank: this.state.sortBy === "rank" }).open();
   },
 
-  async move(id, groupKey, beforeId, expectedHeads, rankOnly = false) {
+  chooseParent(task) {
+    const snapshot = this.plugin.snapshot(), below = descendantsOf(task.id, snapshot.tasks);
+    const tasks = snapshot.tasks.filter(record => !["mention", "request"].includes(record.nativeKind) && !conflicted(record));
+    pickTasks(this.app, { tasks, exclude: [task.id], selected: task.values.parentId ? [task.values.parentId] : [], title: t("Make subtask of…"),
+      describe: record => below.has(record.id) ? { ...taskItem(record), disabled: true, hint: t("A task cannot become a subtask of itself or of one of its own subtasks.") } : taskItem(record),
+      onApply: id => { if (id) void this.runTask("Make subtask", () => this.nestTask(task.id, id, task.heads)); } });
+  },
+
+  async unnestTask(id, expectedHeads) {
+    const api = await this.plugin.readyProvider(true), task = api.get("task", id);
+    if (!task || conflicted(task)) throw new Error("The task is missing or has unresolved conflicts. Refresh and resolve it before moving.");
+    if (!canEdit(task, api.getActor())) throw new Error("You do not have permission to edit this item.");
+    if (!same(expectedHeads, task.heads)) throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
+    if (inlineTask(task)) throw new Error("This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.");
+    if (task.values.parentId) await api.mutate("task", id, { parentId: "" }, { expectedHeads });
+    this.plugin.notify();
+  },
+
+  // `extra`: fields the drop also changes (parentId "" when a subtask lands in a group's free space).
+  async move(id, groupKey, beforeId, expectedHeads, rankOnly = false, extra = {}) {
     if (groupKey === OTHER_ASSIGNEES) throw new Error("Other assignments is a display group, not a member. Choose a member or Unassigned.");
     const state = copy(this.state);
     const api = await this.plugin.readyProvider(true);
@@ -11824,7 +12533,7 @@ const tasksPanel = {
     const field = this.state.groupBy;
     if (field === "status" && !STATUSES.includes(groupKey)) throw new Error("Unknown status column.");
     if (rankOnly && !inGroup(task, field, groupKey)) throw new Error("The task changed columns. Reordering will not change its status or assignee.");
-    const patch = rankOnly || inGroup(task, field, groupKey) ? {} : { [field]: groupKey };
+    const patch = { ...(rankOnly || inGroup(task, field, groupKey) ? {} : { [field]: groupKey }), ...(task.values.parentId ? extra : {}) };
     if (this.state.sortBy === "rank" && (!task.source || task.source.managed)) {
       const tasks = this.visibleTasks(snapshot).filter((record) => record.id !== id && inGroup(record, field, groupKey));
       const index = beforeId ? tasks.findIndex((record) => record.id === beforeId) : tasks.length;
@@ -11852,7 +12561,7 @@ const { dateField } = __orbitUse("orbit-collab-core/date-picker.js");
 const { createLiveEditor } = __orbitUse("orbit-collab-core/live-editor.js");
 const { flashElement } = __orbitUse("orbit-collab-core/reveal.js");
 const {
-  pickTasks, pickDecision, pickNotes, taskItem, statusChip, taskStatus, chipList, relationList, tokenField, comboField, frequencyField, formatFrequency,
+  pickTasks, pickDecision, pickNotes, taskItem, statusChip, taskStatus, chipList, tokenField, comboField, frequencyField, formatFrequency,
 } = __orbitUse("orbit-collab-core/pickers.js");
 const { observedItem, stable } = __orbitUse("orbit-collab-core/history-store.js");
 const { STATUSES, newId, safeNotePath } = __orbitUse("orbit-collab-core/core.js");
@@ -11861,6 +12570,7 @@ const {
   short, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, nextRank,
   changedFields, assertUnchanged, renderConflicts, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   pickAssignees, commentsApi, commentsPlaceholder, relativeTime, dateTime, localDay, options, collator, followTasks,
+  sortableList, compareTasks, between, rank,
 } = __orbitUse("orbit-board/src/ui.js");
 const { BoardModal, kitButton, kitField, chip } = __orbitUse("orbit-board/src/modals.js");
 const { breadcrumb, fileName } = __orbitUse("orbit-board/src/mentions-panel.js");
@@ -11971,6 +12681,11 @@ function documentLinks(record) {
   return note && note !== record.source?.path ? [note] : [];
 }
 const noteName = path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""));
+// A related document as a list row: file icon, name, its folder as the meta line; the name opens it.
+function documentRow(path, open) {
+  const folder = String(path).split("/").slice(0, -1).join("/");
+  return { id: path, icon: "file-text", title: noteName(path), meta: folder ? friendly(folder) : "", hint: friendly(String(path).replace(/\.md$/i, "")), onOpen: open, openLabel: "Open linked note" };
+}
 // Task titles are Markdown; plain-text messages show them without emphasis markers or link syntax.
 const plainTitle = task => taskTitle(task).replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
   .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").trim();
@@ -12027,6 +12742,12 @@ async function openNoteTab(plugin, path) {
 function taskRow(record, id) {
   if (!record) return { id, title: t("Unavailable task"), chip: { text: t("Unavailable"), tone: "gray" } };
   return { ...taskItem(record), chip: statusChip(record) };
+}
+// A related task as a list row (prerequisites, blocking): a status icon, title, where it lives, status chip and people.
+function taskListRow(record, id, open) {
+  const row = taskRow(record, id);
+  return { id, icon: "circle-dot", title: row.title, meta: row.meta, chip: row.chip, people: record ? assigneesOf(record) : [], status: record?.values.status || "",
+    unavailable: !record, onOpen: open, hint: open ? t("Open details") : "" };
 }
 
 // Long Markdown clamps with a soft fade; the toggle appears only when the rendered height overflows. `state.expanded`
@@ -12343,9 +13064,11 @@ class TaskEditorModal extends BoardModal {
     if (!box) return;
     box.replaceChildren();
     const single = this.singleDoc, max = single ? 1 : MAX_LINKS;
-    chipList(box, { items: this.links.map(path => ({ id: path, label: noteName(path), title: path.replace(/\.md$/i, ""), icon: "file-text",
-      onOpen: () => { void this.attempt("Open linked note", () => openNoteTab(this.plugin, path)); } })), disabled: this.locked,
-    onRemove: path => { this.links = this.links.filter(link => link !== path); this.touch("note"); this.renderDocs(); } });
+    // The same list rows as the details, sortable by drag when the task keeps a list; the order saves with the task.
+    sortableList(this.plugin, box, { rows: this.links.map(path => documentRow(path, () => openNoteTab(this.plugin, path))), focusKey: "editor-doc", removeLabel: "Unlink document",
+      run: (label, action, control) => this.attempt(label, action, control),
+      onMove: this.locked || single ? null : order => { this.links = order; this.touch("note"); this.renderDocs(); },
+      onRemove: this.locked ? null : path => { this.links = this.links.filter(link => link !== path); this.touch("note"); this.renderDocs(); } });
     if (this.locked || this.links.length >= max) return;
     kitButton(box, "Link document", () => {
       const source = this.record?.source?.path || this.candidate?.source?.path;
@@ -12394,9 +13117,11 @@ class TaskEditorModal extends BoardModal {
     if (!box) return;
     for (const child of [...box.children]) if (!child.classList.contains("orbit-ui-field-label")) child.remove();
     const snapshot = this.plugin.snapshot(), find = id => snapshot.tasks.find(task => task.id === id);
-    relationList(box, { rows: this.blockedBy.map(id => ({ ...taskRow(find(id), id) })), disabled: this.locked, empty: this.locked ? t("None") : "", focusKey: "editor-blocked",
-      onRemove: id => { this.blockedBy = this.blockedBy.filter(item => item !== id); this.touch("blockedBy"); this.renderBlocked(); },
-      addLabel: t("Add prerequisites"), onAdd: () => this.addPrerequisites() });
+    sortableList(this.plugin, box, { rows: this.blockedBy.map(id => taskListRow(find(id), id, null)), empty: this.locked ? t("None") : "", focusKey: "editor-blocked",
+      removeLabel: "Remove prerequisite", run: (label, action, control) => this.attempt(label, action, control),
+      onMove: this.locked ? null : order => { this.blockedBy = order; this.touch("blockedBy"); this.renderBlocked(); },
+      onRemove: this.locked ? null : id => { this.blockedBy = this.blockedBy.filter(item => item !== id); this.touch("blockedBy"); this.renderBlocked(); } });
+    if (!this.locked) kitButton(box, "Add prerequisites", () => this.addPrerequisites(), { icon: "plus", mods: ["quiet", "small", "flush"] }).dataset.focusKey = "editor-blocked-add";
   }
 
   addPrerequisites() {
@@ -12638,6 +13363,7 @@ class TaskDetailModal extends BoardModal {
     this.documents = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-documents");
     this.subtasks = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-subtasks");
     this.prerequisites = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-prerequisites");
+    this.mentions = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-mentions");
     // The discussion stays inline in this dialog, open by default, never routed to another panel.
     const discussion = this.discussionSection = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-thread");
     const header = element(discussion, "div", "orbit-board-section-header");
@@ -12699,6 +13425,9 @@ class TaskDetailModal extends BoardModal {
       snapshot.tasks.filter(task => task.values.parentId === this.id || task.id === record?.values.parentId || (task.values.blockedBy || []).includes(this.id) || (record?.values.blockedBy || []).includes(task.id))
         .map(task => [task.id, task.heads, task.values.status, task.values.archived]), snapshot.decisions.length, this.error,
       snapshot.tasks.find(task => task.values?.sourceId === this.id)?.id, linked?.heads, cold && [cold.loading, cold.error],
+      // Linked mentions (this task's list) and, for a mention, the task that links it.
+      (record?.values.mentions || []).map(id => snapshot.tasks.find(task => task.id === id)?.heads || null),
+      snapshot.tasks.find(task => (task.values?.mentions || []).includes(this.id))?.id,
       // Decisions that link this task themselves (decision format 2) appear and leave without a change of the task.
       record ? linkedDecisions(snapshot, record).map(entry => [entry.id, entry.record?.heads, entry.record?.values.status]) : null]);
     if (signature === this.signature) return;
@@ -12706,12 +13435,12 @@ class TaskDetailModal extends BoardModal {
     // A saving control is disabled and loses focus; pendingFocus brings focus back to its replacement.
     const active = this.contentEl.ownerDocument?.activeElement, focusKey = this.contentEl.contains(active) ? active?.dataset?.focusKey : this.pendingFocus || null;
     this.pendingFocus = null;
-    for (const part of [this.chips, this.meta, this.summary, this.documents, this.subtasks, this.prerequisites, this.side, this.conflictsEl, this.footerStart, this.footerEnd]) part.replaceChildren();
+    for (const part of [this.chips, this.meta, this.summary, this.documents, this.subtasks, this.prerequisites, this.mentions, this.side, this.conflictsEl, this.footerStart, this.footerEnd]) part.replaceChildren();
     if (this.summaryOwner) this.renderOwner.removeChild(this.summaryOwner);
     this.summaryOwner = new Component(); this.renderOwner.addChild(this.summaryOwner);
     this.activityLoaded = false;
     if (this.history.open) void this.loadActivity();
-    if (!record) { this.documents.hidden = this.subtasks.hidden = this.prerequisites.hidden = this.history.hidden = true; return; }
+    if (!record) { this.documents.hidden = this.subtasks.hidden = this.prerequisites.hidden = this.mentions.hidden = this.history.hidden = true; return; }
     const value = record.values, native = ["mention", "request"].includes(record.nativeKind);
     const writable = snapshot.canWrite && !conflicted(record) && canWriteTask(record, snapshot.actor);
     this.heading.replaceChildren();
@@ -12721,6 +13450,7 @@ class TaskDetailModal extends BoardModal {
     this.renderDocuments(record, snapshot, writable, native);
     this.renderSubtasks(record, snapshot, writable, native);
     this.renderPrerequisites(record, snapshot, writable, native);
+    this.renderLinkedMentions(record, snapshot, writable, native);
     this.renderProperties(record, snapshot, writable, native);
     this.renderFooter(record, snapshot, writable, native);
     // History and conflicts share one collapsed section; conflicts open it.
@@ -12772,9 +13502,9 @@ class TaskDetailModal extends BoardModal {
     return clampMarkdown(this.app, parent, text, sourcePath, this.summaryOwner, this, "orbit-board-detail-description");
   }
 
-  // Related documents as chips: the name opens the note, × unlinks it, "Link document" picks several notes at once.
-  // Member task notes keep a list; journal tasks and older task notes link one document; document tasks and inline todo
-  // lines link none (their document is the source).
+  // Related documents as list rows in their stored order (`links`, sortable by drag): the name opens the note, × unlinks
+  // it, "Link document" picks several notes at once. Member task notes keep a list; journal tasks and older task notes
+  // link one document; document tasks and inline todo lines link none (their document is the source).
   renderDocuments(record, snapshot, writable, native) {
     const section = this.documents, links = documentLinks(record), personal = Boolean(record.source?.personal);
     const linkable = !native && (!record.source || (record.source.managed && !record.source.documentTask)), max = personal ? MAX_LINKS : 1;
@@ -12789,10 +13519,11 @@ class TaskDetailModal extends BoardModal {
       const add = kitButton(header, "Link document", () => this.linkDocument(record, add), { icon: "plus", mods: ["quiet", "small"] });
       add.dataset.focusKey = "documents-add";
     }
-    chipList(section, { className: "orbit-board-doc-list", disabled: !editable, empty: t("No related documents yet."),
-      items: links.map(path => ({ id: path, label: noteName(path), title: path.replace(/\.md$/i, ""), icon: "file-text", focusKey: `doc-${path}`,
-        onOpen: () => { void this.attempt("Open linked note", async () => { await this.plugin.openNote(path); this.close(); }); } })),
-      onRemove: path => { this.pendingFocus = "documents-add"; this.saveField(personal ? "links" : "note", personal ? links.filter(link => link !== path) : "", null, record); } });
+    sortableList(this.plugin, section, { focusKey: "doc", empty: t("No related documents yet."), removeLabel: "Unlink document",
+      run: (label, action, control) => this.attempt(label, action, control),
+      rows: links.map(path => documentRow(path, async () => { await this.plugin.openNote(path); this.close(); })),
+      onMove: editable && personal ? order => this.saveField("links", order, null, record, "Change order") : null,
+      onRemove: editable ? path => { this.pendingFocus = "documents-add"; this.saveField(personal ? "links" : "note", personal ? links.filter(link => link !== path) : "", null, record); } : null });
   }
 
   linkDocument(record, control) {
@@ -12805,8 +13536,11 @@ class TaskDetailModal extends BoardModal {
       } });
   }
 
+  // Subtasks as list rows in their order among siblings (rank; Manual order on the Board shows the same): checkbox,
+  // title (opens its details), status, people, × (no longer a subtask). Dragging a row, or Move up / Move down, stores
+  // its new rank between its new neighbours. Inline todo lines follow their note and do not move.
   renderSubtasks(record, snapshot, writable, native) {
-    const children = snapshot.tasks.filter(task => task.id !== record.id && task.values.parentId === record.id);
+    const children = snapshot.tasks.filter(task => task.id !== record.id && task.values.parentId === record.id).sort(compareTasks("rank"));
     this.subtasks.hidden = native || (!children.length && !writable);
     if (this.subtasks.hidden) return;
     const header = element(this.subtasks, "div", "orbit-board-section-header");
@@ -12815,33 +13549,58 @@ class TaskDetailModal extends BoardModal {
     if (progress.total) element(header, "span", "orbit-ui-count", `${progress.done}/${progress.total}`);
     element(header, "span", "orbit-ui-spacer");
     if (writable) kitButton(header, "Add subtask", () => new TaskEditorModal(this.plugin, null, { parentId: record.id, assignee: assigneesOf(record)[0] || "", assignees: assigneesOf(record) }).open(), { icon: "plus", mods: ["quiet", "small"] });
-    const list = element(this.subtasks, "div", "orbit-board-subtask-list");
-    if (!children.length) element(list, "p", "orbit-board-dialog-empty", "No subtasks yet.");
-    for (const task of children) {
-      const row = element(list, "div", "orbit-board-subtask");
-      row.dataset.status = task.values.status;
-      const check = input(row, "checkbox", task.values.status === "done");
-      check.setAttribute("aria-label", t("Toggle {title}", { title: taskTitle(task) }));
-      check.disabled = !snapshot.canWrite || conflicted(task) || !canWriteTask(task, snapshot.actor);
-      check.dataset.focusKey = `${task.id}-toggle`;
-      check.addEventListener("change", () => { void this.attempt("Toggle task", async () => {
+    const editable = task => snapshot.canWrite && !conflicted(task) && canWriteTask(task, snapshot.actor);
+    const inline = task => Boolean(task.source && !task.source.managed && !task.source.documentTask);
+    const rows = children.map(task => ({
+      id: task.id, title: plainTitle(task), status: task.values.status,
+      render: node => renderMarkdown(this.app, node, richText(task), task.source?.path || task.values.note, this.summaryOwner),
+      check: { checked: task.values.status === "done", disabled: !editable(task), label: t("Toggle {title}", { title: taskTitle(task) }), onChange: async () => {
         const api = await this.plugin.readyProvider(true);
         if (!canEdit(api.get("task", task.id), api.getActor())) throw new Error("You do not have permission to edit this item.");
         if (task.source) await api.workspace.toggleTask(task.id, task.heads);
-        else await api.mutate("task", task.id, { status: check.checked ? "done" : "todo" }, { expectedHeads: task.heads });
-      }, check); });
-      const open = button(row, "", () => { void this.attempt("Task details", async () => { await this.plugin.openTask(task.id); this.close(); }); }, "orbit-board-subtask-title");
-      open.title = t("Open details");
-      // The row button owns interaction; rendered links inside it must not nest active controls.
-      renderMarkdown(this.app, open, richText(task), task.source?.path || task.values.note, this.summaryOwner).setAttribute("inert", "");
-      chip(row, conflicted(task) ? "Conflict" : titleCase(task.values.status), conflicted(task) ? "red" : STATUS_TONES[task.values.status] || "gray");
-      const people = element(row, "span", "orbit-board-people");
-      for (const id of assigneesOf(task)) this.plugin.provider()?.renderPerson?.(people, id);
-    }
+        else await api.mutate("task", task.id, { status: task.values.status === "done" ? "todo" : "done" }, { expectedHeads: task.heads });
+      } },
+      onOpen: async () => { await this.plugin.openTask(task.id); this.close(); }, hint: t("Open details"),
+      chip: conflicted(task) ? { text: t("Conflict"), tone: "red" } : { text: t(titleCase(task.values.status)), tone: STATUS_TONES[task.values.status] || "gray" },
+      people: assigneesOf(task), sortable: editable(task) && !inline(task), removable: editable(task) && !inline(task),
+    }));
+    sortableList(this.plugin, this.subtasks, { rows, focusKey: "subtask", empty: t("No subtasks yet."), removeLabel: "Remove from parent",
+      run: (label, action, control) => this.attempt(label, action, control),
+      onMove: writable || children.some(editable) ? (order, id) => this.rankSubtask(children, order, id) : null,
+      onRemove: id => this.detachSubtask(children.find(task => task.id === id)) });
   }
 
-  // Prerequisites (Blocked by) work like subtasks: one row per task with its status, open and × remove; one add
-  // button picks several at once. A second list names the tasks that wait for this one (Blocking).
+  // Stores a subtask's place among its siblings: a rank between its new neighbours. When they have no room between them
+  // (equal ranks of older tasks), every sibling is renumbered in the new order, if the member may edit each of them.
+  async rankSubtask(children, order, id) {
+    const api = await this.plugin.readyProvider(true), byId = new Map(children.map(task => [task.id, task])), index = order.indexOf(id);
+    // Tasks of one member task note share its revision, so after the first write a renumbering continues from the
+    // current revision of each sibling (its rank was checked against the displayed order before).
+    const write = async (task, value, guarded = true) => {
+      const current = api.get("task", task.id);
+      if (!current || conflicted(current) || (guarded && !same(current.heads, task.heads)) || rank(current) !== rank(task)) throw new Error("The task changed since it was displayed. Review it and try again.");
+      if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
+      if (rank(current) !== value) await api.mutate("task", task.id, { rank: value }, { expectedHeads: current.heads });
+    };
+    let value = null;
+    try { value = between(byId.get(order[index - 1]), byId.get(order[index + 1])); } catch { value = null; }
+    if (value !== null) { await write(byId.get(id), value); return; }
+    const tasks = order.map(item => byId.get(item));
+    if (tasks.some(task => conflicted(task) || !canWriteTask(task, api.getActor()) || (task.source && !task.source.managed))) throw new Error("These ranks have no space between them. Edit a task's Rank to separate them, then retry.");
+    for (const [position, task] of tasks.entries()) await write(task, (position + 1) * 1024, position === 0);
+  }
+
+  async detachSubtask(task) {
+    if (!task) return;
+    const api = await this.plugin.readyProvider(true), current = api.get("task", task.id);
+    if (!current || conflicted(current) || !same(current.heads, task.heads)) throw new Error("The task changed since it was displayed. Review it and try again.");
+    if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
+    await api.mutate("task", task.id, { parentId: "" }, { expectedHeads: task.heads });
+  }
+
+  // Prerequisites (Blocked by) work like subtasks: one list row per task in the stored order of `blockedBy` (sortable by
+  // drag) with its status, open and × remove; one add button picks several at once. A second list names the tasks that
+  // wait for this one (Blocking).
   renderPrerequisites(record, snapshot, writable, native) {
     const section = this.prerequisites, inline = Boolean(record.source && !record.source.managed && !record.source.documentTask);
     const blockedBy = record.values.blockedBy || [], blocking = snapshot.tasks.filter(task => task.id !== record.id && (task.values.blockedBy || []).includes(record.id));
@@ -12851,14 +13610,50 @@ class TaskDetailModal extends BoardModal {
     const header = element(section, "div", "orbit-board-section-header");
     element(header, "h3", "orbit-ui-modal-section-title", "Blocked by");
     if (blockedBy.length) element(header, "span", "orbit-ui-count", blockedBy.length);
+    element(header, "span", "orbit-ui-spacer");
+    if (editable) {
+      const add = kitButton(header, "Add prerequisites", () => this.addPrerequisites(record, snapshot), { icon: "plus", mods: ["quiet", "small"] });
+      add.dataset.focusKey = "blocked-add";
+    }
     const find = id => snapshot.tasks.find(task => task.id === id);
-    const open = id => { void this.attempt("Task details", async () => { await this.plugin.openTask(id); this.close(); }); };
-    relationList(section, { rows: blockedBy.map(id => ({ ...taskRow(find(id), id), onOpen: find(id) ? open : null })), disabled: !editable, focusKey: "blocked",
-      empty: editable ? "" : t("None"), addLabel: t("Add prerequisites"), onAdd: () => this.addPrerequisites(record, snapshot),
-      onRemove: id => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", blockedBy.filter(item => item !== id), null, record); } });
+    const open = id => async () => { await this.plugin.openTask(id); this.close(); };
+    const run = (label, action, control) => this.attempt(label, action, control);
+    sortableList(this.plugin, section, { rows: blockedBy.map(id => taskListRow(find(id), id, find(id) ? open(id) : null)), focusKey: "blocked", run,
+      empty: editable ? "" : t("None"), removeLabel: "Remove prerequisite", onMove: editable ? order => this.saveField("blockedBy", order, null, record, "Change order") : null,
+      onRemove: editable ? id => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", blockedBy.filter(item => item !== id), null, record); } : null });
     if (!blocking.length) return;
     element(section, "h4", "orbit-board-subheading", "Blocking");
-    relationList(section, { rows: blocking.map(task => ({ ...taskRow(task), onOpen: open })), disabled: true, focusKey: "blocking" });
+    sortableList(this.plugin, section, { rows: blocking.map(task => taskListRow(task, task.id, open(task.id))), focusKey: "blocking", run });
+  }
+
+  // Linked mentions (Orbit Collab 0.0.6): mentions linked to this member task instead of converted, as list rows in the
+  // stored order of `mentions` (sortable by drag): an @ icon, the mention's text, its note › heading, the people it
+  // names; the row opens the mention in its note, × unlinks it (task.unlink).
+  renderLinkedMentions(record, snapshot, writable, native) {
+    const section = this.mentions, ids = Array.isArray(record.values.mentions) ? record.values.mentions : [];
+    section.hidden = native || !record.source?.personal || !ids.length;
+    if (section.hidden) return;
+    const editable = writable && !record.conflicts?.mentions;
+    const header = element(section, "div", "orbit-board-section-header");
+    element(header, "h3", "orbit-ui-modal-section-title", "Linked mentions");
+    element(header, "span", "orbit-ui-count", ids.length);
+    const rows = ids.map(id => {
+      const mention = snapshot.tasks.find(task => task.id === id);
+      if (!mention) return { id, icon: "at-sign", title: t("Unavailable mention"), unavailable: true, hint: t("The mention was edited away or its note is gone.") };
+      const path = mention.source?.path || mention.values.note || "", trail = [fileName(path), ...breadcrumb(mention)].filter(Boolean).map(friendly).join(" › ");
+      return { id, icon: "at-sign", title: plainTitle(mention), meta: trail, people: assigneesOf(mention), hint: t("Open source"), openLabel: "Open source",
+        onOpen: async () => { const api = await this.plugin.readyProvider(); await api.workspace.openSource(id); this.close(); } };
+    });
+    sortableList(this.plugin, section, { rows, focusKey: "mention", removeLabel: "Unlink mention", run: (label, action, control) => this.attempt(label, action, control),
+      onMove: editable ? order => this.saveField("mentions", order, null, record, "Change order") : null,
+      onRemove: editable ? id => this.unlinkMention(record, id) : null });
+  }
+
+  async unlinkMention(record, id) {
+    const api = await this.plugin.readyProvider(true), current = api.get("task", record.id);
+    if (!current || conflicted(current) || !same(current.heads, record.heads)) throw new Error("The task changed since it was displayed. Review it and try again.");
+    await api.workspace.linkMention(id, record.id, record.heads, false);
+    this.plugin.notify();
   }
 
   addPrerequisites(record, snapshot) {
@@ -13026,10 +13821,13 @@ class TaskDetailModal extends BoardModal {
     if (native) {
       // Once converted, the mention's next step is its task.
       const created = snapshot.tasks.find(task => task.source?.managed && task.values?.sourceId === record.id);
-      if (created) {
-        this.primary = kitButton(this.footerEnd, "Open the created task", () => { void this.attempt("Open task", async () => { await this.plugin.openTask(created.id); this.close(); }); }, { icon: "circle-check", mods: ["primary"] });
+      const linked = !created && snapshot.tasks.find(task => task.source?.managed && (task.values?.mentions || []).includes(record.id));
+      if (created || linked) {
+        this.primary = kitButton(this.footerEnd, created ? "Open the created task" : "Open the linked task", () => { void this.attempt("Open task", async () => { await this.plugin.openTask((created || linked).id); this.close(); }); }, { icon: "circle-check", mods: ["primary"] });
         return;
       }
+      const link = kitButton(this.footerEnd, "Link to task", () => { void this.attempt("Link to task", () => this.plugin.linkMention(record), link); }, { icon: "link" });
+      link.disabled = !snapshot.canWrite;
       const promote = this.primary = kitButton(this.footerEnd, "Create personal task", () => { void this.attempt("Create personal task", () => this.plugin.promote(record), promote); }, { icon: "list-plus", mods: ["primary"] });
       promote.disabled = !snapshot.canWrite;
       return;
@@ -13112,14 +13910,26 @@ module.exports = { TaskEditorModal, TaskDetailModal, openConvertTask, documentLi
 },
 "orbit-collab-core/history-store.js": (module, exports) => {
 "use strict";
-// Observation history in Agent/collaboration/history: the part of an index item worth recording, which devices record
+// Observation history in the store's history place (store-layout.js; by month in layout 2): the part of an index item worth recording, which devices record
 // a change, and an indexed reader over loose records and immutable packs. A record keeps the shape
 // {schema: 1, id, observedBy, at, action, actor, before, after, note}. Builds before 2026-10-21 list only
 // history/*.json, so packs stay invisible to them and leave them fewer, recent files.
 const { newId, validLogin, gitIgnores } = __orbitUse("orbit-collab-core/core.js");
-const { STORE, assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { place, recordAt, currentLayout, monthFolder } = __orbitUse("orbit-collab-core/store-layout.js");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
 
-const HISTORY_ROOT = `${STORE}/history`, PACK_ROOT = `${HISTORY_ROOT}/packs`;
+// Layout 1: history/ and history/packs/; layout 2: log/history/<YYYY-MM>/ and log/packs/history/.
+const HISTORY_ROOT_OF = () => place("history"), PACK_ROOT_OF = () => place("historyPacks");
+const baseName = file => file.slice(file.lastIndexOf("/") + 1);
+// The files directly in the history folder and, in layout 2, in its month folders; other nesting is not read.
+async function historyFiles(adapter) {
+  const root = HISTORY_ROOT_OF();
+  if (!await adapter.exists(root)) return null;
+  const listing = await adapter.list(root), files = [...listing.files];
+  if (currentLayout() === 2) for (const folder of listing.folders) if (monthFolder(baseName(folder))) files.push(...(await adapter.list(folder)).files);
+  return files;
+}
 const DAY_MS = 86400000, MIB = 1048576;
 // A device packs its own records once 200 of them are older than 30 days; a pack holds at most 5,000 records and 8 MiB.
 const PACK_LIMITS = Object.freeze({ minAge: 30 * DAY_MS, minFiles: 200, maxRecords: 5000, maxBytes: 8 * MIB });
@@ -13190,7 +14000,7 @@ function recordProblem(record, name) {
 const sameKeys = (value, keys) => plain(value) && Object.keys(value).length === keys.length && keys.every(key => Object.prototype.hasOwnProperty.call(value, key));
 const inOrder = list => list.every((item, index) => !index || compare(list[index - 1].at, item.at) < 0 || (list[index - 1].at === item.at && compare(list[index - 1].id, item.id) < 0));
 function parsePackIndex(raw, file) {
-  const match = PACK_INDEX.exec(file.slice(PACK_ROOT.length + 1)), index = JSON.parse(raw);
+  const match = PACK_INDEX.exec(file.slice(PACK_ROOT_OF().length + 1)), index = JSON.parse(raw);
   ensure(match && sameKeys(index, ["schema", "id", "observer", "at", "entries", "count", "bytes"]) && index.schema === 1 && index.id === match[1]
     && validLogin(index.observer) && isoTime(index.at), "invalid pack index header");
   ensure(Array.isArray(index.entries) && index.entries.length === index.count && index.count >= 1 && index.count <= PACK_LIMITS.maxRecords
@@ -13199,7 +14009,7 @@ function parsePackIndex(raw, file) {
     && typeof entry.action === "string" && entry.action && Array.isArray(entry.items) && entry.items.every(item => typeof item === "string")
     && new Set(entry.items).size === entry.items.length && typeof entry.taskId === "string", "invalid pack index entry");
   ensure(inOrder(index.entries), "pack index entries are not sorted by time and ID");
-  return { ...index, file, body: `${PACK_ROOT}/${index.id}.json` };
+  return { ...index, file, body: `${PACK_ROOT_OF()}/${index.id}.json` };
 }
 // A body is one line of compact JSON that must agree with its index record by record.
 function parsePackBody(raw, pack) {
@@ -13237,24 +14047,25 @@ class HistoryStore {
     let raw;
     try { raw = await this.read(file); } catch (error) { if (!await this.adapter.exists(file)) return undefined; throw error; }
     let record = null; try { record = JSON.parse(raw); } catch { /* reported below */ }
-    const problem = recordProblem(record, file.slice(HISTORY_ROOT.length + 1, -".json".length));
+    const problem = recordProblem(record, baseName(file).slice(0, -".json".length));
     if (problem) { this.problems.set(file, problem); return null; }
     return record;
   }
   // Lists both folders and reads only names not seen before: history files are immutable.
   async refresh() {
     const adapter = this.adapter;
-    if (!await adapter.exists(HISTORY_ROOT)) { this.loose.clear(); this.packs.clear(); return; }
-    const files = (await adapter.list(HISTORY_ROOT)).files.filter(path => path.startsWith(`${HISTORY_ROOT}/`) && LOOSE.test(path.slice(HISTORY_ROOT.length + 1)));
+    const listed = await historyFiles(adapter);
+    if (!listed) { this.loose.clear(); this.packs.clear(); return; }
+    const files = listed.filter(path => path.startsWith(`${HISTORY_ROOT_OF()}/`) && LOOSE.test(baseName(path)));
     const present = new Set(files), fresh = files.filter(file => !this.loose.has(file));
     for (const file of this.loose.keys()) if (!present.has(file)) this.loose.delete(file);
     for (let start = 0; start < fresh.length; start += 16) await Promise.all(fresh.slice(start, start + 16).map(async file => {
       const record = await this.readLoose(file);
       if (record !== undefined) this.loose.set(file, record && { ...entryOf(record), observedBy: record.observedBy, file });
     }));
-    const indexes = await adapter.exists(PACK_ROOT) ? (await adapter.list(PACK_ROOT)).files.filter(path => path.startsWith(`${PACK_ROOT}/`) && PACK_INDEX.test(path.slice(PACK_ROOT.length + 1))) : [];
-    const listed = new Set(indexes);
-    for (const file of this.packs.keys()) if (!listed.has(file)) this.packs.delete(file);
+    const indexes = await adapter.exists(PACK_ROOT_OF()) ? (await adapter.list(PACK_ROOT_OF())).files.filter(path => path.startsWith(`${PACK_ROOT_OF()}/`) && PACK_INDEX.test(path.slice(PACK_ROOT_OF().length + 1))) : [];
+    const known = new Set(indexes);
+    for (const file of this.packs.keys()) if (!known.has(file)) this.packs.delete(file);
     for (const file of indexes) if (!this.packs.has(file)) {
       let pack = null;
       try { pack = parsePackIndex(await this.read(file), file); } catch (error) { if (!await adapter.exists(file)) continue; this.problems.set(file, error.message); }
@@ -13312,7 +14123,7 @@ class HistoryStore {
   async writePack(observer, records, at) {
     const id = newId(), body = `${JSON.stringify({ schema: 1, id, observer, at, records })}\n`;
     const index = `${JSON.stringify({ schema: 1, id, observer, at, entries: records.map(entryOf), count: records.length, bytes: Buffer.byteLength(body) })}\n`;
-    const bodyPath = `${PACK_ROOT}/${id}.json`, indexPath = `${PACK_ROOT}/${id}.index.json`;
+    const bodyPath = `${PACK_ROOT_OF()}/${id}.json`, indexPath = `${PACK_ROOT_OF()}/${id}.index.json`;
     for (const path of [bodyPath, indexPath]) {
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       if (await this.adapter.exists(path)) throw new Error("History pack UUID collision; nothing was overwritten.");
@@ -13327,9 +14138,11 @@ class HistoryStore {
   // Removes `<id>.json.tmp` files older than a day: a crash between a record's write and its rename left them, and no
   // reader lists them. Returns how many were removed.
   async removeTemporary(now, check) {
-    if (!await this.adapter.exists(HISTORY_ROOT) || typeof this.adapter.stat !== "function") return 0;
+    if (typeof this.adapter.stat !== "function") return 0;
+    const listed = await historyFiles(this.adapter);
+    if (!listed) return 0;
     let removed = 0;
-    for (const file of (await this.adapter.list(HISTORY_ROOT)).files.filter(path => path.startsWith(`${HISTORY_ROOT}/`) && TEMPORARY.test(path.slice(HISTORY_ROOT.length + 1)))) {
+    for (const file of listed.filter(path => path.startsWith(`${HISTORY_ROOT_OF()}/`) && TEMPORARY.test(baseName(path)))) {
       const stat = await this.adapter.stat(file);
       if (!stat || !(now - stat.mtime > DAY_MS)) continue;
       await check(); assertPhysicalPath(this.adapter.getBasePath?.(), file); await this.adapter.remove(file); removed++;
@@ -13346,7 +14159,7 @@ class HistoryStore {
       let guarded = false;
       const guard = async pack => {
         if (guarded) return;
-        if (await ignored([pack.file, pack.body]) === true) throw new Error("Git ignores Agent/collaboration/history/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.");
+        if (await ignored([pack.file, pack.body]) === true) throw new Error(t("Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.", { path: `${PACK_ROOT_OF()}/` }));
         guarded = true;
       };
       ensure(validLogin(observer), "Packing needs a valid observer login.");
@@ -13370,13 +14183,16 @@ class HistoryStore {
         await check(); const { pack, records: stored } = await this.writePack(observer, chunk, new Date(now).toISOString());
         summary.packs.push(pack.id); summary.packed += stored.length;
         await guard(pack);
-        for (const record of stored) { await check(); if (await this.removeLoose(`${HISTORY_ROOT}/${record.id}.json`, record)) summary.removed++; }
+        for (const record of stored) { await check(); if (await this.removeLoose(recordAt("history", record.id, record.at), record)) summary.removed++; }
       }
       return summary;
     });
   }
 }
-module.exports = { HistoryStore, observedItem, involved, stable, entryOf, HISTORY_ROOT, PACK_ROOT, PACK_LIMITS };
+module.exports = { HistoryStore, observedItem, involved, stable, entryOf, PACK_LIMITS };
+// Read at access time: the places follow the vault's store layout.
+Object.defineProperty(module.exports, "HISTORY_ROOT", { get: HISTORY_ROOT_OF, enumerable: true });
+Object.defineProperty(module.exports, "PACK_ROOT", { get: PACK_ROOT_OF, enumerable: true });
 
 },
 "orbit-collab-core/live-editor.js": (module, exports) => {
@@ -13660,7 +14476,8 @@ module.exports = { liveMarkdown };
 "orbit-collab-core/bases-view.js": (module, exports) => {
 "use strict";
 const { BasesView, Notice, setIcon } = require("obsidian");
-const { STORE, safePath, within } = __orbitUse("orbit-collab-core/markdown.js");
+const { safePath, within } = __orbitUse("orbit-collab-core/markdown.js");
+const { place } = __orbitUse("orbit-collab-core/store-layout.js");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 // Feature-detected: older supported Obsidian versions keep the ordinary board.
 function registerBoardBase(plugin) {
@@ -13680,7 +14497,7 @@ function registerBoardBase(plugin) {
         for (const entry of group.entries) {
           // Only copy immutable paths. Bases entries are recreated after every query.
           const path = entry.file.path;
-          if (!safePath(path) || !within(path, `${STORE}/tasks`)) continue;
+          if (!safePath(path) || !within(path, place("tasks"))) continue;
           const task = indexed.get(path);
           if (!task || ++count > 500) continue;
           const row = this.root.ownerDocument.createElement("div"); row.className = "orbit-bases-row";

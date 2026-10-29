@@ -2,6 +2,11 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.6 — 2026-10-29
+Round "Feature 2": Decisions follows the new store layout.
+
+- **Store layout.** Decision notes and the checks that keep votes out of the store follow the collaboration store's layout: from `Agent/collaboration/` to `collaboration/` at the vault root once the team moves the store.
+
 ## 0.0.5 — 2026-10-27
 Released with Orbit Collab 0.0.5. The build includes the shared translation that Orbit Sync's new status line uses; Decisions itself did not change.
 

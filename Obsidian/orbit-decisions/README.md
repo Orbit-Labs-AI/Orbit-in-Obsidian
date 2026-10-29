@@ -235,4 +235,4 @@ Offline fixtures cover protocol/adapter behavior; regressions are still being ad
 
 ## License
 
-[MIT](../../LICENSE) © Orbit Labs contributors. See the [changelog](CHANGELOG.md).
+[MIT](../../LICENSE) © Orbit Labs. See the [changelog](CHANGELOG.md).

@@ -1,7 +1,7 @@
 {
   "id": "orbit-tweet-card",
   "name": "Tweet Card",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "minAppVersion": "1.5.0",
   "description": "Render X (Twitter) post links that sit on their own line as uniform, theme-aware tweet cards in Live Preview and Reading view.",
   "author": "Orbit Labs",

@@ -8,9 +8,10 @@
 // tombstone stays until it expires, so an older value elsewhere cannot come back). Values are content-free by contract:
 // IDs, logins, paths, times and small flags, never note or comment text. Other members can read these files; they are
 // collaboration records, not secrets.
-const { STORE, assertPhysicalPath } = require("./markdown");
+const { assertPhysicalPath } = require("./markdown");
+const { place } = require("./store-layout");
 
-const ACCOUNTS_ROOT = `${STORE}/accounts`;
+const ACCOUNTS_ROOT_OF = () => place("accounts");
 const SCHEMA = 1;
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -21,7 +22,7 @@ const FILE = /^([a-z][a-z0-9-]{0,31})--([0-9a-f-]{36})\.json$/;
 // account never reaches MAX_BYTES, where readers would ignore the file.
 const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
 
-const accountFolder = login => `${ACCOUNTS_ROOT}/${login}`;
+const accountFolder = login => `${ACCOUNTS_ROOT_OF()}/${login}`;
 const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
 const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 // JSON values only (no undefined, functions, NaN or Infinity), small enough to keep the files small.
@@ -74,6 +75,21 @@ class AccountState {
     this.merged = new Map();   // key -> { value, at, device }
     this.generations = new Map();
     this.loading = null; this.timer = null; this.writing = Promise.resolve(); this.dirty = false; this.disposed = false; this.refs = [];
+    LIVE.add(this);
+  }
+  // The store layout switched: Git deleted the legacy files (so `others` lost them) and wrote the new ones before the
+  // marker, while name() still matched layout 1. Every file of the account is read again from the current folder, and
+  // keys whose merged value changed are reported like remote changes.
+  async reload() {
+    if (this.disposed) return;
+    for (const name of this.others.keys()) this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    const before = this.merged;
+    this.others.clear(); this.loading = null;
+    await this.load();
+    if (this.disposed) return;
+    const changed = new Set();
+    for (const key of new Set([...before.keys(), ...this.merged.keys()])) if (JSON.stringify(before.get(key)?.value ?? null) !== JSON.stringify(this.merged.get(key)?.value ?? null)) changed.add(key);
+    if (changed.size) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
   }
   get adapter() { return this.app.vault.adapter; }
   get folder() { return accountFolder(this.login); }
@@ -245,7 +261,7 @@ class AccountState {
   async writeText(text) {
     const adapter = this.adapter, path = this.path, base = adapter.getBasePath?.();
     assertPhysicalPath(base, path);
-    for (const folder of [ACCOUNTS_ROOT, this.folder]) if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
+    for (const folder of [ACCOUNTS_ROOT_OF(), this.folder]) if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
     try { if (await adapter.exists(path) && await adapter.read(path) === text) return; } catch { /* Rewritten below. */ }
     let written = false;
     if (base) {
@@ -264,7 +280,7 @@ class AccountState {
   async dispose() {
     if (this.disposed) return;
     try { if (this.dirty) await this.flush(); else await this.writing; } catch { /* Reported by flush. */ }
-    this.disposed = true;
+    this.disposed = true; LIVE.delete(this);
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     for (const ref of this.refs) { try { this.app.vault.offref(ref); } catch { /* Already gone. */ } }
     this.refs = []; this.others.clear(); this.merged.clear();
@@ -280,4 +296,9 @@ function deviceIdOf(app) {
   } catch { return null; }
 }
 
-module.exports = { AccountState, ACCOUNTS_ROOT, accountFolder, accountPath, validateFile, deviceIdOf };
+// Every live account state of this bundle, so a store layout switch reloads them all (reloadAccountStates).
+const LIVE = new Set();
+function reloadAccountStates() { return Promise.all([...LIVE].map(state => state.reload().catch(() => {}))); }
+module.exports = { AccountState, reloadAccountStates, accountFolder, accountPath, validateFile, deviceIdOf };
+// Read at access time: the place follows the vault's store layout.
+Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, enumerable: true });

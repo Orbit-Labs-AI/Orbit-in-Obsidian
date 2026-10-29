@@ -11,11 +11,13 @@
  * (data.json, next to this file).
  *
  * Plain CommonJS with no build step: this file is the source. Obsidian supplies
- * `obsidian` and `@codemirror/*`; there are no other dependencies.
+ * `obsidian` and `@codemirror/*`; there are no other dependencies. It is part of
+ * the Orbit collaboration suite (Orbit Collab) and follows Orbit Identity's
+ * language and Orbit Sync's team settings while they run; it works on its own too.
  */
 
 const {
-  MarkdownView, Plugin, PluginSettingTab, Setting, debounce, moment, requestUrl, editorLivePreviewField, editorInfoField,
+  MarkdownView, Plugin, PluginSettingTab, Setting, debounce, moment, requestUrl, setTooltip, editorLivePreviewField, editorInfoField,
 } = require('obsidian');
 const { Decoration, ViewPlugin, WidgetType } = require('@codemirror/view');
 const { RangeSetBuilder, StateEffect } = require('@codemirror/state');
@@ -26,6 +28,9 @@ const RETRY_AFTER = 60e3;          // failed loads are retried after a minute
 const GONE_AFTER = 3600e3;         // deleted or private posts are re-checked hourly
 const MAX_PARALLEL = 4;
 const TIMEOUT = 15e3;
+// Plugins of the Orbit collaboration suite that this one follows when they run.
+const IDENTITY_PLUGIN = 'orbit-identity';
+const SYNC_PLUGIN = 'orbit-sync';
 
 /* ---------- Settings ---------- */
 
@@ -98,6 +103,10 @@ const STRINGS = {
     scheme: 'Colours', schemeAuto: 'Follow the theme', schemeLight: 'Always light', schemeDark: 'Always dark',
     density: 'Density', comfortable: 'Comfortable', compact: 'Compact',
     language: 'Language', languageDesc: 'Words on cards and in these settings.', languageAuto: 'Follow Obsidian',
+    languageSuite: (name) => `Follows Orbit Identity: ${name}. Change it in Orbit Identity’s settings.`,
+    team: 'Team', teamTip: 'The team shares this setting: every member gets the same value.',
+    teamIntro: (maintainers) => `Team settings · managed by ${maintainers}. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device.`,
+    teamMaintainer: 'Team settings: the settings marked Team are the same for every member, and as a maintainer your changes reach everyone through Orbit Sync.',
     dateStyle: 'Date', dateTime: 'Date and time', dateOnly: 'Date only',
     showMedia: 'Photos and videos', playInline: 'Play videos in the card', playInlineDesc: 'When off, clicking a video opens it on X.',
     blurSensitive: 'Blur sensitive media', showQuotes: 'Quoted posts',
@@ -128,6 +137,10 @@ const STRINGS = {
     scheme: '配色', schemeAuto: '跟随主题', schemeLight: '始终浅色', schemeDark: '始终深色',
     density: '密度', comfortable: '舒适', compact: '紧凑',
     language: '语言', languageDesc: '卡片和本设置页使用的语言。', languageAuto: '跟随 Obsidian',
+    languageSuite: (name) => `跟随 Orbit Identity：${name}。请在 Orbit Identity 的设置中修改。`,
+    team: '团队', teamTip: '这是团队共享的设置：每位成员的值都相同。',
+    teamIntro: (maintainers) => `团队设置 · 由 ${maintainers} 统一管理。标有“团队”的设置对每位成员都相同，只能由维护者修改，Orbit Sync 会把它们应用到本设备。`,
+    teamMaintainer: '团队设置：标有“团队”的设置对每位成员都相同。你是维护者，你的修改会通过 Orbit Sync 同步给所有人。',
     dateStyle: '日期', dateTime: '日期和时间', dateOnly: '仅日期',
     showMedia: '图片和视频', playInline: '在卡片内播放视频', playInlineDesc: '关闭后，点击视频会在 X 上打开。',
     blurSensitive: '模糊敏感内容', showQuotes: '引用的帖子',
@@ -1177,20 +1190,36 @@ class TweetCardSettingTab extends PluginSettingTab {
   display() {
     const { containerEl, plugin } = this;
     const settings = plugin.settings;
+    const team = plugin.teamSettings();
+    const scroll = containerEl.scrollTop;
     containerEl.empty();
     containerEl.addClass('tweet-card-settings');
+    // Team settings (Orbit Sync): who manages them; on a member's device their controls are off.
+    if (team) {
+      const who = team.maintainers.map((login) => `@${login}`).join(T === STRINGS.zh ? '、' : ', ') || T.team;
+      containerEl.createDiv({ cls: 'tweet-card-settings__team-note', text: team.editable ? T.teamMaintainer : T.teamIntro(who) });
+    }
     this.previewEl = containerEl.createDiv({ cls: 'tweet-card-settings__preview' });
     this.drawPreview();
 
+    const mark = (setting, ...keys) => {
+      if (!team || !keys.some((key) => team.shared.includes(key))) return setting;
+      setTooltip(setting.nameEl.createSpan({ cls: 'tweet-card-settings__team', text: T.team }), T.teamTip);
+      if (!team.editable) {
+        setting.setDisabled(true);
+        setting.settingEl.addClass('tweet-card-settings__locked');
+      }
+      return setting;
+    };
     const heading = (name) => new Setting(containerEl).setName(name).setHeading();
-    const toggle = (key, name, desc) => new Setting(containerEl).setName(name).setDesc(desc || '')
-      .addToggle((control) => control.setValue(settings[key]).onChange((value) => this.change(key, value)));
-    const slider = (key, name, desc, step, apply) => new Setting(containerEl).setName(name).setDesc(desc(DEFAULTS[key]))
+    const toggle = (key, name, desc) => mark(new Setting(containerEl).setName(name).setDesc(desc || '')
+      .addToggle((control) => control.setValue(settings[key]).onChange((value) => this.change(key, value))), key);
+    const slider = (key, name, desc, step, apply) => mark(new Setting(containerEl).setName(name).setDesc(desc(DEFAULTS[key]))
       .addSlider((control) => control.setLimits(LIMITS[key][0], LIMITS[key][1], step).setValue(settings[key])
-        .setDynamicTooltip().onChange((value) => this.change(key, value, apply)));
-    const dropdown = (key, name, desc, labels, apply) => new Setting(containerEl).setName(name).setDesc(desc || '')
+        .setDynamicTooltip().onChange((value) => this.change(key, value, apply))), key);
+    const dropdown = (key, name, desc, labels, apply) => mark(new Setting(containerEl).setName(name).setDesc(desc || '')
       .addDropdown((control) => control.addOptions(Object.fromEntries(CHOICES[key].map((value, i) => [value, labels[i]])))
-        .setValue(settings[key]).onChange((value) => this.change(key, value, apply)));
+        .setValue(settings[key]).onChange((value) => this.change(key, value, apply))), key);
 
     heading(T.display);
     toggle('livePreview', T.livePreview, T.livePreviewDesc);
@@ -1202,7 +1231,13 @@ class TweetCardSettingTab extends PluginSettingTab {
     dropdown('align', T.align, '', [T.alignLeft, T.alignCenter], 'style');
     dropdown('scheme', T.scheme, '', [T.schemeAuto, T.schemeLight, T.schemeDark], 'style');
     dropdown('density', T.density, '', [T.comfortable, T.compact], 'style');
-    dropdown('language', T.language, T.languageDesc, [T.languageAuto, 'English', '简体中文']);
+    // While Orbit Identity runs, the words follow the suite's language, set there.
+    const suite = plugin.identityLanguage();
+    const names = { auto: T.languageAuto, en: 'English', zh: '简体中文' };
+    const language = new Setting(containerEl).setName(T.language).setDesc(suite ? T.languageSuite(names[suite]) : T.languageDesc)
+      .addDropdown((control) => control.addOptions(names).setValue(suite ?? settings.language).setDisabled(Boolean(suite))
+        .onChange((value) => this.change('language', value)));
+    if (!suite) mark(language, 'language');
     dropdown('dateStyle', T.dateStyle, '', [T.dateTime, T.dateOnly]);
 
     heading(T.content);
@@ -1223,7 +1258,7 @@ class TweetCardSettingTab extends PluginSettingTab {
         plugin.store.clear();
         this.display();
       }));
-    new Setting(containerEl).setName(T.reset).setDesc(T.resetDesc)
+    mark(new Setting(containerEl).setName(T.reset).setDesc(T.resetDesc)
       .addButton((button) => button.setButtonText(T.resetButton).setWarning().onClick(() => {
         plugin.settings = { ...DEFAULTS };
         plugin.applySettings();
@@ -1231,7 +1266,8 @@ class TweetCardSettingTab extends PluginSettingTab {
         plugin.refreshViews(false);
         plugin.save();
         this.display();
-      }));
+      })), ...Object.keys(DEFAULTS));
+    containerEl.scrollTop = scroll;
   }
 
   drawPreview() {
@@ -1271,7 +1307,63 @@ module.exports = class TweetCardPlugin extends Plugin {
     this.registerEditorExtension(editorExtension(this));
     this.registerMarkdownPostProcessor((el, ctx) => renderLinks(this, el, ctx));
     this.addCommand({ id: 'refresh-cards', name: T.refresh, callback: () => this.refreshViews(true) });
-    this.addSettingTab(new TweetCardSettingTab(this.app, this));
+    this.addSettingTab(this.settingTab = new TweetCardSettingTab(this.app, this));
+    // The suite: Orbit Identity's language and Orbit Sync's team settings, when they run.
+    for (const name of ['orbit-identity:preferences', 'orbit-language:changed', 'orbit-identity:loaded', 'orbit-identity:changed', 'orbit-sync:team-settings']) {
+      this.registerEvent(this.app.workspace.on(name, () => this.suiteChanged()));
+    }
+  }
+
+  // The suite's language from Orbit Identity, 'zh' or 'en', or null without it.
+  identityLanguage() {
+    let language;
+    try { language = this.app.plugins?.plugins?.[IDENTITY_PLUGIN]?.api?.preferences?.()?.language; } catch (_) { return null; }
+    return typeof language === 'string' && language ? (/^zh/i.test(language) ? 'zh' : 'en') : null;
+  }
+
+  // Which settings the team shares through Orbit Sync while it runs ({ shared, editable, maintainers }),
+  // or null. The settings live under `settings` in data.json (next to the device's `cache`), so a
+  // policy names them as `settings` or `settings.<key>`. On a member's device the shared settings are
+  // the maintainers' and cannot be changed here.
+  teamSettings() {
+    let info;
+    try { info = this.app.plugins?.plugins?.[SYNC_PLUGIN]?.api?.teamSettings?.(this.manifest.id); } catch (_) { return null; }
+    if (!info || typeof info !== 'object' || !info.managed) return null;
+    const list = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []);
+    const names = (key) => ['settings', `settings.${key}`];
+    const local = list(info.local), keys = info.policy === 'keys' ? list(info.keys) : null;
+    const shared = Object.keys(DEFAULTS).filter((key) => (!keys || names(key).some((name) => keys.includes(name)))
+      && !names(key).some((name) => local.includes(name)));
+    return shared.length ? { shared, editable: info.editable !== false, maintainers: list(info.maintainers) } : null;
+  }
+
+  // The suite's language or team settings changed: cards and an open settings page follow.
+  suiteChanged() {
+    if (this.unloaded || !this.store) return;
+    const before = LOCALE;
+    this.applySettings();
+    if (LOCALE !== before) this.refreshViews(false);
+    this.redrawSettings();
+  }
+
+  redrawSettings() {
+    if (this.settingTab?.containerEl?.isConnected) this.settingTab.display();
+  }
+
+  // Obsidian, and Orbit Sync after it writes the team's settings, call this when data.json changed
+  // on disk. The settings are read again and applied at once; the in-memory cache stays (it belongs
+  // to this device). Without a change it does nothing.
+  async onExternalSettingsChange() {
+    if (this.unloaded || !this.store) return;
+    let saved;
+    try { saved = await this.loadData(); } catch (error) { console.error('[Tweet Card] could not read the settings', error); return; }
+    const next = sanitizeSettings(saved?.settings);
+    if (JSON.stringify(next) === JSON.stringify(this.settings)) return;
+    this.settings = next;
+    this.applySettings();
+    this.restyle();
+    this.refreshViews(false);
+    this.redrawSettings();
   }
 
   // Archived and excluded notes are history: no cards, no requests (on by default).
@@ -1281,12 +1373,14 @@ module.exports = class TweetCardPlugin extends Plugin {
   }
 
   onunload() {
+    this.unloaded = true;
     this.save?.run?.();
     for (const doc of this.documents()) applyStyle(doc, null);
   }
 
+  // Words follow the suite's language while Orbit Identity runs, else this plugin's setting.
   applySettings() {
-    setLanguage(this.settings.language);
+    setLanguage(this.identityLanguage() ?? this.settings.language);
     this.store.limit = this.settings.cacheSize;
     this.store.staleAfter = this.settings.refreshHours * 3600e3;
     this.store.trim();
