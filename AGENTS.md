@@ -80,8 +80,11 @@ working-tree changes.
   (`Obsidian/diagrams`) and Tweet Card (`Obsidian/tweet-card`); end-to-end scenarios run only in the isolated
   harness described in `Obsidian/orbit-collab-core/docs/testing.md`.
 - For Rich Markdown: `cd Pi/rich-markdown && npm ci --ignore-scripts --legacy-peer-deps && npm run check && npm test && npm audit --omit=dev`.
-  Full tests require macOS/Linux and matching Pi SDK/TUI at exactly 1.3.0 or
-  1.4.0; check both hosts with `PI_SDK_PATH`. Missing hosts are failures, not skips. See its README for `PI_SDK_PATH` and standalone Translator
+  Full tests require macOS/Linux and the selected Pi SDK's own TUI. Check Pi
+  1.5.0 and available older regression hosts with `PI_SDK_PATH`; report missing
+  hosts as unverified, never passed. Runtime support uses API/ownership checks,
+  not a version allowlist or SDK/TUI version-equality gate. Missing selected hosts
+  fail rather than skip. See its README for `PI_SDK_PATH` and standalone Translator
   overrides. Preserve the documented 0.0.1–0.0.3 local history without inventing
   source tags; the first available repository snapshot is 0.0.4.
 - Verify README language links, local links/anchors, and example commands after

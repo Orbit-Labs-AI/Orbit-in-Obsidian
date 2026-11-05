@@ -2,6 +2,18 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Changed
+
+- Support Pi 1.5.0 and accept later versions by default without an exact-version allowlist, version range or SDK/TUI version-equality gate. Host discovery still validates package identity and selects the SDK's own TUI.
+- Determine adapter availability from actual required APIs, writable hooks, component shape and ownership. Preserve warnings and native fallback for incompatible APIs, duplicate adapters and rendering errors; custom editors remain native.
+- Add future/development-version, missing-API, conflict and runtime-error fallback regressions, and extend existing host regressions to Pi 1.5.0. No dependency pins, preferences, published tags or active installations change; use a fresh reviewed source snapshot to try this unreleased update.
+
+### Verification
+
+- On macOS with Node.js 26.12.1, `npm run check` and `npm test -- --test-concurrency=2` passed on both Pi 1.5.0 and 1.4.0: **727 tests per host, zero failures/skips**, including packaging and installed-Chrome fixtures. Locked dependency installation, the production audit (zero vulnerabilities), all 31 release-policy tests, installer syntax, license equality, local documentation links/shell examples and `git diff --check` passed. LSP diagnostics were syntax-only; the separate TypeScript checks passed. Pi 1.3.0 was not installed and was not rerun. Physical-terminal graphics, IME and Linux execution remain unverified. This is a development change, not a published release or a live installation update.
+
 ## 0.0.10 — 2026-10-29
 
 ### Changed

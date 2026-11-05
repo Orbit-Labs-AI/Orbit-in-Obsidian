@@ -347,7 +347,7 @@ test('unsupported display breaks retain native rows and hidden row sizes retain 
   assert.equal(component.text, '$$' + source + '$$');
 });
 
-if (piVersion === '1.4.0') {
+if (piVersion !== '1.3.0') {
   test('Pi 1.4.0 native CJK emphasis composes with label recovery without changing source', t => {
     const { markdown } = fixture(t);
     for (const source of ['中文**加粗**中文', '**说明：**正文', '**说明： **正文']) {
@@ -373,11 +373,49 @@ if (piVersion === '1.4.0') {
   });
 }
 
-test('unknown versions and duplicate adapters fail closed', t => {
+test('compatible APIs work regardless of version labels; duplicate adapters still fail closed', async () => {
+  const { HOST_VERSION_LABELS } = await import('./host-versions.mjs');
   const options = { enabled: () => true, images: () => false, foreground: () => '#ffffff', math() {}, warn() {} };
-  for (const version of ['1.2.0', '1.3.1', '1.4.1', '1.4.0-dev', '1.4.0+local', '9.9.9']) {
-    assert.throws(() => installAdapter(tui, version, options), /Native rendering retained/);
+  const original = tui.Markdown.prototype.render;
+  for (const version of [...HOST_VERSION_LABELS, '', 'unknown']) {
+    const adapter = installAdapter(tui, version, options);
+    try {
+      const component = new tui.Markdown('## Future host', 0, 0, styledTheme);
+      assert.match(text(component.render(60)), /Future host/);
+      assert.notEqual(tui.Markdown.prototype.render, original);
+      assert.throws(() => installAdapter(tui, version, options), /Another renderer/);
+    } finally { adapter.dispose(); }
+    assert.equal(tui.Markdown.prototype.render, original);
   }
-  fixture(t);
-  assert.throws(() => installAdapter(tui, piVersion, options), /Another renderer/);
+});
+
+test('runtime renderer errors warn once and preserve native output and source', t => {
+  const source = '```mermaid\ngraph TD; A-->B;\n```';
+  const native = text(new tui.Markdown(source, 0, 0, plainTheme).render(60));
+  const { markdown, state } = fixture(t, { visual() { throw new Error('Synthetic API conflict'); } });
+  const component = markdown(source);
+  for (let i = 0; i < 2; i++) {
+    component.invalidate();
+    assert.equal(text(component.render(60)), native);
+    assert.equal(component.text, source);
+  }
+  assert.equal(state.warning, 1, 'runtime errors are reported without flooding redraws');
+});
+
+test('actual missing APIs and changed component shapes are rejected before patching', () => {
+  const options = { enabled: () => true, images: () => false, foreground: () => '#ffffff', math() {}, warn() {} };
+  const originals = [tui.Markdown.prototype.render, tui.Box.prototype.render, tui.Text.prototype.render];
+  for (const name of ['Markdown', 'visibleWidth', 'getCellDimensions', 'renderLatex']) {
+    assert.throws(() => installAdapter({ ...tui, [name]: undefined }, '9.9.9', options), /APIs are missing.*Native rendering retained/);
+  }
+  class ChangedMarkdown {
+    constructor() { this.text = ''; this.paddingX = 0; this.paddingY = 0; this.theme = {}; }
+    render() { return []; }
+    renderToken() { return []; }
+    renderInlineTokens() { return ''; }
+    invalidate() {}
+    applyDefaultStyle(text) { return text; }
+  }
+  assert.throws(() => installAdapter({ ...tui, Markdown: ChangedMarkdown }, '1.5.0', options), /component shape changed/);
+  assert.deepEqual([tui.Markdown.prototype.render, tui.Box.prototype.render, tui.Text.prototype.render], originals);
 });

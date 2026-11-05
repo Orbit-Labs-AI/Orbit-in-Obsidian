@@ -5,7 +5,7 @@ const { sdkPath, tuiPath } = discoverHost();
 export const sdkFile = relative => new URL(relative, pathToFileURL(sdkPath));
 export const tui = await import(pathToFileURL(tuiPath).href);
 export const sdk = await import(pathToFileURL(sdkPath).href);
-// Pass the loaded host version to guards; never spoof the previously supported version.
+// Report the actual loaded host; compatibility probes do not depend on this label.
 export const piVersion = sdk.VERSION;
 const identity = text => text;
 export const plainTheme = Object.fromEntries([

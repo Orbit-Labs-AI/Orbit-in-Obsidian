@@ -29,7 +29,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，使用 Pi 当前工具配置，支持持久并行任务、双向媒体、引用续聊、共享偏好／目标、有界任务／每日记忆、单独开启的小时反馈、指定范围复盘、有上下文的提醒及静默等待的编号结果 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
 | [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 活动 TTFT／TPS 和性能优先单行页脚；显式接入子／其他智能体观测，显示原生用量及独立的 Translator 收据小计 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
 | [pi-notify](Pi/pi-notify/README.zh-CN.md) | 默认 macOS 原生横幅，可选声音／铃声、Pi 适配器及 Orbit Notify 复用的原生模块；可见性由系统权限控制 | macOS 12+、Python 3.10+；已验证 Pi 1.4.0；桌面 JS 适配器 | [简体中文](Pi/pi-notify/README.zh-CN.md) · [English](Pi/pi-notify/README.md) |
-| [Rich Markdown（richmd）](Pi/rich-markdown/) | 丰富 Markdown／公式、本地输入辅助与可缩放图表／图像，以及私密预览；不改写已存消息 | Pi 版本恰好为 1.3.0 或 1.4.0 | [简体中文](Pi/rich-markdown/README.zh-CN.md) · [English](Pi/rich-markdown/README.md) |
+| [Rich Markdown（richmd）](Pi/rich-markdown/) | 丰富 Markdown／公式、本地输入辅助与可缩放图表／图像，以及私密预览；不改写已存消息 | Pi；运行时 API／冲突检查（本分支包含 1.5.0） | [简体中文](Pi/rich-markdown/README.zh-CN.md) · [English](Pi/rich-markdown/README.md) |
 
 ### Translator
 
@@ -140,7 +140,7 @@ pi -e ./Pi/pi-metrics/index.ts
 
 ### Rich Markdown（richmd）
 
-Markdown 渲染器，要求 **Pi 版本恰好为 1.3.0 或 1.4.0**。**0.0.10 — 2026-10-29** 将许可证版权人改为 Orbit Labs，其余与 **0.0.9 — 2026-10-28** 相同；0.0.9 以 **`fhgs-pi-rich-markdown`** 准备首次公开 npm 分发，采用精确的运行时／文档文件允许列表并随包提供 MIT 许可证。渲染、命令、偏好及依赖固定版本均与 0.0.8 保持一致。提供增强标题／列表／表格／代码、整行彩色区域、结构化文本公式、兼容终端上的 MathJax 图像、终端 Mermaid，以及有资源上限的本地栅格缩略图。显式命令可创建使用随包资源的私密浏览器预览；每次预览加载远程图像都需要用户同意。不会调用模型、改写源消息或修改 Pi 发布文件。
+面向 Pi 的 Markdown 渲染器，使用**运行时 API／冲突检查**。尚未发布的本分支**默认接受 Pi 1.5.0 及后续版本**，不再以版本号限制；API 缺失／不兼容、检测到冲突或渲染出错时保留原生回退并警告。下方固定 **0.0.10** 的示例仍安装原来限制精确版本的发布版，不包含此次兼容性更新。**0.0.10 — 2026-10-29** 将许可证版权人改为 Orbit Labs，其余与 **0.0.9 — 2026-10-28** 相同；0.0.9 以 **`fhgs-pi-rich-markdown`** 准备首次公开 npm 分发，采用精确的运行时／文档文件允许列表并随包提供 MIT 许可证。渲染、命令、偏好及依赖固定版本均与 0.0.8 保持一致。提供增强标题／列表／表格／代码、整行彩色区域、结构化文本公式、兼容终端上的 MathJax 图像、终端 Mermaid，以及有资源上限的本地栅格缩略图。显式命令可创建使用随包资源的私密浏览器预览；每次预览加载远程图像都需要用户同意。不会调用模型、改写源消息或修改 Pi 发布文件。
 
 [Rich Markdown **0.0.7**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/rich-markdown-v0.0.7) 新增以块为单位、进入时展开源码的富输入、本地列表／配对／数学补全，可选的独立草稿预览区，以及带缩放／平移查看器的完整引擎 Mermaid／图像预览。Mermaid 使用已安装的本地 Chrome／Chromium，不下载浏览器；像素预览需要直接运行 Ghostty／Kitty。支持全屏滚轮／按钮与键盘控制，不支持原生捏合。渲染仍只影响显示；输入辅助会显式编辑草稿文字。真实终端图形、IME 和 Linux 执行仍未验证。
 
@@ -240,7 +240,7 @@ npm --prefix Pi/pi-metrics run test:package
 
 打包检查覆盖 dry-run／实际 tarball 内容及隔离 SDK 加载，不执行安装或调用 provider。npm 包不包含测试和开发脚本。缺少 Pi 时，依赖宿主的测试会跳过；真实 fullscreen／regular 终端测试还需要 macOS／Linux 上的 tmux。可用 `npm --prefix Pi/pi-metrics run test:cli` 单独运行隔离的安装／卸载、JSON、重载与终端检查。类型检查需要 Pi SDK 和现有 TypeScript 编译器。[测试说明](Pi/pi-metrics/README.zh-CN.md#开发与测试)涵盖 `PI_SDK_PATH`、`PI_TSC_PATH`、本机已验证结果，以及尚待完成的桌面终端／provider 验证。
 
-Rich Markdown 完整测试要求 macOS／Linux，且 Pi SDK/TUI 必须配套、版本恰好为 1.3.0 或 1.4.0；缺少必需的宿主测试依赖时会失败，而非跳过。不使用付费模型或个人设置：
+Rich Markdown 完整测试要求 macOS／Linux、已安装的 Pi SDK 及其自身的 TUI；使用 `PI_SDK_PATH` 选择 Pi 1.5.0 及可用的旧回归宿主，不以宿主版本号限制；缺少必需的宿主测试依赖时会失败，而非跳过。不使用付费模型或个人设置：
 
 ```sh
 cd Pi/rich-markdown

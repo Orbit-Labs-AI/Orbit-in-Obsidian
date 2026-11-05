@@ -239,7 +239,7 @@ test('CJK recovery leaves actual native code, escapes, math, HTML, URL labels, a
   const component = markdown('**说明：**正文');
   for (const enabled of [true, false, true]) {
     state.enabled = enabled; adapter.invalidate();
-    assert.equal(plain(component.render(40)).trim(), enabled || piVersion === '1.4.0' ? '说明：正文' : '**说明：**正文');
+    assert.equal(plain(component.render(40)).trim(), enabled || piVersion !== '1.3.0' ? '说明：正文' : '**说明：**正文');
   }
 });
 
