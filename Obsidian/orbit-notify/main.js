@@ -28,6 +28,7 @@ const __orbitModules = {
 "use strict";
 const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, Modal, Component, MarkdownRenderer, Keymap, Platform, TFile, setIcon, parseYaml } = require("obsidian");
 const { createNotifier } = __orbitUse("orbit-collab-core/native-notification.js");
+const { documentLifecycle, deletedDocument, deletedThread, boundDecision } = __orbitUse("orbit-collab-core/notifications.js");
 const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId, cluster, KINDS, ACCEPTANCE } = __orbitUse("orbit-collab-core/notifications.js");
 const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, NEWS_CATEGORIES, MENTION_REASONS, todoSection, activitySection } = __orbitUse("orbit-collab-core/notify-sections.js");
 const { revealChange } = __orbitUse("orbit-collab-core/changes.js");
@@ -1180,7 +1181,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       if (!this.active || !(file instanceof TFile) || file.extension !== "md") return;
       menu.addItem(item => item.setTitle(t("Send mentions again")).setIcon("bell-ring").onClick(() => { void this.run(() => this.resendMentions(file.path)); }));
     }));
-    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-sync:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.schedule()));
+    // orbit-identity:lifecycle: a page was deleted or restored, so its rows archive or come back (0.1.0).
+    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-sync:changed", "orbit-identity:lifecycle"]) this.registerEvent(this.app.workspace.on(name, () => this.schedule()));
     // Orbit Sync says when the team settings' management changed (who may edit them); the settings tab follows.
     this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.()));
     // Review requests live in front matter, which can change before Identity rescans the page.
@@ -1235,7 +1237,16 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const reminders = rows.filter(row => CANDIDATES.has(row.category) && typeof row.targetId === "string" && row.targetId), key = `${actor}\u0000${reminders.map(row => `${row.targetId}:${row.id}`).join(",")}`;
     if (this.reminderIds?.key !== key) { this.reminderIds = { key, actor, map: new Map(reminders.map(row => [row.targetId, row.id])) }; this.timesMemo = null; }
     // An archived decision is read-only and asks for no vote: its vote and draft reminders never show or raise a banner.
-    return { api, actor, rows: [...rows.filter(row => !(row.kind === "decision" && ["vote", "draft"].includes(row.category) && record(api, "decision", row.targetId)?.archived)), ...conflicts, ...releases] };
+    // A document-bound decision of a deleted page is archived by derivation: none of its reminders shows (Identity builds
+    // with the lifecycle already leave them out).
+    const lifecycle = documentLifecycle(this.app);
+    const frozen = row => {
+      if (row.kind !== "decision") return false;
+      const decision = record(api, "decision", row.targetId);
+      if (decision?.archived && ["vote", "draft"].includes(row.category)) return true;
+      return Boolean(lifecycle && decision && !decision.archived && boundDecision(this.app, decision, lifecycle));
+    };
+    return { api, actor, rows: [...rows.filter(row => !frozen(row)), ...conflicts, ...releases] };
   }
   syncApi() { const api = this.app.plugins?.plugins?.["orbit-sync"]?.api; return api?.version === 1 ? api : null; }
   // Orbit Sync's open conflicts that involve the reader, as to-do rows of Notify's own kind "sync" (never journal records).
@@ -1509,10 +1520,34 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   // An activity row is read when a device of the account marked it, or when it is older than the account's feed start.
   activityRead(row, store = this.store()) {
+    // A row about a page that is deleted now is archived by derivation (read, out of the unread count, no banner) while
+    // the page stays deleted; a restore brings back the account's own mark.
+    if (this.deletedSubject(row)) return true;
     const mark = store.get(`r:${row.id}`);
     if (mark === 1 || mark === 0) return mark === 1;
     const before = store.get("feed:readBefore");
     return (Number.isSafeInteger(before) && row.at <= before) || row.read === true;
+  }
+  // The deleted page an Activity row is about (Identity's document lifecycle, 0.1.0): `{path, at, by}` or null. A row's
+  // page (mentions, edits, page assignments, a review's agent notice), the page of a comment thread, or a document-bound
+  // decision of a deleted page (decision rows and comments in its discussion). Moved pages are followed; a moved, archived
+  // or unknown page is never deleted. Task rows (member task files) and summaries, notices and releases never are.
+  deletedSubject(row, api = this.provider()) {
+    const lifecycle = documentLifecycle(this.app);
+    if (!lifecycle || !row || ["notice", "release", "summary", "task"].includes(row.kind) || row.reason === "assigned-task") return null;
+    try {
+      if (row.kind === "decision" || row.topicKind === "decision") {
+        const decision = record(api, "decision", row.kind === "decision" ? row.topicId || row.decisionId : row.topicId);
+        return decision && !decision.archived ? boundDecision(this.app, decision, lifecycle) : null;
+      }
+      if (row.kind === "comment" && row.topicKind === "task") return null;
+      if (row.kind === "comment" && row.topicKind === "document" && row.topicId) {
+        const thread = deletedThread(this.app, row.topicId, lifecycle);
+        if (thread) return thread;
+      }
+      const path = row.kind === "agent" && Array.isArray(row.paths) && row.paths.length ? row.paths[0] : row.origin || row.path;
+      return typeof path === "string" && path ? deletedDocument(this.app, path, lifecycle) : null;
+    } catch { return null; }
   }
   activity(actor) { const store = this.store(actor), api = this.provider(); return (this.delivery?.inbox(actor) || []).map(row => ({ ...this.liveRow(row, api), read: this.activityRead(row, store) })); }
   // The Activity tab's entries, newest first: the feed's rows, folded into entries the same way on every device (an entry
@@ -1780,7 +1815,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // Whether a removed subject is certainly gone, not just unread for a moment: a page or task note that no longer exists
   // in the vault, or a decision or comment thread hidden by its deletion receipt.
   deleteConfirmed(item, api) {
-    const missing = path => typeof path === "string" && Boolean(path) && !this.app.vault.getAbstractFileByPath(path);
+    // A page that Identity's document lifecycle records as deleted may be restored: its marks stay until they expire.
+    const missing = path => typeof path === "string" && Boolean(path) && !this.app.vault.getAbstractFileByPath(path) && !deletedDocument(this.app, path);
     if (item.kind === "page") return missing(item.targetId);
     if (item.kind === "task") return missing(item.sourcePath) || this.gone(api, "task", item.targetId, false, "");
     if (item.kind === "decision") return this.gone(api, "decision", item.targetId, false, "");
@@ -1815,6 +1851,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (item.kind === "decision") {
       const decision = record(api, "decision", id);
       if (!decision || this.gone(api, "decision", id, false, "")) return "removed";
+      // A document-bound decision of a deleted page leaves like a deleted subject; its snapshot stays (deleteConfirmed),
+      // so a restored page brings the to-do back.
+      if (!decision.archived && boundDecision(this.app, decision)) return "removed";
       if (item.category === "vote" && record(api, "ballot", `${id}--${actor}`)) return "completed";
       if (decision.values?.status === "closed" || decision.archived) return "ended";
       if (Array.isArray(decision.values?.eligible) && decision.values.eligible.length && !decision.values.eligible.includes(actor)) return "unassigned";
@@ -1823,6 +1862,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (item.kind === "document") {
       const root = record(api, "comment", id), comment = item.commentId ? record(api, "comment", item.commentId) : root;
       if (!root || !comment || comment.values?.deleted || this.gone(api, "comment", id, false, "")) return "removed";
+      // A thread on a page that is deleted now leaves too; its snapshot stays until the page comes back or it expires.
+      if (deletedThread(this.app, id)) return "removed";
       return "completed";
     }
     return "ended";
@@ -1839,7 +1880,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const open = () => { void this.run(async () => { if (this.tab() !== "todo") this.setTab("todo"); await this.openInbox(); }); };
     this.registerDomEvent(el, "click", open);
     this.registerDomEvent(el, "keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } });
-    for (const name of ["orbit-notify:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-collab:changed", "orbit-language:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queueCount()));
+    for (const name of ["orbit-notify:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-collab:changed", "orbit-language:changed", "orbit-identity:lifecycle"]) this.registerEvent(this.app.workspace.on(name, () => this.queueCount()));
   }
   queueCount() { if (!this.active || !this.countEl) return; clearTimeout(this.countTimer); this.countTimer = setTimeout(() => { void this.renderCount(); }, 250); }
   async renderCount() {
@@ -2087,6 +2128,14 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         if (found?.archived) { facts.archived = true; add({ text: t("Archived"), tone: "gray" }); }
       }
       if (row.kind === "agent") { const more = (row.paths?.length || 0) + (row.decisions?.length || 0) + (row.tasks?.length || 0) - 1; if (more > 0) add({ text: t("+{count} more", { count: more }) }); }
+      // Archived by derivation because its page was deleted: the reason, and who deleted it when known.
+      const gone = this.deletedSubject(row, api);
+      if (gone) {
+        facts.archived = true;
+        let name = gone.by;
+        try { name = api?.getMembers?.().find(member => member.id === gone.by)?.label || gone.by; } catch { name = gone.by; }
+        add({ text: name ? t("Document deleted by {name}", { name }) : t("Document deleted"), tone: "gray" });
+      }
       return facts;
     }
     const actor = api?.getActor?.(), task = row.kind === "task" ? record(api, "task", row.targetId) : null, decision = row.kind === "decision" ? record(api, "decision", row.targetId) : null;
@@ -3646,6 +3695,8 @@ module.exports = {
   "Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.": "只有页面的所有者和贡献者、团队维护者，以及页面 orbit_notify_senders 列出的成员可以重新发送提及。",
   "This page mentions nobody.": "这个页面没有提及任何人。",
   "This page's mentions go out again (round {round}) once Orbit Sync shares the change.": "Orbit Sync 共享这次修改后，本页的提及会再次发出（第 {round} 轮）。",
+  // Deleted pages (0.1.0): a row archived because its page was deleted.
+  "Document deleted by {name}": "{name} 删除了此文档",
 };
 
 },
@@ -3717,7 +3768,14 @@ module.exports = {
   "Only the page's reviewers give a verdict here.": "只有页面的审阅人可以在这里给出审阅意见。",
   "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。",
   "Related document “{from}” moved to “{to}”": "关联文档「{from}」已移动到「{to}」",
-  "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」"
+  "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」",
+  // Deleted pages (0.1.0): page lifecycle steps in review and decision histories.
+  "Document “{name}” was deleted": "文档「{name}」已删除",
+  "Document “{name}” was restored": "文档「{name}」已恢复",
+  "Document “{name}” was archived": "文档「{name}」已归档",
+  "Related document “{name}” was deleted": "关联文档「{name}」已删除",
+  "Related document “{name}” was restored": "关联文档「{name}」已恢复",
+  "Related document “{name}” was archived": "关联文档「{name}」已归档",
 };
 
 },
@@ -3785,7 +3843,11 @@ module.exports = {
   "Latest mention": "最新提及",
   // Admin controls on others' items.
   "Resolve this thread as an admin.": "以管理员身份解决这条讨论。",
-  "Reopen this thread as an admin.": "以管理员身份重新打开这条讨论。"
+  "Reopen this thread as an admin.": "以管理员身份重新打开这条讨论。",
+  // Deleted pages (0.1.0): a decision archived because its page was deleted.
+  "Document deleted": "文档已删除",
+  "{name} deleted its page {time}": "{name} {time}删除了它的页面",
+  "Its page was deleted {time}": "它的页面已于{time}删除",
 };
 
 },
@@ -3860,6 +3922,13 @@ module.exports = {
   "Change prerequisites": "更改前置任务",
   "Change permissions": "更改编辑权限",
   "Source note “{from}” moved to “{to}”": "来源文档「{from}」已移动到「{to}」",
+  // Deleted pages (0.1.0): related documents and source notes that were deleted.
+  "Source deleted": "来源已删除",
+  "{path} was deleted": "{path} 已删除",
+  "Source note “{from}” was deleted": "来源文档「{from}」已删除",
+  "Source note “{from}” was restored": "来源文档「{from}」已恢复",
+  "Related document “{from}” was deleted": "关联文档「{from}」已删除",
+  "Related document “{from}” was restored": "关联文档「{from}」已恢复",
 };
 
 },
@@ -4273,6 +4342,8 @@ module.exports = {
 "use strict";
 module.exports = {
   "Document comments": "文档评论",
+  // A thread whose document was deleted or lost: only its owner or an admin resolves, reopens or deletes it.
+  "Only the thread owner or an admin can change a comment whose document is gone.": "文档已不存在，只有评论发起人或管理员可以更改这条评论。",
   "Like": "赞同",
   "Dislike": "不赞同",
   "Resolve as Like": "保留“赞同”",
@@ -4792,6 +4863,9 @@ module.exports = {
   // An admin on another member's decision.
   "As an admin, you can change {name}'s decision.": "你是管理员，可以修改 {name} 的决策。",
   "You are changing {name}'s decision as an admin.": "你正在以管理员身份修改 {name} 的决策。",
+  // Deleted pages (0.1.0): archived because its page was deleted.
+  "Document deleted · {name} {time}": "文档已删除 · {name} {time}",
+  "Document deleted · {time}": "文档已删除 · {time}",
 };
 
 },
@@ -5099,6 +5173,7 @@ module.exports = {
   "The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}": "{path} 中的团队设置无效，Orbit 暂用默认设置（不指定拍板成员，不开启决策编辑）：{error}",
   "A device readiness record must be one small JSON file.": "设备就绪记录必须是一个较小的 JSON 文件。",
   "{count} device readiness record(s) could not be read and are ignored: {files}": "{count} 条设备就绪记录无法读取，已忽略：{files}",
+  "{count} document lifecycle record(s) could not be read and are ignored: {files}": "{count} 条文档生命周期记录无法读取，已忽略：{files}",
   "Team settings take tieBreaker (a lowercase GitHub login or an empty text), decisionFormat (1 or 2) and force (true or false).": "团队设置只接受 tieBreaker（小写 GitHub 用户名或空文本）、decisionFormat（1 或 2）和 force（true 或 false）。",
   "Team settings are already being saved. Please wait.": "正在保存团队设置，请稍候。",
   "The team settings in {path} are invalid. Repair or remove the file before changing them: {error}": "{path} 中的团队设置无效。请先修复或删除该文件，再修改团队设置：{error}",
@@ -7756,7 +7831,8 @@ module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPat
 //     team/             team settings and people: team.json, scope.json (layout 1: settings.json), members.json, folders/
 //     records/          what people open: tasks/ and tasks.base, decisions/, canvases/, releases/
 //     log/              the append-only log: events/<YYYY-MM>/, history/<YYYY-MM>/, packs/events/, packs/history/,
-//                       purged/, flags/, admin/<YYYY-MM>/ (admin receipts; layout 1: admin/)
+//                       purged/, flags/, admin/<YYYY-MM>/ (admin receipts; layout 1: admin/), documents/<YYYY-MM>/
+//                       (document lifecycle records, from Orbit Collab 0.1.0; layout 1: documents/)
 //     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/
 //     reports/          agent run reports
 //
@@ -7787,6 +7863,8 @@ const PLACES = Object.freeze({
   purged: ["purged", "log/purged"],
   flags: ["flags", "log/flags"],
   admin: ["admin", "log/admin"],
+  // Document lifecycle records (document-lifecycle.js): deletions, restorations and moves that rename detection misses.
+  documents: ["documents", "log/documents"],
   accounts: ["accounts", "state/accounts"],
   devices: ["devices", "state/devices"],
   anchors: ["anchors", "state/anchors"],
@@ -7796,8 +7874,9 @@ const PLACES = Object.freeze({
 });
 // The group folders of layout 2, each with its README, in the order the store's README lists them.
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-// Places whose records layout 2 files by month (admin receipts by the time of the event they name).
-const MONTHLY = Object.freeze(["events", "history", "admin"]);
+// Places whose records layout 2 files by month (admin receipts by the time of the event they name, document lifecycle
+// records by the time of the commit they describe).
+const MONTHLY = Object.freeze(["events", "history", "admin", "documents"]);
 const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
 const within = (path, folder) => typeof path === "string" && (path === folder || path.startsWith(`${folder}/`));
@@ -10784,6 +10863,65 @@ function parseRaw(text) {
   return changes;
 }
 
+// Rename detection for move following and document lifecycles. Git skips inexact rename detection in a commit whose
+// added × deleted paths exceed renameLimit² (diff.renameLimit, 1000 by default for log), so a bulk move with edits would
+// read as deletions and additions; 4000 covers a store move or a vault-wide rename batch. Exact renames are found anyway.
+const RENAME_LIMIT = 4000;
+// The empty blob (SHA-1 and SHA-256): two empty notes are no evidence that one became the other.
+const EMPTY_BLOBS = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"]);
+// A deleted file whose identical bytes reappear at a new path counts as moved when the add is in the same commit or, by
+// the same author, at most this long after it in Git's order (a cut and paste that Orbit Sync committed in two halves).
+const PASTE_MS = 3600000;
+// log --raw -z output: a header (MARK, sha, email, author time), then ":<old mode> <new mode> <old> <new> <status>"
+// entries followed by one path (two for a rename or copy). Only A, D and R are kept; a copy is an add.
+function parseRawLog(text) {
+  const tokens = text.split("\0"), commits = []; let current = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (!token) continue;
+    if (token === MARK) {
+      const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+      if (!SHA.test(sha || "")) throw unexpected("log");
+      current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, changes: [] };
+      commits.push(current); continue;
+    }
+    const match = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[5]);
+    const first = tokens[++i], second = two ? tokens[++i] : "";
+    if (!match || !current || !first || second === undefined || (two && !second)) throw unexpected("log");
+    const letter = match[5] === "C" ? "A" : match[5];
+    if (!"ADR".includes(letter)) continue;
+    current.changes.push({ status: letter, path: two ? second : first, oldPath: letter === "A" ? "" : first,
+      oldBlob: letter === "A" ? "" : zero(match[3]), newBlob: letter === "D" ? "" : zero(match[4]) });
+  }
+  return commits;
+}
+// The moves in raw commits (oldest first), in order: Git's renames, plus a deletion whose identical bytes were added
+// elsewhere in the same commit or, by the same author, within PASTE_MS later (only when the match is unique, never for
+// empty files). Inferred moves carry `inferred: true` and the sha of the commit that added the new path.
+function movesOf(commits) {
+  const moves = [], open = new Map(); // blob -> [{ path, login, at, index }] deletions not yet explained
+  commits.forEach((commit, index) => {
+    const added = new Map(), deleted = new Map();
+    for (const change of commit.changes) {
+      if (change.status === "R" && change.oldPath && change.path && change.oldPath !== change.path) {
+        moves.push({ sha: commit.sha, login: commit.login, email: commit.email, at: commit.at, from: change.oldPath, to: change.path });
+      } else if (change.status === "A" && change.newBlob && !EMPTY_BLOBS.has(change.newBlob)) added.set(change.newBlob, [...(added.get(change.newBlob) || []), change.path]);
+      else if (change.status === "D" && change.oldBlob && !EMPTY_BLOBS.has(change.oldBlob)) deleted.set(change.oldBlob, [...(deleted.get(change.oldBlob) || []), change.oldPath]);
+    }
+    for (const [blob, paths] of added) {
+      const here = deleted.get(blob) || [], earlier = (open.get(blob) || []).filter(item => item.login && item.login === commit.login && commit.at - item.at <= PASTE_MS && commit.at >= item.at - 60000);
+      let from = "";
+      if (here.length === 1 && paths.length === 1) { from = here[0]; deleted.delete(blob); }
+      else if (!here.length && earlier.length === 1 && paths.length === 1) { from = earlier[0].path; open.set(blob, open.get(blob).filter(item => item !== earlier[0])); }
+      if (from && from !== paths[0]) moves.push({ sha: commit.sha, login: commit.login, email: commit.email, at: commit.at, from, to: paths[0], inferred: true });
+    }
+    for (const [blob, paths] of deleted) if (paths.length === 1) open.set(blob, [...(open.get(blob) || []), { path: paths[0], login: commit.login, at: commit.at, index }]);
+    // Old candidates expire: a paste comes soon after its cut.
+    if (index % 200 === 0) for (const [blob, items] of open) { const kept = items.filter(item => commit.at - item.at <= PASTE_MS); if (kept.length) open.set(blob, kept); else open.delete(blob); }
+  });
+  return moves;
+}
+
 class GitHistory {
   constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576 } = {}) {
     this.root = root; this.gitPath = gitPath; this.execFile = execFile; this.spawn = spawn;
@@ -10868,17 +11006,29 @@ class GitHistory {
     }
     return list.sort((a, b) => a.at - b.at);
   }
-  // Renames recorded by Git (non-merge commits, rename detection), oldest first: [{ sha, login, email, at, from, to }].
-  // base may be null for the whole history reachable from head.
-  async renames(base, head) {
+  // Every addition, deletion and rename of non-merge commits, oldest first in Git's topological order, with blob IDs:
+  // [{ sha, email, login, at, changes: [{ status: "A"|"D"|"R", path, oldPath, oldBlob, newBlob }] }]. Rename detection
+  // uses RENAME_LIMIT, so bulk renames pair up. base may be null for the whole history reachable from head.
+  async changes(base, head) {
     const range = base ? `${revision(base)}..${revision(head)}` : revision(head);
-    const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--diff-filter=R", "-M", "--name-status", "-z", "--no-color", "--no-show-signature",
-      `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, range, "--"], { maxBuffer: LARGE });
-    const moves = [];
-    for (const commit of parseLog(stdout.toString("utf8"))) for (const entry of commit.paths) {
-      if (entry.status === "R" && entry.oldPath && entry.path && entry.oldPath !== entry.path) moves.push({ sha: commit.sha, login: commit.login, email: commit.email, at: commit.at, from: entry.oldPath, to: entry.path });
-    }
-    return moves;
+    const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z",
+      "--no-color", "--no-show-signature", `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, range, "--"], { maxBuffer: 4 * LARGE });
+    return parseRawLog(stdout.toString("utf8"));
+  }
+  // Moves recorded by Git (non-merge commits, rename detection) and identical files deleted and added again (movesOf),
+  // oldest first: [{ sha, login, email, at, from, to, inferred? }]. base may be null for the whole history from head.
+  async renames(base, head) { return movesOf(await this.changes(base, head)); }
+  // The commit that the current branch's upstream (the shared branch) points to, or null without one.
+  async upstream() {
+    const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "@{upstream}^{commit}"], { codes: [1, 128] });
+    const sha = code ? "" : stdout.toString("utf8").trim();
+    return SHA.test(sha) ? sha : null;
+  }
+  // The non-merge commits reachable from head (and not from base), as a Set of SHAs.
+  async reachable(base, head) {
+    const range = base ? `${revision(base)}..${revision(head)}` : revision(head);
+    const { stdout } = await this.run(["rev-list", "--no-merges", range, "--"], { maxBuffer: LARGE });
+    return new Set(stdout.toString("utf8").split("\n").map(line => line.trim()).filter(sha => SHA.test(sha)));
   }
   // The newest first-parent ancestor of head committed at or before atMs (author time), or null: where a new device's
   // 30-day activity backfill starts.
@@ -11102,7 +11252,7 @@ function watchHead({ root, fs: files = fs, interval = 2000, onChange }) {
   return () => { stopped = true; clearInterval(timer); };
 }
 
-module.exports = { GitHistory, gitBinary, watchHead };
+module.exports = { GitHistory, gitBinary, watchHead, movesOf, parseRawLog, RENAME_LIMIT };
 
 },
 "orbit-notify/src/excerpts.js": (module, exports) => {
@@ -11812,7 +11962,98 @@ class NotificationDelivery {
   markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
-module.exports = { ACCEPTANCE, NotificationDelivery, initialState, validateState, migrateState, validRecent, validChange, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };
+
+// Deleted documents (Orbit Collab 0.1.0). Orbit Identity's `api.documentLifecycle` (version 1) records what happened to
+// each page: live, moved, archived, deleted or unknown. Board, Decisions, Notify and the reminder service read it through
+// these helpers, which are synchronous and never throw. Only `deleted` hides or archives anything, and only while the
+// page stays deleted: a restore brings everything back. `moved` follows the page (up to four hops), and `archived` and
+// `unknown` (a sync may be in progress) change nothing. A page that exists in the vault is never deleted, whatever the
+// record says. Without the API (an older Identity build) nothing counts as deleted, so every view behaves as before.
+const LIFECYCLE_EVENTS = new Set(["created", "moved", "archived", "deleted", "restored"]);
+function identityApi(app) { try { return app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { return null; } }
+function documentLifecycle(app) {
+  let api = null;
+  try { api = identityApi(app)?.documentLifecycle || null; } catch { api = null; }
+  return api && api.version === 1 && typeof api.status === "function" ? api : null;
+}
+const exists = (app, path) => { try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; } };
+// `{path, at, by, commit}` of a deleted page (`at` in ms, `by` a login or ""), or null.
+function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof path !== "string" || !path) return null;
+  try {
+    let current = path, status = null;
+    for (let hop = 0; hop < 4; hop++) {
+      if (exists(app, current)) return null;
+      status = lifecycle.status(current);
+      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) break;
+      current = status.path;
+    }
+    if (status?.state !== "deleted" || exists(app, current)) return null;
+    const at = Number(status.at);
+    return { path: current, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(status.by) ? status.by : "", commit: typeof status.commit === "string" ? status.commit : "" };
+  } catch { return null; }
+}
+// The page's lifecycle entries, oldest first: `{event, path, to, at, by, commit}` (`at` in ms); [] without the API.
+function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof lifecycle.history !== "function" || typeof path !== "string" || !path) return [];
+  try {
+    const list = lifecycle.history(path);
+    return (Array.isArray(list) ? list : []).filter(entry => entry && LIFECYCLE_EVENTS.has(entry.event) && Number.isFinite(Number(entry.at)))
+      .map(entry => ({ event: entry.event, path: typeof entry.path === "string" ? entry.path : path, to: typeof entry.to === "string" ? entry.to : "", at: Number(entry.at),
+        by: validLogin(entry.by) ? entry.by : "", commit: typeof entry.commit === "string" ? entry.commit : "" }))
+      .sort((a, b) => a.at - b.at);
+  } catch { return []; }
+}
+// The page a review decision reviews: the decision has the review shape (title "审阅：…", options approve and revise in
+// this order) and its rationale links the page (`审阅 [[path|title]]`, written by the review service). "" otherwise.
+const REVIEW_SHAPE = ["approve", "revise"].join(",");
+function reviewPagePath(values) {
+  if (!values || !String(values.title || "").startsWith("审阅：")) return "";
+  if ((Array.isArray(values.options) ? values.options : []).map(option => option?.id).join(",") !== REVIEW_SHAPE) return "";
+  const match = /\[\[([^\]|#^]+)(?:[|#^][^\]]*)?\]\]/.exec(String(values.rationale || ""));
+  const target = match ? match[1].trim() : "";
+  return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
+}
+// A document-bound decision of a deleted page: `{path, at, by, commit, reason}` or null. `reason` is "review" for the
+// review decision of a deleted agent page and "block" for a decision whose every block placement was in pages that are
+// now deleted and that has no other home (Orbit Decisions' api.documentBound decides that; without it only reviews count).
+function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
+  const page = reviewPagePath(record.values);
+  if (page) { const gone = deletedDocument(app, page, lifecycle); return gone ? { ...gone, reason: "review" } : null; }
+  let found = null;
+  try {
+    const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
+    found = api?.version === 1 && typeof api.documentBound === "function" ? api.documentBound(record.id) : null;
+  } catch { found = null; }
+  if (!found || typeof found.path !== "string" || !found.path) return null;
+  const at = Number(found.at);
+  return { path: found.path, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(found.by) ? found.by : "", commit: typeof found.commit === "string" ? found.commit : "", reason: "block" };
+}
+// The record as views read it: a document-bound decision of a deleted page counts as archived (read-only, out of open
+// lists, counts and reminders) with `archived.derived` "document-deleted"; nothing is written. A record its owner
+// archived keeps its own archive entry.
+function documentArchived(record, bound) {
+  if (!record || !bound || record.archived) return record;
+  return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
+}
+// A document comment thread whose page is deleted: Orbit Comments reports it (`archived("document", id)` and
+// `location(id).status === "deleted"`), else its location's page is deleted by the lifecycle. `{path, at, by}` or null.
+function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof id !== "string" || !id) return null;
+  let location = null;
+  try { location = identityApi(app)?.comments?.location?.(id) || null; } catch { location = null; }
+  if (location?.status === "deleted") {
+    const at = Number(location.at), path = typeof location.path === "string" ? location.path : "";
+    // A page back in the vault is live, whatever a location computed a moment earlier says.
+    if (path && exists(app, path)) return null;
+    const known = path ? deletedDocument(app, path, lifecycle) : null;
+    return known || { path, at: Number.isFinite(at) && at > 0 ? at : Number.isFinite(Date.parse(location.at)) ? Date.parse(location.at) : 0, by: validLogin(location.by) ? location.by : "", commit: "" };
+  }
+  return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
+}
+module.exports = { ACCEPTANCE, NotificationDelivery, initialState, validateState, migrateState, validRecent, validChange, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED,
+  documentLifecycle, deletedDocument, documentEvents, reviewPagePath, boundDecision, documentArchived, deletedThread };
 
 },
 "orbit-collab-core/reminders.js": (module, exports) => {
@@ -11827,7 +12068,7 @@ const DAY = 86400000;
 const { reviewState, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = __orbitUse("orbit-collab-core/review-state.js");
 const { revealInNote, lineKey, blockKey } = __orbitUse("orbit-collab-core/reveal.js");
 const { decisionState } = __orbitUse("orbit-collab-core/core.js");
-const { dateText, ACCEPTANCE } = __orbitUse("orbit-collab-core/notifications.js");
+const { dateText, ACCEPTANCE, documentLifecycle, boundDecision, deletedThread } = __orbitUse("orbit-collab-core/notifications.js");
 const { AccountState } = __orbitUse("orbit-collab-core/account-state.js");
 // Receipts live in the account state (namespace "identity"), so every device of one account agrees: acknowledging on
 // one device archives the reminder on all. Keys are `reminder.shown:<id>` and `reminder.ack:<id>`, values the time (ms).
@@ -11856,7 +12097,9 @@ const EDITED = "Edited after your vote: review it and vote again", VOIDED = "You
 // Reminder IDs are stable per subject (one per task assignment, vote, comment mention or review page), so a status,
 // due-date or co-assignee change never repeats a banner. Task deadline keys renew daily on purpose; a vote's end, tie,
 // unanswered deadline and deadline step are keyed by the deadline they concern.
-function collectReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, now = new Date() }) {
+// `bound(record)` names a document-bound decision of a deleted page (notifications.js boundDecision): it is archived by
+// derivation, so it reminds nobody, like an archived decision, and neither do comment mentions in its frozen discussion.
+function collectReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, bound = () => null, now = new Date() }) {
   if (!actor) return [];
   const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
   const rows = [], assignedDocuments = new Set(tasks.filter(r => r.source?.structure === "document" && r.assignees?.includes(actor)).map(r => r.source.path));
@@ -11900,7 +12143,7 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   }
   for (const record of decisions) {
     // An archived decision is frozen: no vote, draft or deadline reminder until its owner restores it.
-    if (!clean(record) || record.archived || reviewDecision(record)) continue;
+    if (!clean(record) || record.archived || reviewDecision(record) || bound(record)) continue;
     const value = record.values;
     if (value.status === "draft" && value.owner === actor) add("decision", record, "Draft decision needs owner action", [record.id, "draft"], "draft");
     if (value.status !== "open") continue;
@@ -11939,7 +12182,7 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     const decision = decisions.find(r => r.id === record.values.decisionId), task = tasks.find(r => r.id === record.values.taskId);
     const document = record.values.documentId ? documentTopic(record) : null;
     const topic = decision || task || document;
-    if (!clean(topic)) continue;
+    if (!clean(topic) || (decision && bound(decision))) continue;
     add(decision ? "decision" : document ? "document" : "task", topic, "Mentioned in a comment", [record.id, "comment-mention"], "comment-mention", topic.values.title,
       { sender: record.values.owner, commentId: record.id });
   }
@@ -12056,7 +12299,7 @@ class ReminderService {
     await this.readLegacy();
     if (this.disposed) return;
     this.started = true;
-    for (const event of ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed"]) this.plugin.registerEvent(this.app.workspace.on(event, () => {
+    for (const event of ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-identity:lifecycle"]) this.plugin.registerEvent(this.app.workspace.on(event, () => {
       // Immediately replace stale actor/scope content, even if the next poll fails.
       for (const modal of this.modals) modal.render();
       this.schedule();
@@ -12096,15 +12339,24 @@ class ReminderService {
     this.accountStore(); // Follows an actor change before receipts are read.
     const api = this.plugin.api;
     const tasks = api.list("task").filter(record => !record.source || this.plugin.workspaceService.allowedSource(record.source.path));
+    // A deleted page reminds nobody: its review rows leave with its front matter, and its threads and document-bound
+    // decisions are archived by derivation while it stays deleted (Orbit Identity's documentLifecycle).
+    const lifecycle = documentLifecycle(this.app), boundCache = new Map();
+    const bound = record => {
+      if (!lifecycle) return null;
+      if (!boundCache.has(record.id)) boundCache.set(record.id, boundDecision(this.app, record, lifecycle));
+      return boundCache.get(record.id);
+    };
     const documentTopic = record => {
       const root = api.get("comment", record.values.documentId);
       if (!clean(root) || root.values.resolved) return null;
+      if (lifecycle && (this.plugin.commentsService?.archived?.("document", root.id) === true || deletedThread(this.app, root.id, lifecycle))) return null;
       const doc = this.plugin.commentsService?.sourceFor(record.values, record.id);
       if (!doc || !this.plugin.workspaceService.allowedSource(doc.source.path)) return null;
       return { ...root, source: doc.source, values: { ...root.values, title: doc.source.path.split("/").at(-1).replace(/\.md$/i, "") } };
     };
     return collectReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages: this.reviewPages(),
-      team: api.team?.() || {} })
+      team: api.team?.() || {}, bound })
       .map(row => ({ ...row, acknowledged: Boolean(this.receipt("acknowledged", row.id)) }));
   }
   // Candidates come only from pages that the last workspace scan allowed; each match is rechecked before it becomes
@@ -12615,6 +12867,7 @@ Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, 
 const { Modal, setIcon } = require("obsidian");
 const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
 const { decisionState, voteDeadline, DECISION_FORMAT, EXTENSION_DAYS } = __orbitUse("orbit-collab-core/core.js");
+const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = __orbitUse("orbit-collab-core/notifications.js");
 
 // Review states: chip label and tone, and the lane title on the Board.
 const REVIEW_STATES = Object.freeze({
@@ -12697,6 +12950,21 @@ function moveEvents(api, paths, { since = 0, linked = false } = {}) {
     let chain = [];
     try { chain = moves.history(path) || []; } catch { chain = []; }
     for (const move of chain) if (Number(move.at) >= since) events.push({ type: "moved", at: Number(move.at), actor: move.login || "", from: move.from, to: move.to, linked });
+  }
+  return events;
+}
+// Deletions, restores and archiving of pages from Orbit Identity's document lifecycle (0.1.0), after `since` (ms): a
+// "document" event {at, actor, step: deleted | restored | archived, path, linked} in the lane of who did it. Moves come
+// from moveEvents. Without the lifecycle API there are none.
+function lifecycleEvents(app, paths, { since = 0, linked = false } = {}) {
+  const lifecycle = documentLifecycle(app), events = [], seen = new Set();
+  if (!lifecycle) return events;
+  for (const path of paths) {
+    if (typeof path !== "string" || !path || seen.has(path)) continue;
+    seen.add(path);
+    for (const entry of documentEvents(app, path, lifecycle)) {
+      if (["deleted", "restored", "archived"].includes(entry.event) && entry.at >= since) events.push({ type: "document", at: entry.at, actor: entry.by || "", step: entry.event, path: entry.path || path, linked });
+    }
   }
   return events;
 }
@@ -12830,7 +13098,7 @@ function edgePath(x1, y1, x2, y2) {
 // commits), ballots as diamonds (like verdicts) and computed steps (`computed`, written by nobody) as clocks.
 const DECISION_STEPS = Object.freeze({ created: "created", started: "opened", ended: "closed", outcome: "closed", reopened: "reopened", archived: "archived",
   tiebreak: "tiebreak" });
-const DECISION_EDITS = new Set(["context", "definition", "settings", "links", "moved"]);
+const DECISION_EDITS = new Set(["context", "definition", "settings", "links", "moved", "document"]);
 
 // Node shapes around (0, 0): commit dot, Agent ring with a spark, state target, verdict diamond, comment bubble with a
 // speech glyph, computed clock and decision square.
@@ -12995,6 +13263,13 @@ function describe(row, event, context) {
     // Names, or the folders when only the folder changed.
     const name = (path, other) => titleOf(path) !== titleOf(other) ? titleOf(path) : String(path || "").replace(/\.md$/i, "");
     verb(t(event.linked ? "Related document “{from}” moved to “{to}”" : "Document “{from}” moved to “{to}”", { from: name(event.from, event.to), to: name(event.to, event.from) }));
+    return {};
+  }
+  if (event.type === "document") {
+    const name = titleOf(event.path), texts = event.linked
+      ? { deleted: "Related document “{name}” was deleted", restored: "Related document “{name}” was restored", archived: "Related document “{name}” was archived" }
+      : { deleted: "Document “{name}” was deleted", restored: "Document “{name}” was restored", archived: "Document “{name}” was archived" };
+    verb(t(texts[event.step] || texts.deleted, { name }));
     return {};
   }
   if (DECISION_EDITS.has(event.type)) {
@@ -13220,7 +13495,7 @@ class TrajectoryModal extends Modal {
     catch (error) { if (!this.closed && serial === this.serial) this.report(message(error), "error"); return; }
     if (this.closed || serial !== this.serial) return;
     // The page's own moves join its history.
-    const moved = moveEvents(identity(this.app), [this.path]);
+    const moved = [...moveEvents(identity(this.app), [this.path]), ...lifecycleEvents(this.app, [this.path])];
     if (moved.length && Array.isArray(timeline?.events)) timeline = { ...timeline, events: insertEvents(timeline.events, moved) };
     const key = JSON.stringify([row, timeline, language()]);
     if (key === this.key) return;
@@ -13432,6 +13707,20 @@ async function decisionTimeline(api, id) {
     status: decisionStatus(decision, state, team, login => memberName(api, login)) };
 }
 
+// A decision tied to a page (a review decision's page, or a document-bound decision's last page) adds that page's
+// deletions and restores to its history; while the page stays deleted the decision reads as archived by derivation.
+function withPageEvents(app, timeline) {
+  const decision = timeline?.decision;
+  if (!decision || !documentLifecycle(app)) return timeline;
+  const bound = boundDecision(app, decision), page = bound?.path || reviewPagePath(decision.values);
+  const extra = page ? lifecycleEvents(app, [page], { since: atOf(inOrder(decision.history)[0]?.at) }) : [];
+  const next = extra.length ? { ...timeline, events: insertEvents(timeline.events, extra) } : timeline;
+  if (!bound || decision.archived) return next;
+  const lanes = [...new Set([...(next.lanes || []), ...extra.map(event => event.actor).filter(Boolean)])];
+  return { ...next, lanes, decision: { ...decision, archived: { actor: bound.by, at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } },
+    status: { label: t("Document deleted"), tone: "gray" } };
+}
+
 // The decision dialog's status chip, translated, from the computed vote (core decisionState): Archived, Conflict, Draft,
 // Voting (投票中), Tied, waiting for the tie-breaker (平票，等待 {name} 拍板) or Closed (已结束: ended at its effective
 // deadline or by its owner). Without a computed state (a malformed record) the stored status decides.
@@ -13515,6 +13804,7 @@ class DecisionHistoryModal extends Modal {
     try { timeline = await decisionTimeline(api, this.id); }
     catch (error) { if (!this.closed && serial === this.serial) { this.report(message(error), "error"); this.body.replaceChildren(); } return; }
     if (this.closed || serial !== this.serial) return;
+    timeline = withPageEvents(this.app, timeline);
     // The computed vote changes at its effective deadline without any write: load again then.
     clearTimeout(this.deadlineTimer);
     const due = timeline.state?.phase === "voting" ? Date.parse(timeline.state.deadline || "") - Date.now() : NaN;

@@ -1666,6 +1666,8 @@ module.exports = {
   "Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.": "只有页面的所有者和贡献者、团队维护者，以及页面 orbit_notify_senders 列出的成员可以重新发送提及。",
   "This page mentions nobody.": "这个页面没有提及任何人。",
   "This page's mentions go out again (round {round}) once Orbit Sync shares the change.": "Orbit Sync 共享这次修改后，本页的提及会再次发出（第 {round} 轮）。",
+  // Deleted pages (0.1.0): a row archived because its page was deleted.
+  "Document deleted by {name}": "{name} 删除了此文档",
 };
 
 },
@@ -1737,7 +1739,14 @@ module.exports = {
   "Only the page's reviewers give a verdict here.": "只有页面的审阅人可以在这里给出审阅意见。",
   "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。",
   "Related document “{from}” moved to “{to}”": "关联文档「{from}」已移动到「{to}」",
-  "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」"
+  "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」",
+  // Deleted pages (0.1.0): page lifecycle steps in review and decision histories.
+  "Document “{name}” was deleted": "文档「{name}」已删除",
+  "Document “{name}” was restored": "文档「{name}」已恢复",
+  "Document “{name}” was archived": "文档「{name}」已归档",
+  "Related document “{name}” was deleted": "关联文档「{name}」已删除",
+  "Related document “{name}” was restored": "关联文档「{name}」已恢复",
+  "Related document “{name}” was archived": "关联文档「{name}」已归档",
 };
 
 },
@@ -1805,7 +1814,11 @@ module.exports = {
   "Latest mention": "最新提及",
   // Admin controls on others' items.
   "Resolve this thread as an admin.": "以管理员身份解决这条讨论。",
-  "Reopen this thread as an admin.": "以管理员身份重新打开这条讨论。"
+  "Reopen this thread as an admin.": "以管理员身份重新打开这条讨论。",
+  // Deleted pages (0.1.0): a decision archived because its page was deleted.
+  "Document deleted": "文档已删除",
+  "{name} deleted its page {time}": "{name} {time}删除了它的页面",
+  "Its page was deleted {time}": "它的页面已于{time}删除",
 };
 
 },
@@ -1880,6 +1893,13 @@ module.exports = {
   "Change prerequisites": "更改前置任务",
   "Change permissions": "更改编辑权限",
   "Source note “{from}” moved to “{to}”": "来源文档「{from}」已移动到「{to}」",
+  // Deleted pages (0.1.0): related documents and source notes that were deleted.
+  "Source deleted": "来源已删除",
+  "{path} was deleted": "{path} 已删除",
+  "Source note “{from}” was deleted": "来源文档「{from}」已删除",
+  "Source note “{from}” was restored": "来源文档「{from}」已恢复",
+  "Related document “{from}” was deleted": "关联文档「{from}」已删除",
+  "Related document “{from}” was restored": "关联文档「{from}」已恢复",
 };
 
 },
@@ -2293,6 +2313,8 @@ module.exports = {
 "use strict";
 module.exports = {
   "Document comments": "文档评论",
+  // A thread whose document was deleted or lost: only its owner or an admin resolves, reopens or deletes it.
+  "Only the thread owner or an admin can change a comment whose document is gone.": "文档已不存在，只有评论发起人或管理员可以更改这条评论。",
   "Like": "赞同",
   "Dislike": "不赞同",
   "Resolve as Like": "保留“赞同”",
@@ -2812,6 +2834,9 @@ module.exports = {
   // An admin on another member's decision.
   "As an admin, you can change {name}'s decision.": "你是管理员，可以修改 {name} 的决策。",
   "You are changing {name}'s decision as an admin.": "你正在以管理员身份修改 {name} 的决策。",
+  // Deleted pages (0.1.0): archived because its page was deleted.
+  "Document deleted · {name} {time}": "文档已删除 · {name} {time}",
+  "Document deleted · {time}": "文档已删除 · {time}",
 };
 
 },
@@ -3119,6 +3144,7 @@ module.exports = {
   "The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}": "{path} 中的团队设置无效，Orbit 暂用默认设置（不指定拍板成员，不开启决策编辑）：{error}",
   "A device readiness record must be one small JSON file.": "设备就绪记录必须是一个较小的 JSON 文件。",
   "{count} device readiness record(s) could not be read and are ignored: {files}": "{count} 条设备就绪记录无法读取，已忽略：{files}",
+  "{count} document lifecycle record(s) could not be read and are ignored: {files}": "{count} 条文档生命周期记录无法读取，已忽略：{files}",
   "Team settings take tieBreaker (a lowercase GitHub login or an empty text), decisionFormat (1 or 2) and force (true or false).": "团队设置只接受 tieBreaker（小写 GitHub 用户名或空文本）、decisionFormat（1 或 2）和 force（true 或 false）。",
   "Team settings are already being saved. Please wait.": "正在保存团队设置，请稍候。",
   "The team settings in {path} are invalid. Repair or remove the file before changing them: {error}": "{path} 中的团队设置无效。请先修复或删除该文件，再修改团队设置：{error}",
@@ -4113,7 +4139,8 @@ Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, 
 //     team/             team settings and people: team.json, scope.json (layout 1: settings.json), members.json, folders/
 //     records/          what people open: tasks/ and tasks.base, decisions/, canvases/, releases/
 //     log/              the append-only log: events/<YYYY-MM>/, history/<YYYY-MM>/, packs/events/, packs/history/,
-//                       purged/, flags/, admin/<YYYY-MM>/ (admin receipts; layout 1: admin/)
+//                       purged/, flags/, admin/<YYYY-MM>/ (admin receipts; layout 1: admin/), documents/<YYYY-MM>/
+//                       (document lifecycle records, from Orbit Collab 0.1.0; layout 1: documents/)
 //     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/
 //     reports/          agent run reports
 //
@@ -4144,6 +4171,8 @@ const PLACES = Object.freeze({
   purged: ["purged", "log/purged"],
   flags: ["flags", "log/flags"],
   admin: ["admin", "log/admin"],
+  // Document lifecycle records (document-lifecycle.js): deletions, restorations and moves that rename detection misses.
+  documents: ["documents", "log/documents"],
   accounts: ["accounts", "state/accounts"],
   devices: ["devices", "state/devices"],
   anchors: ["anchors", "state/anchors"],
@@ -4153,8 +4182,9 @@ const PLACES = Object.freeze({
 });
 // The group folders of layout 2, each with its README, in the order the store's README lists them.
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-// Places whose records layout 2 files by month (admin receipts by the time of the event they name).
-const MONTHLY = Object.freeze(["events", "history", "admin"]);
+// Places whose records layout 2 files by month (admin receipts by the time of the event they name, document lifecycle
+// records by the time of the commit they describe).
+const MONTHLY = Object.freeze(["events", "history", "admin", "documents"]);
 const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
 const within = (path, folder) => typeof path === "string" && (path === folder || path.startsWith(`${folder}/`));

@@ -43,6 +43,7 @@ const { documentPolicy } = __orbitUse("orbit-collab-core/document-metadata.js");
 const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy, configurePermissions } = __orbitUse("orbit-collab-core/permissions.js");
 const { folderPaths } = __orbitUse("orbit-collab-core/member-folders.js");
 const { PathMoves } = __orbitUse("orbit-collab-core/path-moves.js");
+const { DocumentLifecycle } = __orbitUse("orbit-collab-core/document-lifecycle.js");
 const properties = __orbitUse("orbit-collab-core/properties.js");
 const textWidth = __orbitUse("orbit-collab-core/text-width.js");
 const PRIORITY_LABELS = Object.freeze({ none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" });
@@ -278,7 +279,9 @@ class OrbitIdentityPlugin extends Plugin {
       fileStat: path => this.app.vault.getAbstractFileByPath(path)?.stat,
       externalTask: id => this.workspaceService.get(id),
       // Without a registered provider no document source is proven, so document comment writes fail closed.
-      externalDocument: (values, id) => liveComments(this)?.sourceFor(values, id) || null,
+      // A thread whose document is gone may still be resolved, reopened or deleted by its owner or an admin: the provider
+      // then vouches for the thread itself (journalSource), never for the missing page.
+      externalDocument: (values, id) => { const service = liveComments(this); return (typeof service?.journalSource === "function" ? service.journalSource(values, id) : service?.sourceFor(values, id)) || null; },
       actor: () => this.getActor(),
       // Admins write into others' records in the owner's name, with an admin receipt naming them.
       isAdmin: login => this.isAdmin(login),
@@ -292,6 +295,18 @@ class OrbitIdentityPlugin extends Plugin {
     this.reviewService = new ReviewService(this);
     // Where renamed documents went (Git renames and this session's renames): relations resolve old paths through it.
     this.moves = new PathMoves({ app: this.app, actor: () => this.getActor(), onChange: () => { if (!this.disposed) this.app.workspace.trigger("orbit-moves:changed"); } });
+    // What became of documents (live, moved, archived, deleted on the shared branch), from the same Git reads as the
+    // moves; deletions, restorations and inferred moves are recorded in the store's documents place.
+    this.lifecycle = new DocumentLifecycle({
+      app: this.app, moves: this.moves,
+      tracked: path => { try { return this.workspaceService.allowedSource(path); } catch { return false; } },
+      documents: () => this.workspaceService?.documents,
+      canWrite: () => { try { if (this.disposed || this.storeMoving || !this.layoutStarted) return false; this.workspaceService.assertWrite(); return true; } catch { return false; } },
+      ensureFolder: path => this.workspaceService.ensureFolder(path),
+      onChange: () => { if (!this.disposed) this.app.workspace.trigger("orbit-identity:lifecycle"); },
+      onNotice: problems => this.setIssue("lifecycle", problems.length ? new Error(t("{count} document lifecycle record(s) could not be read and are ignored: {files}", {
+        count: problems.length, files: problems.slice(0, 3).map(item => item.path).join(", ") })) : null),
+    });
     const api = {
       version: 1,
       getActor: () => this.getActor(),
@@ -353,6 +368,11 @@ class OrbitIdentityPlugin extends Plugin {
       // exists, null when gone), history(path) the moves that led to `path`, oldest first; "orbit-moves:changed" fires
       // when moves arrive. Derived from Git and this session; read-only.
       moves: Object.freeze({ version: 1, resolve: (path, options) => this.moves.resolve(path, options), history: path => this.moves.history(path), list: () => this.moves.list() }),
+      // Document lifecycles: status(path) → { state: live|moved|archived|deleted|unknown, path, from, at, by, commit },
+      // history(path) → [{ event: created|moved|archived|deleted|restored, path, to?, at, by, commit }] oldest first, and
+      // deletedPaths(). Synchronous, cached and never throwing; "orbit-identity:lifecycle" fires when a status changes.
+      documentLifecycle: Object.freeze({ version: 1, status: path => this.lifecycleCall(() => this.lifecycle.status(path), { state: "unknown", path, from: path, at: null, by: null, commit: null }),
+        history: path => this.lifecycleCall(() => this.lifecycle.history(path), []), deletedPaths: () => this.lifecycleCall(() => this.lifecycle.deletedPaths(), []) }),
       // The document property model (order, types, kinds, legacy keys): see orbit-collab-core/properties.js.
       properties,
     };
@@ -419,6 +439,7 @@ class OrbitIdentityPlugin extends Plugin {
       void this.bootstrapSync();
       void layoutChecked.then(() => this.announceDevice());
       void this.moves.start().catch(() => { /* Relations keep their recorded paths until Git can be read. */ });
+      void layoutChecked.then(() => this.lifecycle?.start()).catch(() => { /* Lifecycles stay unknown until the store can be read. */ });
       // Startup failures stay in the status bar and overview; background work never pops up.
       void layoutChecked.then(() => this.extension.start()).then(async () => {
         if (this.disposed) return;
@@ -617,6 +638,8 @@ class OrbitIdentityPlugin extends Plugin {
     this.backgroundDepth = (this.backgroundDepth || 0) + 1;
     try {
       await this.refresh({ identity });
+      // Lifecycle records that waited for a writable store.
+      this.lifecycle?.retry();
       // Identity refreshes and alias changes synced from elsewhere re-check the member folders.
       if (this.extension?.ready && (identity || this.extension.foldersStale?.())) await this.extension.join();
       if (this.extension?.ready && this.getActor()) {
@@ -1032,6 +1055,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.app.workspace.trigger("orbit-workspace:changed");
     this.storeChanged();
     if (layout === 2) this.scheduleTidy(2000);
+    this.lifecycle?.layoutSwitched();
   }
 
   // In layout 2, legacy files that a build before 0.0.6 wrote late move into place (or go, when layout 2 has them).
@@ -1185,6 +1209,11 @@ class OrbitIdentityPlugin extends Plugin {
         this.setIssue("sync-bootstrap", new Error(t("Orbit could not turn on Obsidian Git's sync: {error}", { error: messageOf(error) })));
       }
     });
+  }
+
+  // api.documentLifecycle never throws: a failure answers like an unknown document.
+  lifecycleCall(read, fallback) {
+    try { return this.disposed || !this.lifecycle ? fallback : read(); } catch { return fallback; }
   }
 
   // Persistent, keyed status problems (startup, attribution, projections …); null clears one.
@@ -1618,6 +1647,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.commentsService?.dispose();
     this.commentsService = null; this.commentsRegistration = null;
     this.extension?.dispose();
+    this.lifecycle?.dispose();
     this.moves?.dispose();
     this.actor = null;
     this.api = undefined;
@@ -3672,6 +3702,8 @@ module.exports = {
   "Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.": "只有页面的所有者和贡献者、团队维护者，以及页面 orbit_notify_senders 列出的成员可以重新发送提及。",
   "This page mentions nobody.": "这个页面没有提及任何人。",
   "This page's mentions go out again (round {round}) once Orbit Sync shares the change.": "Orbit Sync 共享这次修改后，本页的提及会再次发出（第 {round} 轮）。",
+  // Deleted pages (0.1.0): a row archived because its page was deleted.
+  "Document deleted by {name}": "{name} 删除了此文档",
 };
 
 },
@@ -3743,7 +3775,14 @@ module.exports = {
   "Only the page's reviewers give a verdict here.": "只有页面的审阅人可以在这里给出审阅意见。",
   "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。",
   "Related document “{from}” moved to “{to}”": "关联文档「{from}」已移动到「{to}」",
-  "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」"
+  "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」",
+  // Deleted pages (0.1.0): page lifecycle steps in review and decision histories.
+  "Document “{name}” was deleted": "文档「{name}」已删除",
+  "Document “{name}” was restored": "文档「{name}」已恢复",
+  "Document “{name}” was archived": "文档「{name}」已归档",
+  "Related document “{name}” was deleted": "关联文档「{name}」已删除",
+  "Related document “{name}” was restored": "关联文档「{name}」已恢复",
+  "Related document “{name}” was archived": "关联文档「{name}」已归档",
 };
 
 },
@@ -3811,7 +3850,11 @@ module.exports = {
   "Latest mention": "最新提及",
   // Admin controls on others' items.
   "Resolve this thread as an admin.": "以管理员身份解决这条讨论。",
-  "Reopen this thread as an admin.": "以管理员身份重新打开这条讨论。"
+  "Reopen this thread as an admin.": "以管理员身份重新打开这条讨论。",
+  // Deleted pages (0.1.0): a decision archived because its page was deleted.
+  "Document deleted": "文档已删除",
+  "{name} deleted its page {time}": "{name} {time}删除了它的页面",
+  "Its page was deleted {time}": "它的页面已于{time}删除",
 };
 
 },
@@ -3886,6 +3929,13 @@ module.exports = {
   "Change prerequisites": "更改前置任务",
   "Change permissions": "更改编辑权限",
   "Source note “{from}” moved to “{to}”": "来源文档「{from}」已移动到「{to}」",
+  // Deleted pages (0.1.0): related documents and source notes that were deleted.
+  "Source deleted": "来源已删除",
+  "{path} was deleted": "{path} 已删除",
+  "Source note “{from}” was deleted": "来源文档「{from}」已删除",
+  "Source note “{from}” was restored": "来源文档「{from}」已恢复",
+  "Related document “{from}” was deleted": "关联文档「{from}」已删除",
+  "Related document “{from}” was restored": "关联文档「{from}」已恢复",
 };
 
 },
@@ -4299,6 +4349,8 @@ module.exports = {
 "use strict";
 module.exports = {
   "Document comments": "文档评论",
+  // A thread whose document was deleted or lost: only its owner or an admin resolves, reopens or deletes it.
+  "Only the thread owner or an admin can change a comment whose document is gone.": "文档已不存在，只有评论发起人或管理员可以更改这条评论。",
   "Like": "赞同",
   "Dislike": "不赞同",
   "Resolve as Like": "保留“赞同”",
@@ -4818,6 +4870,9 @@ module.exports = {
   // An admin on another member's decision.
   "As an admin, you can change {name}'s decision.": "你是管理员，可以修改 {name} 的决策。",
   "You are changing {name}'s decision as an admin.": "你正在以管理员身份修改 {name} 的决策。",
+  // Deleted pages (0.1.0): archived because its page was deleted.
+  "Document deleted · {name} {time}": "文档已删除 · {name} {time}",
+  "Document deleted · {time}": "文档已删除 · {time}",
 };
 
 },
@@ -5125,6 +5180,7 @@ module.exports = {
   "The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}": "{path} 中的团队设置无效，Orbit 暂用默认设置（不指定拍板成员，不开启决策编辑）：{error}",
   "A device readiness record must be one small JSON file.": "设备就绪记录必须是一个较小的 JSON 文件。",
   "{count} device readiness record(s) could not be read and are ignored: {files}": "{count} 条设备就绪记录无法读取，已忽略：{files}",
+  "{count} document lifecycle record(s) could not be read and are ignored: {files}": "{count} 条文档生命周期记录无法读取，已忽略：{files}",
   "Team settings take tieBreaker (a lowercase GitHub login or an empty text), decisionFormat (1 or 2) and force (true or false).": "团队设置只接受 tieBreaker（小写 GitHub 用户名或空文本）、decisionFormat（1 或 2）和 force（true 或 false）。",
   "Team settings are already being saved. Please wait.": "正在保存团队设置，请稍候。",
   "The team settings in {path} are invalid. Repair or remove the file before changing them: {error}": "{path} 中的团队设置无效。请先修复或删除该文件，再修改团队设置：{error}",
@@ -5739,1151 +5795,906 @@ function missing(frontmatter = {}, kind = kindOf(frontmatter)) { return (KINDS[k
 module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, ordered, reorder, kindOf, migrate, missing, login };
 
 },
-"orbit-collab-core/path-moves.js": (module, exports) => {
+"orbit-collab-core/document-lifecycle.js": (module, exports) => {
 "use strict";
-// Where documents went. Moves come from Git (renames in the vault's history, found by rename detection) and from this
-// session's vault "rename" events, which arrive before Orbit Sync commits them. resolve(path) follows a path that no
-// longer exists to where its document lives now, so task links, comment anchors, decision links and review pages follow
-// renames without rewriting their records; history(path) lists the moves that led to a document, for item histories.
-// Everything here is derived and read-only: nothing is written to the vault.
-const { GitHistory, gitBinary, watchHead } = __orbitUse("orbit-collab-core/git-history.js");
-const { hiddenPath } = __orbitUse("orbit-collab-core/markdown.js");
+// What became of a document: live, moved, moved into an archive, or deleted on the shared branch. Identity hosts one
+// DocumentLifecycle next to PathMoves and serves it as api.documentLifecycle (version 1). Facts come from the shared
+// Git history that PathMoves already reads (one `git log --raw` per head change, see git-history.js `changes`):
+//
+// - Git's renames (with a rename limit high enough for bulk commits) and identical files deleted and added again
+//   (movesOf) are moves; a move whose target is in an archive is "archived".
+// - A deletion that no move explains is "deleted", unless the page's `orbit_document_id` lives on in another page now
+//   (then it moved there). A path added again after its deletion is "restored".
+//
+// The facts that rename detection alone does not give (deletions, restorations, inferred moves) are also written as
+// small immutable records, one per fact, into the store's `documents` place (layout 2: collaboration/log/documents/
+// <YYYY-MM>/<id>.json, layout 1: Agent/collaboration/documents/<id>.json). The ID is a digest of [commit, event, path],
+// so every device that reads the same commit writes the same bytes; an existing file is never rewritten. Only commits
+// reachable from the upstream branch count: a file merely missing locally (mid-sync, a partial checkout) is never a
+// deletion. Devices that cannot run Git read these records instead. Records hold paths, IDs, logins and times only.
+const { stableId, archivedPath, hiddenPath, safePath } = __orbitUse("orbit-collab-core/markdown.js");
+const { validLogin } = __orbitUse("orbit-collab-core/core.js");
+const { place, recordAt, currentLayout, monthFolder, inStore } = __orbitUse("orbit-collab-core/store-layout.js");
+const { movesOf } = __orbitUse("orbit-collab-core/git-history.js");
 
-const MAX_STEPS = 64;
-// Moves are ordered by `seq`, never by `at` (each member's own author clock, which may be minutes off): Git moves in
-// Git's topological order, a session move after every Git move known when it happened, session moves in event order.
-const SESSION_SLOTS = 1e6;
-const within = (path, folder) => path === folder || path.startsWith(`${folder}/`);
+const SCHEMA = 1, KEYS = ["schema", "id", "event", "path", "to", "documentId", "at", "by", "commit"];
+const RECORDED = Object.freeze(["deleted", "restored", "moved"]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+const MAX_STEPS = 64, RECORD_BYTES = 8192;
+// Records start with the facts of 2026-10-28 (UTC), the first lifecycle round: older history stays derived from Git, so
+// a first start does not make every device write the whole past (about 150 files in TeamHub) at once.
+const RECORDS_SINCE = Date.parse("2026-10-28T00:00:00.000Z");
+const page = path => typeof path === "string" && /\.md$/i.test(path) && !hiddenPath(path) && !inStore(path);
 
-class PathMoves {
-  // options: { app, actor: () => login | null, onChange: () => void, git (a GitHistory, for tests) }
-  constructor({ app, actor = () => null, onChange = () => {}, git = null } = {}) {
-    this.app = app; this.actor = actor; this.onChange = onChange; this.git = git;
-    this.moves = []; this.keys = new Set(); this.head = null; this.disposed = false; this.running = null; this.again = false;
-    this.gitCount = 0; this.sessionCount = 0;
+// The deterministic record ID of one fact.
+const recordId = (commit, event, path) => stableId(JSON.stringify([commit, event, path]));
+// A record's file text: the keys in contract order, two-space JSON and a final newline (byte-identical on every device).
+function recordText(record) { return `${JSON.stringify(Object.fromEntries(KEYS.map(key => [key, record[key]])), null, 2)}\n`; }
+// Validates a record read from `name` (its file name); returns the record or throws with the reason.
+function validRecord(value, name = "") {
+  const fail = reason => { throw new Error(reason); };
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join(",") !== [...KEYS].sort().join(",")) fail("unexpected keys");
+  if (value.schema !== SCHEMA) fail("unknown schema");
+  if (!RECORDED.includes(value.event)) fail("unknown event");
+  if (!safePath(value.path) || !/\.md$/i.test(value.path)) fail("invalid path");
+  if (value.event === "moved" ? !safePath(value.to) || value.to === value.path : value.to !== "") fail("invalid target");
+  if (value.documentId !== "" && !UUID.test(value.documentId)) fail("invalid document ID");
+  if (typeof value.at !== "string" || !ISO.test(value.at) || !Number.isFinite(Date.parse(value.at))) fail("invalid time");
+  if (value.by !== "" && !validLogin(value.by)) fail("invalid login");
+  if (!SHA.test(value.commit || "")) fail("invalid commit");
+  if (value.id !== recordId(value.commit, value.event, value.path)) fail("ID does not match the fact");
+  if (name && name !== `${value.id}.json`) fail("file name does not match the ID");
+  return value;
+}
+// A page's `orbit_document_id` from its front matter, or "".
+function documentIdOf(text) {
+  const front = /^﻿?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(String(text || ""));
+  const match = front && /^orbit_document_id:[ \t]*["']?([0-9a-f-]{36})["']?[ \t]*$/m.exec(front[1]);
+  return match && UUID.test(match[1]) ? match[1] : "";
+}
+// Lifecycle events from raw Git commits (git-history.js `changes`, oldest first) and their moves (`movesOf`):
+// [{ event: created|moved|archived|deleted|restored, path, to, at, by, commit, blob }] in order. `before` is a Map of
+// path -> last event of earlier ranges, so an incremental read tells a restoration from a creation.
+function eventsOf(commits, moves, { before = new Map(), archived = path => archivedPath(path) } = {}) {
+  const events = [], last = new Map(before), index = new Map(commits.map((commit, at) => [commit.sha, at]));
+  // Inferred moves: the deletion they explain (by its path, at or before the add's commit) and the add (sha + path).
+  const pending = new Map(), arriving = new Map();
+  for (const move of moves) if (move.inferred) {
+    pending.set(move.from, [...(pending.get(move.from) || []), index.get(move.sha) ?? -1]);
+    arriving.set(`${move.sha}\0${move.to}`, move);
+  }
+  const push = (commit, event, path, extra = {}) => {
+    const item = { event, path, to: "", at: commit.at, by: commit.login || "", commit: commit.sha, ...extra };
+    events.push(item); last.set(path, item);
+    return item;
+  };
+  commits.forEach((commit, position) => {
+    for (const change of commit.changes) {
+      if (change.status === "R") {
+        if (!page(change.oldPath) && !page(change.path)) continue;
+        push(commit, archived(change.path) && !archived(change.oldPath) ? "archived" : "moved", change.oldPath, { to: change.path, blob: change.oldBlob });
+        if (!last.has(change.path) || ["deleted", "moved", "archived"].includes(last.get(change.path).event)) last.set(change.path, { event: "arrived" });
+      } else if (change.status === "D") {
+        if (!page(change.oldPath)) continue;
+        // An inferred move explains this deletion: its event is written at the add.
+        const later = (pending.get(change.oldPath) || []).findIndex(at => at >= position);
+        if (later >= 0) { pending.get(change.oldPath).splice(later, 1); continue; }
+        push(commit, "deleted", change.oldPath, { blob: change.oldBlob });
+      } else if (change.status === "A") {
+        const move = arriving.get(`${commit.sha}\0${change.path}`);
+        if (move && page(move.from)) { push(commit, archived(change.path) && !archived(move.from) ? "archived" : "moved", move.from, { to: change.path, blob: change.newBlob, inferred: true }); continue; }
+        if (!page(change.path)) continue;
+        push(commit, last.get(change.path)?.event === "deleted" ? "restored" : "created", change.path, { blob: change.newBlob });
+      }
+    }
+  });
+  return { events, last };
+}
+
+class DocumentLifecycle {
+  // options: { app, moves (a PathMoves), tracked(path) (in the watched scope, not excluded), documents() (the workspace's
+  //   Map of path -> { documentKey }), canWrite() (store writes allowed now), ensureFolder(path), onChange(), onNotice(messages) }
+  constructor({ app, moves = null, tracked = () => true, documents = () => new Map(), canWrite = () => false, ensureFolder = null, onChange = () => {}, onNotice = () => {} } = {}) {
+    Object.assign(this, { app, moves, tracked, documentsOf: documents, canWrite, ensureFolder, onChange, onNotice });
+    this.events = []; this.last = new Map(); this.byPath = new Map(); this.arrivals = new Map(); this.gitRead = false; this.seq = 0;
+    this.records = new Map(); this.files = new Map(); this.problems = new Map(); this.written = new Set();
+    this.shared = null; this.upstream = null; this.git = null; this.blobIds = new Map();
+    this.signature = ""; this.cache = null; this.disposed = false; this.started = false;
+    this.unwatch = moves?.watch?.((commits, info) => this.ingest(commits, info)) || null;
   }
   async start() {
-    const root = this.app?.vault?.adapter?.getBasePath?.();
-    if (!this.git && typeof root === "string" && root) this.git = new GitHistory({ root, gitPath: await gitBinary(this.app) });
-    // Session renames (folders included): what the member just did, before any commit names it.
-    if (typeof this.app?.vault?.on === "function") {
-      this.ref = this.app.vault.on("rename", (file, oldPath) => this.noteRename(oldPath, file?.path, Array.isArray(file?.children)));
+    if (this.started || this.disposed) return;
+    this.started = true;
+    const vault = this.app?.vault;
+    if (typeof vault?.on === "function") {
+      const touched = (name, path, old) => {
+        if (this.disposed) return;
+        if ([path, old].some(item => typeof item === "string" && item.startsWith(`${place("documents")}/`))) { this.scheduleRecords(); return; }
+        // A page that comes back, goes or moves changes its state at once (edits never do).
+        if (name !== "modify" && [path, old].some(page)) this.scheduleChange();
+      };
+      this.refs = ["create", "delete", "rename", "modify"].map(name => vault.on(name, (file, old) => touched(name, file?.path, name === "rename" ? old : null)));
     }
-    if (root && this.git) this.stopWatch = watchHead({ root, onChange: () => this.refresh() });
-    await this.refresh();
+    await this.loadRecords();
+    void this.persist();
   }
-  // Adds one move. Session moves carry no commit; the commit that later records the same move does not add it again.
-  add(move) {
-    const key = `${move.from}\0${move.to}\0${move.sha || ""}`, sessionKey = `${move.from}\0${move.to}\0`;
-    if (this.keys.has(key) || (move.sha && this.keys.has(sessionKey) && this.moves.some(item => !item.sha && item.from === move.from && item.to === move.to && Math.abs(item.at - move.at) < 6 * 3600000))) return false;
-    move.seq = move.sha ? ++this.gitCount * SESSION_SLOTS : this.gitCount * SESSION_SLOTS + (++this.sessionCount % SESSION_SLOTS || 1);
-    this.keys.add(key); this.moves.push(move); return true;
+  scheduleChange() {
+    clearTimeout(this.changeTimer);
+    this.changeTimer = setTimeout(() => { this.cache = null; this.changed(); }, 500);
   }
-  noteRename(from, to, folder = false) {
-    if (this.disposed || typeof from !== "string" || typeof to !== "string" || !from || !to || from === to || (hiddenPath(from) && hiddenPath(to))) return;
-    if (this.add({ sha: null, login: this.actor?.() || null, email: "", at: Date.now(), from, to, folder })) this.changed();
+  // Writes the records that waited because the store was not writable (Identity calls it with its background refresh).
+  retry() { if (this.blocked && !this.writing) void this.persist(); }
+  // The store layout switched: records are read again from the new place.
+  layoutSwitched() { this.records.clear(); this.files.clear(); this.problems.clear(); this.written.clear(); this.scheduleRecords(0); }
+  exists(path) { try { return Boolean(this.app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; } }
+  isArchived(path) { return archivedPath(path, this.app); }
+
+  // ---- Git facts ----------------------------------------------------------------------------------------------------
+  ingest(commits, { full = false, head = null, git = null } = {}) {
+    if (this.disposed) return;
+    if (git) this.git = git;
+    if (full) { this.events = []; this.last = new Map(); this.seq = 0; }
+    const { events, last } = eventsOf(commits, movesOf(commits), { before: this.last, archived: path => this.isArchived(path) });
+    for (const event of events) { event.seq = ++this.seq; this.events.push(event); }
+    this.last = last; this.gitRead = true; this.head = head;
+    this.reindex();
+    void this.afterIngest(full);
   }
-  changed() { try { this.onChange(); } catch { /* A listener never breaks the index. */ } }
-  // Reads new commits since the last head (all history the first time, or after history was rewritten).
-  refresh() {
-    if (this.disposed || !this.git) return Promise.resolve(false);
-    if (this.running) { this.again = true; return this.running; }
-    this.running = (async () => {
-      let added = false;
-      do {
-        this.again = false;
-        try {
-          if (!(await this.git.available())) break;
-          const head = await this.git.head();
-          if (!head || head === this.head) continue;
-          const base = this.head && await this.git.isAncestor(this.head, head) ? this.head : null;
-          const session = base ? null : this.moves.filter(move => !move.sha).sort((a, b) => a.seq - b.seq);
-          if (!base) { this.moves = [...session]; this.keys = new Set(this.moves.map(move => `${move.from}\0${move.to}\0`)); this.gitCount = 0; }
-          for (const move of await this.git.renames(base, head)) added = this.add(move) || added;
-          // After a full read, this session's moves come after the history they happened on, in their order.
-          if (session) session.forEach((move, index) => { move.seq = this.gitCount * SESSION_SLOTS + index + 1; });
-          this.head = head;
-        } catch { break; /* Moves stay as they were; the next head change retries. */ }
-      } while (this.again && !this.disposed);
-      if (added && !this.disposed) this.changed();
-      return added;
-    })().finally(() => { this.running = null; });
-    return this.running;
+  reindex() {
+    const source = this.gitRead ? this.events : this.recordEvents();
+    this.byPath = new Map(); this.arrivals = new Map();
+    for (const event of source) {
+      this.byPath.set(event.path, [...(this.byPath.get(event.path) || []), event]);
+      if (event.to) this.arrivals.set(event.to, [...(this.arrivals.get(event.to) || []), event]);
+    }
+    this.cache = null;
   }
-  exists(path) { return Boolean(this.app?.vault?.getAbstractFileByPath?.(path)); }
-  // The moves that took the document at `path` away, each with the path it went to. `after` is a sequence number: the
-  // moves after it, earliest first (the next step of a chain); without it, the latest first (the path's most recent
-  // document). `since` (ms, the caller's clock) only filters the first step. A folder move carries every path below it.
-  departures(path, { after = null, since = null } = {}) {
-    return this.moves.filter(move => move.from === path || (move.folder && within(path, move.from)))
-      .filter(move => (after === null || move.seq > after) && (since === null || move.at >= since)).sort((a, b) => after === null ? b.seq - a.seq : a.seq - b.seq)
-      .map(move => ({ ...move, target: move.from === path ? move.to : `${move.to}${path.slice(move.from.length)}` }));
-  }
-  // Where the document that was at `path` lives now: `path` itself while it exists, else the end of its chain of moves
-  // that exists, else null. options: { since } (ms) skips moves before that time, for references written later.
-  // Every departure is tried: a file renamed and then moved with its folder leaves two moves out of its first path (the
-  // folder's names a path where it never was), and only one chain reaches it.
-  resolve(path, { since = null } = {}) {
-    if (typeof path !== "string" || !path) return null;
-    if (this.exists(path)) return path;
-    const seen = new Set([path]);
-    const follow = (current, after, depth) => {
-      if (depth >= MAX_STEPS) return null;
-      for (const move of this.departures(current, depth ? { after } : { since })) {
-        if (seen.has(move.target)) continue;
-        if (this.exists(move.target)) return move.target;
-        seen.add(move.target);
-        const found = follow(move.target, move.seq, depth + 1);
-        if (found) return found;
+  async afterIngest(full) {
+    try {
+      const git = this.git;
+      if (!git) return;
+      const upstream = typeof git.upstream === "function" ? await git.upstream() : null;
+      if (!upstream) { this.shared = null; this.upstream = null; }
+      else if (upstream !== this.upstream) {
+        const incremental = !full && this.shared && this.upstream && await git.isAncestor(this.upstream, upstream);
+        const reached = await git.reachable(incremental ? this.upstream : null, upstream);
+        this.shared = incremental ? new Set([...this.shared, ...reached]) : reached;
+        this.upstream = upstream;
       }
-      return null;
-    };
-    return follow(path, null, 0);
+      await this.readDocumentIds();
+    } catch { /* Facts stay as they are; the next head change retries. */ }
+    this.changed();
+    void this.persist();
   }
-  // The moves that brought a document to `path`, oldest first: [{ from, to, at, login, sha }] (sha null for this session).
-  history(path) {
-    const chain = [], seen = new Set();
-    let current = path, before = Infinity;
-    for (let step = 0; step < MAX_STEPS && typeof current === "string" && !seen.has(current); step++) {
-      seen.add(current);
-      const move = this.moves.filter(item => item.seq < before && (item.to === current || (item.folder && within(current, item.to)))).sort((a, b) => b.seq - a.seq)[0];
-      if (!move) break;
-      before = move.seq;
-      const from = move.to === current ? move.from : `${move.from}${current.slice(move.to.length)}`;
-      chain.unshift({ from, to: current, at: move.at, login: move.login || null, sha: move.sha || null });
-      current = from;
+  // The deleted, restored and inferred-moved pages' orbit_document_id, read once per blob (at most 1 MiB each).
+  async readDocumentIds() {
+    const wanted = [...new Set(this.events.filter(event => (event.event === "deleted" || event.event === "restored" || event.inferred) && this.tracked(event.path))
+      .map(event => event.blob).filter(blob => SHA.test(blob || "") && !this.blobIds.has(blob)))];
+    for (let at = 0; at < wanted.length && !this.disposed; at += 200) {
+      const results = await this.git.blobs(wanted.slice(at, at + 200));
+      for (const blob of wanted.slice(at, at + 200)) this.blobIds.set(blob, documentIdOf(results.get(blob)?.text || ""));
     }
-    return chain;
+    if (wanted.length) this.cache = null;
   }
-  // Every known move in sequence order (Git topological order, then this session), as copies.
-  list() { return this.moves.slice().sort((a, b) => a.seq - b.seq).map(({ seq, ...move }) => move); }
+  documentIdFor(event) { return event.documentId || this.blobIds.get(event.blob) || ""; }
+
+  // ---- Records ------------------------------------------------------------------------------------------------------
+  scheduleRecords(delay = 1500) {
+    if (this.disposed) return;
+    clearTimeout(this.recordTimer);
+    this.recordTimer = setTimeout(() => { void this.loadRecords().then(() => { if (!this.gitRead) { this.reindex(); this.changed(); } }).catch(() => {}); }, delay);
+  }
+  // Reads new record files (records are immutable: a file read once is not read again unless it changed size).
+  async loadRecords() {
+    const adapter = this.app?.vault?.adapter, root = place("documents");
+    if (this.disposed || typeof adapter?.list !== "function") return;
+    let folders = [];
+    try {
+      if (!await adapter.exists(root)) { this.records.clear(); this.files.clear(); this.problems.clear(); this.notice(); return; }
+      const top = await adapter.list(root);
+      folders = currentLayout() === 2 ? top.folders.filter(folder => monthFolder(folder.split("/").at(-1))) : [root];
+    } catch { return; }
+    const seen = new Set();
+    for (const folder of folders) {
+      let files = [];
+      try { files = (await adapter.list(folder)).files; } catch { continue; }
+      for (const path of files) {
+        const name = path.split("/").at(-1);
+        if (!/\.json$/.test(name)) continue; // README.md and temporary files are not records.
+        seen.add(path);
+        if (this.files.has(path) || this.problems.has(path)) continue;
+        try {
+          const stat = await adapter.stat?.(path);
+          if (stat && stat.size > RECORD_BYTES) throw new Error("too large");
+          const record = validRecord(JSON.parse(await adapter.read(path)), name);
+          if (currentLayout() === 2 && recordAt("documents", record.id, record.at) !== path) throw new Error("filed under another month");
+          this.files.set(path, record.id); this.records.set(record.id, record); this.written.add(record.id);
+        } catch (error) { this.problems.set(path, error?.message || String(error)); }
+      }
+    }
+    for (const path of [...this.files.keys()]) if (!seen.has(path)) { this.records.delete(this.files.get(path)); this.files.delete(path); }
+    for (const path of [...this.problems.keys()]) if (!seen.has(path)) this.problems.delete(path);
+    this.notice();
+  }
+  notice() { try { this.onNotice([...this.problems].map(([path, reason]) => ({ path, reason }))); } catch { /* Notices never break anything. */ } }
+  // The records as events, oldest first (for devices that cannot read Git): a deletion and a move of one path in one
+  // commit means the move (another device saw the page's ID live on).
+  recordEvents() {
+    const list = [...this.records.values()], moved = new Set(list.filter(record => record.event === "moved").map(record => `${record.commit}\0${record.path}`));
+    return list.filter(record => !(record.event === "deleted" && moved.has(`${record.commit}\0${record.path}`)))
+      .sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))
+      .map((record, index) => ({ event: record.event === "moved" && this.isArchived(record.to) ? "archived" : record.event, path: record.path, to: record.to, at: Date.parse(record.at),
+        by: record.by, commit: record.commit, documentId: record.documentId, seq: index + 1 }));
+  }
+  // The facts that this device should record now: from commits on the shared branch, for pages in scope.
+  pendingRecords() {
+    if (!this.gitRead || !this.shared) return [];
+    const out = [];
+    for (const event of this.events) {
+      if (!this.shared.has(event.commit) || !this.tracked(event.path) || !(event.at >= RECORDS_SINCE)) continue;
+      // The page's ID is part of the record's bytes: wait until it was read, so every device writes the same file.
+      if (SHA.test(event.blob || "") && !this.blobIds.has(event.blob)) continue;
+      let fact = null;
+      if (event.event === "deleted") {
+        const live = this.liveWithId(this.documentIdFor(event), event.path);
+        fact = live ? { event: "moved", to: live } : { event: "deleted", to: "" };
+      } else if (event.event === "restored") fact = { event: "restored", to: "" };
+      else if (event.inferred) fact = { event: "moved", to: event.to };
+      if (!fact) continue;
+      const id = recordId(event.commit, fact.event, event.path);
+      if (this.written.has(id)) continue;
+      out.push({ schema: SCHEMA, id, event: fact.event, path: event.path, to: fact.to, documentId: this.documentIdFor(event),
+        at: new Date(event.at).toISOString(), by: validLogin(event.by) ? event.by : "", commit: event.commit });
+    }
+    return out;
+  }
+  async persist() {
+    if (this.writing || this.disposed || !this.started) return;
+    this.writing = true; this.blocked = false;
+    try {
+      const adapter = this.app.vault.adapter;
+      for (const record of this.pendingRecords()) {
+        if (this.disposed) break;
+        if (!this.canWrite()) { this.blocked = true; break; }
+        try { validRecord(record); } catch { this.written.add(record.id); continue; }
+        const path = recordAt("documents", record.id, record.at);
+        if (await adapter.exists(path)) { this.written.add(record.id); continue; } // Never rewrite: another device wrote it.
+        await this.ensureFolder?.(path.slice(0, path.lastIndexOf("/")));
+        if (this.disposed || !this.canWrite()) { this.blocked = true; break; }
+        if (await adapter.exists(path)) { this.written.add(record.id); continue; }
+        await adapter.write(path, recordText(record));
+        this.written.add(record.id); this.records.set(record.id, record); this.files.set(path, record.id);
+      }
+    } catch { this.blocked = true; /* Written with the next retry. */ } finally { this.writing = false; }
+  }
+
+  // ---- Reading ------------------------------------------------------------------------------------------------------
+  // The page that holds orbit_document_id `key` now (other than `except`), or "".
+  liveWithId(key, except = "") {
+    if (!key) return "";
+    try {
+      const documents = this.documentsOf();
+      if (this.keyIndex?.source !== documents || this.keyIndex.size !== documents?.size) {
+        const map = new Map();
+        for (const [path, doc] of documents || []) if (doc?.documentKey) map.set(doc.documentKey, map.has(doc.documentKey) ? null : path);
+        this.keyIndex = { source: documents, size: documents?.size, map };
+      }
+      const path = this.keyIndex.map.get(key);
+      return path && path !== except && this.exists(path) && !this.isArchived(path) ? path : "";
+    } catch { return ""; }
+  }
+  // The latest event of `path` after sequence `after`.
+  latest(path, after = 0) { const list = this.byPath.get(path) || []; for (let i = list.length - 1; i >= 0; i--) if (list[i].seq > after) return list[i]; return null; }
+  // Follows `path` through its recorded moves to its fate: { event, path, ... } (the event names the path it happened to)
+  // or null when nothing is known.
+  fate(path) {
+    let current = path, after = 0;
+    const seen = new Set();
+    for (let step = 0; step < MAX_STEPS; step++) {
+      const event = this.latest(current, after);
+      if (!event) return step ? { event: "arrived", path: current } : null;
+      if (event.event !== "moved" || seen.has(event.to)) return event;
+      seen.add(current); current = event.to; after = event.seq;
+      if (this.exists(current)) return { event: "arrived", path: current, via: event };
+    }
+    return null;
+  }
+  result(state, from, path, event = null) {
+    return { state, path, from, at: Number.isFinite(event?.at) ? event.at : null, by: event?.by || null, commit: event?.commit || null };
+  }
+  // { state: live|moved|archived|deleted|unknown, path, from, at, by, commit } for the document that was at `path`.
+  status(path) {
+    const from = typeof path === "string" ? path : "";
+    try {
+      if (!from || this.disposed) return this.result("unknown", from, from);
+      if (this.exists(from)) return this.result("live", from, from);
+      const lastMove = target => { const into = this.arrivals.get(target) || []; return into[into.length - 1] || null; };
+      let resolved = null;
+      try { resolved = this.moves?.resolve?.(from) ?? null; } catch { resolved = null; }
+      if (resolved && resolved !== from) {
+        let info = null;
+        try { const step = this.moves.history?.(resolved)?.at(-1); if (step) info = { at: step.at, by: step.login || "", commit: step.sha || null }; } catch { info = null; }
+        return this.result(this.isArchived(resolved) ? "archived" : "moved", from, resolved, info || lastMove(resolved));
+      }
+      const fate = this.fate(from);
+      if (!fate) return this.result("unknown", from, from);
+      if (fate.event === "arrived") return this.exists(fate.path) ? this.result(this.isArchived(fate.path) ? "archived" : "moved", from, fate.path, fate.via || lastMove(fate.path)) : this.result("unknown", from, from);
+      if (fate.event === "archived") return this.result("archived", from, fate.to, fate);
+      if (fate.event === "deleted") {
+        const live = this.liveWithId(this.documentIdFor(fate), fate.path);
+        if (live) return this.result("moved", from, live, fate);
+        return this.tracked(fate.path) ? this.result("deleted", from, fate.path, fate) : this.result("unknown", from, from);
+      }
+      // Created or restored by Git, yet gone here: a local deletion not committed yet, or a sync in progress.
+      return this.result("unknown", from, from);
+    } catch { return this.result("unknown", from, from); }
+  }
+  // Lifecycle entries of the document that is (or was last) at `path`, oldest first:
+  // [{ event: created|moved|archived|deleted|restored, path, to?, at, by, commit }].
+  history(path) {
+    try {
+      if (typeof path !== "string" || !path) return [];
+      const state = this.status(path);
+      let current = ["moved", "archived", "deleted"].includes(state.state) ? state.path : path, before = Infinity;
+      const out = [], seen = new Set();
+      for (let step = 0; step < MAX_STEPS && !seen.has(current); step++) {
+        seen.add(current);
+        const into = (this.arrivals.get(current) || []).filter(event => event.seq < before).at(-1) || null;
+        const own = (this.byPath.get(current) || []).filter(event => event.seq < before && event.seq > (into?.seq ?? 0));
+        out.push(...own.reverse());
+        if (!into) break;
+        out.push(into); before = into.seq; current = into.path;
+      }
+      return out.reverse().map(event => ({ event: event.event, path: event.path, ...(event.to ? { to: event.to } : {}), at: Number.isFinite(event.at) ? event.at : null, by: event.by || null, commit: event.commit || null }));
+    } catch { return []; }
+  }
+  // Every path whose current state is "deleted": pages deleted where they were, and the earlier paths of pages that
+  // moved and were deleted later.
+  deletedPaths() {
+    try {
+      if (!this.cache) {
+        const deleted = new Set(), queue = [];
+        for (const [path, list] of this.byPath) if (list[list.length - 1]?.event === "deleted" && !this.exists(path) && this.status(path).state === "deleted") { deleted.add(path); queue.push(path); }
+        for (let step = 0; queue.length && step < 100000; step++) {
+          const target = queue.shift();
+          for (const move of this.arrivals.get(target) || []) {
+            if (deleted.has(move.path) || this.exists(move.path) || this.latest(move.path)?.seq !== move.seq) continue;
+            if (this.status(move.path).state === "deleted") { deleted.add(move.path); queue.push(move.path); }
+          }
+        }
+        this.cache = { deleted };
+      }
+      return [...this.cache.deleted];
+    } catch { return []; }
+  }
+  changed() {
+    if (this.disposed) return;
+    this.cache = null;
+    // New pages ("created") change no status; moves, deletions, restorations and records do.
+    const facts = this.events.reduce((count, event) => count + (event.event === "created" ? 0 : 1), 0);
+    const signature = JSON.stringify([this.deletedPaths().sort(), facts, this.records.size, this.blobIds.size]);
+    if (signature === this.signature) return;
+    this.signature = signature;
+    try { this.onChange(); } catch { /* A listener never breaks the lifecycle. */ }
+  }
   dispose() {
-    this.disposed = true; this.stopWatch?.(); this.stopWatch = null;
-    if (this.ref) this.app?.vault?.offref?.(this.ref);
-    this.git?.dispose?.(); this.moves = []; this.keys.clear();
+    this.disposed = true; clearTimeout(this.recordTimer); clearTimeout(this.changeTimer); this.unwatch?.();
+    for (const ref of this.refs || []) this.app?.vault?.offref?.(ref);
+    this.events = []; this.byPath.clear(); this.arrivals.clear(); this.records.clear(); this.files.clear();
   }
 }
 
-module.exports = { PathMoves };
+module.exports = { DocumentLifecycle, eventsOf, recordId, recordText, validRecord, documentIdOf, SCHEMA };
 
 },
-"orbit-collab-core/markdown.js": (module, exports) => {
+"orbit-collab-core/git-history.js": (module, exports) => {
 "use strict";
-const { createHash } = require("node:crypto");
+
+// Read-only Git access for the activity feed: rev-parse, cat-file, merge-base, log, diff and blame only.
+// Revisions are validated hex SHAs (or HEAD); paths follow "--" or "<sha>:". Nothing here writes to the repository.
+const childProcess = require("node:child_process");
 const fs = require("node:fs");
 const paths = require("node:path");
-const { parsePersonalTasks, isPersonalTaskPath } = __orbitUse("orbit-collab-core/personal-tasks.js");
-const { documentAuthors, documentOwner } = __orbitUse("orbit-collab-core/document-metadata.js");
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const STATES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
-const { LEGACY_ROOT, inStore, place, currentLayout } = __orbitUse("orbit-collab-core/store-layout.js");
-// The layout 1 store root, kept for callers that predate layouts. Resolve places through store-layout.js (place, inStore).
-const STORE = LEGACY_ROOT;
-// Applies only while no settings.json exists; a configured scope is never changed automatically.
-const DEFAULT_SCOPE = Object.freeze({ version: 1, rosterSource: "", watchedFolders: [""],
-  excludedFolders: ["templates", "attachments", "tools", "memory", "guides", "materials", "collaboration", "Agent/templates", "Agent/attachments"], maxFiles: 5000, maxFileBytes: 1048576 });
-const ARCHIVE_SEGMENT = /^(?:archive|archives|archived|归档)$/i, PROTECTED_SEGMENT = /^(?:private|archive|archives|archived|私有|私人|归档)$/i;
-// Archived content is absent for every Orbit plugin: any Archive path segment, or Obsidian's Excluded files
-// (metadataCache.isUserIgnored, e.g. TeamHub's "Archive/"). Only the path is inspected, never the file.
-function archivedPath(path, app = null) {
-  if (typeof path !== "string" || !path) return false;
-  if (path.split("/").some(part => ARCHIVE_SEGMENT.test(part))) return true;
-  try { return app?.metadataCache?.isUserIgnored?.(path) === true; } catch { return false; }
+const { loginFromEmail } = __orbitUse("orbit-collab-core/core.js");
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const MARK = "ORBIT-COMMIT";
+const SMALL = 1048576, LARGE = 64 * 1048576, MAX_RANGES = 200;
+// A spawned Git must read the vault repository, never one named by Obsidian's inherited environment.
+const INHERITED = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"];
+function gitEnv() {
+  const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", LANG: "C" };
+  for (const name of INHERITED) delete env[name];
+  return env;
 }
-// Hidden (dot) segments hold tool data such as .orbit-collab, .agents or .github, never collaboration notes.
-function hiddenPath(path) { return typeof path === "string" && path.split("/").some(part => part.startsWith(".")); }
-// Hidden, private and archive segments are protected: no collaboration input, completion or blocks there.
-function protectedPath(path) { return typeof path !== "string" || hiddenPath(path) || path.split("/").some(part => PROTECTED_SEGMENT.test(part)); }
-function digest(text) { return createHash("sha256").update(text).digest("hex"); }
-function stableId(text) { const h = digest(text); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`; }
-function safePath(path, extension = "md") {
-  return typeof path === "string" && path.length > 0 && path.length <= 1024 && path === path.trim()
-    && (!extension || path.toLowerCase().endsWith(`.${extension}`)) && !/[\\:*?"<>|\u0000-\u001f\u007f#]/.test(path)
-    && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
-      && !/^(private|archive|archives|archived|私有|私人|归档)$/i.test(part));
+function revision(value, head = true) {
+  if ((head && value === "HEAD") || (typeof value === "string" && SHA.test(value))) return value;
+  throw new TypeError("Invalid Git revision.");
 }
-function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
-  if (!base || !fs.existsSync(base)) return; // Synthetic adapters have no filesystem root.
-  const root = fs.realpathSync(base);
-  let candidate = paths.join(base, relative);
-  while (true) {
-    try { fs.lstatSync(candidate); break; }
-    catch (error) { if (error.code !== "ENOENT") throw error; candidate = paths.dirname(candidate); }
-  }
-  const target = fs.realpathSync(candidate); const resolved = paths.relative(root, target);
-  let visible = resolved.split(paths.sep).join("/");
-  for (const prefix of allowHiddenRoots) if (within(visible, prefix)) { visible = `Legacy${visible.slice(prefix.length)}`; break; }
-  if (resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
-    || (resolved && !safePath(`${visible}/probe.md`))) throw new Error("Source resolves outside the vault or into a protected path.");
+function repoPath(value) {
+  if (typeof value !== "string" || !value || value.length > 4096 || /[\0\r\n]/.test(value) || value.startsWith("/")
+    || value.split("/").some(part => !part || part === "." || part === "..")) throw new TypeError("Invalid repository path.");
+  return value;
 }
-function within(path, folder) { return folder === "" || path === folder || path.startsWith(`${folder}/`); }
-function inScope(path, scope, managed = true) {
-  if (!safePath(path)) return false;
-  const storeTask = managed && within(path, place("tasks")) && !path.endsWith("/README.md");
-  // Layout 2's root, collaboration/, is a default exclusion; the store's task folder is scanned whatever the scope says.
-  if (storeTask && currentLayout() === 2) return true;
-  if ((scope.excludedFolders || []).some(folder => within(path, folder))) return false;
-  if (managed && (storeTask || isPersonalTaskPath(path))) return true;
-  if (inStore(path)) return false;
-  return (scope.watchedFolders || []).some(folder => within(path, folder));
+function blobSpec(value) {
+  const at = typeof value === "string" ? value.indexOf(":") : -1;
+  if (at < 0) return revision(value, false);
+  revision(value.slice(0, at)); repoPath(value.slice(at + 1)); return value;
 }
-function validateScope(value) {
-  if (!value || value.version !== 1) throw new Error("Unsupported collaboration scope version.");
-  for (const name of ["watchedFolders", "excludedFolders"]) {
-    if (!Array.isArray(value[name]) || value[name].length > 100 || value[name].some(p => typeof p !== "string" || (p !== "" && !safePath(`${p}/scope.md`)))) throw new Error(`Invalid ${name}; use safe vault-relative folder paths.`);
-  }
-  if (value.rosterSource && !safePath(value.rosterSource)) throw new Error("Use a safe Markdown roster source path.");
-  return { ...DEFAULT_SCOPE, rosterSource: value.rosterSource || "", watchedFolders: [...new Set(value.watchedFolders)], excludedFolders: [...new Set(value.excludedFolders)] };
+const statusOf = letter => letter === "C" ? "A" : "ADMRT".includes(letter) ? letter : "";
+const zero = sha => /^0+$/.test(sha) ? "" : sha;
+function gitFailure(command, error, stderr = "") {
+  const detail = String(stderr || "").trim().split(/\r?\n/)[0].slice(0, 200);
+  const reason = error?.code === "ENOENT" ? "could not start Git" : error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "exceeded its output limit"
+    : error?.killed || error?.signal ? "timed out" : `failed${Number.isInteger(error?.code) ? ` with exit code ${error.code}` : ""}`;
+  return Object.assign(new Error(`git ${command} ${reason}${detail ? `: ${detail}` : "."}`), { code: error?.code ?? null });
 }
-// Broadcast mentions (@all, @所有人, @everyone, also braced) name every roster member; they are never a login or an alias.
-const BROADCAST_TOKENS = Object.freeze(["all", "所有人", "everyone"]);
-function isBroadcastToken(token) {
-  if (typeof token !== "string") return false;
-  return BROADCAST_TOKENS.includes(token.normalize("NFKC").trim().replace(/^@/, "").replace(/^\{([^{}]*)\}$/, "$1").trim().toLowerCase());
-}
-function memberIds(members) { return [...new Set(members.map(member => String(member.id || member.login || "").toLowerCase()).filter(login => LOGIN.test(login)))]; }
-function loginList(value) {
-  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
-  return [...new Set(values.filter(v => typeof v === "string").map(v => v.replace(/^@/, "").toLowerCase()).filter(v => LOGIN.test(v) && !isBroadcastToken(v)))];
-}
-function ownerLogin(value) {
-  const owners = Array.isArray(value) ? value : [value];
-  if (owners.length !== 1 || typeof owners[0] !== "string") return null;
-  const login = owners[0].replace(/^@/, "").toLowerCase();
-  return LOGIN.test(login) ? login : null;
-}
-function maskLiterals(text) {
-  // Preserve UTF-16 offsets for editor/DOM consumers, including astral characters.
-  let fence = null, math = false;
-  const masked = text.split(/(?<=\n)/).map(line => {
-    const plain = line.replace(/^(?:\s{0,3}> ?)+/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s+)?/, "");
-    const marker = /^\s*(`{3,}|~{3,})(.*)/.exec(plain);
-    if (fence) { if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null; return line.replace(/[^\r\n]/g, " "); }
-    if (marker) { fence = marker[1]; return line.replace(/[^\r\n]/g, " "); }
-    if (/^\s*\$\$/.test(plain)) { if (!/^\s*\$\$.+\$\$\s*$/.test(plain)) math = !math; return line.replace(/[^\r\n]/g, " "); }
-    return math ? line.replace(/[^\r\n]/g, " ") : line;
-  }).join("");
-  return masked.replace(/(`+)[\s\S]*?\1|<!--[\s\S]*?(?:-->|$)|https?:\/\/\S+|\[\[[^\]]*\]\]|!?\[[^\]]*\]\([^)]*\)|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|(?<!\\)\$(?!\$)(?:\\.|[^$\n])+\$|\\@/g, match => " ".repeat(match.length));
-}
-function memberAliases(members) {
-  const names = new Map();
-  const add = (name, login) => {
-    if (typeof name !== "string" || !name.trim()) return;
-    const key = name.trim().normalize("NFKC").toLowerCase();
-    if (!names.has(key)) names.set(key, new Set()); names.get(key).add(login);
-  };
-  for (const member of members) {
-    const login = String(member.id || member.login || "").toLowerCase(); if (!LOGIN.test(login)) continue;
-    for (const name of [login, member.label, member.alias, ...(Array.isArray(member.aliases) ? member.aliases : [])]) add(name, login);
-  }
-  return names;
-}
-function mentionSpans(text, members = []) {
-  const masked = maskLiterals(text), names = memberAliases(members), result = [];
-  // A token followed by "/" is a package scope or path (@orbit/sdk), never a person.
-  const re = members.length ? /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]))/gu
-    : /(^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-])/g;
-  for (const match of masked.matchAll(re)) {
-    const token = members.length ? match[2] || match[3] : match[2], key = token.normalize("NFKC").toLowerCase();
-    const choices = names.get(key), from = match.index + match[1].length, to = match.index + match[0].length;
-    // A broadcast token never resolves through a login or alias. Without a roster the broadcast pass below decides,
-    // so a login-shaped prefix of a longer word (@all中文) is neither.
-    if (isBroadcastToken(token)) { if (members.length) result.push({ login: "", all: true, from, to }); continue; }
-    // An ambiguous alias (including a collision with a login) never picks a person.
-    const login = members.length ? choices ? choices.size === 1 ? [...choices][0] : null : LOGIN.test(key) ? key : null : LOGIN.test(key) ? key : null;
-    if (login) result.push({ login, from, to });
-  }
-  if (members.length) return result;
-  // The login pattern cannot see @所有人 or @{all}; this zero-width pass resumes right after each "@", as that pattern does.
-  for (const match of masked.matchAll(/(^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+))/gu)) {
-    if (!isBroadcastToken(match[2] ?? match[3])) continue;
-    const from = match.index + match[1].length;
-    result.push({ login: "", all: true, from, to: from + 1 + (match[2] === undefined ? match[3].length : match[2].length + 2) });
-  }
-  return result.sort((a, b) => a.from - b.from);
-}
-// A broadcast names every member in roster order, deduplicated with the other logins; without a roster it names nobody.
-function mentions(text, members = []) { return [...new Set(mentionSpans(text, members).flatMap(item => item.all ? memberIds(members) : [item.login]))]; }
-function resolveAssignments(value, members = []) {
-  if (!members.length) return loginList(value);
-  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
-  const names = memberAliases(members), everyone = memberIds(members);
-  return [...new Set(entries.flatMap(item => {
-    if (typeof item !== "string") return [];
-    if (item.startsWith("@")) return mentions(item, members);
-    if (isBroadcastToken(item)) return everyone; // Checked before aliases: a member card can never claim it.
-    const key = item.trim().normalize("NFKC").toLowerCase();
-    if (names.has(key)) return names.get(key).size === 1 ? [...names.get(key)] : [];
-    return item.split(/\s+/).flatMap(login => isBroadcastToken(login) ? everyone : LOGIN.test(login) ? [login] : []);
-  }))];
-}
-function replaceMentions(text, members, roster = []) {
-  let result = text;
-  for (const span of mentionSpans(text, roster).reverse()) result = result.slice(0, span.from) + result.slice(span.to);
-  const anchor = /\s+\^[A-Za-z0-9-]+\s*$/.exec(result);
-  const suffix = anchor?.[0] || "";
-  if (suffix) result = result.slice(0, -suffix.length);
-  return `${result.trimEnd()}${members.length ? ` ${members.map(id => `@${id}`).join(" ")}` : ""}${suffix}`;
-}
-function splitFrontmatter(raw, parseYaml) {
-  const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
-  if (!match) return { properties: {}, body: raw, prefix: "", offset: 0 };
-  const properties = parseYaml(match[1]) || {};
-  if (!properties || Array.isArray(properties) || typeof properties !== "object") throw new Error("Frontmatter must be an object.");
-  return { properties, body: raw.slice(match[0].length), prefix: match[0], offset: match[0].split("\n").length - 1 };
-}
-function lineContext(text) {
-  const lines = text.split(/\r?\n/); let fence = null, yaml = lines[0] === "---", comment = false;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (yaml) { if (i > 0 && line === "---") yaml = false; continue; }
-    const marker = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (marker) { if (!fence) fence = marker[1]; else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null; }
-    if (line.includes("<!--")) comment = true;
-    if (line.includes("-->")) comment = false;
-  }
-  return { fence, yaml, comment };
-}
-function structuralBlocks(lines) {
-  const nodes = [];
-  const indent = line => /^\s*/.exec(line)[0].replace(/\t/g, "    ").length;
-  const list = line => /^( {0,3})([-*+]|\d+[.)])\s+(.*)$/.exec(line);
-  const heading = line => /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
-  const fence = line => /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-  const quote = line => /^ {0,3}> ?/.test(line);
-  const math = line => /^ {0,3}\$\$/.test(line);
-  const trimEnd = (rows, start, end) => { while (end > start && !rows[end].text.trim()) end--; return end; };
-  const richEnd = (rows, start) => {
-    const opening = fence(rows[start].text);
-    if (math(rows[start].text) && /^\s*\$\$.+\$\$\s*$/.test(rows[start].text)) return start;
-    for (let end = start + 1; end < rows.length; end++) {
-      if (opening) { const close = fence(rows[end].text); if (close && close[1][0] === opening[1][0] && close[1].length >= opening[1].length && !close[2].trim()) return end; }
-      else if (/^\s*\$\$\s*$/.test(rows[end].text)) return end;
+const disposedError = () => Object.assign(new Error("The Git history reader was disposed."), { code: "ORBIT_GIT_DISPOSED" });
+const unexpected = command => new Error(`Unexpected git ${command} output.`);
+// -z output is positional: a header or status token is never confused with a path, whatever bytes the path holds.
+// With details, the header also holds the parents and the whole message (Git refuses NUL bytes in messages).
+function parseLog(text, details = false) {
+  const tokens = text.split("\0"), commits = []; let current = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (!token) continue;
+    if (token === MARK) {
+      const [sha, email = "", time = "", parents = "", message = ""] = tokens.slice(i + 1, i + (details ? 6 : 4)); i += details ? 5 : 3;
+      if (!SHA.test(sha || "")) throw unexpected("log");
+      current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, paths: [] };
+      if (details) Object.assign(current, { parents: parents.split(" ").filter(parent => SHA.test(parent)), message: String(message).slice(0, 65536) });
+      commits.push(current); continue;
     }
-    return rows.length - 1;
-  };
-  const parse = (rows, parent = null) => {
-    const headings = []; let i = 0;
-    const context = () => headings.at(-1) || parent;
-    const add = (type, start, end, ownText, extra = {}) => {
-      const node = { type, start: rows[start].line, end: rows[end].line, ownText, parent: context(), ...extra }; nodes.push(node); return node;
-    };
-    while (i < rows.length) {
-      const text = rows[i].text;
-      if (!text.trim()) { i++; continue; }
-      if (fence(text) || math(text)) { i = richEnd(rows, i) + 1; continue; }
-      if (/^\s*<!--/.test(text)) { while (!rows[i].text.includes("-->") && i + 1 < rows.length) i++; i++; continue; }
-      if (indent(text) >= 4) { i++; continue; } // Standalone indented code, not a nested list.
-      const h = heading(text), setext = !h && i + 1 < rows.length && /^ {0,3}(?:=+|-+)\s*$/.test(rows[i + 1].text) && !list(text) && !quote(text);
-      if (h || setext) {
-        const level = h ? h[1].length : rows[i + 1].text.trim()[0] === "=" ? 1 : 2;
-        while (headings.length && headings.at(-1).level >= level) headings.pop().end = rows[Math.max(0, i - 1)].line;
-        const node = add("heading", i, rows.length - 1, h ? h[2] : text, { level }); headings.push(node); i += setext ? 2 : 1; continue;
-      }
-      if (quote(text)) {
-        let end = i;
-        while (end + 1 < rows.length && (quote(rows[end + 1].text) || (!rows[end + 1].text.trim() && quote(rows[end + 2]?.text || "")))) end++;
-        const children = rows.slice(i, end + 1).map(row => ({ ...row, text: row.text.replace(/^ {0,3}> ?/, "") }));
-        const node = add("blockquote", i, end, children[0].text);
-        // A callout/quote's leading assignment is inherited by all of its children.
-        parse(children, node); i = end + 1; continue;
-      }
-      const marker = list(text);
-      if (marker) {
-        const width = marker[0].length - marker[3].length, base = marker[1].length;
-        let end = i;
-        while (end + 1 < rows.length) {
-          const next = rows[end + 1].text;
-          if (next.trim() && indent(next) <= base) break;
-          end++;
-        }
-        end = trimEnd(rows, i, end);
-        const node = add("list", i, end, marker[3], { checkbox: /^\[([^\]])\]\s+/.exec(marker[3])?.[1] ?? null });
-        const children = rows.slice(i + 1, end + 1).map(row => ({ ...row, text: row.text.replace(new RegExp(`^ {0,${width}}`), "") }));
-        const childStart = nodes.length;
-        parse(fence(marker[3]) || math(marker[3]) ? [{ text: marker[3], line: rows[i].line }, ...children] : children, node);
-        node.ownText += nodes.slice(childStart).filter(child => child.parent === node && child.type === "paragraph").map(child => `\n${child.ownText}`).join("");
-        i = end + 1; continue;
-      }
-      let end = i;
-      while (end + 1 < rows.length && rows[end + 1].text.trim() && !heading(rows[end + 1].text) && !list(rows[end + 1].text) && !quote(rows[end + 1].text)
-        && !fence(rows[end + 1].text) && !math(rows[end + 1].text) && !/^\s*<!--/.test(rows[end + 1].text)
-        && !/^ {0,3}(?:=+|-+)\s*$/.test(rows[end + 1].text) && indent(rows[end + 1].text) < 4) end++;
-      const ownEnd = end;
-      // Adjacent display math/code belongs to the rich paragraph, including its blank separator.
-      while (end + 1 < rows.length) {
-        let next = end + 1; if (!rows[next].text.trim()) next++;
-        if (next >= rows.length || (!fence(rows[next].text) && !math(rows[next].text))) break;
-        end = richEnd(rows, next);
-      }
-      add("paragraph", i, end, rows.slice(i, ownEnd + 1).map(row => row.text).join("\n")); i = end + 1;
-    }
-  };
-  parse(lines.map((text, line) => ({ text, line })));
-  for (const node of nodes) while (node.end > node.start && !lines[node.end].trim()) node.end--;
-  return nodes;
+    const match = /^([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[1]);
+    const first = tokens[++i], second = two ? tokens[++i] : "";
+    if (!match || !current || !first || second === undefined || (two && !second)) throw unexpected("log");
+    const status = statusOf(match[1]);
+    if (status) current.paths.push({ status, path: two ? second : first, oldPath: status === "A" ? "" : first });
+  }
+  return commits;
 }
-function checkState(checkbox) { return checkbox === null ? "backlog" : /x/i.test(checkbox) ? "done" : checkbox === "-" ? "canceled" : checkbox === "/" ? "in-progress" : "todo"; }
-const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![\w/-])/;
-const PRIORITIES = ["none", "low", "medium", "high", "urgent"];
-// Obsidian Tasks priority markers, highest first; "lowest" has no Orbit level below low.
-const PRIORITY_EMOJI = [["🔺", "urgent"], ["⏫", "high"], ["🔼", "medium"], ["🔽", "low"], ["⏬", "low"]];
-function emojiPriority(text) { return PRIORITY_EMOJI.find(([emoji]) => text.includes(emoji))?.[1] || ""; }
-const TASK_KINDS = new Set(["task", "todo", "document-task"]);
-// Direct children for indentation; progress counts open or done task-like children, never mentions or canceled work.
-function linkChildren(records) {
-  const byId = new Map(records.map(record => [record.id, record]));
-  for (const record of records) { record.childIds = []; record.progress = { done: 0, total: 0 }; }
-  for (const record of records) {
-    const parent = byId.get(record.parentId || record.values.parentId || "");
-    if (!parent || parent === record) continue;
-    parent.childIds.push(record.id);
-    if (TASK_KINDS.has(record.nativeKind) && record.values.status !== "canceled" && !record.values.archived) {
-      parent.progress.total++; if (record.values.status === "done") parent.progress.done++;
-    }
-  }
-  return records;
-}
-function scanMarkdown(path, raw, parseYaml, members = []) {
-  if (!safePath(path)) return [];
-  if (/^(<<<<<<<|=======|>>>>>>>)(?:\s|$)/m.test(raw)) throw new Error("Git conflict markers in source; no task edits or index overwrite allowed.");
-  const { properties: fm, body, offset } = splitFrontmatter(raw, parseYaml);
-  // Excalidraw drawings store their labels as Markdown text; they are diagrams, not tasks or mentions.
-  if (/\.excalidraw\.md$/i.test(path) || Object.prototype.hasOwnProperty.call(fm, "excalidraw-plugin")) return [];
-  const lines = body.split(/\r?\n/), records = [], provisional = [], duplicate = new Map();
-  const documentHash = digest(raw), editorHash = digest(raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
-  const own = documentOwner(fm), managed = fm.orbit_kind === "task", documentTask = fm.orbit_kind === "document-task";
-  if (managed && !ID.test(fm.orbit_id || "")) throw new Error("Task note has an invalid orbit_id; preserve its source and repair the identity.");
-  if ((managed || documentTask) && fm.orbit_status !== undefined && !STATES.includes(fm.orbit_status)) throw new Error("Task note has an unsupported orbit_status.");
-  if (fm.orbit_due && (typeof fm.orbit_due !== "string" || !/^\d{4}-\d\d-\d\d$/.test(fm.orbit_due) || Number.isNaN(Date.parse(fm.orbit_due)) || new Date(fm.orbit_due).toISOString().slice(0, 10) !== fm.orbit_due)) throw new Error("Use a valid YYYY-MM-DD due date.");
-  if (fm.orbit_permission !== undefined && !["team", "participants", "owner"].includes(fm.orbit_permission)) throw new Error("Unsupported document permission; repair it before editing.");
-  const defaults = { owner: own, authors: documentAuthors(fm), documentReview: fm.status === "review", description: "", status: "backlog", assignee: "", priority: PRIORITIES.includes(fm.orbit_priority) ? fm.orbit_priority : "none",
-    permission: fm.orbit_permission || "team", editors: loginList(fm.orbit_editors), parentId: "", labels: Array.isArray(fm.orbit_labels) ? fm.orbit_labels.filter(v => typeof v === "string") : [],
-    project: String(fm.orbit_project || ""), cycle: String(fm.orbit_cycle || ""), due: String(fm.orbit_due || "").slice(0, 10), note: path,
-    decisionId: ID.test(fm.orbit_decision || "") ? fm.orbit_decision : "", blockedBy: Array.isArray(fm.orbit_blocked_by) ? fm.orbit_blocked_by.filter(v => ID.test(v)) : [], archived: fm.orbit_archived === true };
-  const makeRecord = (id, kind, assignees, values, source) => ({ id, kind: "task", nativeKind: kind, assignees, parentId: values.parentId || "", depth: 0,
-    values: { ...defaults, ...values, assignee: assignees[0] || "" }, source: { path, documentHash, editorHash, ...source }, heads: [documentHash], conflicts: {}, history: [] });
-  const personal = (isPersonalTaskPath(path) || fm.orbit_kind === "personal-tasks" || raw.includes("<!-- orbit-tasks:")) ? parsePersonalTasks(raw) : null;
-  if (personal) {
-    for (const task of personal.tasks) {
-      const { data } = task, text = task.text.replace(/\r\n/g, "\n").replace(/\n$/, "");
-      if (data.note && !safePath(data.note)) throw new Error("Personal task has an unsafe related-note path.");
-      if (Buffer.byteLength(text, "utf8") > 65536) throw new Error("A task block exceeds 64 KiB.");
-      const line = raw.slice(0, task.start).split("\n").length - 1;
-      records.push(makeRecord(data.id, "task", data.assignees, { ...data, description: task.description, note: data.note || "", rank: data.rank ?? line },
-        { line, endLine: line + text.split("\n").length - 1, primaryLine: raw.slice(0, task.primaryStart).split("\n").length - 1, blockId: `orbit-${data.id}`, text, hash: digest(text), checkbox: task.checkbox, checkStatus: checkState(task.checkbox), managed: true, personal: true, stable: true, structure: "task", section: task.section, headings: [], headingLink: "" }));
-    }
-    const start = raw.slice(0, personal.begin.start).split("\n").length - 1 - offset, end = raw.slice(0, personal.end.start).split("\n").length - 1 - offset;
-    for (let i = Math.max(0, start); i <= end && i < lines.length; i++) lines[i] = "";
-  }
-  const nodes = structuralBlocks(lines), assignedDocument = resolveAssignments(fm.orbit_assignees, members);
-  const firstLine = lines.findIndex(line => line.trim()), declaration = lines[firstLine] || "";
-  const declared = mentions(declaration, members);
-  const isDeclaration = !managed && !personal && declared.length && /^[\s,，;；、]*$/.test(replaceMentions(declaration, [], members));
-  if (isDeclaration) assignedDocument.push(...declared.filter(login => !assignedDocument.includes(login)));
-  let document = null;
-  if (!managed && !personal && (assignedDocument.length || documentTask) && body.trim()) {
-    document = { type: "document", start: 0, end: lines.length - 1, ownText: String(fm.orbit_title || path.split("/").at(-1).replace(/\.md$/i, "")), parent: null };
-    if (isDeclaration) { const index = nodes.findIndex(node => node.start === firstLine && node.type === "paragraph" && node.end === firstLine); if (index >= 0) nodes.splice(index, 1); }
-    nodes.unshift(document); for (const node of nodes.slice(1)) if (!node.parent) node.parent = document;
-  }
-  const maskedBody = maskLiterals(lines.join("\n")); let position = 0;
-  const assignmentLines = lines.map(line => { const masked = maskedBody.slice(position, position + line.length); position += line.length + 1; return masked; });
-  // Lines whose people and #decision tags belong to a node. The document is assigned only by frontmatter or its declaration.
-  for (const node of nodes) node.lines = node.type === "document" ? [] : node.type === "paragraph" ? Array.from({ length: node.end - node.start + 1 }, (_, index) => node.start + index) : [node.start];
-  // A list item owns its continuation paragraphs, so their mentions assign the item instead of adding a duplicate row.
-  for (const node of nodes) if (node.type === "paragraph" && node.parent?.type === "list") node.parent.lines.push(...node.lines);
-  const textOf = numbers => numbers.map(line => assignmentLines[line]).join("\n");
-  const claimed = (node, line) => { for (let parent = node.parent; parent; parent = parent.parent) if (parent.lines.includes(line)) return true; return false; };
-  const headingText = node => replaceMentions(node.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " "), [], members).replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim();
-  const headingLink = node => node.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim(); // Raw heading text as Obsidian links it.
-  let primaryFound = false;
-  const folded = new Set();
-  for (const node of nodes) {
-    const inherited = node.parent?.assigned || assignedDocument;
-    const assignmentText = textOf(node.lines), ownText = textOf(node.lines.filter(line => !claimed(node, line)));
-    const assigned = [...new Set([...inherited, ...mentions(assignmentText, members)])]; node.assigned = assigned;
-    const checkbox = node.checkbox ?? null, primary = lines[node.start], block = lines.slice(node.start, node.end + 1).join("\n");
-    const request = DECISION_TAG.test(assignmentText), ownRequest = DECISION_TAG.test(ownText);
-    const ownsAnchor = !["document", "blockquote"].includes(node.type), anchorText = node.type === "paragraph" ? node.ownText : primary;
-    const anchor = ownsAnchor ? /\s\^([A-Za-z0-9-]+)\s*$/.exec(anchorText)?.[1] || "" : "", markerId = ownsAnchor ? /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(anchorText)?.[1] : null;
-    const anchorLine = offset + node.start + (node.type === "paragraph" && anchor ? node.ownText.split("\n").length - 1 : 0);
-    const containerId = node.type === "document" ? fm.orbit_document_id : node.type === "blockquote" ? /<!--\s*orbit-container-id:([0-9a-f-]{36})\s*-->/.exec(primary)?.[1] : null;
-    const explicit = ID.test(containerId || "") ? containerId : anchor.startsWith("orbit-") && ID.test(anchor.slice(6)) ? anchor.slice(6) : ID.test(markerId || "") ? markerId : null;
-    if (managed && (checkbox === null || anchor !== `orbit-${fm.orbit_id}`)) continue;
-    if (managed && primaryFound) throw new Error("Task note has multiple primary anchors; preserve both and resolve before editing.");
-    if (checkbox === null && !assigned.length && !request && !(documentTask && node.type === "document")) continue;
-    const clean = node.ownText.replace(/^\[[^\]]\]\s+/, "").replace(/<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g, "").replace(/\s+\^[\w-]+\s*$/, "");
-    const key = `${path}\0${anchor || clean.replace(/\s+/g, " ").trim()}`, nth = duplicate.get(key) || 0; duplicate.set(key, nth + 1);
-    // A listed mention container (assigned document, section, list item or quote) already shows its whole text, so
-    // prose inside it is not listed again: its people join that container instead. Checkbox tasks, pinned blocks and
-    // #decision requests are still extracted, and a task never gains assignees this way. Counted above so surviving
-    // siblings keep their IDs.
-    let container = null;
-    if (!managed && checkbox === null && !explicit && !ownRequest) {
-      let parent = node.parent; while (parent && !parent.record) parent = parent.parent;
-      if (parent && ["mention", "request"].includes(parent.record.nativeKind)) container = parent;
-    }
-    if (container) {
-      for (const login of mentions(ownText, members)) if (!container.record.assignees.includes(login)) folded.add(container), (container.folded ||= new Set()).add(login);
+// fileLog output: a header of five positional tokens (an empty body stays a token), then status entries of that commit.
+function parseFileLog(text) {
+  const tokens = text.split("\0"), commits = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (token === MARK) {
+      const [sha, email = "", time = "", subject = "", body = ""] = tokens.slice(i + 1, i + 6); i += 5;
+      if (!SHA.test(sha || "")) throw unexpected("log");
+      commits.push({ sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, subject: subject.trim(),
+        assisted: /^Assisted-by:/mi.test(body), path: "", oldPath: "" });
       continue;
     }
-    // A block that only inherits people is already inside its assigned parent's text. Count it above so surviving
-    // siblings keep their IDs, but list it only when pinned (comments, decisions or history may reference it).
-    if (!managed && checkbox === null && node.type !== "document" && !explicit && !ownRequest && !mentions(ownText, members).length) continue;
-    if (Buffer.byteLength(block, "utf8") > 65536) throw new Error("A candidate block exceeds 64 KiB; split it before indexing.");
-    const id = managed ? fm.orbit_id : explicit || stableId(`${key}\0${nth}`), assignees = managed ? assignedDocument : assigned;
-    const inlineStatus = /<!--\s*orbit-status:([a-z-]+)\s*-->/.exec(primary)?.[1], checkStatus = checkState(checkbox);
-    const wholeTask = documentTask && node.type === "document";
-    let status = (managed || wholeTask) && STATES.includes(fm.orbit_status) ? fm.orbit_status : STATES.includes(inlineStatus) ? inlineStatus : checkStatus;
-    if (!managed && checkbox !== null && /x/i.test(checkbox)) status = "done";
-    let lead = replaceMentions(clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, ""), [], members);
-    if (node.type === "blockquote" || node.parent?.type === "blockquote") lead = lead.replace(/^\s*\[![^\]\s]+\][+-]?\s+(?=\S)/, ""); // A callout's title, not its [!type] marker.
-    lead = lead.replace(/^[\s:：,，;；、]+/, ""); // "- @alice ：每天…" is titled "每天…", not "：每天…".
-    const title = String(managed ? fm.orbit_title || clean : lead).replace(/\s+/g, " ").trim().slice(0, 300) || "Assignment";
-    const trail = []; for (let parent = node.parent; parent; parent = parent.parent) if (parent.type === "heading") trail.unshift(parent);
-    const target = node.type === "heading" ? node : trail.at(-1), priority = !managed && checkbox !== null ? emojiPriority(assignmentLines[node.start]) : "";
-    const record = makeRecord(id, wholeTask ? "document-task" : managed ? "task" : checkbox !== null ? "todo" : ownRequest || (node.type === "document" && fm.type === "decision") ? "request" : "mention", assignees,
-      { title, status, due: managed || wholeTask ? defaults.due : /📅\s*(\d{4}-\d\d-\d\d)/.exec(node.ownText)?.[1] || "", description: managed || wholeTask ? String(fm.orbit_description || "") : "",
-        note: managed ? String(fm.orbit_related_note || "") : path, parentId: managed || wholeTask ? String(fm.orbit_parent_id || "") : "", rank: Number.isFinite(fm.orbit_rank) ? fm.orbit_rank : offset + node.start, ...(priority ? { priority } : {}) },
-      { line: offset + node.start, primaryLine: offset + node.start, anchorLine, endLine: offset + node.end, blockId: anchor, text: block, hash: digest(block), checkbox, managed, documentTask: wholeTask, stable: Boolean(explicit || managed), checkStatus, structure: node.type,
-        headings: trail.map(headingText).filter(Boolean), headingLink: target ? headingLink(target) : "" });
-    node.record = record; records.push(record);
-    if (!managed && !explicit) provisional.push({ record, key, nth });
-    if (managed) primaryFound = true;
+    const match = /^([ACDMRT])\d*$/.exec(token), current = commits.at(-1);
+    if (!match || !current) continue;
+    const two = "RC".includes(match[1]), first = tokens[++i] || "", second = two ? tokens[++i] || "" : "";
+    if (!current.path) { current.path = two ? second : first; current.oldPath = two ? first : ""; }
   }
-  if (managed && !primaryFound) throw new Error("Task note is missing its matching primary checkbox anchor; no substitute task was selected.");
-  // People mentioned inside a listed container follow its own assignees, so member filters still find it.
-  for (const node of folded) node.record.assignees = [...new Set([...node.record.assignees, ...node.folded])];
-  // Reserve pinned IDs before allocating transient siblings, even when they moved or changed text.
-  const persistent = records.filter(record => record.source.stable).map(record => record.id), used = new Set(persistent);
-  if (used.size !== persistent.length) throw new Error("Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.");
-  for (const entry of provisional) {
-    let { nth } = entry; while (used.has(entry.record.id)) entry.record.id = stableId(`${entry.key}\0${++nth}`); used.add(entry.record.id);
-  }
-  for (const node of nodes) if (node.record && !managed && !node.record.source.documentTask) {
-    let parent = node.parent; while (parent && !parent.record) parent = parent.parent;
-    node.record.parentId = node.record.values.parentId = parent?.record.id || "";
-    node.record.depth = parent ? parent.record.depth + 1 : 0;
-  }
-  const byId = new Map(records.map(record => [record.id, record]));
-  for (const record of records) if (record.source.personal || record.source.documentTask) {
-    const seen = new Set([record.id]); let parent = byId.get(record.parentId);
-    while (parent) { if (seen.has(parent.id)) throw new Error("Task parents form a cycle."); seen.add(parent.id); record.depth++; parent = byId.get(parent.parentId); }
-  }
-  return linkChildren(records);
+  return commits;
 }
-function patchBlock(raw, record, patch, promote = false, members = []) {
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n"; const lines = raw.split(/\r?\n/);
-  const source = record.source;
-  if (digest(raw) !== source.documentHash) throw new Error("Source document changed. Refresh before editing; no other identical paragraph was selected.");
-  const actual = lines.slice(source.line, source.endLine + 1).join("\n");
-  if (actual !== source.text || digest(actual) !== source.hash) throw new Error("Source paragraph changed. Refresh and review before editing.");
-  if (promote) throw new Error("Acceptance creates a separate personal task; original prose is not converted.");
-  if (source.structure === "document") throw new Error("Edit this structural container in its source; accept it without rewriting the original.");
-  if (source.structure === "blockquote") {
-    if (Object.keys(patch).length) throw new Error("Edit this structural container in its source; accept it without rewriting the original.");
-    if (!source.stable) lines[source.line] += ` <!-- orbit-container-id:${record.id} -->`;
-    return lines.join(eol);
+// Numstat with -z: "added\tremoved\tpath", or "added\tremoved\t" followed by the old and new paths of a rename.
+function parseNumstat(text) {
+  const tokens = text.split("\0"), counts = new Map(); let sha = "";
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (token === MARK) { sha = tokens[++i] || ""; continue; }
+    const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(token);
+    if (!match || !SHA.test(sha)) continue;
+    if (!match[3]) i += 2;
+    if (!counts.has(sha)) counts.set(sha, { added: match[1] === "-" ? 0 : Number(match[1]), removed: match[2] === "-" ? 0 : Number(match[2]) });
   }
-  const blockLines = actual.split("\n"), primaryIndex = (source.primaryLine ?? source.line) - source.line;
-  let block = blockLines[primaryIndex];
-  if (patch.title !== undefined) {
-    // Keep the mentions as written: a broadcast stays @all instead of expanding to today's roster.
-    const assigned = [...new Set(mentionSpans(block, members).map(span => span.all ? "all" : span.login))];
-    if (typeof patch.title !== "string" || !patch.title.trim() || /[\r\n]/.test(patch.title)) throw new Error("Task titles must be one nonempty line.");
-    const marker = /^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1] || /^(\s*#{1,6}\s+|(?:\s*> ?)+|\s*(?:[-*+]|\d+[.)])\s+)/.exec(block)?.[1] || "";
-    const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
-    const metadata = [...block.matchAll(/\s*<!--\s*orbit-(?:status:[a-z-]+|id:[0-9a-f-]{36})\s*-->/g)].map(match => match[0]).join("");
-    block = `${marker}${patch.title.trim()}${metadata}${anchor}`;
-    if (!source.managed) block = replaceMentions(block, assigned, members);
+  return counts;
+}
+function parseRaw(text) {
+  const tokens = text.split("\0"), changes = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (!token) continue;
+    const match = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[5]);
+    const first = tokens[++i], second = two ? tokens[++i] : "";
+    if (!match || !first || second === undefined || (two && !second)) throw unexpected("diff");
+    const status = statusOf(match[5]);
+    if (!status) continue;
+    // A copy is an add: its source is never read as the old version.
+    const copy = match[5] === "C";
+    changes.push({ status, path: two ? second : first, oldPath: status === "A" ? "" : first, oldMode: copy ? "000000" : match[1], newMode: match[2],
+      oldBlob: copy ? "" : zero(match[3]), newBlob: zero(match[4]) });
   }
-  if (patch.assignees !== undefined || patch.assignee !== undefined) block = replaceMentions(block, loginList(patch.assignees ?? patch.assignee), members);
-  if (patch.status !== undefined) {
-    if (!STATES.includes(patch.status)) throw new Error("Unknown task status.");
-    if (!/^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/.test(block)) throw new Error("Accept this candidate as a native task before changing status.");
-    block = block.replace(/^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/, `$1[${patch.status === "done" ? "x" : " "}]`).replace(/\s*<!--\s*orbit-status:[a-z-]+\s*-->/g, "");
-    if (!["todo", "done"].includes(patch.status)) {
-      const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
-      block = `${anchor ? block.slice(0, -anchor.length) : block} <!-- orbit-status:${patch.status} -->${anchor}`;
+  return changes;
+}
+
+// Rename detection for move following and document lifecycles. Git skips inexact rename detection in a commit whose
+// added × deleted paths exceed renameLimit² (diff.renameLimit, 1000 by default for log), so a bulk move with edits would
+// read as deletions and additions; 4000 covers a store move or a vault-wide rename batch. Exact renames are found anyway.
+const RENAME_LIMIT = 4000;
+// The empty blob (SHA-1 and SHA-256): two empty notes are no evidence that one became the other.
+const EMPTY_BLOBS = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"]);
+// A deleted file whose identical bytes reappear at a new path counts as moved when the add is in the same commit or, by
+// the same author, at most this long after it in Git's order (a cut and paste that Orbit Sync committed in two halves).
+const PASTE_MS = 3600000;
+// log --raw -z output: a header (MARK, sha, email, author time), then ":<old mode> <new mode> <old> <new> <status>"
+// entries followed by one path (two for a rename or copy). Only A, D and R are kept; a copy is an add.
+function parseRawLog(text) {
+  const tokens = text.split("\0"), commits = []; let current = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (!token) continue;
+    if (token === MARK) {
+      const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+      if (!SHA.test(sha || "")) throw unexpected("log");
+      current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, changes: [] };
+      commits.push(current); continue;
     }
+    const match = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[5]);
+    const first = tokens[++i], second = two ? tokens[++i] : "";
+    if (!match || !current || !first || second === undefined || (two && !second)) throw unexpected("log");
+    const letter = match[5] === "C" ? "A" : match[5];
+    if (!"ADR".includes(letter)) continue;
+    current.changes.push({ status: letter, path: two ? second : first, oldPath: letter === "A" ? "" : first,
+      oldBlob: letter === "A" ? "" : zero(match[3]), newBlob: letter === "D" ? "" : zero(match[4]) });
   }
-  const anchorIndex = source.blockId ? (source.anchorLine ?? source.primaryLine ?? source.line) - source.line : primaryIndex;
-  let anchored = anchorIndex === primaryIndex ? block : blockLines[anchorIndex];
-  const existingAnchor = /\s\^([\w-]+)\s*$/.exec(anchored);
-  if (!existingAnchor) anchored = `${anchored.trimEnd()} ^orbit-${record.id}`;
-  else if (existingAnchor[1] !== `orbit-${record.id}` && !actual.includes(`orbit-id:${record.id}`)) anchored = `${anchored.slice(0, existingAnchor.index).trimEnd()} <!-- orbit-id:${record.id} -->${existingAnchor[0]}`;
-  blockLines[primaryIndex] = block; blockLines[anchorIndex] = anchored;
-  lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
-  return lines.join(eol);
+  return commits;
 }
-module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
-
-},
-"orbit-collab-core/store-layout.js": (module, exports) => {
-"use strict";
-// Where the suite keeps its records (Orbit Collab 0.0.6). Layout 1 keeps every record flat in Agent/collaboration/, as
-// every build before 0.0.6 does. Layout 2 is the store at the vault root, collaboration/, grouped by what the records are:
-//
-//   collaboration/
-//     store.json        the layout marker (below)
-//     team/             team settings and people: team.json, scope.json (layout 1: settings.json), members.json, folders/
-//     records/          what people open: tasks/ and tasks.base, decisions/, canvases/, releases/
-//     log/              the append-only log: events/<YYYY-MM>/, history/<YYYY-MM>/, packs/events/, packs/history/,
-//                       purged/, flags/, admin/<YYYY-MM>/ (admin receipts; layout 1: admin/)
-//     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/
-//     reports/          agent run reports
-//
-// A vault uses layout 2 once collaboration/store.json exists. The maintainer's device writes it last, after it moved the
-// store (store.migrate), so every build reads the layout from the vault itself and every device agrees after one pull.
-// Builds before 0.0.6 know only layout 1, so the move waits until every member runs a build that reads layout 2.
-// In layout 2 the journal events and the history observations sit in one folder per month: the UTC month of the record's
-// own time (`at`), so every device files a record in the same folder.
-// Pure path helpers with no Obsidian imports: Orbit Sync's engine, the agent bridge and Node tests use them as well.
-
-const LEGACY_ROOT = "Agent/collaboration", ROOT = "collaboration", MARKER = `${ROOT}/store.json`, LAYOUTS = Object.freeze([1, 2]);
-// Every place in the store by key: [layout 1, layout 2], relative to the layout's root. Folders have no trailing slash.
-const PLACES = Object.freeze({
-  readme: ["README.md", "README.md"],
-  scope: ["settings.json", "team/scope.json"],
-  team: ["team.json", "team/team.json"],
-  members: ["members.json", "team/members.json"],
-  memberFolders: ["member-folders", "team/folders"],
-  tasks: ["tasks", "records/tasks"],
-  tasksBase: ["tasks.base", "records/tasks.base"],
-  decisions: ["decisions", "records/decisions"],
-  canvases: ["canvases", "records/canvases"],
-  releases: ["releases", "records/releases"],
-  events: ["events", "log/events"],
-  history: ["history", "log/history"],
-  packs: ["packs", "log/packs/events"],
-  historyPacks: ["history/packs", "log/packs/history"],
-  purged: ["purged", "log/purged"],
-  flags: ["flags", "log/flags"],
-  admin: ["admin", "log/admin"],
-  accounts: ["accounts", "state/accounts"],
-  devices: ["devices", "state/devices"],
-  anchors: ["anchors", "state/anchors"],
-  index: ["index", "state/index"],
-  conflicts: ["conflicts", "state/conflicts"],
-  reports: ["reports", "reports"],
-});
-// The group folders of layout 2, each with its README, in the order the store's README lists them.
-const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-// Places whose records layout 2 files by month (admin receipts by the time of the event they name).
-const MONTHLY = Object.freeze(["events", "history", "admin"]);
-const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
-
-const within = (path, folder) => typeof path === "string" && (path === folder || path.startsWith(`${folder}/`));
-function rootOf(layout) {
-  if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
-  return layout === 2 ? ROOT : LEGACY_ROOT;
-}
-// The full vault path of a place in a layout.
-function storePath(layout, key) {
-  const place = PLACES[key];
-  if (!place) throw new Error(`Unknown Orbit store place ${key}.`);
-  return `${rootOf(layout)}/${place[layout - 1]}`;
-}
-// Every place of a layout as { key: path }.
-function storePaths(layout) { return Object.freeze(Object.fromEntries(Object.keys(PLACES).map(key => [key, storePath(layout, key)]))); }
-// The UTC month (YYYY-MM) of an ISO time, or "" when the time is not one.
-function monthOf(at) {
-  const time = typeof at === "string" ? Date.parse(at) : NaN;
-  return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 7) : "";
-}
-// Where a record file goes: `<place>/<id>.json`, and in layout 2 `<place>/<YYYY-MM>/<id>.json` for monthly places.
-// A record without a valid time cannot be filed by month and fails.
-function recordPath(layout, key, id, at, extension = "json") {
-  const base = storePath(layout, key);
-  if (layout !== 2 || !MONTHLY.includes(key)) return `${base}/${id}.${extension}`;
-  const month = monthOf(at);
-  if (!month) throw new Error(`A ${key} record needs a valid time to be filed by month.`);
-  return `${base}/${month}/${id}.${extension}`;
-}
-// Whether a folder name is a month folder of a monthly place.
-const monthFolder = name => MONTH.test(String(name || ""));
-// The layout a vault uses, from Obsidian's vault index (synchronous; plugins call it after the vault loaded).
-function layoutOf(app) {
-  try {
-    const file = app?.vault?.getAbstractFileByPath?.(MARKER);
-    return file && file.extension === "json" ? 2 : 1;
-  } catch { return 1; }
-}
-// The same from the adapter (asynchronous; for code that runs before the vault index, and for Node adapters).
-async function layoutAt(adapter) {
-  try { return (await adapter.exists(MARKER)) ? 2 : 1; } catch { return 1; }
-}
-// Whether a path lies inside the store, in either layout (both may exist while a vault moves).
-function inStore(path) { return within(path, LEGACY_ROOT) || within(path, ROOT); }
-// Whether a path lies inside the store of one layout.
-function inLayout(path, layout) { return within(path, rootOf(layout)); }
-// Which place a path belongs to: { layout, key, rest } with `rest` the path below the place (month folder included),
-// or null outside the store. Longer places win, so history/packs is not history.
-function placeOf(path) {
-  if (typeof path !== "string") return null;
-  for (const layout of [2, 1]) {
-    const root = rootOf(layout);
-    if (!within(path, root)) continue;
-    const relative = path === root ? "" : path.slice(root.length + 1);
-    let best = null;
-    for (const [key, place] of Object.entries(PLACES)) {
-      const folder = place[layout - 1];
-      if (!within(relative, folder) || (best && best.folder.length >= folder.length)) continue;
-      best = { key, folder };
+// The moves in raw commits (oldest first), in order: Git's renames, plus a deletion whose identical bytes were added
+// elsewhere in the same commit or, by the same author, within PASTE_MS later (only when the match is unique, never for
+// empty files). Inferred moves carry `inferred: true` and the sha of the commit that added the new path.
+function movesOf(commits) {
+  const moves = [], open = new Map(); // blob -> [{ path, login, at, index }] deletions not yet explained
+  commits.forEach((commit, index) => {
+    const added = new Map(), deleted = new Map();
+    for (const change of commit.changes) {
+      if (change.status === "R" && change.oldPath && change.path && change.oldPath !== change.path) {
+        moves.push({ sha: commit.sha, login: commit.login, email: commit.email, at: commit.at, from: change.oldPath, to: change.path });
+      } else if (change.status === "A" && change.newBlob && !EMPTY_BLOBS.has(change.newBlob)) added.set(change.newBlob, [...(added.get(change.newBlob) || []), change.path]);
+      else if (change.status === "D" && change.oldBlob && !EMPTY_BLOBS.has(change.oldBlob)) deleted.set(change.oldBlob, [...(deleted.get(change.oldBlob) || []), change.oldPath]);
     }
-    if (best) return { layout, key: best.key, rest: relative === best.folder ? "" : relative.slice(best.folder.length + 1) };
-    return { layout, key: "", rest: relative };
-  }
-  return null;
-}
-// The layout 2 path of a layout 1 file, for the move. `at` is the record's own time; monthly records (events and
-// history observations) need it, every other file keeps its name below its new place. Files outside the known places
-// keep their path below the new root. Returns "" for paths outside the legacy store.
-function migratedPath(legacyPath, at = "") {
-  const place = placeOf(legacyPath);
-  if (!place || place.layout !== 1) return "";
-  if (!place.key) return `${ROOT}/${place.rest}`;
-  const base = storePath(2, place.key);
-  if (!place.rest) return base;
-  if (MONTHLY.includes(place.key) && /^[^/]+\.json$/.test(place.rest) && place.rest !== "README.json") {
-    const month = monthOf(at);
-    if (!month) throw new Error(`${legacyPath} has no valid time, so it cannot be filed by month.`);
-    return `${base}/${month}/${place.rest}`;
-  }
-  return `${base}/${place.rest}`;
-}
-
-
-// The layout this copy of the core works in. Every plugin bundles its own copy of this module and sets it from the vault
-// when it loads (followLayout), so code that resolves a place at call time (place, recordAt, storeRoot) follows a switch
-// without a reload. Node code (tests, the agent bridge) keeps layout 1 unless it sets another one.
-let active = 1;
-const currentLayout = () => active;
-function setLayout(layout) { rootOf(layout); const changed = layout !== active; active = layout; return changed; }
-const storeRoot = () => rootOf(active);
-const place = key => storePath(active, key);
-const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, extension);
-// Whether a path is a store record of the active layout: `<place>/<id>.<extension>`, and in layout 2 also below a month
-// folder of a monthly place. Returns the file name (`<id>.<extension>`) or "".
-function recordName(key, path) {
-  const base = place(key);
-  if (typeof path !== "string" || !path.startsWith(`${base}/`)) return "";
-  const rest = path.slice(base.length + 1), parts = rest.split("/");
-  if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
-  return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
-}
-// The vault file of a record by ID in the active layout (Obsidian's index), or null. In layout 2 a monthly record may sit
-// in any month folder, so the month folders are looked through when the record's time is not known.
-function recordFile(app, key, id, extension = "json") {
-  try {
-    const vault = app.vault, base = place(key);
-    if (active !== 2 || !MONTHLY.includes(key)) return vault.getAbstractFileByPath(`${base}/${id}.${extension}`) || null;
-    for (const folder of vault.getAbstractFileByPath(base)?.children || []) {
-      if (!Array.isArray(folder.children) || !monthFolder(folder.name)) continue;
-      const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
-      if (file) return file;
+    for (const [blob, paths] of added) {
+      const here = deleted.get(blob) || [], earlier = (open.get(blob) || []).filter(item => item.login && item.login === commit.login && commit.at - item.at <= PASTE_MS && commit.at >= item.at - 60000);
+      let from = "";
+      if (here.length === 1 && paths.length === 1) { from = here[0]; deleted.delete(blob); }
+      else if (!here.length && earlier.length === 1 && paths.length === 1) { from = earlier[0].path; open.set(blob, open.get(blob).filter(item => item !== earlier[0])); }
+      if (from && from !== paths[0]) moves.push({ sha: commit.sha, login: commit.login, email: commit.email, at: commit.at, from, to: paths[0], inferred: true });
     }
-  } catch { /* An unloading vault has no index. */ }
-  return null;
-}
-// Sets the layout from the vault at load and follows it afterwards: when collaboration/store.json appears or goes (the
-// move on this device, or a pull), the layout changes at once and `onSwitch(layout)` refreshes what the plugin cached.
-// The marker is the last file of the move, so every moved file is already there when it appears. A plugin that must not
-// register vault events before the layout is ready calls initLayout in onload and watchLayout later.
-async function initLayout(app) {
-  // Obsidian's index answers at once when it already lists the marker; the adapter confirms it.
-  setLayout(layoutOf(app));
-  setLayout(await layoutAt(app?.vault?.adapter));
-  return active;
-}
-function watchLayout(plugin, onSwitch = null) {
-  const app = plugin.app;
-  let checking = Promise.resolve();
-  const check = () => (checking = checking.then(async () => {
-    if (!setLayout(await layoutAt(app?.vault?.adapter))) return;
-    try { await onSwitch?.(active); } catch (error) { console.error("Orbit: switching the store layout", error); }
-  }));
-  plugin.layoutCheck = check;
-  if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") for (const name of ["create", "delete", "rename"]) {
-    plugin.registerEvent(app.vault.on(name, (file, old) => { if (file?.path === MARKER || old === MARKER) void check(); }));
-  }
-  return check;
-}
-async function followLayout(plugin, onSwitch = null) {
-  watchLayout(plugin, onSwitch);
-  return initLayout(plugin.app);
-}
-
-module.exports = { LEGACY_ROOT, ROOT, MARKER, LAYOUTS, PLACES, GROUPS, MONTHLY, rootOf, storePath, storePaths, monthOf, recordPath, monthFolder,
-  layoutOf, layoutAt, inStore, inLayout, placeOf, migratedPath, currentLayout, setLayout, storeRoot, place, recordAt, recordName, recordFile, initLayout, watchLayout, followLayout };
-
-},
-"orbit-collab-core/document-metadata.js": (module, exports) => {
-"use strict";
-
-// Keep this module independent of core/markdown: both consume these helpers.
-const { normalizePriority } = __orbitUse("orbit-collab-core/permissions.js");
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const has = (fm, key) => fm != null && Object.prototype.hasOwnProperty.call(fm, key);
-function normalizedLogin(value) {
-  if (typeof value !== "string") return null;
-  const login = value.trim().replace(/^@/, "").toLowerCase();
-  return LOGIN.test(login) ? login : null;
-}
-function authorValues(fm) {
-  // Presence, not truthiness, is authoritative. Author: [] deliberately has no authors.
-  const value = has(fm, "Author") ? fm.Author : typeof fm?.orbit_author === "string" ? fm.orbit_author : [];
-  return Array.isArray(value) ? value : [value];
-}
-function documentAuthors(fm = {}) {
-  return [...new Set(authorValues(fm).map(normalizedLogin).filter(Boolean))];
-}
-function canonicalAuthors(fm = {}) {
-  // Writers must not silently discard malformed contributors while appending.
-  if (!has(fm, "Author") && has(fm, "orbit_author") && typeof fm.orbit_author !== "string") {
-    throw new Error("Legacy orbit_author must be a single GitHub login; review it before changing contributors.");
-  }
-  const values = authorValues(fm);
-  if (values.some(value => !normalizedLogin(value))) throw new Error("Author must contain GitHub logins, or an explicit empty list.");
-  return [...new Set(values.map(normalizedLogin))];
-}
-function documentOwner(fm = {}) {
-  // Invalid explicit ownership fails closed; contributors never grant ownership.
-  if (has(fm, "orbit_owner")) return normalizedLogin(fm.orbit_owner);
-  if (has(fm, "Author")) return null;
-  return normalizedLogin(fm?.orbit_author);
-}
-function documentLogins(value) {
-  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
-  return [...new Set(values.map(normalizedLogin).filter(Boolean))];
-}
-function documentPriority(fm = {}) { return normalizePriority(fm?.orbit_priority); }
-// Shared document policy record for canEdit/assertCanEdit. Absent orbit_permission means team, as for tasks;
-// contributor (Author) edits pass "owner" as the stricter fallback.
-function documentPolicy(fm = {}, fallback = "team") {
-  fm = fm || {};
-  return { values: { owner: documentOwner(fm) || "", permission: fm.orbit_permission || fallback, editors: documentLogins(fm.orbit_editors), priority: documentPriority(fm) },
-    assignees: documentLogins(fm.orbit_assignees) };
-}
-
-module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLogins, documentPriority, documentPolicy };
-
-},
-"orbit-collab-core/permissions.js": (module, exports) => {
-"use strict";
-
-// Local collaboration guards, not authentication or a repository ACL.
-// One model for documents (orbit_permission/orbit_editors/orbit_priority), tasks and decisions.
-const PERMISSIONS = Object.freeze(["team", "participants", "owner"]);
-const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
-// The team's admins (its maintainers) may edit every item. One resolver per bundle, registered by the plugin early in
-// onload; without one nobody is admin. It must be cheap and never throw; a throw counts as "not admin".
-let adminResolver = null;
-function configurePermissions({ isAdmin } = {}) { adminResolver = typeof isAdmin === "function" ? isAdmin : null; }
-function isAdmin(login) {
-  if (!adminResolver || typeof login !== "string" || !login) return false;
-  try { return adminResolver(login) === true; } catch { return false; }
-}
-function normalizePriority(value) { return PRIORITIES.includes(value) ? value : "none"; }
-// `admin: false` asks for the member's own rights: background work (reconciling, projecting) never acts on an admin's
-// rights alone, so an admin's device writes into others' protected items only when the admin asks it to.
-function canEdit(record, actor, { admin = true } = {}) {
-  if (!actor || !record || Object.keys(record.conflicts || {}).length) return false;
-  const value = record.values || record;
-  if (value.owner === actor || (admin && isAdmin(actor))) return true;
-  const mode = value.permission || "team";
-  if (mode === "team") return true;
-  if (mode !== "participants") return false;
-  return [...(record.assignees || []), value.assignee, ...(value.eligible || []), ...(value.editors || [])].includes(actor);
-}
-// Permission and editor policy changes stay with the owner (and the team's admins).
-function canChangePolicy(record, actor) { return canEdit(record, actor) && ((record.values || record).owner === actor || isAdmin(actor)); }
-function assertCanEdit(record, actor, patch = {}) {
-  if (!canEdit(record, actor)) throw new Error("You do not have permission to edit this item.");
-  const value = record.values || record;
-  if (["permission", "editors"].some(field => Object.prototype.hasOwnProperty.call(patch, field)) && value.owner !== actor && !isAdmin(actor)) {
-    throw new Error("Only the owner can change permissions.");
-  }
-}
-module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChangePolicy, assertCanEdit, configurePermissions, isAdmin };
-
-},
-"orbit-collab-core/personal-tasks.js": (module, exports) => {
-"use strict";
-// This module owns only delimited task blocks. Text outside those blocks is never regenerated.
-const { createHash } = require("node:crypto");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
-// core.js loads markdown.js, which loads this module; look the helper up at call time so the cycle never sees a
-// half-initialized core.
-const safeNotePath = path => __orbitUse("orbit-collab-core/core.js").safeNotePath(path);
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
-const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Canceled"];
-const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", META = "<!-- orbit-meta -->";
-// Generated lines are a shared data format: every member's device must write identical bytes, so these labels
-// and the comment clock (team time, UTC+08:00) never follow the local UI language or time zone.
-const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", documents: "文档", source: "来源", comments: "评论", deleted: "（已删除）" });
-const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
-// The one neutral line in Orbit-managed member files (任务与待办.md, 个人看板.md); vault data, not UI text.
-const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
-const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
-const hash = text => createHash("sha256").update(text).digest("hex");
-const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
-const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
-const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
-function noteLink(label, path, fragment = "") { return `[${linkLabel(label)}](${path ? encodeTarget(path) : ""}${fragment ? `#${fragment}` : ""})`; }
-// One readable line under the checkbox; machine data stays in the metadata comment. Same-note parents use a block link
-// that survives status moves; other notes are linked by vault path so Obsidian can update them on rename.
-function metaLine(data, context = {}) {
-  const parts = [], parent = data.parentId ? context.parent : null;
-  if (parent?.title) parts.push(`${LABEL.parent}：${parent.blockId ? noteLink(parent.title, parent.path && parent.path !== context.path ? parent.path : "", `^${parent.blockId}`) : parent.path ? noteLink(parent.title, parent.path) : linkLabel(parent.title)}`);
-  if (data.assignees.length) parts.push(`${LABEL.assignees}：${data.assignees.map(login => `@${login}`).join(" ")}`);
-  if (PRIORITY_LABEL[data.priority]) parts.push(`${LABEL.priority}：${PRIORITY_LABEL[data.priority]}`);
-  if (data.due) parts.push(`${LABEL.due}：${data.due}`);
-  // Linked documents stay readable links in the member file: 文档：[name](path) · [name](path).
-  if (data.links?.length) parts.push(`${LABEL.documents}：${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path)).join(" · ")}`);
-  if (data.sourceId && data.note) {
-    const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
-    const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
-    // Obsidian matches heading links after replacing its reserved link characters with spaces.
-    const target = heading.replace(/%%|\[\[|\]\]|[#|^\\:[\]]/g, " ").replace(/\s+/g, " ").trim();
-    parts.push(`${LABEL.source}：${noteLink(shown ? `${name} › ${shown}` : name, data.note, data.sourceBlock ? `^${data.sourceBlock}` : target ? encodeTarget(target) : "")}`);
-  }
-  return parts.length ? `${parts.join(" · ")} ${META}` : "";
-}
-// True when a task block's meta line names its parent with another title than `title` (the parent was renamed since).
-function staleParentLabel(text, title) {
-  const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row)), prefix = `${LABEL.parent}：`;
-  if (!line?.startsWith(prefix) || typeof title !== "string" || !title) return false;
-  const shown = line.slice(prefix.length);
-  return !(shown.startsWith(`[${linkLabel(title)}](`) || shown.startsWith(`${linkLabel(title)} · `) || shown.startsWith(`${linkLabel(title)} ${META}`));
-}
-function parentContext(parsed, data, context = {}) {
-  if (!data.parentId || context.parent !== undefined) return context;
-  const parent = parsed?.tasks.find(task => task.data.id === data.parentId);
-  return { ...context, parent: parent ? { title: parent.data.title, path: context.path || "", blockId: `orbit-${parent.data.id}` } : null };
-}
-// The meta line lives between the checkbox and the first managed region. Insert it only there and never touch a
-// handwritten line; ambiguous copies are left alone.
-function metaEdit(block, task, meta, eol) {
-  const from = task.primaryEnd - task.start, region = /^<!-- orbit-(?:content|comments):begin\b/m.exec(block.slice(from));
-  const to = region ? from + region.index : task.closeStart - task.start;
-  const hits = [...block.slice(from, to).matchAll(/^[^\r\n]*<!-- orbit-meta -->\r?$/gm)];
-  if (hits.length > 1) return null;
-  if (hits.length) {
-    const start = from + hits[0].index; let end = start + hits[0][0].length; if (block[end] === "\n") end++;
-    const text = meta ? `${meta}${eol}` : "";
-    return block.slice(start, end) === text ? null : { start, end, text };
-  }
-  if (!meta) return null;
-  const previous = block.slice(0, to).replace(/\r?\n$/, ""), blank = !previous.slice(previous.lastIndexOf("\n") + 1).trim();
-  return { start: to, end: to, text: blank ? `${meta}${eol}` : `${eol}${meta}${eol}` };
-}
-function stableJson(value) {
-  const sorted = item => Array.isArray(item) ? item.map(sorted) : item && typeof item === "object"
-    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, sorted(item[key])])) : item;
-  return JSON.stringify(sorted(value)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
-}
-function isPersonalTaskPath(path) { return /^团队\/成员与分工\/[^/]+\/任务与待办\.md$/.test(path); }
-function validateMetadata(data) {
-  if (!data || data.version !== 1 || !ID.test(data.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
-  if (!STATUSES.includes(data.status)) throw new Error("Personal task has an unsupported orbit_status.");
-  if (!LOGIN.test(data.owner || "") || typeof data.title !== "string" || !data.title.trim() || data.title.length > 300 || /[\r\n\0]/.test(data.title)) throw new Error("Invalid personal task owner or title.");
-  for (const field of ["assignees", "editors"]) if (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(login => !LOGIN.test(login))) throw new Error(`Invalid personal task ${field}.`);
-  if (!["team", "participants", "owner"].includes(data.permission) || !["none", "low", "medium", "high", "urgent"].includes(data.priority)) throw new Error("Invalid personal task priority or permission.");
-  if (data.parentId !== undefined && (typeof data.parentId !== "string" || (data.parentId && !ID.test(data.parentId)))) throw new Error("Invalid personal task parentId.");
-  for (const field of ["project", "cycle", "due", "note", "decisionId", "sourceId", "sourceBlock", "sourceHeading"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 1024 || data[field].includes("\0"))) throw new Error(`Invalid personal task ${field}.`);
-  for (const field of ["decisionId", "sourceId"]) if (data[field] && !ID.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
-  for (const field of ["labels", "blockedBy"]) if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(value => typeof value !== "string" || value.length > 100 || (field === "blockedBy" && !ID.test(value))))) throw new Error(`Invalid personal task ${field}.`);
-  // Optional linked documents. Older builds ignore the field and keep it when they rewrite the metadata.
-  if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(path => !safeNotePath(path)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
-  // Optional linked mentions (Orbit Collab 0.0.6): candidate IDs in the member's chosen order. Builds before 0.0.6 do
-  // not read the field, and keep it when they rewrite the metadata ({ ...data, ...patch }).
-  if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
-  if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
-  if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
-}
-function uniqueLine(raw, text, required = true) {
-  let fence = null;
-  const hits = [...raw.matchAll(/^.*$/gm)].filter(match => {
-    const line = match[0].replace(/\r$/, ""), marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) { if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null; return false; }
-    if (marker) { fence = marker[1]; return false; }
-    return line === text;
+    for (const [blob, paths] of deleted) if (paths.length === 1) open.set(blob, [...(open.get(blob) || []), { path: paths[0], login: commit.login, at: commit.at, index }]);
+    // Old candidates expire: a paste comes soon after its cut.
+    if (index % 200 === 0) for (const [blob, items] of open) { const kept = items.filter(item => commit.at - item.at <= PASTE_MS); if (kept.length) open.set(blob, kept); else open.delete(blob); }
   });
-  if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
-  if (!hits[0]) return null;
-  const end = hits[0].index + hits[0][0].length;
-  return { start: hits[0].index, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+  return moves;
 }
-function contentRange(block) {
-  const begin = uniqueLine(block, "<!-- orbit-content:begin -->", false), end = uniqueLine(block, "<!-- orbit-content:end -->", false);
-  if (Boolean(begin) !== Boolean(end) || (begin && begin.end > end.start)) throw new Error("Invalid task content delimiters; preserve the manual text.");
-  return begin ? { start: begin.end, end: end.start } : null;
-}
-function commentRange(block, id) {
-  const openings = [...block.matchAll(/^<!-- orbit-comments:begin ([0-9a-f-]{36}) ([0-9a-f]{64}) -->\r?$/gm)];
-  const end = uniqueLine(block, `<!-- orbit-comments:end ${id} -->`, false);
-  if (!openings.length && !end) return null;
-  if (openings.length !== 1 || openings[0][1] !== id || !end) throw new Error("Invalid projected comment delimiters.");
-  const match = openings[0], start = match.index, from = start + match[0].length + (block[start + match[0].length] === "\n" ? 1 : 0);
-  if (from > end.start || hash(block.slice(from, end.start)) !== match[2]) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
-  return { start, end: end.end, from, to: end.start };
-}
-function parsePersonalTasks(raw) {
-  const begin = uniqueLine(raw, BEGIN, false), end = uniqueLine(raw, END, false);
-  if (!begin && !end) return null;
-  if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
-  const headings = [...raw.slice(begin.end, end.start).matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
-  if (headings.length !== STATUSES.length || headings.some((heading, index) => heading.status !== STATUSES[index])) throw new Error("Personal task status headings are missing, duplicated or out of order.");
-  const tasks = [], ids = new Set();
-  const markers = [...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
-  if ([...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
-  for (const match of markers) {
-    const data = JSON.parse(match[1]); validateMetadata(data);
-    if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
-    const start = begin.end + match.index, metadataEnd = start + match[0].length + 1;
-    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`);
-    if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
-    const section = headings.findLast(heading => heading.start < start);
-    if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
-    const block = raw.slice(start, close.end), inner = raw.slice(metadataEnd, close.start);
-    const anchors = [...inner.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
-    if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
-    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchors[0][0]);
-    if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
-    uniqueLine(inner, anchors[0][0].split(/\r?\n/)[0]); // A code example cannot substitute for the primary checkbox.
-    const content = contentRange(block), primaryOffset = metadataEnd + anchors[0].index - start;
-    if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
-    tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
-      primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchors[0][0].trimEnd().length,
-      checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
+
+class GitHistory {
+  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576 } = {}) {
+    this.root = root; this.gitPath = gitPath; this.execFile = execFile; this.spawn = spawn;
+    this.timeout = Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 15000;
+    this.maxBlob = Number.isSafeInteger(maxBlob) && maxBlob >= 0 ? maxBlob : 1048576;
+    this.children = new Set(); this.disposed = false;
   }
-  const endings = [...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
-  if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
-  return { begin, end, headings, tasks };
-}
-function emptyRegion(eol = "\n") {
-  return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
-}
-function metadataLine(data) { validateMetadata(data); return `<!-- orbit-task:${stableJson(data)} -->`; }
-function taskBlock(data, content = "", eol = "\n", context = {}) {
-  if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(content)) throw new Error("Task content contains reserved managed delimiters.");
-  const meta = metaLine(data, context);
-  return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
-}
-function insertBlock(raw, block, status) {
-  const parsed = parsePersonalTasks(raw), index = STATUSES.indexOf(status);
-  if (!parsed || index < 0) throw new Error("Missing task region or invalid status.");
-  const at = parsed.headings[index + 1]?.start ?? parsed.end.start;
-  const eol = eolOf(raw);
-  return raw.slice(0, at) + block + eol + raw.slice(at);
-}
-function appendTask(raw, data, content = "", context = {}) {
-  const eol = eolOf(raw);
-  if (!parsePersonalTasks(raw)) raw += `${raw && !raw.endsWith("\n") ? eol : ""}${eol}${emptyRegion(eol)}`;
-  const parsed = parsePersonalTasks(raw);
-  if (parsed.tasks.some(task => task.data.id === data.id)) throw new Error("Task already exists; nothing was overwritten.");
-  return insertBlock(raw, taskBlock(data, content, eol, parentContext(parsed, data, context)), data.status);
-}
-function updatePersonalTask(raw, id, patch, context = {}) {
-  const parsed = parsePersonalTasks(raw), task = parsed?.tasks.find(item => item.data.id === id);
-  if (!task) throw new Error("Personal task no longer exists.");
-  const eol = eolOf(raw), data = { ...task.data, ...patch };
-  delete data.description; delete data.assignee;
-  if (patch.assignee !== undefined && patch.assignees === undefined) data.assignees = patch.assignee ? [patch.assignee] : [];
-  let block = task.text; const edits = [];
-  if (patch.description !== undefined) {
-    if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(patch.description)) throw new Error("Task content contains reserved managed delimiters.");
-    const range = contentRange(block); if (!range) throw new Error("Task content region is missing; preserve its manual text.");
-    edits.push({ ...range, text: patch.description.replace(/\r?\n/g, eol) + eol });
+  ready() {
+    if (this.disposed) throw disposedError();
+    if (typeof this.root !== "string" || !paths.isAbsolute(this.root)) throw new TypeError("The Git history root must be an absolute vault path.");
+    if (typeof this.gitPath !== "string" || !this.gitPath.trim() || /[\0\r\n]/.test(this.gitPath)) throw new TypeError("Invalid Git binary.");
   }
-  // Replace only the primary checkbox line, never any subordinate checklist or prose.
-  if (patch.title !== undefined || patch.status !== undefined) {
-    const start = task.primaryStart - task.start, end = task.primaryEnd - task.start;
-    edits.push({ start, end, text: `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${id}` });
+  argv(args) { return ["-C", this.root, "-c", "core.quotepath=off", ...args]; }
+  run(args, { maxBuffer = SMALL, codes = [] } = {}) {
+    return new Promise((resolve, reject) => {
+      try { this.ready(); } catch (error) { reject(error); return; }
+      let child = null;
+      const done = (error, stdout, stderr) => {
+        if (child) this.children.delete(child);
+        if (this.disposed) return reject(disposedError());
+        const output = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? ""));
+        if (!error) return resolve({ code: 0, stdout: output });
+        if (Number.isInteger(error.code) && codes.includes(error.code)) return resolve({ code: error.code, stdout: output });
+        reject(gitFailure(args[0], error, stderr));
+      };
+      try { child = this.execFile(this.gitPath, this.argv(args), { encoding: "buffer", env: gitEnv(), maxBuffer, timeout: this.timeout, windowsHide: true }, done); }
+      catch (error) { reject(gitFailure(args[0], error)); return; }
+      if (child && !this.disposed) this.children.add(child);
+    });
   }
-  const meta = metaEdit(block, task, metaLine(data, parentContext(parsed, data, context)), eol);
-  if (meta) edits.push(meta);
-  for (const edit of edits.sort((a, b) => b.start - a.start)) block = block.slice(0, edit.start) + edit.text + block.slice(edit.end);
-  block = metadataLine(data) + eol + block.slice(task.metadataEnd - task.start);
-  if (data.status !== task.section) {
-    // Take the separator line that insertion added with the block, so repeated moves do not pile up blank lines.
-    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
-    return insertBlock(raw.slice(0, task.start) + raw.slice(end), block, data.status);
+  async available() {
+    this.ready();
+    try {
+      const top = (await this.run(["rev-parse", "--show-toplevel"])).stdout.toString("utf8").trim();
+      // Never borrow a parent repository for a nested, unrelated vault.
+      if (!top || fs.realpathSync(paths.resolve(top)) !== fs.realpathSync(paths.resolve(this.root))) return false;
+      return Boolean(await this.head());
+    } catch (error) { if (this.disposed) throw error; return false; }
   }
-  return raw.slice(0, task.start) + block + raw.slice(task.end);
-}
-function projectComments(comments, taskId, eol = "\n") {
-  const items = comments.filter(record => record.values.taskId === taskId);
-  if (items.some(record => Object.keys(record.conflicts || {}).length)) throw new Error("Resolve comment conflicts before projection.");
-  const byId = new Map(items.map(record => [record.id, record]));
-  const depth = (record, seen = new Set()) => {
-    if (seen.has(record.id)) throw new Error("Comment parents form a cycle."); seen.add(record.id);
-    const parent = record.values.parentId;
-    if (!parent) return 0;
-    if (!byId.has(parent)) throw new Error("Comment parent is missing or belongs to another task.");
-    return 1 + depth(byId.get(parent), seen);
-  };
-  for (const record of items) depth(record);
-  const children = new Map();
-  for (const record of items) { const parent = record.values.parentId || ""; if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
-  for (const list of children.values()) list.sort((a, b) => createdAt(a).localeCompare(createdAt(b)) || a.id.localeCompare(b.id));
-  // Deleted comments are omitted; one keeps a bare placeholder only while live replies still hang below it.
-  const visible = new Map(), shown = record => {
-    if (!visible.has(record.id)) visible.set(record.id, !record.values.deleted || (children.get(record.id) || []).some(shown));
-    return visible.get(record.id);
-  };
-  const lines = [];
-  const emit = (parent = "", level = 0) => {
-    for (const record of children.get(parent) || []) {
-      const value = record.values, indent = "  ".repeat(level);
-      if (!LOGIN.test(value.owner || "") || typeof value.text !== "string") throw new Error("Invalid journal comment projection.");
-      if (!shown(record)) continue;
-      if (value.deleted) lines.push(`${indent}- ${LABEL.deleted}`);
-      else {
-        const time = teamTime(createdAt(record)), head = `${indent}- @${value.owner}${time ? ` · ${time}` : ""}：`, rows = commentRows(value.text);
-        if (/^\s*(?:`{3,}|~{3,}|\$\$|#{1,6}\s|[-*+]\s|\d+[.)]\s|>)/.test(rows[0])) lines.push(head, `${indent}  `, ...rows.map(line => `${indent}  ${line}`));
-        else lines.push(`${head}${rows[0]}`, ...rows.slice(1).map(line => `${indent}  ${line}`));
-      }
-      emit(record.id, level + 1);
+  async head() {
+    const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { codes: [1] });
+    const sha = code ? "" : stdout.toString("utf8").trim();
+    return SHA.test(sha) ? sha : null;
+  }
+  async exists(sha) {
+    return (await this.run(["rev-parse", "--verify", "--quiet", `${revision(sha, false)}^{commit}`], { codes: [1] })).code === 0;
+  }
+  async isAncestor(a, b) {
+    return (await this.run(["merge-base", "--is-ancestor", revision(a), revision(b)], { codes: [1] })).code === 0;
+  }
+  async mergeBase(a, b) {
+    const { code, stdout } = await this.run(["merge-base", revision(a), revision(b)], { codes: [1] });
+    const sha = code ? "" : stdout.toString("utf8").trim().split("\n")[0];
+    return SHA.test(sha) ? sha : null;
+  }
+  // details: true adds `parents` (SHAs) and `message` (the full commit message, for editing-session trailers).
+  async log(base, head, { details = false } = {}) {
+    const format = details ? `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B` : `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
+    const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--name-status", "-z", "-M", "--no-color", "--no-show-signature",
+      format, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
+    return parseLog(stdout.toString("utf8"), details);
+  }
+  // Every commit reachable from HEAD that changed one path, oldest first, without following renames or simplifying
+  // history: { sha, email, login, at, status } (A, M, D, R or T; "merge" for a merge whose result for that path differs
+  // from every parent, i.e. a merge that wrote its own content there). Used to check who wrote a release record.
+  async pathHistory(path) {
+    const file = repoPath(path), format = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
+    const [plain, merges] = await Promise.all([
+      this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE }),
+      // --cc (dense combined) names the path only for merges that differ from all parents there.
+      this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE }),
+    ]);
+    const list = parseLog(plain.stdout.toString("utf8")).map(commit => ({ sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: commit.paths.find(entry => entry.path === file)?.status || "" }));
+    const tokens = merges.stdout.toString("utf8").split("\0");
+    for (let i = 0; i < tokens.length; i++) {
+      if (tokens[i].replace(/^\n+/, "") !== MARK) continue;
+      const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+      if (!SHA.test(sha || "")) throw unexpected("log");
+      let changed = false;
+      while (i + 1 < tokens.length && tokens[i + 1].replace(/^\n+/, "") !== MARK) { if (tokens[i + 1].replace(/^\n+/, "") === file) changed = true; i++; }
+      if (changed) list.push({ sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, status: "merge" });
     }
-  };
-  emit(); return lines.length ? `${LABEL.comments}：${eol}${lines.join(eol)}${eol}` : "";
-}
-function createdAt(record) {
-  const history = Array.isArray(record.history) ? record.history : [];
-  const at = (history.find(event => Array.isArray(event.parents) && !event.parents.length) || history[0])?.at;
-  return typeof at === "string" ? at : "";
-}
-function teamTime(at) { const time = Date.parse(at); return Number.isFinite(time) ? new Date(time + TEAM_OFFSET_MS).toISOString().slice(0, 16).replace("T", " ") : ""; }
-function commentRows(text) {
-  // Escape managed delimiters and this task's anchor; close a dangling fence so it cannot hide the delimiters below.
-  const rows = text.replace(/\r\n?/g, "\n").replace(/<!--/g, "&lt;!--").replace(/\^(orbit-[0-9a-f-]{36}[ \t]*)$/gm, "&#94;$1").split("\n");
-  let fence = null;
-  for (const row of rows) {
-    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(row); if (!marker) continue;
-    if (!fence) fence = marker[1]; else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+    return list.sort((a, b) => a.at - b.at);
   }
-  if (fence) rows.push(fence);
-  return rows;
+  // Every addition, deletion and rename of non-merge commits, oldest first in Git's topological order, with blob IDs:
+  // [{ sha, email, login, at, changes: [{ status: "A"|"D"|"R", path, oldPath, oldBlob, newBlob }] }]. Rename detection
+  // uses RENAME_LIMIT, so bulk renames pair up. base may be null for the whole history reachable from head.
+  async changes(base, head) {
+    const range = base ? `${revision(base)}..${revision(head)}` : revision(head);
+    const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z",
+      "--no-color", "--no-show-signature", `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, range, "--"], { maxBuffer: 4 * LARGE });
+    return parseRawLog(stdout.toString("utf8"));
+  }
+  // Moves recorded by Git (non-merge commits, rename detection) and identical files deleted and added again (movesOf),
+  // oldest first: [{ sha, login, email, at, from, to, inferred? }]. base may be null for the whole history from head.
+  async renames(base, head) { return movesOf(await this.changes(base, head)); }
+  // The commit that the current branch's upstream (the shared branch) points to, or null without one.
+  async upstream() {
+    const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "@{upstream}^{commit}"], { codes: [1, 128] });
+    const sha = code ? "" : stdout.toString("utf8").trim();
+    return SHA.test(sha) ? sha : null;
+  }
+  // The non-merge commits reachable from head (and not from base), as a Set of SHAs.
+  async reachable(base, head) {
+    const range = base ? `${revision(base)}..${revision(head)}` : revision(head);
+    const { stdout } = await this.run(["rev-list", "--no-merges", range, "--"], { maxBuffer: LARGE });
+    return new Set(stdout.toString("utf8").split("\n").map(line => line.trim()).filter(sha => SHA.test(sha)));
+  }
+  // The newest first-parent ancestor of head committed at or before atMs (author time), or null: where a new device's
+  // 30-day activity backfill starts.
+  async commitBefore(head, atMs) {
+    if (!Number.isSafeInteger(atMs) || atMs < 0) throw new TypeError("Invalid time.");
+    const { stdout } = await this.run(["log", "-1", "--first-parent", "--no-color", "--no-show-signature", `--before=${Math.floor(atMs / 1000)}`, "--format=%H", revision(head), "--"]);
+    const sha = stdout.toString("utf8").trim();
+    return SHA.test(sha) ? sha : null;
+  }
+  // The oldest first-parent ancestor of head (the root commit), or null.
+  async rootOf(head) {
+    const { stdout } = await this.run(["log", "--first-parent", "--max-parents=0", "--no-color", "--no-show-signature", "--format=%H", revision(head), "--"]);
+    const sha = stdout.toString("utf8").trim().split("\n").at(-1);
+    return SHA.test(sha || "") ? sha : null;
+  }
+  // One page's history, newest first, following renames: author, time, subject, whether the message carries an
+  // Assisted-by trailer, the page's path in that commit and its added/removed line counts. Used by review histories.
+  async fileLog(path, limit = 60) {
+    const file = repoPath(path), count = Number.isSafeInteger(limit) ? Math.min(200, Math.max(1, limit)) : 60;
+    const common = ["log", "--follow", `-n${count}`, "-M", "-z", "--no-color", "--no-show-signature"];
+    const [names, stats] = await Promise.all([
+      this.run([...common, "--name-status", `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%s%x00%b`, "--", file], { maxBuffer: LARGE }),
+      this.run([...common, "--numstat", `--format=%x00${MARK}%x00%H`, "--", file], { maxBuffer: LARGE }),
+    ]);
+    const commits = parseFileLog(names.stdout.toString("utf8")), counts = parseNumstat(stats.stdout.toString("utf8"));
+    for (const commit of commits) Object.assign(commit, counts.get(commit.sha) || { added: 0, removed: 0 });
+    return commits;
+  }
+  // One note's commits, oldest first, following renames, in git.log's details shape ({ sha, email, login, at, parents,
+  // message, paths }; paths holds the note's entry, its earlier name in oldPath): the changes of the diff view. At most
+  // `limit` of the newest commits (up to 500).
+  async noteLog(path, limit = 200) {
+    const file = repoPath(path), count = Number.isSafeInteger(limit) ? Math.min(500, Math.max(1, limit)) : 200;
+    const { stdout } = await this.run(["log", "--follow", "--no-merges", `-n${count}`, "-M", "--name-status", "-z", "--no-color", "--no-show-signature",
+      `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B`, "HEAD", "--", file], { maxBuffer: LARGE });
+    return parseLog(stdout.toString("utf8"), true).reverse();
+  }
+  // paths (optional) limits the diff to those repository paths; give both names of a rename to keep it paired.
+  async diff(base, head, paths = []) {
+    const only = [...new Set(Array.from(paths || [], repoPath))];
+    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--", ...only.map(path => `:(literal)${path}`)], { maxBuffer: LARGE });
+    return parseRaw(stdout.toString("utf8"));
+  }
+  // A parent chain base -> ... -> head (oldest first, base excluded): consecutive entries are always parent and child,
+  // so a large batch can be analyzed in exact parts at commit boundaries.
+  async ancestry(base, head) {
+    const from = revision(base, false), to = revision(head, false);
+    const { stdout } = await this.run(["log", "--ancestry-path", "--topo-order", "-z", "--no-color", "--no-show-signature", "--format=%H %P", `${from}..${to}`, "--"], { maxBuffer: LARGE });
+    const parents = new Map();
+    for (const entry of stdout.toString("utf8").split("\0")) {
+      const [sha, ...rest] = entry.trim().split(" ");
+      if (SHA.test(sha || "")) parents.set(sha, rest.filter(parent => SHA.test(parent)));
+    }
+    const chain = [], seen = new Set(); let current = to;
+    while (current && current !== from && parents.has(current) && !seen.has(current)) {
+      seen.add(current); chain.push(current);
+      current = parents.get(current).find(parent => parent === from || parents.has(parent));
+    }
+    return current === from ? chain.reverse() : [];
+  }
+  // One cat-file process per call. check: true uses --batch-check and returns { present: true, size } instead of text.
+  blobs(specs, { check = false } = {}) {
+    return new Promise((resolve, reject) => {
+      let list;
+      try { this.ready(); list = [...new Set(Array.from(specs || [], blobSpec))]; } catch (error) { reject(error); return; }
+      const results = new Map();
+      if (!list.length) { resolve(results); return; }
+      let child;
+      try { child = this.spawn(this.gitPath, this.argv(["cat-file", check ? "--batch-check" : "--batch", "--buffer"]), { env: gitEnv(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }); }
+      catch (error) { reject(gitFailure("cat-file", error)); return; }
+      this.children.add(child);
+      let index = 0, pending = null, body = null, stderr = "", settled = false, timer = null;
+      const finish = error => {
+        if (settled) return; settled = true; clearTimeout(timer); this.children.delete(child);
+        if (error) { try { child.kill(); } catch { /* Already exited. */ } reject(error); } else resolve(results);
+      };
+      // Inactivity timeout: a large batch may stream for long, but a silent Git process never hangs the run.
+      const arm = () => { clearTimeout(timer); timer = setTimeout(() => finish(gitFailure("cat-file", { killed: true }, stderr)), this.timeout); };
+      const close = () => {
+        const { spec, type, size, keep, parts } = body; body = null; index++;
+        results.set(spec, type !== "blob" ? { missing: true } : keep ? { text: Buffer.concat(parts).subarray(0, size).toString("utf8") } : { tooLarge: true, size });
+      };
+      const take = chunk => {
+        const data = pending ? Buffer.concat([pending, chunk]) : chunk; pending = null;
+        let at = 0;
+        while (at < data.length) {
+          if (body) {
+            const count = Math.min(body.remaining, data.length - at);
+            if (body.keep) body.parts.push(data.subarray(at, at + count));
+            body.remaining -= count; at += count;
+            if (!body.remaining) close();
+            continue;
+          }
+          const newline = data.indexOf(10, at);
+          if (newline < 0) { pending = data.subarray(at); if (pending.length > 65536) throw unexpected("cat-file"); return; }
+          const header = data.toString("utf8", at, newline); at = newline + 1;
+          if (index >= list.length) throw unexpected("cat-file");
+          const spec = list[index];
+          if (/ (?:missing|ambiguous)$/.test(header)) { results.set(spec, { missing: true }); index++; continue; }
+          const match = /^(?:[0-9a-f]{40}|[0-9a-f]{64}) (\S+) (\d+)$/.exec(header);
+          if (!match) throw unexpected("cat-file");
+          const type = match[1], size = Number(match[2]);
+          if (check) { results.set(spec, type === "blob" ? { present: true, size } : { missing: true }); index++; continue; }
+          // Read past an oversized object without keeping its bytes.
+          body = { spec, type, size, remaining: size + 1, keep: type === "blob" && size <= this.maxBlob, parts: [] };
+        }
+      };
+      child.stdout.on("data", chunk => { if (settled) return; arm(); try { take(chunk); } catch (error) { finish(error); } });
+      child.stderr?.on("data", chunk => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
+      child.on("error", error => finish(gitFailure("cat-file", error, stderr)));
+      child.on("close", code => {
+        if (this.disposed) finish(disposedError());
+        else if (index < list.length || body) finish(gitFailure("cat-file", { code: Number.isInteger(code) && code ? code : null }, stderr));
+        else finish();
+      });
+      child.stdin.on("error", () => { /* Reported by close. */ });
+      arm(); child.stdin.end(`${list.join("\n")}\n`);
+    });
+  }
+  async blame(rev, path, lines) {
+    const target = revision(rev), file = repoPath(path);
+    const wanted = [...new Set(Array.from(lines || [], Number).filter(line => Number.isSafeInteger(line) && line > 0))].sort((a, b) => a - b);
+    const result = new Map();
+    if (!wanted.length) return result;
+    let ranges = [];
+    for (const line of wanted) { const last = ranges.at(-1); if (last && line === last[1] + 1) last[1] = line; else ranges.push([line, line]); }
+    if (ranges.length > MAX_RANGES) ranges = [[wanted[0], wanted.at(-1)]];
+    const { stdout } = await this.run(["blame", "--porcelain", "--no-textconv", ...ranges.flatMap(([from, to]) => ["-L", `${from},${to}`]), target, "--", file], { maxBuffer: LARGE });
+    const owners = new Map(), emails = new Map(); let current = null;
+    for (const line of stdout.toString("utf8").split("\n")) {
+      if (line.startsWith("\t")) continue;
+      const header = /^([0-9a-f]{40}|[0-9a-f]{64}) \d+ (\d+)(?: \d+)?$/.exec(line);
+      if (header) { current = header[1]; owners.set(Number(header[2]), current); }
+      else if (current && line.startsWith("author-mail ")) emails.set(current, line.slice(12).trim().replace(/^<|>$/g, ""));
+    }
+    for (const line of wanted) {
+      const sha = owners.get(line), email = sha ? emails.get(sha) || "" : "";
+      if (sha) result.set(line, { sha, email, login: loginFromEmail(email) });
+    }
+    return result;
+  }
+  dispose() {
+    this.disposed = true;
+    for (const child of this.children) { try { child.kill(); } catch { /* Already exited. */ } }
+    this.children.clear();
+  }
 }
-function syncComments(raw, id, comments) {
-  const task = parsePersonalTasks(raw)?.tasks.find(item => item.data.id === id);
-  if (!task) throw new Error("Personal task no longer exists.");
-  const eol = eolOf(raw), projected = projectComments(comments, id, eol), range = commentRange(task.text, id), content = contentRange(task.text);
-  if (range && content && range.start < content.end && range.end > content.start) throw new Error("Projected comments overlap user-editable content; nothing was overwritten.");
-  if (range && task.primaryStart - task.start >= range.start && task.primaryStart - task.start < range.end) throw new Error("Projected comments overlap the primary checkbox.");
-  const next = `<!-- orbit-comments:begin ${id} ${hash(projected)} -->${eol}${projected}<!-- orbit-comments:end ${id} -->${eol}`;
-  if (range && task.text.slice(range.start, range.end) === next) return raw;
-  if (!range && !projected) return raw;
-  const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
-  return raw.slice(0, start) + next + raw.slice(end);
+
+// Obsidian Git keeps gitPath device-local (app local storage) in current versions and in data.json in older ones.
+// A configured binary must be named git or git.exe and live outside the vault, so a synced setting cannot run a vault file.
+function inside(folder, target) {
+  const relative = paths.relative(paths.resolve(folder).toLowerCase(), paths.resolve(target).toLowerCase());
+  return !relative || (relative !== ".." && !relative.startsWith(`..${paths.sep}`) && !paths.isAbsolute(relative));
 }
-module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
+function trustedGit(value, app) {
+  if (typeof value !== "string" || !value.trim() || /[\0\r\n]/.test(value)) return null;
+  const candidate = value.trim();
+  if (!/^git(?:\.exe)?$/i.test(candidate.split(/[\\/]/).at(-1))) return null;
+  if (/^git(?:\.exe)?$/i.test(candidate)) return candidate;
+  if (!paths.isAbsolute(candidate)) return null;
+  try {
+    const base = app?.vault?.adapter?.getBasePath?.();
+    if (typeof base === "string" && base) {
+      const real = value => { try { return fs.realpathSync(value); } catch { return value; } };
+      if ([candidate, real(candidate)].some(target => [base, real(base)].some(folder => inside(folder, target)))) return null;
+    }
+  } catch { return null; }
+  return candidate;
+}
+async function gitBinary(app) {
+  try {
+    let value = null;
+    try { value = app?.loadLocalStorage?.("obsidian-git:gitPath"); } catch { value = null; }
+    if (typeof value !== "string" || !value.trim()) {
+      const dir = app?.vault?.configDir, adapter = app?.vault?.adapter;
+      if (typeof dir === "string" && dir && typeof adapter?.read === "function") {
+        try { value = JSON.parse(await adapter.read(`${dir}/plugins/obsidian-git/data.json`))?.gitPath; } catch { value = null; }
+      }
+    }
+    if (typeof value !== "string" || !value.trim()) return "git";
+    return trustedGit(value, app) || "git";
+  } catch { return "git"; }
+}
+
+function watchHead({ root, fs: files = fs, interval = 2000, onChange }) {
+  const io = files.promises || { stat: async file => files.statSync(file), readFile: async (file, encoding) => files.readFileSync(file, encoding) };
+  let stopped = false, busy = false, last = null;
+  const read = async file => { try { return await io.readFile(file, "utf8"); } catch { return null; } };
+  const stat = async file => { try { const info = await io.stat(file); return `${info.mtimeMs}:${info.size}`; } catch { return "-"; } };
+  const gitDir = async () => {
+    const dot = paths.join(root, ".git");
+    try { if ((await io.stat(dot)).isDirectory()) return dot; } catch { return null; }
+    const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(await read(dot) || "")?.[1];
+    return pointer ? paths.resolve(root, pointer) : null;
+  };
+  // Ref names come from HEAD; Git forbids "..", but never let a damaged HEAD point the watcher outside the repository.
+  const safeRef = ref => /^refs\/[^\0\r\n\\]+$/.test(ref) && ref.split("/").every(part => part && part !== "." && part !== "..");
+  const signature = async () => {
+    const dir = await gitDir();
+    if (!dir) return "none";
+    const common = await read(paths.join(dir, "commondir")), shared = common?.trim() ? paths.resolve(dir, common.trim()) : dir;
+    const headFile = paths.join(dir, "HEAD"), head = await read(headFile), ref = /^ref:\s*(\S+)\s*$/.exec(head || "")?.[1];
+    const parts = [dir, await stat(headFile), head];
+    if (ref && safeRef(ref)) for (const folder of new Set([dir, shared])) { const file = paths.join(folder, ...ref.split("/")); parts.push(await stat(file), await read(file)); }
+    parts.push(await stat(paths.join(shared, "packed-refs")), await stat(paths.join(shared, "reftable", "tables.list")));
+    return JSON.stringify(parts);
+  };
+  const tick = async () => {
+    if (busy || stopped) return;
+    busy = true;
+    try {
+      const next = await signature();
+      if (stopped) return;
+      const changed = last !== null && next !== last; last = next;
+      if (changed) { try { const result = onChange?.(); if (typeof result?.catch === "function") result.catch(() => {}); } catch { /* The watcher never throws. */ } }
+    } catch { /* The watcher never throws. */ } finally { busy = false; }
+  };
+  const timer = setInterval(() => { void tick(); }, Number.isFinite(interval) && interval >= 100 ? interval : 2000);
+  timer?.unref?.();
+  void tick();
+  return () => { stopped = true; clearInterval(timer); };
+}
+
+module.exports = { GitHistory, gitBinary, watchHead, movesOf, parseRawLog, RENAME_LIMIT };
 
 },
 "orbit-collab-core/core.js": (module, exports) => {
@@ -9005,6 +8816,209 @@ for (const [name, get] of Object.entries({ ROOT: ROOT_OF, PURGED_ROOT: PURGED_OF
 }
 
 },
+"orbit-collab-core/store-layout.js": (module, exports) => {
+"use strict";
+// Where the suite keeps its records (Orbit Collab 0.0.6). Layout 1 keeps every record flat in Agent/collaboration/, as
+// every build before 0.0.6 does. Layout 2 is the store at the vault root, collaboration/, grouped by what the records are:
+//
+//   collaboration/
+//     store.json        the layout marker (below)
+//     team/             team settings and people: team.json, scope.json (layout 1: settings.json), members.json, folders/
+//     records/          what people open: tasks/ and tasks.base, decisions/, canvases/, releases/
+//     log/              the append-only log: events/<YYYY-MM>/, history/<YYYY-MM>/, packs/events/, packs/history/,
+//                       purged/, flags/, admin/<YYYY-MM>/ (admin receipts; layout 1: admin/), documents/<YYYY-MM>/
+//                       (document lifecycle records, from Orbit Collab 0.1.0; layout 1: documents/)
+//     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/
+//     reports/          agent run reports
+//
+// A vault uses layout 2 once collaboration/store.json exists. The maintainer's device writes it last, after it moved the
+// store (store.migrate), so every build reads the layout from the vault itself and every device agrees after one pull.
+// Builds before 0.0.6 know only layout 1, so the move waits until every member runs a build that reads layout 2.
+// In layout 2 the journal events and the history observations sit in one folder per month: the UTC month of the record's
+// own time (`at`), so every device files a record in the same folder.
+// Pure path helpers with no Obsidian imports: Orbit Sync's engine, the agent bridge and Node tests use them as well.
+
+const LEGACY_ROOT = "Agent/collaboration", ROOT = "collaboration", MARKER = `${ROOT}/store.json`, LAYOUTS = Object.freeze([1, 2]);
+// Every place in the store by key: [layout 1, layout 2], relative to the layout's root. Folders have no trailing slash.
+const PLACES = Object.freeze({
+  readme: ["README.md", "README.md"],
+  scope: ["settings.json", "team/scope.json"],
+  team: ["team.json", "team/team.json"],
+  members: ["members.json", "team/members.json"],
+  memberFolders: ["member-folders", "team/folders"],
+  tasks: ["tasks", "records/tasks"],
+  tasksBase: ["tasks.base", "records/tasks.base"],
+  decisions: ["decisions", "records/decisions"],
+  canvases: ["canvases", "records/canvases"],
+  releases: ["releases", "records/releases"],
+  events: ["events", "log/events"],
+  history: ["history", "log/history"],
+  packs: ["packs", "log/packs/events"],
+  historyPacks: ["history/packs", "log/packs/history"],
+  purged: ["purged", "log/purged"],
+  flags: ["flags", "log/flags"],
+  admin: ["admin", "log/admin"],
+  // Document lifecycle records (document-lifecycle.js): deletions, restorations and moves that rename detection misses.
+  documents: ["documents", "log/documents"],
+  accounts: ["accounts", "state/accounts"],
+  devices: ["devices", "state/devices"],
+  anchors: ["anchors", "state/anchors"],
+  index: ["index", "state/index"],
+  conflicts: ["conflicts", "state/conflicts"],
+  reports: ["reports", "reports"],
+});
+// The group folders of layout 2, each with its README, in the order the store's README lists them.
+const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
+// Places whose records layout 2 files by month (admin receipts by the time of the event they name, document lifecycle
+// records by the time of the commit they describe).
+const MONTHLY = Object.freeze(["events", "history", "admin", "documents"]);
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+
+const within = (path, folder) => typeof path === "string" && (path === folder || path.startsWith(`${folder}/`));
+function rootOf(layout) {
+  if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
+  return layout === 2 ? ROOT : LEGACY_ROOT;
+}
+// The full vault path of a place in a layout.
+function storePath(layout, key) {
+  const place = PLACES[key];
+  if (!place) throw new Error(`Unknown Orbit store place ${key}.`);
+  return `${rootOf(layout)}/${place[layout - 1]}`;
+}
+// Every place of a layout as { key: path }.
+function storePaths(layout) { return Object.freeze(Object.fromEntries(Object.keys(PLACES).map(key => [key, storePath(layout, key)]))); }
+// The UTC month (YYYY-MM) of an ISO time, or "" when the time is not one.
+function monthOf(at) {
+  const time = typeof at === "string" ? Date.parse(at) : NaN;
+  return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 7) : "";
+}
+// Where a record file goes: `<place>/<id>.json`, and in layout 2 `<place>/<YYYY-MM>/<id>.json` for monthly places.
+// A record without a valid time cannot be filed by month and fails.
+function recordPath(layout, key, id, at, extension = "json") {
+  const base = storePath(layout, key);
+  if (layout !== 2 || !MONTHLY.includes(key)) return `${base}/${id}.${extension}`;
+  const month = monthOf(at);
+  if (!month) throw new Error(`A ${key} record needs a valid time to be filed by month.`);
+  return `${base}/${month}/${id}.${extension}`;
+}
+// Whether a folder name is a month folder of a monthly place.
+const monthFolder = name => MONTH.test(String(name || ""));
+// The layout a vault uses, from Obsidian's vault index (synchronous; plugins call it after the vault loaded).
+function layoutOf(app) {
+  try {
+    const file = app?.vault?.getAbstractFileByPath?.(MARKER);
+    return file && file.extension === "json" ? 2 : 1;
+  } catch { return 1; }
+}
+// The same from the adapter (asynchronous; for code that runs before the vault index, and for Node adapters).
+async function layoutAt(adapter) {
+  try { return (await adapter.exists(MARKER)) ? 2 : 1; } catch { return 1; }
+}
+// Whether a path lies inside the store, in either layout (both may exist while a vault moves).
+function inStore(path) { return within(path, LEGACY_ROOT) || within(path, ROOT); }
+// Whether a path lies inside the store of one layout.
+function inLayout(path, layout) { return within(path, rootOf(layout)); }
+// Which place a path belongs to: { layout, key, rest } with `rest` the path below the place (month folder included),
+// or null outside the store. Longer places win, so history/packs is not history.
+function placeOf(path) {
+  if (typeof path !== "string") return null;
+  for (const layout of [2, 1]) {
+    const root = rootOf(layout);
+    if (!within(path, root)) continue;
+    const relative = path === root ? "" : path.slice(root.length + 1);
+    let best = null;
+    for (const [key, place] of Object.entries(PLACES)) {
+      const folder = place[layout - 1];
+      if (!within(relative, folder) || (best && best.folder.length >= folder.length)) continue;
+      best = { key, folder };
+    }
+    if (best) return { layout, key: best.key, rest: relative === best.folder ? "" : relative.slice(best.folder.length + 1) };
+    return { layout, key: "", rest: relative };
+  }
+  return null;
+}
+// The layout 2 path of a layout 1 file, for the move. `at` is the record's own time; monthly records (events and
+// history observations) need it, every other file keeps its name below its new place. Files outside the known places
+// keep their path below the new root. Returns "" for paths outside the legacy store.
+function migratedPath(legacyPath, at = "") {
+  const place = placeOf(legacyPath);
+  if (!place || place.layout !== 1) return "";
+  if (!place.key) return `${ROOT}/${place.rest}`;
+  const base = storePath(2, place.key);
+  if (!place.rest) return base;
+  if (MONTHLY.includes(place.key) && /^[^/]+\.json$/.test(place.rest) && place.rest !== "README.json") {
+    const month = monthOf(at);
+    if (!month) throw new Error(`${legacyPath} has no valid time, so it cannot be filed by month.`);
+    return `${base}/${month}/${place.rest}`;
+  }
+  return `${base}/${place.rest}`;
+}
+
+
+// The layout this copy of the core works in. Every plugin bundles its own copy of this module and sets it from the vault
+// when it loads (followLayout), so code that resolves a place at call time (place, recordAt, storeRoot) follows a switch
+// without a reload. Node code (tests, the agent bridge) keeps layout 1 unless it sets another one.
+let active = 1;
+const currentLayout = () => active;
+function setLayout(layout) { rootOf(layout); const changed = layout !== active; active = layout; return changed; }
+const storeRoot = () => rootOf(active);
+const place = key => storePath(active, key);
+const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, extension);
+// Whether a path is a store record of the active layout: `<place>/<id>.<extension>`, and in layout 2 also below a month
+// folder of a monthly place. Returns the file name (`<id>.<extension>`) or "".
+function recordName(key, path) {
+  const base = place(key);
+  if (typeof path !== "string" || !path.startsWith(`${base}/`)) return "";
+  const rest = path.slice(base.length + 1), parts = rest.split("/");
+  if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
+  return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
+}
+// The vault file of a record by ID in the active layout (Obsidian's index), or null. In layout 2 a monthly record may sit
+// in any month folder, so the month folders are looked through when the record's time is not known.
+function recordFile(app, key, id, extension = "json") {
+  try {
+    const vault = app.vault, base = place(key);
+    if (active !== 2 || !MONTHLY.includes(key)) return vault.getAbstractFileByPath(`${base}/${id}.${extension}`) || null;
+    for (const folder of vault.getAbstractFileByPath(base)?.children || []) {
+      if (!Array.isArray(folder.children) || !monthFolder(folder.name)) continue;
+      const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
+      if (file) return file;
+    }
+  } catch { /* An unloading vault has no index. */ }
+  return null;
+}
+// Sets the layout from the vault at load and follows it afterwards: when collaboration/store.json appears or goes (the
+// move on this device, or a pull), the layout changes at once and `onSwitch(layout)` refreshes what the plugin cached.
+// The marker is the last file of the move, so every moved file is already there when it appears. A plugin that must not
+// register vault events before the layout is ready calls initLayout in onload and watchLayout later.
+async function initLayout(app) {
+  // Obsidian's index answers at once when it already lists the marker; the adapter confirms it.
+  setLayout(layoutOf(app));
+  setLayout(await layoutAt(app?.vault?.adapter));
+  return active;
+}
+function watchLayout(plugin, onSwitch = null) {
+  const app = plugin.app;
+  let checking = Promise.resolve();
+  const check = () => (checking = checking.then(async () => {
+    if (!setLayout(await layoutAt(app?.vault?.adapter))) return;
+    try { await onSwitch?.(active); } catch (error) { console.error("Orbit: switching the store layout", error); }
+  }));
+  plugin.layoutCheck = check;
+  if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") for (const name of ["create", "delete", "rename"]) {
+    plugin.registerEvent(app.vault.on(name, (file, old) => { if (file?.path === MARKER || old === MARKER) void check(); }));
+  }
+  return check;
+}
+async function followLayout(plugin, onSwitch = null) {
+  watchLayout(plugin, onSwitch);
+  return initLayout(plugin.app);
+}
+
+module.exports = { LEGACY_ROOT, ROOT, MARKER, LAYOUTS, PLACES, GROUPS, MONTHLY, rootOf, storePath, storePaths, monthOf, recordPath, monthFolder,
+  layoutOf, layoutAt, inStore, inLayout, placeOf, migratedPath, currentLayout, setLayout, storeRoot, place, recordAt, recordName, recordFile, initLayout, watchLayout, followLayout };
+
+},
 "orbit-collab-core/review-state.js": (module, exports) => {
 "use strict";
 // Pure review-state rules shared by reminders and the review service: front matter in, state and banner text out.
@@ -9057,6 +9071,826 @@ function withBanner(raw, line) {
 }
 
 module.exports = { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
+
+},
+"orbit-collab-core/document-metadata.js": (module, exports) => {
+"use strict";
+
+// Keep this module independent of core/markdown: both consume these helpers.
+const { normalizePriority } = __orbitUse("orbit-collab-core/permissions.js");
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const has = (fm, key) => fm != null && Object.prototype.hasOwnProperty.call(fm, key);
+function normalizedLogin(value) {
+  if (typeof value !== "string") return null;
+  const login = value.trim().replace(/^@/, "").toLowerCase();
+  return LOGIN.test(login) ? login : null;
+}
+function authorValues(fm) {
+  // Presence, not truthiness, is authoritative. Author: [] deliberately has no authors.
+  const value = has(fm, "Author") ? fm.Author : typeof fm?.orbit_author === "string" ? fm.orbit_author : [];
+  return Array.isArray(value) ? value : [value];
+}
+function documentAuthors(fm = {}) {
+  return [...new Set(authorValues(fm).map(normalizedLogin).filter(Boolean))];
+}
+function canonicalAuthors(fm = {}) {
+  // Writers must not silently discard malformed contributors while appending.
+  if (!has(fm, "Author") && has(fm, "orbit_author") && typeof fm.orbit_author !== "string") {
+    throw new Error("Legacy orbit_author must be a single GitHub login; review it before changing contributors.");
+  }
+  const values = authorValues(fm);
+  if (values.some(value => !normalizedLogin(value))) throw new Error("Author must contain GitHub logins, or an explicit empty list.");
+  return [...new Set(values.map(normalizedLogin))];
+}
+function documentOwner(fm = {}) {
+  // Invalid explicit ownership fails closed; contributors never grant ownership.
+  if (has(fm, "orbit_owner")) return normalizedLogin(fm.orbit_owner);
+  if (has(fm, "Author")) return null;
+  return normalizedLogin(fm?.orbit_author);
+}
+function documentLogins(value) {
+  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
+  return [...new Set(values.map(normalizedLogin).filter(Boolean))];
+}
+function documentPriority(fm = {}) { return normalizePriority(fm?.orbit_priority); }
+// Shared document policy record for canEdit/assertCanEdit. Absent orbit_permission means team, as for tasks;
+// contributor (Author) edits pass "owner" as the stricter fallback.
+function documentPolicy(fm = {}, fallback = "team") {
+  fm = fm || {};
+  return { values: { owner: documentOwner(fm) || "", permission: fm.orbit_permission || fallback, editors: documentLogins(fm.orbit_editors), priority: documentPriority(fm) },
+    assignees: documentLogins(fm.orbit_assignees) };
+}
+
+module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLogins, documentPriority, documentPolicy };
+
+},
+"orbit-collab-core/permissions.js": (module, exports) => {
+"use strict";
+
+// Local collaboration guards, not authentication or a repository ACL.
+// One model for documents (orbit_permission/orbit_editors/orbit_priority), tasks and decisions.
+const PERMISSIONS = Object.freeze(["team", "participants", "owner"]);
+const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+// The team's admins (its maintainers) may edit every item. One resolver per bundle, registered by the plugin early in
+// onload; without one nobody is admin. It must be cheap and never throw; a throw counts as "not admin".
+let adminResolver = null;
+function configurePermissions({ isAdmin } = {}) { adminResolver = typeof isAdmin === "function" ? isAdmin : null; }
+function isAdmin(login) {
+  if (!adminResolver || typeof login !== "string" || !login) return false;
+  try { return adminResolver(login) === true; } catch { return false; }
+}
+function normalizePriority(value) { return PRIORITIES.includes(value) ? value : "none"; }
+// `admin: false` asks for the member's own rights: background work (reconciling, projecting) never acts on an admin's
+// rights alone, so an admin's device writes into others' protected items only when the admin asks it to.
+function canEdit(record, actor, { admin = true } = {}) {
+  if (!actor || !record || Object.keys(record.conflicts || {}).length) return false;
+  const value = record.values || record;
+  if (value.owner === actor || (admin && isAdmin(actor))) return true;
+  const mode = value.permission || "team";
+  if (mode === "team") return true;
+  if (mode !== "participants") return false;
+  return [...(record.assignees || []), value.assignee, ...(value.eligible || []), ...(value.editors || [])].includes(actor);
+}
+// Permission and editor policy changes stay with the owner (and the team's admins).
+function canChangePolicy(record, actor) { return canEdit(record, actor) && ((record.values || record).owner === actor || isAdmin(actor)); }
+function assertCanEdit(record, actor, patch = {}) {
+  if (!canEdit(record, actor)) throw new Error("You do not have permission to edit this item.");
+  const value = record.values || record;
+  if (["permission", "editors"].some(field => Object.prototype.hasOwnProperty.call(patch, field)) && value.owner !== actor && !isAdmin(actor)) {
+    throw new Error("Only the owner can change permissions.");
+  }
+}
+module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChangePolicy, assertCanEdit, configurePermissions, isAdmin };
+
+},
+"orbit-collab-core/markdown.js": (module, exports) => {
+"use strict";
+const { createHash } = require("node:crypto");
+const fs = require("node:fs");
+const paths = require("node:path");
+const { parsePersonalTasks, isPersonalTaskPath } = __orbitUse("orbit-collab-core/personal-tasks.js");
+const { documentAuthors, documentOwner } = __orbitUse("orbit-collab-core/document-metadata.js");
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const STATES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
+const { LEGACY_ROOT, inStore, place, currentLayout } = __orbitUse("orbit-collab-core/store-layout.js");
+// The layout 1 store root, kept for callers that predate layouts. Resolve places through store-layout.js (place, inStore).
+const STORE = LEGACY_ROOT;
+// Applies only while no settings.json exists; a configured scope is never changed automatically.
+const DEFAULT_SCOPE = Object.freeze({ version: 1, rosterSource: "", watchedFolders: [""],
+  excludedFolders: ["templates", "attachments", "tools", "memory", "guides", "materials", "collaboration", "Agent/templates", "Agent/attachments"], maxFiles: 5000, maxFileBytes: 1048576 });
+const ARCHIVE_SEGMENT = /^(?:archive|archives|archived|归档)$/i, PROTECTED_SEGMENT = /^(?:private|archive|archives|archived|私有|私人|归档)$/i;
+// Archived content is absent for every Orbit plugin: any Archive path segment, or Obsidian's Excluded files
+// (metadataCache.isUserIgnored, e.g. TeamHub's "Archive/"). Only the path is inspected, never the file.
+function archivedPath(path, app = null) {
+  if (typeof path !== "string" || !path) return false;
+  if (path.split("/").some(part => ARCHIVE_SEGMENT.test(part))) return true;
+  try { return app?.metadataCache?.isUserIgnored?.(path) === true; } catch { return false; }
+}
+// Hidden (dot) segments hold tool data such as .orbit-collab, .agents or .github, never collaboration notes.
+function hiddenPath(path) { return typeof path === "string" && path.split("/").some(part => part.startsWith(".")); }
+// Hidden, private and archive segments are protected: no collaboration input, completion or blocks there.
+function protectedPath(path) { return typeof path !== "string" || hiddenPath(path) || path.split("/").some(part => PROTECTED_SEGMENT.test(part)); }
+function digest(text) { return createHash("sha256").update(text).digest("hex"); }
+function stableId(text) { const h = digest(text); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`; }
+function safePath(path, extension = "md") {
+  return typeof path === "string" && path.length > 0 && path.length <= 1024 && path === path.trim()
+    && (!extension || path.toLowerCase().endsWith(`.${extension}`)) && !/[\\:*?"<>|\u0000-\u001f\u007f#]/.test(path)
+    && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
+      && !/^(private|archive|archives|archived|私有|私人|归档)$/i.test(part));
+}
+function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
+  if (!base || !fs.existsSync(base)) return; // Synthetic adapters have no filesystem root.
+  const root = fs.realpathSync(base);
+  let candidate = paths.join(base, relative);
+  while (true) {
+    try { fs.lstatSync(candidate); break; }
+    catch (error) { if (error.code !== "ENOENT") throw error; candidate = paths.dirname(candidate); }
+  }
+  const target = fs.realpathSync(candidate); const resolved = paths.relative(root, target);
+  let visible = resolved.split(paths.sep).join("/");
+  for (const prefix of allowHiddenRoots) if (within(visible, prefix)) { visible = `Legacy${visible.slice(prefix.length)}`; break; }
+  if (resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
+    || (resolved && !safePath(`${visible}/probe.md`))) throw new Error("Source resolves outside the vault or into a protected path.");
+}
+function within(path, folder) { return folder === "" || path === folder || path.startsWith(`${folder}/`); }
+function inScope(path, scope, managed = true) {
+  if (!safePath(path)) return false;
+  const storeTask = managed && within(path, place("tasks")) && !path.endsWith("/README.md");
+  // Layout 2's root, collaboration/, is a default exclusion; the store's task folder is scanned whatever the scope says.
+  if (storeTask && currentLayout() === 2) return true;
+  if ((scope.excludedFolders || []).some(folder => within(path, folder))) return false;
+  if (managed && (storeTask || isPersonalTaskPath(path))) return true;
+  if (inStore(path)) return false;
+  return (scope.watchedFolders || []).some(folder => within(path, folder));
+}
+function validateScope(value) {
+  if (!value || value.version !== 1) throw new Error("Unsupported collaboration scope version.");
+  for (const name of ["watchedFolders", "excludedFolders"]) {
+    if (!Array.isArray(value[name]) || value[name].length > 100 || value[name].some(p => typeof p !== "string" || (p !== "" && !safePath(`${p}/scope.md`)))) throw new Error(`Invalid ${name}; use safe vault-relative folder paths.`);
+  }
+  if (value.rosterSource && !safePath(value.rosterSource)) throw new Error("Use a safe Markdown roster source path.");
+  return { ...DEFAULT_SCOPE, rosterSource: value.rosterSource || "", watchedFolders: [...new Set(value.watchedFolders)], excludedFolders: [...new Set(value.excludedFolders)] };
+}
+// Broadcast mentions (@all, @所有人, @everyone, also braced) name every roster member; they are never a login or an alias.
+const BROADCAST_TOKENS = Object.freeze(["all", "所有人", "everyone"]);
+function isBroadcastToken(token) {
+  if (typeof token !== "string") return false;
+  return BROADCAST_TOKENS.includes(token.normalize("NFKC").trim().replace(/^@/, "").replace(/^\{([^{}]*)\}$/, "$1").trim().toLowerCase());
+}
+function memberIds(members) { return [...new Set(members.map(member => String(member.id || member.login || "").toLowerCase()).filter(login => LOGIN.test(login)))]; }
+function loginList(value) {
+  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
+  return [...new Set(values.filter(v => typeof v === "string").map(v => v.replace(/^@/, "").toLowerCase()).filter(v => LOGIN.test(v) && !isBroadcastToken(v)))];
+}
+function ownerLogin(value) {
+  const owners = Array.isArray(value) ? value : [value];
+  if (owners.length !== 1 || typeof owners[0] !== "string") return null;
+  const login = owners[0].replace(/^@/, "").toLowerCase();
+  return LOGIN.test(login) ? login : null;
+}
+function maskLiterals(text) {
+  // Preserve UTF-16 offsets for editor/DOM consumers, including astral characters.
+  let fence = null, math = false;
+  const masked = text.split(/(?<=\n)/).map(line => {
+    const plain = line.replace(/^(?:\s{0,3}> ?)+/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s+)?/, "");
+    const marker = /^\s*(`{3,}|~{3,})(.*)/.exec(plain);
+    if (fence) { if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null; return line.replace(/[^\r\n]/g, " "); }
+    if (marker) { fence = marker[1]; return line.replace(/[^\r\n]/g, " "); }
+    if (/^\s*\$\$/.test(plain)) { if (!/^\s*\$\$.+\$\$\s*$/.test(plain)) math = !math; return line.replace(/[^\r\n]/g, " "); }
+    return math ? line.replace(/[^\r\n]/g, " ") : line;
+  }).join("");
+  return masked.replace(/(`+)[\s\S]*?\1|<!--[\s\S]*?(?:-->|$)|https?:\/\/\S+|\[\[[^\]]*\]\]|!?\[[^\]]*\]\([^)]*\)|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|(?<!\\)\$(?!\$)(?:\\.|[^$\n])+\$|\\@/g, match => " ".repeat(match.length));
+}
+function memberAliases(members) {
+  const names = new Map();
+  const add = (name, login) => {
+    if (typeof name !== "string" || !name.trim()) return;
+    const key = name.trim().normalize("NFKC").toLowerCase();
+    if (!names.has(key)) names.set(key, new Set()); names.get(key).add(login);
+  };
+  for (const member of members) {
+    const login = String(member.id || member.login || "").toLowerCase(); if (!LOGIN.test(login)) continue;
+    for (const name of [login, member.label, member.alias, ...(Array.isArray(member.aliases) ? member.aliases : [])]) add(name, login);
+  }
+  return names;
+}
+function mentionSpans(text, members = []) {
+  const masked = maskLiterals(text), names = memberAliases(members), result = [];
+  // A token followed by "/" is a package scope or path (@orbit/sdk), never a person.
+  const re = members.length ? /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]))/gu
+    : /(^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-])/g;
+  for (const match of masked.matchAll(re)) {
+    const token = members.length ? match[2] || match[3] : match[2], key = token.normalize("NFKC").toLowerCase();
+    const choices = names.get(key), from = match.index + match[1].length, to = match.index + match[0].length;
+    // A broadcast token never resolves through a login or alias. Without a roster the broadcast pass below decides,
+    // so a login-shaped prefix of a longer word (@all中文) is neither.
+    if (isBroadcastToken(token)) { if (members.length) result.push({ login: "", all: true, from, to }); continue; }
+    // An ambiguous alias (including a collision with a login) never picks a person.
+    const login = members.length ? choices ? choices.size === 1 ? [...choices][0] : null : LOGIN.test(key) ? key : null : LOGIN.test(key) ? key : null;
+    if (login) result.push({ login, from, to });
+  }
+  if (members.length) return result;
+  // The login pattern cannot see @所有人 or @{all}; this zero-width pass resumes right after each "@", as that pattern does.
+  for (const match of masked.matchAll(/(^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+))/gu)) {
+    if (!isBroadcastToken(match[2] ?? match[3])) continue;
+    const from = match.index + match[1].length;
+    result.push({ login: "", all: true, from, to: from + 1 + (match[2] === undefined ? match[3].length : match[2].length + 2) });
+  }
+  return result.sort((a, b) => a.from - b.from);
+}
+// A broadcast names every member in roster order, deduplicated with the other logins; without a roster it names nobody.
+function mentions(text, members = []) { return [...new Set(mentionSpans(text, members).flatMap(item => item.all ? memberIds(members) : [item.login]))]; }
+function resolveAssignments(value, members = []) {
+  if (!members.length) return loginList(value);
+  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
+  const names = memberAliases(members), everyone = memberIds(members);
+  return [...new Set(entries.flatMap(item => {
+    if (typeof item !== "string") return [];
+    if (item.startsWith("@")) return mentions(item, members);
+    if (isBroadcastToken(item)) return everyone; // Checked before aliases: a member card can never claim it.
+    const key = item.trim().normalize("NFKC").toLowerCase();
+    if (names.has(key)) return names.get(key).size === 1 ? [...names.get(key)] : [];
+    return item.split(/\s+/).flatMap(login => isBroadcastToken(login) ? everyone : LOGIN.test(login) ? [login] : []);
+  }))];
+}
+function replaceMentions(text, members, roster = []) {
+  let result = text;
+  for (const span of mentionSpans(text, roster).reverse()) result = result.slice(0, span.from) + result.slice(span.to);
+  const anchor = /\s+\^[A-Za-z0-9-]+\s*$/.exec(result);
+  const suffix = anchor?.[0] || "";
+  if (suffix) result = result.slice(0, -suffix.length);
+  return `${result.trimEnd()}${members.length ? ` ${members.map(id => `@${id}`).join(" ")}` : ""}${suffix}`;
+}
+function splitFrontmatter(raw, parseYaml) {
+  const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
+  if (!match) return { properties: {}, body: raw, prefix: "", offset: 0 };
+  const properties = parseYaml(match[1]) || {};
+  if (!properties || Array.isArray(properties) || typeof properties !== "object") throw new Error("Frontmatter must be an object.");
+  return { properties, body: raw.slice(match[0].length), prefix: match[0], offset: match[0].split("\n").length - 1 };
+}
+function lineContext(text) {
+  const lines = text.split(/\r?\n/); let fence = null, yaml = lines[0] === "---", comment = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (yaml) { if (i > 0 && line === "---") yaml = false; continue; }
+    const marker = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (marker) { if (!fence) fence = marker[1]; else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null; }
+    if (line.includes("<!--")) comment = true;
+    if (line.includes("-->")) comment = false;
+  }
+  return { fence, yaml, comment };
+}
+function structuralBlocks(lines) {
+  const nodes = [];
+  const indent = line => /^\s*/.exec(line)[0].replace(/\t/g, "    ").length;
+  const list = line => /^( {0,3})([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+  const heading = line => /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
+  const fence = line => /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  const quote = line => /^ {0,3}> ?/.test(line);
+  const math = line => /^ {0,3}\$\$/.test(line);
+  const trimEnd = (rows, start, end) => { while (end > start && !rows[end].text.trim()) end--; return end; };
+  const richEnd = (rows, start) => {
+    const opening = fence(rows[start].text);
+    if (math(rows[start].text) && /^\s*\$\$.+\$\$\s*$/.test(rows[start].text)) return start;
+    for (let end = start + 1; end < rows.length; end++) {
+      if (opening) { const close = fence(rows[end].text); if (close && close[1][0] === opening[1][0] && close[1].length >= opening[1].length && !close[2].trim()) return end; }
+      else if (/^\s*\$\$\s*$/.test(rows[end].text)) return end;
+    }
+    return rows.length - 1;
+  };
+  const parse = (rows, parent = null) => {
+    const headings = []; let i = 0;
+    const context = () => headings.at(-1) || parent;
+    const add = (type, start, end, ownText, extra = {}) => {
+      const node = { type, start: rows[start].line, end: rows[end].line, ownText, parent: context(), ...extra }; nodes.push(node); return node;
+    };
+    while (i < rows.length) {
+      const text = rows[i].text;
+      if (!text.trim()) { i++; continue; }
+      if (fence(text) || math(text)) { i = richEnd(rows, i) + 1; continue; }
+      if (/^\s*<!--/.test(text)) { while (!rows[i].text.includes("-->") && i + 1 < rows.length) i++; i++; continue; }
+      if (indent(text) >= 4) { i++; continue; } // Standalone indented code, not a nested list.
+      const h = heading(text), setext = !h && i + 1 < rows.length && /^ {0,3}(?:=+|-+)\s*$/.test(rows[i + 1].text) && !list(text) && !quote(text);
+      if (h || setext) {
+        const level = h ? h[1].length : rows[i + 1].text.trim()[0] === "=" ? 1 : 2;
+        while (headings.length && headings.at(-1).level >= level) headings.pop().end = rows[Math.max(0, i - 1)].line;
+        const node = add("heading", i, rows.length - 1, h ? h[2] : text, { level }); headings.push(node); i += setext ? 2 : 1; continue;
+      }
+      if (quote(text)) {
+        let end = i;
+        while (end + 1 < rows.length && (quote(rows[end + 1].text) || (!rows[end + 1].text.trim() && quote(rows[end + 2]?.text || "")))) end++;
+        const children = rows.slice(i, end + 1).map(row => ({ ...row, text: row.text.replace(/^ {0,3}> ?/, "") }));
+        const node = add("blockquote", i, end, children[0].text);
+        // A callout/quote's leading assignment is inherited by all of its children.
+        parse(children, node); i = end + 1; continue;
+      }
+      const marker = list(text);
+      if (marker) {
+        const width = marker[0].length - marker[3].length, base = marker[1].length;
+        let end = i;
+        while (end + 1 < rows.length) {
+          const next = rows[end + 1].text;
+          if (next.trim() && indent(next) <= base) break;
+          end++;
+        }
+        end = trimEnd(rows, i, end);
+        const node = add("list", i, end, marker[3], { checkbox: /^\[([^\]])\]\s+/.exec(marker[3])?.[1] ?? null });
+        const children = rows.slice(i + 1, end + 1).map(row => ({ ...row, text: row.text.replace(new RegExp(`^ {0,${width}}`), "") }));
+        const childStart = nodes.length;
+        parse(fence(marker[3]) || math(marker[3]) ? [{ text: marker[3], line: rows[i].line }, ...children] : children, node);
+        node.ownText += nodes.slice(childStart).filter(child => child.parent === node && child.type === "paragraph").map(child => `\n${child.ownText}`).join("");
+        i = end + 1; continue;
+      }
+      let end = i;
+      while (end + 1 < rows.length && rows[end + 1].text.trim() && !heading(rows[end + 1].text) && !list(rows[end + 1].text) && !quote(rows[end + 1].text)
+        && !fence(rows[end + 1].text) && !math(rows[end + 1].text) && !/^\s*<!--/.test(rows[end + 1].text)
+        && !/^ {0,3}(?:=+|-+)\s*$/.test(rows[end + 1].text) && indent(rows[end + 1].text) < 4) end++;
+      const ownEnd = end;
+      // Adjacent display math/code belongs to the rich paragraph, including its blank separator.
+      while (end + 1 < rows.length) {
+        let next = end + 1; if (!rows[next].text.trim()) next++;
+        if (next >= rows.length || (!fence(rows[next].text) && !math(rows[next].text))) break;
+        end = richEnd(rows, next);
+      }
+      add("paragraph", i, end, rows.slice(i, ownEnd + 1).map(row => row.text).join("\n")); i = end + 1;
+    }
+  };
+  parse(lines.map((text, line) => ({ text, line })));
+  for (const node of nodes) while (node.end > node.start && !lines[node.end].trim()) node.end--;
+  return nodes;
+}
+function checkState(checkbox) { return checkbox === null ? "backlog" : /x/i.test(checkbox) ? "done" : checkbox === "-" ? "canceled" : checkbox === "/" ? "in-progress" : "todo"; }
+const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![\w/-])/;
+const PRIORITIES = ["none", "low", "medium", "high", "urgent"];
+// Obsidian Tasks priority markers, highest first; "lowest" has no Orbit level below low.
+const PRIORITY_EMOJI = [["🔺", "urgent"], ["⏫", "high"], ["🔼", "medium"], ["🔽", "low"], ["⏬", "low"]];
+function emojiPriority(text) { return PRIORITY_EMOJI.find(([emoji]) => text.includes(emoji))?.[1] || ""; }
+const TASK_KINDS = new Set(["task", "todo", "document-task"]);
+// Direct children for indentation; progress counts open or done task-like children, never mentions or canceled work.
+function linkChildren(records) {
+  const byId = new Map(records.map(record => [record.id, record]));
+  for (const record of records) { record.childIds = []; record.progress = { done: 0, total: 0 }; }
+  for (const record of records) {
+    const parent = byId.get(record.parentId || record.values.parentId || "");
+    if (!parent || parent === record) continue;
+    parent.childIds.push(record.id);
+    if (TASK_KINDS.has(record.nativeKind) && record.values.status !== "canceled" && !record.values.archived) {
+      parent.progress.total++; if (record.values.status === "done") parent.progress.done++;
+    }
+  }
+  return records;
+}
+function scanMarkdown(path, raw, parseYaml, members = []) {
+  if (!safePath(path)) return [];
+  if (/^(<<<<<<<|=======|>>>>>>>)(?:\s|$)/m.test(raw)) throw new Error("Git conflict markers in source; no task edits or index overwrite allowed.");
+  const { properties: fm, body, offset } = splitFrontmatter(raw, parseYaml);
+  // Excalidraw drawings store their labels as Markdown text; they are diagrams, not tasks or mentions.
+  if (/\.excalidraw\.md$/i.test(path) || Object.prototype.hasOwnProperty.call(fm, "excalidraw-plugin")) return [];
+  const lines = body.split(/\r?\n/), records = [], provisional = [], duplicate = new Map();
+  const documentHash = digest(raw), editorHash = digest(raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
+  const own = documentOwner(fm), managed = fm.orbit_kind === "task", documentTask = fm.orbit_kind === "document-task";
+  if (managed && !ID.test(fm.orbit_id || "")) throw new Error("Task note has an invalid orbit_id; preserve its source and repair the identity.");
+  if ((managed || documentTask) && fm.orbit_status !== undefined && !STATES.includes(fm.orbit_status)) throw new Error("Task note has an unsupported orbit_status.");
+  if (fm.orbit_due && (typeof fm.orbit_due !== "string" || !/^\d{4}-\d\d-\d\d$/.test(fm.orbit_due) || Number.isNaN(Date.parse(fm.orbit_due)) || new Date(fm.orbit_due).toISOString().slice(0, 10) !== fm.orbit_due)) throw new Error("Use a valid YYYY-MM-DD due date.");
+  if (fm.orbit_permission !== undefined && !["team", "participants", "owner"].includes(fm.orbit_permission)) throw new Error("Unsupported document permission; repair it before editing.");
+  const defaults = { owner: own, authors: documentAuthors(fm), documentReview: fm.status === "review", description: "", status: "backlog", assignee: "", priority: PRIORITIES.includes(fm.orbit_priority) ? fm.orbit_priority : "none",
+    permission: fm.orbit_permission || "team", editors: loginList(fm.orbit_editors), parentId: "", labels: Array.isArray(fm.orbit_labels) ? fm.orbit_labels.filter(v => typeof v === "string") : [],
+    project: String(fm.orbit_project || ""), cycle: String(fm.orbit_cycle || ""), due: String(fm.orbit_due || "").slice(0, 10), note: path,
+    decisionId: ID.test(fm.orbit_decision || "") ? fm.orbit_decision : "", blockedBy: Array.isArray(fm.orbit_blocked_by) ? fm.orbit_blocked_by.filter(v => ID.test(v)) : [], archived: fm.orbit_archived === true };
+  const makeRecord = (id, kind, assignees, values, source) => ({ id, kind: "task", nativeKind: kind, assignees, parentId: values.parentId || "", depth: 0,
+    values: { ...defaults, ...values, assignee: assignees[0] || "" }, source: { path, documentHash, editorHash, ...source }, heads: [documentHash], conflicts: {}, history: [] });
+  const personal = (isPersonalTaskPath(path) || fm.orbit_kind === "personal-tasks" || raw.includes("<!-- orbit-tasks:")) ? parsePersonalTasks(raw) : null;
+  if (personal) {
+    for (const task of personal.tasks) {
+      const { data } = task, text = task.text.replace(/\r\n/g, "\n").replace(/\n$/, "");
+      if (data.note && !safePath(data.note)) throw new Error("Personal task has an unsafe related-note path.");
+      if (Buffer.byteLength(text, "utf8") > 65536) throw new Error("A task block exceeds 64 KiB.");
+      const line = raw.slice(0, task.start).split("\n").length - 1;
+      records.push(makeRecord(data.id, "task", data.assignees, { ...data, description: task.description, note: data.note || "", rank: data.rank ?? line },
+        { line, endLine: line + text.split("\n").length - 1, primaryLine: raw.slice(0, task.primaryStart).split("\n").length - 1, blockId: `orbit-${data.id}`, text, hash: digest(text), checkbox: task.checkbox, checkStatus: checkState(task.checkbox), managed: true, personal: true, stable: true, structure: "task", section: task.section, headings: [], headingLink: "" }));
+    }
+    const start = raw.slice(0, personal.begin.start).split("\n").length - 1 - offset, end = raw.slice(0, personal.end.start).split("\n").length - 1 - offset;
+    for (let i = Math.max(0, start); i <= end && i < lines.length; i++) lines[i] = "";
+  }
+  const nodes = structuralBlocks(lines), assignedDocument = resolveAssignments(fm.orbit_assignees, members);
+  const firstLine = lines.findIndex(line => line.trim()), declaration = lines[firstLine] || "";
+  const declared = mentions(declaration, members);
+  const isDeclaration = !managed && !personal && declared.length && /^[\s,，;；、]*$/.test(replaceMentions(declaration, [], members));
+  if (isDeclaration) assignedDocument.push(...declared.filter(login => !assignedDocument.includes(login)));
+  let document = null;
+  if (!managed && !personal && (assignedDocument.length || documentTask) && body.trim()) {
+    document = { type: "document", start: 0, end: lines.length - 1, ownText: String(fm.orbit_title || path.split("/").at(-1).replace(/\.md$/i, "")), parent: null };
+    if (isDeclaration) { const index = nodes.findIndex(node => node.start === firstLine && node.type === "paragraph" && node.end === firstLine); if (index >= 0) nodes.splice(index, 1); }
+    nodes.unshift(document); for (const node of nodes.slice(1)) if (!node.parent) node.parent = document;
+  }
+  const maskedBody = maskLiterals(lines.join("\n")); let position = 0;
+  const assignmentLines = lines.map(line => { const masked = maskedBody.slice(position, position + line.length); position += line.length + 1; return masked; });
+  // Lines whose people and #decision tags belong to a node. The document is assigned only by frontmatter or its declaration.
+  for (const node of nodes) node.lines = node.type === "document" ? [] : node.type === "paragraph" ? Array.from({ length: node.end - node.start + 1 }, (_, index) => node.start + index) : [node.start];
+  // A list item owns its continuation paragraphs, so their mentions assign the item instead of adding a duplicate row.
+  for (const node of nodes) if (node.type === "paragraph" && node.parent?.type === "list") node.parent.lines.push(...node.lines);
+  const textOf = numbers => numbers.map(line => assignmentLines[line]).join("\n");
+  const claimed = (node, line) => { for (let parent = node.parent; parent; parent = parent.parent) if (parent.lines.includes(line)) return true; return false; };
+  const headingText = node => replaceMentions(node.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " "), [], members).replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim();
+  const headingLink = node => node.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim(); // Raw heading text as Obsidian links it.
+  let primaryFound = false;
+  const folded = new Set();
+  for (const node of nodes) {
+    const inherited = node.parent?.assigned || assignedDocument;
+    const assignmentText = textOf(node.lines), ownText = textOf(node.lines.filter(line => !claimed(node, line)));
+    const assigned = [...new Set([...inherited, ...mentions(assignmentText, members)])]; node.assigned = assigned;
+    const checkbox = node.checkbox ?? null, primary = lines[node.start], block = lines.slice(node.start, node.end + 1).join("\n");
+    const request = DECISION_TAG.test(assignmentText), ownRequest = DECISION_TAG.test(ownText);
+    const ownsAnchor = !["document", "blockquote"].includes(node.type), anchorText = node.type === "paragraph" ? node.ownText : primary;
+    const anchor = ownsAnchor ? /\s\^([A-Za-z0-9-]+)\s*$/.exec(anchorText)?.[1] || "" : "", markerId = ownsAnchor ? /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(anchorText)?.[1] : null;
+    const anchorLine = offset + node.start + (node.type === "paragraph" && anchor ? node.ownText.split("\n").length - 1 : 0);
+    const containerId = node.type === "document" ? fm.orbit_document_id : node.type === "blockquote" ? /<!--\s*orbit-container-id:([0-9a-f-]{36})\s*-->/.exec(primary)?.[1] : null;
+    const explicit = ID.test(containerId || "") ? containerId : anchor.startsWith("orbit-") && ID.test(anchor.slice(6)) ? anchor.slice(6) : ID.test(markerId || "") ? markerId : null;
+    if (managed && (checkbox === null || anchor !== `orbit-${fm.orbit_id}`)) continue;
+    if (managed && primaryFound) throw new Error("Task note has multiple primary anchors; preserve both and resolve before editing.");
+    if (checkbox === null && !assigned.length && !request && !(documentTask && node.type === "document")) continue;
+    const clean = node.ownText.replace(/^\[[^\]]\]\s+/, "").replace(/<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g, "").replace(/\s+\^[\w-]+\s*$/, "");
+    const key = `${path}\0${anchor || clean.replace(/\s+/g, " ").trim()}`, nth = duplicate.get(key) || 0; duplicate.set(key, nth + 1);
+    // A listed mention container (assigned document, section, list item or quote) already shows its whole text, so
+    // prose inside it is not listed again: its people join that container instead. Checkbox tasks, pinned blocks and
+    // #decision requests are still extracted, and a task never gains assignees this way. Counted above so surviving
+    // siblings keep their IDs.
+    let container = null;
+    if (!managed && checkbox === null && !explicit && !ownRequest) {
+      let parent = node.parent; while (parent && !parent.record) parent = parent.parent;
+      if (parent && ["mention", "request"].includes(parent.record.nativeKind)) container = parent;
+    }
+    if (container) {
+      for (const login of mentions(ownText, members)) if (!container.record.assignees.includes(login)) folded.add(container), (container.folded ||= new Set()).add(login);
+      continue;
+    }
+    // A block that only inherits people is already inside its assigned parent's text. Count it above so surviving
+    // siblings keep their IDs, but list it only when pinned (comments, decisions or history may reference it).
+    if (!managed && checkbox === null && node.type !== "document" && !explicit && !ownRequest && !mentions(ownText, members).length) continue;
+    if (Buffer.byteLength(block, "utf8") > 65536) throw new Error("A candidate block exceeds 64 KiB; split it before indexing.");
+    const id = managed ? fm.orbit_id : explicit || stableId(`${key}\0${nth}`), assignees = managed ? assignedDocument : assigned;
+    const inlineStatus = /<!--\s*orbit-status:([a-z-]+)\s*-->/.exec(primary)?.[1], checkStatus = checkState(checkbox);
+    const wholeTask = documentTask && node.type === "document";
+    let status = (managed || wholeTask) && STATES.includes(fm.orbit_status) ? fm.orbit_status : STATES.includes(inlineStatus) ? inlineStatus : checkStatus;
+    if (!managed && checkbox !== null && /x/i.test(checkbox)) status = "done";
+    let lead = replaceMentions(clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, ""), [], members);
+    if (node.type === "blockquote" || node.parent?.type === "blockquote") lead = lead.replace(/^\s*\[![^\]\s]+\][+-]?\s+(?=\S)/, ""); // A callout's title, not its [!type] marker.
+    lead = lead.replace(/^[\s:：,，;；、]+/, ""); // "- @alice ：每天…" is titled "每天…", not "：每天…".
+    const title = String(managed ? fm.orbit_title || clean : lead).replace(/\s+/g, " ").trim().slice(0, 300) || "Assignment";
+    const trail = []; for (let parent = node.parent; parent; parent = parent.parent) if (parent.type === "heading") trail.unshift(parent);
+    const target = node.type === "heading" ? node : trail.at(-1), priority = !managed && checkbox !== null ? emojiPriority(assignmentLines[node.start]) : "";
+    const record = makeRecord(id, wholeTask ? "document-task" : managed ? "task" : checkbox !== null ? "todo" : ownRequest || (node.type === "document" && fm.type === "decision") ? "request" : "mention", assignees,
+      { title, status, due: managed || wholeTask ? defaults.due : /📅\s*(\d{4}-\d\d-\d\d)/.exec(node.ownText)?.[1] || "", description: managed || wholeTask ? String(fm.orbit_description || "") : "",
+        note: managed ? String(fm.orbit_related_note || "") : path, parentId: managed || wholeTask ? String(fm.orbit_parent_id || "") : "", rank: Number.isFinite(fm.orbit_rank) ? fm.orbit_rank : offset + node.start, ...(priority ? { priority } : {}) },
+      { line: offset + node.start, primaryLine: offset + node.start, anchorLine, endLine: offset + node.end, blockId: anchor, text: block, hash: digest(block), checkbox, managed, documentTask: wholeTask, stable: Boolean(explicit || managed), checkStatus, structure: node.type,
+        headings: trail.map(headingText).filter(Boolean), headingLink: target ? headingLink(target) : "" });
+    node.record = record; records.push(record);
+    if (!managed && !explicit) provisional.push({ record, key, nth });
+    if (managed) primaryFound = true;
+  }
+  if (managed && !primaryFound) throw new Error("Task note is missing its matching primary checkbox anchor; no substitute task was selected.");
+  // People mentioned inside a listed container follow its own assignees, so member filters still find it.
+  for (const node of folded) node.record.assignees = [...new Set([...node.record.assignees, ...node.folded])];
+  // Reserve pinned IDs before allocating transient siblings, even when they moved or changed text.
+  const persistent = records.filter(record => record.source.stable).map(record => record.id), used = new Set(persistent);
+  if (used.size !== persistent.length) throw new Error("Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.");
+  for (const entry of provisional) {
+    let { nth } = entry; while (used.has(entry.record.id)) entry.record.id = stableId(`${entry.key}\0${++nth}`); used.add(entry.record.id);
+  }
+  for (const node of nodes) if (node.record && !managed && !node.record.source.documentTask) {
+    let parent = node.parent; while (parent && !parent.record) parent = parent.parent;
+    node.record.parentId = node.record.values.parentId = parent?.record.id || "";
+    node.record.depth = parent ? parent.record.depth + 1 : 0;
+  }
+  const byId = new Map(records.map(record => [record.id, record]));
+  for (const record of records) if (record.source.personal || record.source.documentTask) {
+    const seen = new Set([record.id]); let parent = byId.get(record.parentId);
+    while (parent) { if (seen.has(parent.id)) throw new Error("Task parents form a cycle."); seen.add(parent.id); record.depth++; parent = byId.get(parent.parentId); }
+  }
+  return linkChildren(records);
+}
+function patchBlock(raw, record, patch, promote = false, members = []) {
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n"; const lines = raw.split(/\r?\n/);
+  const source = record.source;
+  if (digest(raw) !== source.documentHash) throw new Error("Source document changed. Refresh before editing; no other identical paragraph was selected.");
+  const actual = lines.slice(source.line, source.endLine + 1).join("\n");
+  if (actual !== source.text || digest(actual) !== source.hash) throw new Error("Source paragraph changed. Refresh and review before editing.");
+  if (promote) throw new Error("Acceptance creates a separate personal task; original prose is not converted.");
+  if (source.structure === "document") throw new Error("Edit this structural container in its source; accept it without rewriting the original.");
+  if (source.structure === "blockquote") {
+    if (Object.keys(patch).length) throw new Error("Edit this structural container in its source; accept it without rewriting the original.");
+    if (!source.stable) lines[source.line] += ` <!-- orbit-container-id:${record.id} -->`;
+    return lines.join(eol);
+  }
+  const blockLines = actual.split("\n"), primaryIndex = (source.primaryLine ?? source.line) - source.line;
+  let block = blockLines[primaryIndex];
+  if (patch.title !== undefined) {
+    // Keep the mentions as written: a broadcast stays @all instead of expanding to today's roster.
+    const assigned = [...new Set(mentionSpans(block, members).map(span => span.all ? "all" : span.login))];
+    if (typeof patch.title !== "string" || !patch.title.trim() || /[\r\n]/.test(patch.title)) throw new Error("Task titles must be one nonempty line.");
+    const marker = /^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1] || /^(\s*#{1,6}\s+|(?:\s*> ?)+|\s*(?:[-*+]|\d+[.)])\s+)/.exec(block)?.[1] || "";
+    const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
+    const metadata = [...block.matchAll(/\s*<!--\s*orbit-(?:status:[a-z-]+|id:[0-9a-f-]{36})\s*-->/g)].map(match => match[0]).join("");
+    block = `${marker}${patch.title.trim()}${metadata}${anchor}`;
+    if (!source.managed) block = replaceMentions(block, assigned, members);
+  }
+  if (patch.assignees !== undefined || patch.assignee !== undefined) block = replaceMentions(block, loginList(patch.assignees ?? patch.assignee), members);
+  if (patch.status !== undefined) {
+    if (!STATES.includes(patch.status)) throw new Error("Unknown task status.");
+    if (!/^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/.test(block)) throw new Error("Accept this candidate as a native task before changing status.");
+    block = block.replace(/^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/, `$1[${patch.status === "done" ? "x" : " "}]`).replace(/\s*<!--\s*orbit-status:[a-z-]+\s*-->/g, "");
+    if (!["todo", "done"].includes(patch.status)) {
+      const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
+      block = `${anchor ? block.slice(0, -anchor.length) : block} <!-- orbit-status:${patch.status} -->${anchor}`;
+    }
+  }
+  const anchorIndex = source.blockId ? (source.anchorLine ?? source.primaryLine ?? source.line) - source.line : primaryIndex;
+  let anchored = anchorIndex === primaryIndex ? block : blockLines[anchorIndex];
+  const existingAnchor = /\s\^([\w-]+)\s*$/.exec(anchored);
+  if (!existingAnchor) anchored = `${anchored.trimEnd()} ^orbit-${record.id}`;
+  else if (existingAnchor[1] !== `orbit-${record.id}` && !actual.includes(`orbit-id:${record.id}`)) anchored = `${anchored.slice(0, existingAnchor.index).trimEnd()} <!-- orbit-id:${record.id} -->${existingAnchor[0]}`;
+  blockLines[primaryIndex] = block; blockLines[anchorIndex] = anchored;
+  lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
+  return lines.join(eol);
+}
+module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
+
+},
+"orbit-collab-core/personal-tasks.js": (module, exports) => {
+"use strict";
+// This module owns only delimited task blocks. Text outside those blocks is never regenerated.
+const { createHash } = require("node:crypto");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+// core.js loads markdown.js, which loads this module; look the helper up at call time so the cycle never sees a
+// half-initialized core.
+const safeNotePath = path => __orbitUse("orbit-collab-core/core.js").safeNotePath(path);
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
+const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Canceled"];
+const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", META = "<!-- orbit-meta -->";
+// Generated lines are a shared data format: every member's device must write identical bytes, so these labels
+// and the comment clock (team time, UTC+08:00) never follow the local UI language or time zone.
+const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", documents: "文档", source: "来源", comments: "评论", deleted: "（已删除）" });
+const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
+// The one neutral line in Orbit-managed member files (任务与待办.md, 个人看板.md); vault data, not UI text.
+const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
+const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
+const hash = text => createHash("sha256").update(text).digest("hex");
+const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
+const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
+const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
+function noteLink(label, path, fragment = "") { return `[${linkLabel(label)}](${path ? encodeTarget(path) : ""}${fragment ? `#${fragment}` : ""})`; }
+// One readable line under the checkbox; machine data stays in the metadata comment. Same-note parents use a block link
+// that survives status moves; other notes are linked by vault path so Obsidian can update them on rename.
+function metaLine(data, context = {}) {
+  const parts = [], parent = data.parentId ? context.parent : null;
+  if (parent?.title) parts.push(`${LABEL.parent}：${parent.blockId ? noteLink(parent.title, parent.path && parent.path !== context.path ? parent.path : "", `^${parent.blockId}`) : parent.path ? noteLink(parent.title, parent.path) : linkLabel(parent.title)}`);
+  if (data.assignees.length) parts.push(`${LABEL.assignees}：${data.assignees.map(login => `@${login}`).join(" ")}`);
+  if (PRIORITY_LABEL[data.priority]) parts.push(`${LABEL.priority}：${PRIORITY_LABEL[data.priority]}`);
+  if (data.due) parts.push(`${LABEL.due}：${data.due}`);
+  // Linked documents stay readable links in the member file: 文档：[name](path) · [name](path).
+  if (data.links?.length) parts.push(`${LABEL.documents}：${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path)).join(" · ")}`);
+  if (data.sourceId && data.note) {
+    const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
+    const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
+    // Obsidian matches heading links after replacing its reserved link characters with spaces.
+    const target = heading.replace(/%%|\[\[|\]\]|[#|^\\:[\]]/g, " ").replace(/\s+/g, " ").trim();
+    parts.push(`${LABEL.source}：${noteLink(shown ? `${name} › ${shown}` : name, data.note, data.sourceBlock ? `^${data.sourceBlock}` : target ? encodeTarget(target) : "")}`);
+  }
+  return parts.length ? `${parts.join(" · ")} ${META}` : "";
+}
+// True when a task block's meta line names its parent with another title than `title` (the parent was renamed since).
+function staleParentLabel(text, title) {
+  const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row)), prefix = `${LABEL.parent}：`;
+  if (!line?.startsWith(prefix) || typeof title !== "string" || !title) return false;
+  const shown = line.slice(prefix.length);
+  return !(shown.startsWith(`[${linkLabel(title)}](`) || shown.startsWith(`${linkLabel(title)} · `) || shown.startsWith(`${linkLabel(title)} ${META}`));
+}
+function parentContext(parsed, data, context = {}) {
+  if (!data.parentId || context.parent !== undefined) return context;
+  const parent = parsed?.tasks.find(task => task.data.id === data.parentId);
+  return { ...context, parent: parent ? { title: parent.data.title, path: context.path || "", blockId: `orbit-${parent.data.id}` } : null };
+}
+// The meta line lives between the checkbox and the first managed region. Insert it only there and never touch a
+// handwritten line; ambiguous copies are left alone.
+function metaEdit(block, task, meta, eol) {
+  const from = task.primaryEnd - task.start, region = /^<!-- orbit-(?:content|comments):begin\b/m.exec(block.slice(from));
+  const to = region ? from + region.index : task.closeStart - task.start;
+  const hits = [...block.slice(from, to).matchAll(/^[^\r\n]*<!-- orbit-meta -->\r?$/gm)];
+  if (hits.length > 1) return null;
+  if (hits.length) {
+    const start = from + hits[0].index; let end = start + hits[0][0].length; if (block[end] === "\n") end++;
+    const text = meta ? `${meta}${eol}` : "";
+    return block.slice(start, end) === text ? null : { start, end, text };
+  }
+  if (!meta) return null;
+  const previous = block.slice(0, to).replace(/\r?\n$/, ""), blank = !previous.slice(previous.lastIndexOf("\n") + 1).trim();
+  return { start: to, end: to, text: blank ? `${meta}${eol}` : `${eol}${meta}${eol}` };
+}
+function stableJson(value) {
+  const sorted = item => Array.isArray(item) ? item.map(sorted) : item && typeof item === "object"
+    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, sorted(item[key])])) : item;
+  return JSON.stringify(sorted(value)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+}
+function isPersonalTaskPath(path) { return /^团队\/成员与分工\/[^/]+\/任务与待办\.md$/.test(path); }
+function validateMetadata(data) {
+  if (!data || data.version !== 1 || !ID.test(data.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
+  if (!STATUSES.includes(data.status)) throw new Error("Personal task has an unsupported orbit_status.");
+  if (!LOGIN.test(data.owner || "") || typeof data.title !== "string" || !data.title.trim() || data.title.length > 300 || /[\r\n\0]/.test(data.title)) throw new Error("Invalid personal task owner or title.");
+  for (const field of ["assignees", "editors"]) if (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(login => !LOGIN.test(login))) throw new Error(`Invalid personal task ${field}.`);
+  if (!["team", "participants", "owner"].includes(data.permission) || !["none", "low", "medium", "high", "urgent"].includes(data.priority)) throw new Error("Invalid personal task priority or permission.");
+  if (data.parentId !== undefined && (typeof data.parentId !== "string" || (data.parentId && !ID.test(data.parentId)))) throw new Error("Invalid personal task parentId.");
+  for (const field of ["project", "cycle", "due", "note", "decisionId", "sourceId", "sourceBlock", "sourceHeading"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 1024 || data[field].includes("\0"))) throw new Error(`Invalid personal task ${field}.`);
+  for (const field of ["decisionId", "sourceId"]) if (data[field] && !ID.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
+  for (const field of ["labels", "blockedBy"]) if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(value => typeof value !== "string" || value.length > 100 || (field === "blockedBy" && !ID.test(value))))) throw new Error(`Invalid personal task ${field}.`);
+  // Optional linked documents. Older builds ignore the field and keep it when they rewrite the metadata.
+  if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(path => !safeNotePath(path)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
+  // Optional linked mentions (Orbit Collab 0.0.6): candidate IDs in the member's chosen order. Builds before 0.0.6 do
+  // not read the field, and keep it when they rewrite the metadata ({ ...data, ...patch }).
+  if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
+  if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
+  if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
+}
+function uniqueLine(raw, text, required = true) {
+  let fence = null;
+  const hits = [...raw.matchAll(/^.*$/gm)].filter(match => {
+    const line = match[0].replace(/\r$/, ""), marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) { if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null; return false; }
+    if (marker) { fence = marker[1]; return false; }
+    return line === text;
+  });
+  if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+  if (!hits[0]) return null;
+  const end = hits[0].index + hits[0][0].length;
+  return { start: hits[0].index, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+}
+function contentRange(block) {
+  const begin = uniqueLine(block, "<!-- orbit-content:begin -->", false), end = uniqueLine(block, "<!-- orbit-content:end -->", false);
+  if (Boolean(begin) !== Boolean(end) || (begin && begin.end > end.start)) throw new Error("Invalid task content delimiters; preserve the manual text.");
+  return begin ? { start: begin.end, end: end.start } : null;
+}
+function commentRange(block, id) {
+  const openings = [...block.matchAll(/^<!-- orbit-comments:begin ([0-9a-f-]{36}) ([0-9a-f]{64}) -->\r?$/gm)];
+  const end = uniqueLine(block, `<!-- orbit-comments:end ${id} -->`, false);
+  if (!openings.length && !end) return null;
+  if (openings.length !== 1 || openings[0][1] !== id || !end) throw new Error("Invalid projected comment delimiters.");
+  const match = openings[0], start = match.index, from = start + match[0].length + (block[start + match[0].length] === "\n" ? 1 : 0);
+  if (from > end.start || hash(block.slice(from, end.start)) !== match[2]) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
+  return { start, end: end.end, from, to: end.start };
+}
+function parsePersonalTasks(raw) {
+  const begin = uniqueLine(raw, BEGIN, false), end = uniqueLine(raw, END, false);
+  if (!begin && !end) return null;
+  if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
+  const headings = [...raw.slice(begin.end, end.start).matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
+  if (headings.length !== STATUSES.length || headings.some((heading, index) => heading.status !== STATUSES[index])) throw new Error("Personal task status headings are missing, duplicated or out of order.");
+  const tasks = [], ids = new Set();
+  const markers = [...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
+  if ([...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
+  for (const match of markers) {
+    const data = JSON.parse(match[1]); validateMetadata(data);
+    if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
+    const start = begin.end + match.index, metadataEnd = start + match[0].length + 1;
+    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`);
+    if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
+    const section = headings.findLast(heading => heading.start < start);
+    if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
+    const block = raw.slice(start, close.end), inner = raw.slice(metadataEnd, close.start);
+    const anchors = [...inner.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
+    if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
+    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchors[0][0]);
+    if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
+    uniqueLine(inner, anchors[0][0].split(/\r?\n/)[0]); // A code example cannot substitute for the primary checkbox.
+    const content = contentRange(block), primaryOffset = metadataEnd + anchors[0].index - start;
+    if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
+    tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
+      primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchors[0][0].trimEnd().length,
+      checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
+  }
+  const endings = [...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
+  if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
+  return { begin, end, headings, tasks };
+}
+function emptyRegion(eol = "\n") {
+  return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
+}
+function metadataLine(data) { validateMetadata(data); return `<!-- orbit-task:${stableJson(data)} -->`; }
+function taskBlock(data, content = "", eol = "\n", context = {}) {
+  if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(content)) throw new Error("Task content contains reserved managed delimiters.");
+  const meta = metaLine(data, context);
+  return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
+}
+function insertBlock(raw, block, status) {
+  const parsed = parsePersonalTasks(raw), index = STATUSES.indexOf(status);
+  if (!parsed || index < 0) throw new Error("Missing task region or invalid status.");
+  const at = parsed.headings[index + 1]?.start ?? parsed.end.start;
+  const eol = eolOf(raw);
+  return raw.slice(0, at) + block + eol + raw.slice(at);
+}
+function appendTask(raw, data, content = "", context = {}) {
+  const eol = eolOf(raw);
+  if (!parsePersonalTasks(raw)) raw += `${raw && !raw.endsWith("\n") ? eol : ""}${eol}${emptyRegion(eol)}`;
+  const parsed = parsePersonalTasks(raw);
+  if (parsed.tasks.some(task => task.data.id === data.id)) throw new Error("Task already exists; nothing was overwritten.");
+  return insertBlock(raw, taskBlock(data, content, eol, parentContext(parsed, data, context)), data.status);
+}
+function updatePersonalTask(raw, id, patch, context = {}) {
+  const parsed = parsePersonalTasks(raw), task = parsed?.tasks.find(item => item.data.id === id);
+  if (!task) throw new Error("Personal task no longer exists.");
+  const eol = eolOf(raw), data = { ...task.data, ...patch };
+  delete data.description; delete data.assignee;
+  if (patch.assignee !== undefined && patch.assignees === undefined) data.assignees = patch.assignee ? [patch.assignee] : [];
+  let block = task.text; const edits = [];
+  if (patch.description !== undefined) {
+    if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(patch.description)) throw new Error("Task content contains reserved managed delimiters.");
+    const range = contentRange(block); if (!range) throw new Error("Task content region is missing; preserve its manual text.");
+    edits.push({ ...range, text: patch.description.replace(/\r?\n/g, eol) + eol });
+  }
+  // Replace only the primary checkbox line, never any subordinate checklist or prose.
+  if (patch.title !== undefined || patch.status !== undefined) {
+    const start = task.primaryStart - task.start, end = task.primaryEnd - task.start;
+    edits.push({ start, end, text: `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${id}` });
+  }
+  const meta = metaEdit(block, task, metaLine(data, parentContext(parsed, data, context)), eol);
+  if (meta) edits.push(meta);
+  for (const edit of edits.sort((a, b) => b.start - a.start)) block = block.slice(0, edit.start) + edit.text + block.slice(edit.end);
+  block = metadataLine(data) + eol + block.slice(task.metadataEnd - task.start);
+  if (data.status !== task.section) {
+    // Take the separator line that insertion added with the block, so repeated moves do not pile up blank lines.
+    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
+    return insertBlock(raw.slice(0, task.start) + raw.slice(end), block, data.status);
+  }
+  return raw.slice(0, task.start) + block + raw.slice(task.end);
+}
+function projectComments(comments, taskId, eol = "\n") {
+  const items = comments.filter(record => record.values.taskId === taskId);
+  if (items.some(record => Object.keys(record.conflicts || {}).length)) throw new Error("Resolve comment conflicts before projection.");
+  const byId = new Map(items.map(record => [record.id, record]));
+  const depth = (record, seen = new Set()) => {
+    if (seen.has(record.id)) throw new Error("Comment parents form a cycle."); seen.add(record.id);
+    const parent = record.values.parentId;
+    if (!parent) return 0;
+    if (!byId.has(parent)) throw new Error("Comment parent is missing or belongs to another task.");
+    return 1 + depth(byId.get(parent), seen);
+  };
+  for (const record of items) depth(record);
+  const children = new Map();
+  for (const record of items) { const parent = record.values.parentId || ""; if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
+  for (const list of children.values()) list.sort((a, b) => createdAt(a).localeCompare(createdAt(b)) || a.id.localeCompare(b.id));
+  // Deleted comments are omitted; one keeps a bare placeholder only while live replies still hang below it.
+  const visible = new Map(), shown = record => {
+    if (!visible.has(record.id)) visible.set(record.id, !record.values.deleted || (children.get(record.id) || []).some(shown));
+    return visible.get(record.id);
+  };
+  const lines = [];
+  const emit = (parent = "", level = 0) => {
+    for (const record of children.get(parent) || []) {
+      const value = record.values, indent = "  ".repeat(level);
+      if (!LOGIN.test(value.owner || "") || typeof value.text !== "string") throw new Error("Invalid journal comment projection.");
+      if (!shown(record)) continue;
+      if (value.deleted) lines.push(`${indent}- ${LABEL.deleted}`);
+      else {
+        const time = teamTime(createdAt(record)), head = `${indent}- @${value.owner}${time ? ` · ${time}` : ""}：`, rows = commentRows(value.text);
+        if (/^\s*(?:`{3,}|~{3,}|\$\$|#{1,6}\s|[-*+]\s|\d+[.)]\s|>)/.test(rows[0])) lines.push(head, `${indent}  `, ...rows.map(line => `${indent}  ${line}`));
+        else lines.push(`${head}${rows[0]}`, ...rows.slice(1).map(line => `${indent}  ${line}`));
+      }
+      emit(record.id, level + 1);
+    }
+  };
+  emit(); return lines.length ? `${LABEL.comments}：${eol}${lines.join(eol)}${eol}` : "";
+}
+function createdAt(record) {
+  const history = Array.isArray(record.history) ? record.history : [];
+  const at = (history.find(event => Array.isArray(event.parents) && !event.parents.length) || history[0])?.at;
+  return typeof at === "string" ? at : "";
+}
+function teamTime(at) { const time = Date.parse(at); return Number.isFinite(time) ? new Date(time + TEAM_OFFSET_MS).toISOString().slice(0, 16).replace("T", " ") : ""; }
+function commentRows(text) {
+  // Escape managed delimiters and this task's anchor; close a dangling fence so it cannot hide the delimiters below.
+  const rows = text.replace(/\r\n?/g, "\n").replace(/<!--/g, "&lt;!--").replace(/\^(orbit-[0-9a-f-]{36}[ \t]*)$/gm, "&#94;$1").split("\n");
+  let fence = null;
+  for (const row of rows) {
+    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(row); if (!marker) continue;
+    if (!fence) fence = marker[1]; else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+  }
+  if (fence) rows.push(fence);
+  return rows;
+}
+function syncComments(raw, id, comments) {
+  const task = parsePersonalTasks(raw)?.tasks.find(item => item.data.id === id);
+  if (!task) throw new Error("Personal task no longer exists.");
+  const eol = eolOf(raw), projected = projectComments(comments, id, eol), range = commentRange(task.text, id), content = contentRange(task.text);
+  if (range && content && range.start < content.end && range.end > content.start) throw new Error("Projected comments overlap user-editable content; nothing was overwritten.");
+  if (range && task.primaryStart - task.start >= range.start && task.primaryStart - task.start < range.end) throw new Error("Projected comments overlap the primary checkbox.");
+  const next = `<!-- orbit-comments:begin ${id} ${hash(projected)} -->${eol}${projected}<!-- orbit-comments:end ${id} -->${eol}`;
+  if (range && task.text.slice(range.start, range.end) === next) return raw;
+  if (!range && !projected) return raw;
+  const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
+  return raw.slice(0, start) + next + raw.slice(end);
+}
+module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
 
 },
 "orbit-collab-core/comment-anchor.js": (module, exports) => {
@@ -9387,441 +10221,140 @@ function commentTopic(values) {
 module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash };
 
 },
-"orbit-collab-core/git-history.js": (module, exports) => {
+"orbit-collab-core/path-moves.js": (module, exports) => {
 "use strict";
+// Where documents went. Moves come from Git (renames in the vault's history, found by rename detection) and from this
+// session's vault "rename" events, which arrive before Orbit Sync commits them. resolve(path) follows a path that no
+// longer exists to where its document lives now, so task links, comment anchors, decision links and review pages follow
+// renames without rewriting their records; history(path) lists the moves that led to a document, for item histories.
+// Everything here is derived and read-only: nothing is written to the vault.
+const { GitHistory, gitBinary, watchHead, movesOf } = __orbitUse("orbit-collab-core/git-history.js");
+const { hiddenPath } = __orbitUse("orbit-collab-core/markdown.js");
 
-// Read-only Git access for the activity feed: rev-parse, cat-file, merge-base, log, diff and blame only.
-// Revisions are validated hex SHAs (or HEAD); paths follow "--" or "<sha>:". Nothing here writes to the repository.
-const childProcess = require("node:child_process");
-const fs = require("node:fs");
-const paths = require("node:path");
-const { loginFromEmail } = __orbitUse("orbit-collab-core/core.js");
+const MAX_STEPS = 64;
+// Moves are ordered by `seq`, never by `at` (each member's own author clock, which may be minutes off): Git moves in
+// Git's topological order, a session move after every Git move known when it happened, session moves in event order.
+const SESSION_SLOTS = 1e6;
+const within = (path, folder) => path === folder || path.startsWith(`${folder}/`);
 
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const MARK = "ORBIT-COMMIT";
-const SMALL = 1048576, LARGE = 64 * 1048576, MAX_RANGES = 200;
-// A spawned Git must read the vault repository, never one named by Obsidian's inherited environment.
-const INHERITED = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"];
-function gitEnv() {
-  const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", LANG: "C" };
-  for (const name of INHERITED) delete env[name];
-  return env;
-}
-function revision(value, head = true) {
-  if ((head && value === "HEAD") || (typeof value === "string" && SHA.test(value))) return value;
-  throw new TypeError("Invalid Git revision.");
-}
-function repoPath(value) {
-  if (typeof value !== "string" || !value || value.length > 4096 || /[\0\r\n]/.test(value) || value.startsWith("/")
-    || value.split("/").some(part => !part || part === "." || part === "..")) throw new TypeError("Invalid repository path.");
-  return value;
-}
-function blobSpec(value) {
-  const at = typeof value === "string" ? value.indexOf(":") : -1;
-  if (at < 0) return revision(value, false);
-  revision(value.slice(0, at)); repoPath(value.slice(at + 1)); return value;
-}
-const statusOf = letter => letter === "C" ? "A" : "ADMRT".includes(letter) ? letter : "";
-const zero = sha => /^0+$/.test(sha) ? "" : sha;
-function gitFailure(command, error, stderr = "") {
-  const detail = String(stderr || "").trim().split(/\r?\n/)[0].slice(0, 200);
-  const reason = error?.code === "ENOENT" ? "could not start Git" : error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "exceeded its output limit"
-    : error?.killed || error?.signal ? "timed out" : `failed${Number.isInteger(error?.code) ? ` with exit code ${error.code}` : ""}`;
-  return Object.assign(new Error(`git ${command} ${reason}${detail ? `: ${detail}` : "."}`), { code: error?.code ?? null });
-}
-const disposedError = () => Object.assign(new Error("The Git history reader was disposed."), { code: "ORBIT_GIT_DISPOSED" });
-const unexpected = command => new Error(`Unexpected git ${command} output.`);
-// -z output is positional: a header or status token is never confused with a path, whatever bytes the path holds.
-// With details, the header also holds the parents and the whole message (Git refuses NUL bytes in messages).
-function parseLog(text, details = false) {
-  const tokens = text.split("\0"), commits = []; let current = null;
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i].replace(/^\n+/, "");
-    if (!token) continue;
-    if (token === MARK) {
-      const [sha, email = "", time = "", parents = "", message = ""] = tokens.slice(i + 1, i + (details ? 6 : 4)); i += details ? 5 : 3;
-      if (!SHA.test(sha || "")) throw unexpected("log");
-      current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, paths: [] };
-      if (details) Object.assign(current, { parents: parents.split(" ").filter(parent => SHA.test(parent)), message: String(message).slice(0, 65536) });
-      commits.push(current); continue;
+class PathMoves {
+  // options: { app, actor: () => login | null, onChange: () => void, git (a GitHistory, for tests) }
+  constructor({ app, actor = () => null, onChange = () => {}, git = null } = {}) {
+    this.app = app; this.actor = actor; this.onChange = onChange; this.git = git;
+    this.moves = []; this.keys = new Set(); this.head = null; this.disposed = false; this.running = null; this.again = false;
+    this.gitCount = 0; this.sessionCount = 0;
+    // Readers of the same Git changes (document-lifecycle.js): one log per head change serves both.
+    this.readers = new Set();
+  }
+  // Calls reader(commits, { full, base, head, git }) with the raw changes (git-history.js `changes`) of every range this
+  // instance reads, oldest first; `full` when the read started from the root (the first read, or rewritten history).
+  // Returns an unsubscribe function.
+  watch(reader) { this.readers.add(reader); return () => this.readers.delete(reader); }
+  async start() {
+    const root = this.app?.vault?.adapter?.getBasePath?.();
+    if (!this.git && typeof root === "string" && root) this.git = new GitHistory({ root, gitPath: await gitBinary(this.app) });
+    // Session renames (folders included): what the member just did, before any commit names it.
+    if (typeof this.app?.vault?.on === "function") {
+      this.ref = this.app.vault.on("rename", (file, oldPath) => this.noteRename(oldPath, file?.path, Array.isArray(file?.children)));
     }
-    const match = /^([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[1]);
-    const first = tokens[++i], second = two ? tokens[++i] : "";
-    if (!match || !current || !first || second === undefined || (two && !second)) throw unexpected("log");
-    const status = statusOf(match[1]);
-    if (status) current.paths.push({ status, path: two ? second : first, oldPath: status === "A" ? "" : first });
+    if (root && this.git) this.stopWatch = watchHead({ root, onChange: () => this.refresh() });
+    await this.refresh();
   }
-  return commits;
-}
-// fileLog output: a header of five positional tokens (an empty body stays a token), then status entries of that commit.
-function parseFileLog(text) {
-  const tokens = text.split("\0"), commits = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i].replace(/^\n+/, "");
-    if (token === MARK) {
-      const [sha, email = "", time = "", subject = "", body = ""] = tokens.slice(i + 1, i + 6); i += 5;
-      if (!SHA.test(sha || "")) throw unexpected("log");
-      commits.push({ sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, subject: subject.trim(),
-        assisted: /^Assisted-by:/mi.test(body), path: "", oldPath: "" });
-      continue;
-    }
-    const match = /^([ACDMRT])\d*$/.exec(token), current = commits.at(-1);
-    if (!match || !current) continue;
-    const two = "RC".includes(match[1]), first = tokens[++i] || "", second = two ? tokens[++i] || "" : "";
-    if (!current.path) { current.path = two ? second : first; current.oldPath = two ? first : ""; }
+  // Adds one move. Session moves carry no commit; the commit that later records the same move does not add it again.
+  add(move) {
+    const key = `${move.from}\0${move.to}\0${move.sha || ""}`, sessionKey = `${move.from}\0${move.to}\0`;
+    if (this.keys.has(key) || (move.sha && this.keys.has(sessionKey) && this.moves.some(item => !item.sha && item.from === move.from && item.to === move.to && Math.abs(item.at - move.at) < 6 * 3600000))) return false;
+    move.seq = move.sha ? ++this.gitCount * SESSION_SLOTS : this.gitCount * SESSION_SLOTS + (++this.sessionCount % SESSION_SLOTS || 1);
+    this.keys.add(key); this.moves.push(move); return true;
   }
-  return commits;
-}
-// Numstat with -z: "added\tremoved\tpath", or "added\tremoved\t" followed by the old and new paths of a rename.
-function parseNumstat(text) {
-  const tokens = text.split("\0"), counts = new Map(); let sha = "";
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i].replace(/^\n+/, "");
-    if (token === MARK) { sha = tokens[++i] || ""; continue; }
-    const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(token);
-    if (!match || !SHA.test(sha)) continue;
-    if (!match[3]) i += 2;
-    if (!counts.has(sha)) counts.set(sha, { added: match[1] === "-" ? 0 : Number(match[1]), removed: match[2] === "-" ? 0 : Number(match[2]) });
+  noteRename(from, to, folder = false) {
+    if (this.disposed || typeof from !== "string" || typeof to !== "string" || !from || !to || from === to || (hiddenPath(from) && hiddenPath(to))) return;
+    if (this.add({ sha: null, login: this.actor?.() || null, email: "", at: Date.now(), from, to, folder })) this.changed();
   }
-  return counts;
-}
-function parseRaw(text) {
-  const tokens = text.split("\0"), changes = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i].replace(/^\n+/, "");
-    if (!token) continue;
-    const match = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[5]);
-    const first = tokens[++i], second = two ? tokens[++i] : "";
-    if (!match || !first || second === undefined || (two && !second)) throw unexpected("diff");
-    const status = statusOf(match[5]);
-    if (!status) continue;
-    // A copy is an add: its source is never read as the old version.
-    const copy = match[5] === "C";
-    changes.push({ status, path: two ? second : first, oldPath: status === "A" ? "" : first, oldMode: copy ? "000000" : match[1], newMode: match[2],
-      oldBlob: copy ? "" : zero(match[3]), newBlob: zero(match[4]) });
+  changed() { try { this.onChange(); } catch { /* A listener never breaks the index. */ } }
+  // Reads new commits since the last head (all history the first time, or after history was rewritten).
+  refresh() {
+    if (this.disposed || !this.git) return Promise.resolve(false);
+    if (this.running) { this.again = true; return this.running; }
+    this.running = (async () => {
+      let added = false;
+      do {
+        this.again = false;
+        try {
+          if (!(await this.git.available())) break;
+          const head = await this.git.head();
+          if (!head || head === this.head) continue;
+          const base = this.head && await this.git.isAncestor(this.head, head) ? this.head : null;
+          const session = base ? null : this.moves.filter(move => !move.sha).sort((a, b) => a.seq - b.seq);
+          if (!base) { this.moves = [...session]; this.keys = new Set(this.moves.map(move => `${move.from}\0${move.to}\0`)); this.gitCount = 0; }
+          const commits = typeof this.git.changes === "function" ? await this.git.changes(base, head) : null;
+          for (const move of commits ? movesOf(commits) : await this.git.renames(base, head)) added = this.add(move) || added;
+          // After a full read, this session's moves come after the history they happened on, in their order.
+          if (session) session.forEach((move, index) => { move.seq = this.gitCount * SESSION_SLOTS + index + 1; });
+          this.head = head;
+          if (commits) for (const reader of [...this.readers]) { try { reader(commits, { full: !base, base, head, git: this.git }); } catch { /* A reader never breaks moves. */ } }
+        } catch { break; /* Moves stay as they were; the next head change retries. */ }
+      } while (this.again && !this.disposed);
+      if (added && !this.disposed) this.changed();
+      return added;
+    })().finally(() => { this.running = null; });
+    return this.running;
   }
-  return changes;
-}
-
-class GitHistory {
-  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576 } = {}) {
-    this.root = root; this.gitPath = gitPath; this.execFile = execFile; this.spawn = spawn;
-    this.timeout = Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 15000;
-    this.maxBlob = Number.isSafeInteger(maxBlob) && maxBlob >= 0 ? maxBlob : 1048576;
-    this.children = new Set(); this.disposed = false;
+  exists(path) { return Boolean(this.app?.vault?.getAbstractFileByPath?.(path)); }
+  // The moves that took the document at `path` away, each with the path it went to. `after` is a sequence number: the
+  // moves after it, earliest first (the next step of a chain); without it, the latest first (the path's most recent
+  // document). `since` (ms, the caller's clock) only filters the first step. A folder move carries every path below it.
+  departures(path, { after = null, since = null } = {}) {
+    return this.moves.filter(move => move.from === path || (move.folder && within(path, move.from)))
+      .filter(move => (after === null || move.seq > after) && (since === null || move.at >= since)).sort((a, b) => after === null ? b.seq - a.seq : a.seq - b.seq)
+      .map(move => ({ ...move, target: move.from === path ? move.to : `${move.to}${path.slice(move.from.length)}` }));
   }
-  ready() {
-    if (this.disposed) throw disposedError();
-    if (typeof this.root !== "string" || !paths.isAbsolute(this.root)) throw new TypeError("The Git history root must be an absolute vault path.");
-    if (typeof this.gitPath !== "string" || !this.gitPath.trim() || /[\0\r\n]/.test(this.gitPath)) throw new TypeError("Invalid Git binary.");
-  }
-  argv(args) { return ["-C", this.root, "-c", "core.quotepath=off", ...args]; }
-  run(args, { maxBuffer = SMALL, codes = [] } = {}) {
-    return new Promise((resolve, reject) => {
-      try { this.ready(); } catch (error) { reject(error); return; }
-      let child = null;
-      const done = (error, stdout, stderr) => {
-        if (child) this.children.delete(child);
-        if (this.disposed) return reject(disposedError());
-        const output = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? ""));
-        if (!error) return resolve({ code: 0, stdout: output });
-        if (Number.isInteger(error.code) && codes.includes(error.code)) return resolve({ code: error.code, stdout: output });
-        reject(gitFailure(args[0], error, stderr));
-      };
-      try { child = this.execFile(this.gitPath, this.argv(args), { encoding: "buffer", env: gitEnv(), maxBuffer, timeout: this.timeout, windowsHide: true }, done); }
-      catch (error) { reject(gitFailure(args[0], error)); return; }
-      if (child && !this.disposed) this.children.add(child);
-    });
-  }
-  async available() {
-    this.ready();
-    try {
-      const top = (await this.run(["rev-parse", "--show-toplevel"])).stdout.toString("utf8").trim();
-      // Never borrow a parent repository for a nested, unrelated vault.
-      if (!top || fs.realpathSync(paths.resolve(top)) !== fs.realpathSync(paths.resolve(this.root))) return false;
-      return Boolean(await this.head());
-    } catch (error) { if (this.disposed) throw error; return false; }
-  }
-  async head() {
-    const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { codes: [1] });
-    const sha = code ? "" : stdout.toString("utf8").trim();
-    return SHA.test(sha) ? sha : null;
-  }
-  async exists(sha) {
-    return (await this.run(["rev-parse", "--verify", "--quiet", `${revision(sha, false)}^{commit}`], { codes: [1] })).code === 0;
-  }
-  async isAncestor(a, b) {
-    return (await this.run(["merge-base", "--is-ancestor", revision(a), revision(b)], { codes: [1] })).code === 0;
-  }
-  async mergeBase(a, b) {
-    const { code, stdout } = await this.run(["merge-base", revision(a), revision(b)], { codes: [1] });
-    const sha = code ? "" : stdout.toString("utf8").trim().split("\n")[0];
-    return SHA.test(sha) ? sha : null;
-  }
-  // details: true adds `parents` (SHAs) and `message` (the full commit message, for editing-session trailers).
-  async log(base, head, { details = false } = {}) {
-    const format = details ? `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B` : `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
-    const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--name-status", "-z", "-M", "--no-color", "--no-show-signature",
-      format, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
-    return parseLog(stdout.toString("utf8"), details);
-  }
-  // Every commit reachable from HEAD that changed one path, oldest first, without following renames or simplifying
-  // history: { sha, email, login, at, status } (A, M, D, R or T; "merge" for a merge whose result for that path differs
-  // from every parent, i.e. a merge that wrote its own content there). Used to check who wrote a release record.
-  async pathHistory(path) {
-    const file = repoPath(path), format = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
-    const [plain, merges] = await Promise.all([
-      this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE }),
-      // --cc (dense combined) names the path only for merges that differ from all parents there.
-      this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE }),
-    ]);
-    const list = parseLog(plain.stdout.toString("utf8")).map(commit => ({ sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: commit.paths.find(entry => entry.path === file)?.status || "" }));
-    const tokens = merges.stdout.toString("utf8").split("\0");
-    for (let i = 0; i < tokens.length; i++) {
-      if (tokens[i].replace(/^\n+/, "") !== MARK) continue;
-      const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
-      if (!SHA.test(sha || "")) throw unexpected("log");
-      let changed = false;
-      while (i + 1 < tokens.length && tokens[i + 1].replace(/^\n+/, "") !== MARK) { if (tokens[i + 1].replace(/^\n+/, "") === file) changed = true; i++; }
-      if (changed) list.push({ sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, status: "merge" });
-    }
-    return list.sort((a, b) => a.at - b.at);
-  }
-  // Renames recorded by Git (non-merge commits, rename detection), oldest first: [{ sha, login, email, at, from, to }].
-  // base may be null for the whole history reachable from head.
-  async renames(base, head) {
-    const range = base ? `${revision(base)}..${revision(head)}` : revision(head);
-    const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--diff-filter=R", "-M", "--name-status", "-z", "--no-color", "--no-show-signature",
-      `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, range, "--"], { maxBuffer: LARGE });
-    const moves = [];
-    for (const commit of parseLog(stdout.toString("utf8"))) for (const entry of commit.paths) {
-      if (entry.status === "R" && entry.oldPath && entry.path && entry.oldPath !== entry.path) moves.push({ sha: commit.sha, login: commit.login, email: commit.email, at: commit.at, from: entry.oldPath, to: entry.path });
-    }
-    return moves;
-  }
-  // The newest first-parent ancestor of head committed at or before atMs (author time), or null: where a new device's
-  // 30-day activity backfill starts.
-  async commitBefore(head, atMs) {
-    if (!Number.isSafeInteger(atMs) || atMs < 0) throw new TypeError("Invalid time.");
-    const { stdout } = await this.run(["log", "-1", "--first-parent", "--no-color", "--no-show-signature", `--before=${Math.floor(atMs / 1000)}`, "--format=%H", revision(head), "--"]);
-    const sha = stdout.toString("utf8").trim();
-    return SHA.test(sha) ? sha : null;
-  }
-  // The oldest first-parent ancestor of head (the root commit), or null.
-  async rootOf(head) {
-    const { stdout } = await this.run(["log", "--first-parent", "--max-parents=0", "--no-color", "--no-show-signature", "--format=%H", revision(head), "--"]);
-    const sha = stdout.toString("utf8").trim().split("\n").at(-1);
-    return SHA.test(sha || "") ? sha : null;
-  }
-  // One page's history, newest first, following renames: author, time, subject, whether the message carries an
-  // Assisted-by trailer, the page's path in that commit and its added/removed line counts. Used by review histories.
-  async fileLog(path, limit = 60) {
-    const file = repoPath(path), count = Number.isSafeInteger(limit) ? Math.min(200, Math.max(1, limit)) : 60;
-    const common = ["log", "--follow", `-n${count}`, "-M", "-z", "--no-color", "--no-show-signature"];
-    const [names, stats] = await Promise.all([
-      this.run([...common, "--name-status", `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%s%x00%b`, "--", file], { maxBuffer: LARGE }),
-      this.run([...common, "--numstat", `--format=%x00${MARK}%x00%H`, "--", file], { maxBuffer: LARGE }),
-    ]);
-    const commits = parseFileLog(names.stdout.toString("utf8")), counts = parseNumstat(stats.stdout.toString("utf8"));
-    for (const commit of commits) Object.assign(commit, counts.get(commit.sha) || { added: 0, removed: 0 });
-    return commits;
-  }
-  // One note's commits, oldest first, following renames, in git.log's details shape ({ sha, email, login, at, parents,
-  // message, paths }; paths holds the note's entry, its earlier name in oldPath): the changes of the diff view. At most
-  // `limit` of the newest commits (up to 500).
-  async noteLog(path, limit = 200) {
-    const file = repoPath(path), count = Number.isSafeInteger(limit) ? Math.min(500, Math.max(1, limit)) : 200;
-    const { stdout } = await this.run(["log", "--follow", "--no-merges", `-n${count}`, "-M", "--name-status", "-z", "--no-color", "--no-show-signature",
-      `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B`, "HEAD", "--", file], { maxBuffer: LARGE });
-    return parseLog(stdout.toString("utf8"), true).reverse();
-  }
-  // paths (optional) limits the diff to those repository paths; give both names of a rename to keep it paired.
-  async diff(base, head, paths = []) {
-    const only = [...new Set(Array.from(paths || [], repoPath))];
-    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--", ...only.map(path => `:(literal)${path}`)], { maxBuffer: LARGE });
-    return parseRaw(stdout.toString("utf8"));
-  }
-  // A parent chain base -> ... -> head (oldest first, base excluded): consecutive entries are always parent and child,
-  // so a large batch can be analyzed in exact parts at commit boundaries.
-  async ancestry(base, head) {
-    const from = revision(base, false), to = revision(head, false);
-    const { stdout } = await this.run(["log", "--ancestry-path", "--topo-order", "-z", "--no-color", "--no-show-signature", "--format=%H %P", `${from}..${to}`, "--"], { maxBuffer: LARGE });
-    const parents = new Map();
-    for (const entry of stdout.toString("utf8").split("\0")) {
-      const [sha, ...rest] = entry.trim().split(" ");
-      if (SHA.test(sha || "")) parents.set(sha, rest.filter(parent => SHA.test(parent)));
-    }
-    const chain = [], seen = new Set(); let current = to;
-    while (current && current !== from && parents.has(current) && !seen.has(current)) {
-      seen.add(current); chain.push(current);
-      current = parents.get(current).find(parent => parent === from || parents.has(parent));
-    }
-    return current === from ? chain.reverse() : [];
-  }
-  // One cat-file process per call. check: true uses --batch-check and returns { present: true, size } instead of text.
-  blobs(specs, { check = false } = {}) {
-    return new Promise((resolve, reject) => {
-      let list;
-      try { this.ready(); list = [...new Set(Array.from(specs || [], blobSpec))]; } catch (error) { reject(error); return; }
-      const results = new Map();
-      if (!list.length) { resolve(results); return; }
-      let child;
-      try { child = this.spawn(this.gitPath, this.argv(["cat-file", check ? "--batch-check" : "--batch", "--buffer"]), { env: gitEnv(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }); }
-      catch (error) { reject(gitFailure("cat-file", error)); return; }
-      this.children.add(child);
-      let index = 0, pending = null, body = null, stderr = "", settled = false, timer = null;
-      const finish = error => {
-        if (settled) return; settled = true; clearTimeout(timer); this.children.delete(child);
-        if (error) { try { child.kill(); } catch { /* Already exited. */ } reject(error); } else resolve(results);
-      };
-      // Inactivity timeout: a large batch may stream for long, but a silent Git process never hangs the run.
-      const arm = () => { clearTimeout(timer); timer = setTimeout(() => finish(gitFailure("cat-file", { killed: true }, stderr)), this.timeout); };
-      const close = () => {
-        const { spec, type, size, keep, parts } = body; body = null; index++;
-        results.set(spec, type !== "blob" ? { missing: true } : keep ? { text: Buffer.concat(parts).subarray(0, size).toString("utf8") } : { tooLarge: true, size });
-      };
-      const take = chunk => {
-        const data = pending ? Buffer.concat([pending, chunk]) : chunk; pending = null;
-        let at = 0;
-        while (at < data.length) {
-          if (body) {
-            const count = Math.min(body.remaining, data.length - at);
-            if (body.keep) body.parts.push(data.subarray(at, at + count));
-            body.remaining -= count; at += count;
-            if (!body.remaining) close();
-            continue;
-          }
-          const newline = data.indexOf(10, at);
-          if (newline < 0) { pending = data.subarray(at); if (pending.length > 65536) throw unexpected("cat-file"); return; }
-          const header = data.toString("utf8", at, newline); at = newline + 1;
-          if (index >= list.length) throw unexpected("cat-file");
-          const spec = list[index];
-          if (/ (?:missing|ambiguous)$/.test(header)) { results.set(spec, { missing: true }); index++; continue; }
-          const match = /^(?:[0-9a-f]{40}|[0-9a-f]{64}) (\S+) (\d+)$/.exec(header);
-          if (!match) throw unexpected("cat-file");
-          const type = match[1], size = Number(match[2]);
-          if (check) { results.set(spec, type === "blob" ? { present: true, size } : { missing: true }); index++; continue; }
-          // Read past an oversized object without keeping its bytes.
-          body = { spec, type, size, remaining: size + 1, keep: type === "blob" && size <= this.maxBlob, parts: [] };
-        }
-      };
-      child.stdout.on("data", chunk => { if (settled) return; arm(); try { take(chunk); } catch (error) { finish(error); } });
-      child.stderr?.on("data", chunk => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
-      child.on("error", error => finish(gitFailure("cat-file", error, stderr)));
-      child.on("close", code => {
-        if (this.disposed) finish(disposedError());
-        else if (index < list.length || body) finish(gitFailure("cat-file", { code: Number.isInteger(code) && code ? code : null }, stderr));
-        else finish();
-      });
-      child.stdin.on("error", () => { /* Reported by close. */ });
-      arm(); child.stdin.end(`${list.join("\n")}\n`);
-    });
-  }
-  async blame(rev, path, lines) {
-    const target = revision(rev), file = repoPath(path);
-    const wanted = [...new Set(Array.from(lines || [], Number).filter(line => Number.isSafeInteger(line) && line > 0))].sort((a, b) => a - b);
-    const result = new Map();
-    if (!wanted.length) return result;
-    let ranges = [];
-    for (const line of wanted) { const last = ranges.at(-1); if (last && line === last[1] + 1) last[1] = line; else ranges.push([line, line]); }
-    if (ranges.length > MAX_RANGES) ranges = [[wanted[0], wanted.at(-1)]];
-    const { stdout } = await this.run(["blame", "--porcelain", "--no-textconv", ...ranges.flatMap(([from, to]) => ["-L", `${from},${to}`]), target, "--", file], { maxBuffer: LARGE });
-    const owners = new Map(), emails = new Map(); let current = null;
-    for (const line of stdout.toString("utf8").split("\n")) {
-      if (line.startsWith("\t")) continue;
-      const header = /^([0-9a-f]{40}|[0-9a-f]{64}) \d+ (\d+)(?: \d+)?$/.exec(line);
-      if (header) { current = header[1]; owners.set(Number(header[2]), current); }
-      else if (current && line.startsWith("author-mail ")) emails.set(current, line.slice(12).trim().replace(/^<|>$/g, ""));
-    }
-    for (const line of wanted) {
-      const sha = owners.get(line), email = sha ? emails.get(sha) || "" : "";
-      if (sha) result.set(line, { sha, email, login: loginFromEmail(email) });
-    }
-    return result;
-  }
-  dispose() {
-    this.disposed = true;
-    for (const child of this.children) { try { child.kill(); } catch { /* Already exited. */ } }
-    this.children.clear();
-  }
-}
-
-// Obsidian Git keeps gitPath device-local (app local storage) in current versions and in data.json in older ones.
-// A configured binary must be named git or git.exe and live outside the vault, so a synced setting cannot run a vault file.
-function inside(folder, target) {
-  const relative = paths.relative(paths.resolve(folder).toLowerCase(), paths.resolve(target).toLowerCase());
-  return !relative || (relative !== ".." && !relative.startsWith(`..${paths.sep}`) && !paths.isAbsolute(relative));
-}
-function trustedGit(value, app) {
-  if (typeof value !== "string" || !value.trim() || /[\0\r\n]/.test(value)) return null;
-  const candidate = value.trim();
-  if (!/^git(?:\.exe)?$/i.test(candidate.split(/[\\/]/).at(-1))) return null;
-  if (/^git(?:\.exe)?$/i.test(candidate)) return candidate;
-  if (!paths.isAbsolute(candidate)) return null;
-  try {
-    const base = app?.vault?.adapter?.getBasePath?.();
-    if (typeof base === "string" && base) {
-      const real = value => { try { return fs.realpathSync(value); } catch { return value; } };
-      if ([candidate, real(candidate)].some(target => [base, real(base)].some(folder => inside(folder, target)))) return null;
-    }
-  } catch { return null; }
-  return candidate;
-}
-async function gitBinary(app) {
-  try {
-    let value = null;
-    try { value = app?.loadLocalStorage?.("obsidian-git:gitPath"); } catch { value = null; }
-    if (typeof value !== "string" || !value.trim()) {
-      const dir = app?.vault?.configDir, adapter = app?.vault?.adapter;
-      if (typeof dir === "string" && dir && typeof adapter?.read === "function") {
-        try { value = JSON.parse(await adapter.read(`${dir}/plugins/obsidian-git/data.json`))?.gitPath; } catch { value = null; }
+  // Where the document that was at `path` lives now: `path` itself while it exists, else the end of its chain of moves
+  // that exists, else null. options: { since } (ms) skips moves before that time, for references written later.
+  // Every departure is tried: a file renamed and then moved with its folder leaves two moves out of its first path (the
+  // folder's names a path where it never was), and only one chain reaches it.
+  resolve(path, { since = null } = {}) {
+    if (typeof path !== "string" || !path) return null;
+    if (this.exists(path)) return path;
+    const seen = new Set([path]);
+    const follow = (current, after, depth) => {
+      if (depth >= MAX_STEPS) return null;
+      for (const move of this.departures(current, depth ? { after } : { since })) {
+        if (seen.has(move.target)) continue;
+        if (this.exists(move.target)) return move.target;
+        seen.add(move.target);
+        const found = follow(move.target, move.seq, depth + 1);
+        if (found) return found;
       }
+      return null;
+    };
+    return follow(path, null, 0);
+  }
+  // The moves that brought a document to `path`, oldest first: [{ from, to, at, login, sha }] (sha null for this session).
+  history(path) {
+    const chain = [], seen = new Set();
+    let current = path, before = Infinity;
+    for (let step = 0; step < MAX_STEPS && typeof current === "string" && !seen.has(current); step++) {
+      seen.add(current);
+      const move = this.moves.filter(item => item.seq < before && (item.to === current || (item.folder && within(current, item.to)))).sort((a, b) => b.seq - a.seq)[0];
+      if (!move) break;
+      before = move.seq;
+      const from = move.to === current ? move.from : `${move.from}${current.slice(move.to.length)}`;
+      chain.unshift({ from, to: current, at: move.at, login: move.login || null, sha: move.sha || null });
+      current = from;
     }
-    if (typeof value !== "string" || !value.trim()) return "git";
-    return trustedGit(value, app) || "git";
-  } catch { return "git"; }
+    return chain;
+  }
+  // Every known move in sequence order (Git topological order, then this session), as copies.
+  list() { return this.moves.slice().sort((a, b) => a.seq - b.seq).map(({ seq, ...move }) => move); }
+  dispose() {
+    this.disposed = true; this.stopWatch?.(); this.stopWatch = null;
+    if (this.ref) this.app?.vault?.offref?.(this.ref);
+    this.git?.dispose?.(); this.moves = []; this.keys.clear(); this.readers.clear();
+  }
 }
 
-function watchHead({ root, fs: files = fs, interval = 2000, onChange }) {
-  const io = files.promises || { stat: async file => files.statSync(file), readFile: async (file, encoding) => files.readFileSync(file, encoding) };
-  let stopped = false, busy = false, last = null;
-  const read = async file => { try { return await io.readFile(file, "utf8"); } catch { return null; } };
-  const stat = async file => { try { const info = await io.stat(file); return `${info.mtimeMs}:${info.size}`; } catch { return "-"; } };
-  const gitDir = async () => {
-    const dot = paths.join(root, ".git");
-    try { if ((await io.stat(dot)).isDirectory()) return dot; } catch { return null; }
-    const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(await read(dot) || "")?.[1];
-    return pointer ? paths.resolve(root, pointer) : null;
-  };
-  // Ref names come from HEAD; Git forbids "..", but never let a damaged HEAD point the watcher outside the repository.
-  const safeRef = ref => /^refs\/[^\0\r\n\\]+$/.test(ref) && ref.split("/").every(part => part && part !== "." && part !== "..");
-  const signature = async () => {
-    const dir = await gitDir();
-    if (!dir) return "none";
-    const common = await read(paths.join(dir, "commondir")), shared = common?.trim() ? paths.resolve(dir, common.trim()) : dir;
-    const headFile = paths.join(dir, "HEAD"), head = await read(headFile), ref = /^ref:\s*(\S+)\s*$/.exec(head || "")?.[1];
-    const parts = [dir, await stat(headFile), head];
-    if (ref && safeRef(ref)) for (const folder of new Set([dir, shared])) { const file = paths.join(folder, ...ref.split("/")); parts.push(await stat(file), await read(file)); }
-    parts.push(await stat(paths.join(shared, "packed-refs")), await stat(paths.join(shared, "reftable", "tables.list")));
-    return JSON.stringify(parts);
-  };
-  const tick = async () => {
-    if (busy || stopped) return;
-    busy = true;
-    try {
-      const next = await signature();
-      if (stopped) return;
-      const changed = last !== null && next !== last; last = next;
-      if (changed) { try { const result = onChange?.(); if (typeof result?.catch === "function") result.catch(() => {}); } catch { /* The watcher never throws. */ } }
-    } catch { /* The watcher never throws. */ } finally { busy = false; }
-  };
-  const timer = setInterval(() => { void tick(); }, Number.isFinite(interval) && interval >= 100 ? interval : 2000);
-  timer?.unref?.();
-  void tick();
-  return () => { stopped = true; clearInterval(timer); };
-}
-
-module.exports = { GitHistory, gitBinary, watchHead };
+module.exports = { PathMoves };
 
 },
 "orbit-collab-core/member-folders.js": (module, exports) => {
@@ -10622,7 +11155,7 @@ const DAY = 86400000;
 const { reviewState, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = __orbitUse("orbit-collab-core/review-state.js");
 const { revealInNote, lineKey, blockKey } = __orbitUse("orbit-collab-core/reveal.js");
 const { decisionState } = __orbitUse("orbit-collab-core/core.js");
-const { dateText, ACCEPTANCE } = __orbitUse("orbit-collab-core/notifications.js");
+const { dateText, ACCEPTANCE, documentLifecycle, boundDecision, deletedThread } = __orbitUse("orbit-collab-core/notifications.js");
 const { AccountState } = __orbitUse("orbit-collab-core/account-state.js");
 // Receipts live in the account state (namespace "identity"), so every device of one account agrees: acknowledging on
 // one device archives the reminder on all. Keys are `reminder.shown:<id>` and `reminder.ack:<id>`, values the time (ms).
@@ -10651,7 +11184,9 @@ const EDITED = "Edited after your vote: review it and vote again", VOIDED = "You
 // Reminder IDs are stable per subject (one per task assignment, vote, comment mention or review page), so a status,
 // due-date or co-assignee change never repeats a banner. Task deadline keys renew daily on purpose; a vote's end, tie,
 // unanswered deadline and deadline step are keyed by the deadline they concern.
-function collectReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, now = new Date() }) {
+// `bound(record)` names a document-bound decision of a deleted page (notifications.js boundDecision): it is archived by
+// derivation, so it reminds nobody, like an archived decision, and neither do comment mentions in its frozen discussion.
+function collectReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, bound = () => null, now = new Date() }) {
   if (!actor) return [];
   const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
   const rows = [], assignedDocuments = new Set(tasks.filter(r => r.source?.structure === "document" && r.assignees?.includes(actor)).map(r => r.source.path));
@@ -10695,7 +11230,7 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   }
   for (const record of decisions) {
     // An archived decision is frozen: no vote, draft or deadline reminder until its owner restores it.
-    if (!clean(record) || record.archived || reviewDecision(record)) continue;
+    if (!clean(record) || record.archived || reviewDecision(record) || bound(record)) continue;
     const value = record.values;
     if (value.status === "draft" && value.owner === actor) add("decision", record, "Draft decision needs owner action", [record.id, "draft"], "draft");
     if (value.status !== "open") continue;
@@ -10734,7 +11269,7 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     const decision = decisions.find(r => r.id === record.values.decisionId), task = tasks.find(r => r.id === record.values.taskId);
     const document = record.values.documentId ? documentTopic(record) : null;
     const topic = decision || task || document;
-    if (!clean(topic)) continue;
+    if (!clean(topic) || (decision && bound(decision))) continue;
     add(decision ? "decision" : document ? "document" : "task", topic, "Mentioned in a comment", [record.id, "comment-mention"], "comment-mention", topic.values.title,
       { sender: record.values.owner, commentId: record.id });
   }
@@ -10851,7 +11386,7 @@ class ReminderService {
     await this.readLegacy();
     if (this.disposed) return;
     this.started = true;
-    for (const event of ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed"]) this.plugin.registerEvent(this.app.workspace.on(event, () => {
+    for (const event of ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-identity:lifecycle"]) this.plugin.registerEvent(this.app.workspace.on(event, () => {
       // Immediately replace stale actor/scope content, even if the next poll fails.
       for (const modal of this.modals) modal.render();
       this.schedule();
@@ -10891,15 +11426,24 @@ class ReminderService {
     this.accountStore(); // Follows an actor change before receipts are read.
     const api = this.plugin.api;
     const tasks = api.list("task").filter(record => !record.source || this.plugin.workspaceService.allowedSource(record.source.path));
+    // A deleted page reminds nobody: its review rows leave with its front matter, and its threads and document-bound
+    // decisions are archived by derivation while it stays deleted (Orbit Identity's documentLifecycle).
+    const lifecycle = documentLifecycle(this.app), boundCache = new Map();
+    const bound = record => {
+      if (!lifecycle) return null;
+      if (!boundCache.has(record.id)) boundCache.set(record.id, boundDecision(this.app, record, lifecycle));
+      return boundCache.get(record.id);
+    };
     const documentTopic = record => {
       const root = api.get("comment", record.values.documentId);
       if (!clean(root) || root.values.resolved) return null;
+      if (lifecycle && (this.plugin.commentsService?.archived?.("document", root.id) === true || deletedThread(this.app, root.id, lifecycle))) return null;
       const doc = this.plugin.commentsService?.sourceFor(record.values, record.id);
       if (!doc || !this.plugin.workspaceService.allowedSource(doc.source.path)) return null;
       return { ...root, source: doc.source, values: { ...root.values, title: doc.source.path.split("/").at(-1).replace(/\.md$/i, "") } };
     };
     return collectReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages: this.reviewPages(),
-      team: api.team?.() || {} })
+      team: api.team?.() || {}, bound })
       .map(row => ({ ...row, acknowledged: Boolean(this.receipt("acknowledged", row.id)) }));
   }
   // Candidates come only from pages that the last workspace scan allowed; each match is rechecked before it becomes
@@ -11987,7 +12531,98 @@ class NotificationDelivery {
   markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
-module.exports = { ACCEPTANCE, NotificationDelivery, initialState, validateState, migrateState, validRecent, validChange, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };
+
+// Deleted documents (Orbit Collab 0.1.0). Orbit Identity's `api.documentLifecycle` (version 1) records what happened to
+// each page: live, moved, archived, deleted or unknown. Board, Decisions, Notify and the reminder service read it through
+// these helpers, which are synchronous and never throw. Only `deleted` hides or archives anything, and only while the
+// page stays deleted: a restore brings everything back. `moved` follows the page (up to four hops), and `archived` and
+// `unknown` (a sync may be in progress) change nothing. A page that exists in the vault is never deleted, whatever the
+// record says. Without the API (an older Identity build) nothing counts as deleted, so every view behaves as before.
+const LIFECYCLE_EVENTS = new Set(["created", "moved", "archived", "deleted", "restored"]);
+function identityApi(app) { try { return app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { return null; } }
+function documentLifecycle(app) {
+  let api = null;
+  try { api = identityApi(app)?.documentLifecycle || null; } catch { api = null; }
+  return api && api.version === 1 && typeof api.status === "function" ? api : null;
+}
+const exists = (app, path) => { try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; } };
+// `{path, at, by, commit}` of a deleted page (`at` in ms, `by` a login or ""), or null.
+function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof path !== "string" || !path) return null;
+  try {
+    let current = path, status = null;
+    for (let hop = 0; hop < 4; hop++) {
+      if (exists(app, current)) return null;
+      status = lifecycle.status(current);
+      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) break;
+      current = status.path;
+    }
+    if (status?.state !== "deleted" || exists(app, current)) return null;
+    const at = Number(status.at);
+    return { path: current, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(status.by) ? status.by : "", commit: typeof status.commit === "string" ? status.commit : "" };
+  } catch { return null; }
+}
+// The page's lifecycle entries, oldest first: `{event, path, to, at, by, commit}` (`at` in ms); [] without the API.
+function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof lifecycle.history !== "function" || typeof path !== "string" || !path) return [];
+  try {
+    const list = lifecycle.history(path);
+    return (Array.isArray(list) ? list : []).filter(entry => entry && LIFECYCLE_EVENTS.has(entry.event) && Number.isFinite(Number(entry.at)))
+      .map(entry => ({ event: entry.event, path: typeof entry.path === "string" ? entry.path : path, to: typeof entry.to === "string" ? entry.to : "", at: Number(entry.at),
+        by: validLogin(entry.by) ? entry.by : "", commit: typeof entry.commit === "string" ? entry.commit : "" }))
+      .sort((a, b) => a.at - b.at);
+  } catch { return []; }
+}
+// The page a review decision reviews: the decision has the review shape (title "审阅：…", options approve and revise in
+// this order) and its rationale links the page (`审阅 [[path|title]]`, written by the review service). "" otherwise.
+const REVIEW_SHAPE = ["approve", "revise"].join(",");
+function reviewPagePath(values) {
+  if (!values || !String(values.title || "").startsWith("审阅：")) return "";
+  if ((Array.isArray(values.options) ? values.options : []).map(option => option?.id).join(",") !== REVIEW_SHAPE) return "";
+  const match = /\[\[([^\]|#^]+)(?:[|#^][^\]]*)?\]\]/.exec(String(values.rationale || ""));
+  const target = match ? match[1].trim() : "";
+  return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
+}
+// A document-bound decision of a deleted page: `{path, at, by, commit, reason}` or null. `reason` is "review" for the
+// review decision of a deleted agent page and "block" for a decision whose every block placement was in pages that are
+// now deleted and that has no other home (Orbit Decisions' api.documentBound decides that; without it only reviews count).
+function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
+  const page = reviewPagePath(record.values);
+  if (page) { const gone = deletedDocument(app, page, lifecycle); return gone ? { ...gone, reason: "review" } : null; }
+  let found = null;
+  try {
+    const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
+    found = api?.version === 1 && typeof api.documentBound === "function" ? api.documentBound(record.id) : null;
+  } catch { found = null; }
+  if (!found || typeof found.path !== "string" || !found.path) return null;
+  const at = Number(found.at);
+  return { path: found.path, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(found.by) ? found.by : "", commit: typeof found.commit === "string" ? found.commit : "", reason: "block" };
+}
+// The record as views read it: a document-bound decision of a deleted page counts as archived (read-only, out of open
+// lists, counts and reminders) with `archived.derived` "document-deleted"; nothing is written. A record its owner
+// archived keeps its own archive entry.
+function documentArchived(record, bound) {
+  if (!record || !bound || record.archived) return record;
+  return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
+}
+// A document comment thread whose page is deleted: Orbit Comments reports it (`archived("document", id)` and
+// `location(id).status === "deleted"`), else its location's page is deleted by the lifecycle. `{path, at, by}` or null.
+function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof id !== "string" || !id) return null;
+  let location = null;
+  try { location = identityApi(app)?.comments?.location?.(id) || null; } catch { location = null; }
+  if (location?.status === "deleted") {
+    const at = Number(location.at), path = typeof location.path === "string" ? location.path : "";
+    // A page back in the vault is live, whatever a location computed a moment earlier says.
+    if (path && exists(app, path)) return null;
+    const known = path ? deletedDocument(app, path, lifecycle) : null;
+    return known || { path, at: Number.isFinite(at) && at > 0 ? at : Number.isFinite(Date.parse(location.at)) ? Date.parse(location.at) : 0, by: validLogin(location.by) ? location.by : "", commit: "" };
+  }
+  return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
+}
+module.exports = { ACCEPTANCE, NotificationDelivery, initialState, validateState, migrateState, validRecent, validChange, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED,
+  documentLifecycle, deletedDocument, documentEvents, reviewPagePath, boundDecision, documentArchived, deletedThread };
 
 },
 "orbit-collab-core/reveal.js": (module, exports) => {
@@ -13528,6 +14163,8 @@ class WorkspaceService {
     this.scopeError = ""; this.diagnostics = []; this.running = null; this.pending = false; this.disposed = false; this.persisted = null; this.queue = Promise.resolve(); this.personalPaths = new Set();
     // Record IDs seen moving into an archive (kept in this observer's index) and old paths of moves seen this session.
     this.archivedIds = new Set(); this.archivedMoves = new Set(); this.movedPaths = null;
+    // Record IDs of pages deleted on the shared branch (also in archivedIds, which hides their threads).
+    this.deletedIds = new Set();
     // History: the reader and packer, the pending flush, and tasks whose explicit action explains their next change.
     this.historyStore = new HistoryStore(this.app.vault.adapter); this.flushPlan = null; this.flushing = null; this.flushes = 0; this.explained = new Map();
     this.packTimer = null; this.packStarted = false; this.packResult = null;
@@ -13625,6 +14262,9 @@ class WorkspaceService {
       if (this.allowedSource(Array.isArray(file.children) ? `${file.path}/orbit-scope-probe.md` : file.path)) { this.schedule(); return; }
       if (this.dropSource(oldPath, file.path)) this.schedule();
     }));
+    // A page deleted on the shared branch (Identity's document lifecycle): the scan that already dropped its items now
+    // writes the index at once, so the observer's snapshot does not keep them.
+    this.plugin.registerEvent(this.app.workspace.on("orbit-identity:lifecycle", () => { if (!this.disposed) this.schedule(); }));
     // New moves (Git or this session) change where stored paths resolve: views re-read the records, no rescan needed.
     this.plugin.registerEvent(this.app.workspace.on("orbit-moves:changed", () => {
       if (this.disposed) return;
@@ -13668,6 +14308,12 @@ class WorkspaceService {
       if (root.children.some(batch => Array.isArray(batch.children) && vault.getAbstractFileByPath(`${batch.path}/${path}`))) return true;
     }
     return false;
+  }
+  // True when the page at `path` was deleted on the shared branch and no move explains it (Identity's document
+  // lifecycle). A page that is merely missing here (mid-sync, not committed yet) is not deleted.
+  sourceDeleted(path) {
+    if (typeof path !== "string" || !path || this.app.vault.getAbstractFileByPath(path)) return false;
+    try { const lifecycle = this.plugin.lifecycle || this.plugin.api?.documentLifecycle; return lifecycle?.status?.(path)?.state === "deleted"; } catch { return false; }
   }
   // Restores the IDs this observer saw moving into an archive, so Posts hides their threads from the first render.
   async loadArchived() {
@@ -13879,7 +14525,7 @@ class WorkspaceService {
     let baseline = this.persisted?.observer === actor ? this.persisted : null;
     if (!baseline) baseline = this.persisted = await this.storedIndex(actor);
     const items = this.list(), plan = baseline && this.observation(baseline, items);
-    if (!plan || plan.archived.length) { this.cancelFlush(); return this.commitHistory({ actor, generation, items }); }
+    if (!plan || plan.archived.length || plan.deleted.length) { this.cancelFlush(); return this.commitHistory({ actor, generation, items }); }
     if (!plan.changed.length) { this.cancelFlush(); return; } // A change and its reversal leave nothing to record.
     this.scheduleFlush(actor, generation, plan.signature);
   }
@@ -13902,11 +14548,15 @@ class WorkspaceService {
     const current = new Map(items.map(item => [item.id, project(item)]));
     const changed = [...new Set([...projected.keys(), ...current.keys()])].filter(id => projected.get(id) !== current.get(id));
     for (const id of Array.isArray(baseline.archived) ? baseline.archived : []) if (typeof id === "string") this.archivedIds.add(id);
-    for (const id of newItems.keys()) this.archivedIds.delete(id); // A restored source is live again.
-    const archived = changed.filter(id => !newItems.has(id) && (this.archivedIds.has(id) || this.movedToArchive(oldItems.get(id)?.source?.path)));
-    for (const id of archived) this.archivedIds.add(id);
-    const rest = changed.filter(id => !archived.includes(id));
-    return { oldItems, newItems, archived, changed: rest, signature: stable(rest.map(id => [id, current.get(id) ?? null])) };
+    for (const id of newItems.keys()) { this.archivedIds.delete(id); this.deletedIds.delete(id); } // A restored source is live again.
+    const archived = changed.filter(id => !newItems.has(id) && ((this.archivedIds.has(id) && !this.deletedIds.has(id)) || this.movedToArchive(oldItems.get(id)?.source?.path)));
+    // Items of a page deleted on the shared branch are archived with it: they leave the snapshot at once and their
+    // threads leave Posts and reminders; a restored page brings them back (above).
+    const deleted = changed.filter(id => !newItems.has(id) && !archived.includes(id) && (this.deletedIds.has(id) || this.sourceDeleted(oldItems.get(id)?.source?.path)));
+    for (const id of [...archived, ...deleted]) this.archivedIds.add(id);
+    for (const id of deleted) this.deletedIds.add(id);
+    const rest = changed.filter(id => !archived.includes(id) && !deleted.includes(id));
+    return { oldItems, newItems, archived, deleted, changed: rest, signature: stable(rest.map(id => [id, current.get(id) ?? null])) };
   }
   // Writes, for one view of the items, the observation against the baseline, then a move into an archive, then the
   // snapshot that moves the baseline. While unloading Identity has already cleared the actor, so the flush keeps the
@@ -13923,8 +14573,8 @@ class WorkspaceService {
     // A plugin reload on this device may have written a newer snapshot than the one in memory.
     const memory = this.persisted?.observer === actor ? this.persisted : null;
     const baseline = !memory || (stored && String(stored.observedAt) > String(memory.observedAt)) ? stored : memory;
-    const plan = baseline ? this.observation(baseline, items) : { oldItems: new Map(), newItems: new Map(items.map(item => [item.id, item])), archived: [], changed: items.map(item => item.id) };
-    if (baseline && !plan.changed.length && !plan.archived.length) { this.persisted = baseline; return; }
+    const plan = baseline ? this.observation(baseline, items) : { oldItems: new Map(), newItems: new Map(items.map(item => [item.id, item])), archived: [], deleted: [], changed: items.map(item => item.id) };
+    if (baseline && !plan.changed.length && !plan.archived.length && !plan.deleted.length) { this.persisted = baseline; return; }
     // An item without a stable identity gets a new ID when it is edited, so its appearance or removal would read as an
     // edit of another item: it is recorded only while its ID holds.
     const sameId = id => plan.oldItems.has(id) && plan.newItems.has(id), stableItem = id => (plan.oldItems.get(id) || plan.newItems.get(id))?.source?.stable !== false;
@@ -13932,6 +14582,7 @@ class WorkspaceService {
     if (kept.length) records.push({ action: baseline ? "source-observation" : "initial-index", actor: null, before: kept.filter(id => plan.oldItems.has(id)).map(id => observedItem(plan.oldItems.get(id))),
       after: kept.filter(id => plan.newItems.has(id)).map(id => observedItem(plan.newItems.get(id))), note: OBSERVED });
     if (plan.archived.length) records.push({ action: "moved-to-archive", actor: null, ids: plan.archived, note: "Observed sources moving into an archive; their records left the live index." });
+    if (plan.deleted.length) records.push({ action: "source-deleted", actor: null, ids: plan.deleted, note: "Observed sources deleted on the shared branch; their records left the live index and count as archived." });
     for (const record of records) { check(); await this.appendHistory(actor, record, check); }
     const snapshot = { schema: 1, observer: actor, observedAt: new Date().toISOString(), scope: this.scope, items, ...(this.archivedIds.size ? { archived: [...this.archivedIds].slice(-10000) } : {}) };
     if (await this.app.vault.adapter.exists(path)) JSON.parse(await this.app.vault.adapter.read(path));
