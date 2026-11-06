@@ -4,7 +4,7 @@ import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeF
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { discoverHost } from '../scripts/host-discovery.mjs';
 
@@ -85,6 +85,7 @@ test('npm tarball admits only explicit runtime, documentation and license files'
     const result = await exec(process.execPath,
       [join(root, 'test/package-smoke.mjs'), unpacked, sdkPath],
       { cwd: home, env, timeout: 60_000, maxBuffer: 2 * 1024 * 1024 });
-    assert.match(result.stdout, /Packed runtime, workers and registration checks passed on Pi (?:1\.3\.0|1\.4\.0)/);
+    const { VERSION } = await import(pathToFileURL(sdkPath).href);
+    assert.ok(result.stdout.includes(`Packed runtime, workers and registration checks passed on Pi ${VERSION}`));
   });
 });

@@ -231,7 +231,7 @@ test('iTerm2 actual encoded aspect ratio stays within the draft image reservatio
   }
 });
 
-for (const stacked of piVersion === '1.4.0' ? ['none', 'below', 'above'] : ['none']) {
+for (const stacked of piVersion !== '1.3.0' ? ['none', 'below', 'above'] : ['none']) {
 test(`clearing the draft cancels real Pi consent with another dialog ${stacked}`, async t => {
   const root = await mkdtemp(join(tmpdir(), 'rich-draft-dialog-'));
   t.after(() => rm(root, { recursive: true, force: true }));
