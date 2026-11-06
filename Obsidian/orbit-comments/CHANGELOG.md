@@ -2,6 +2,14 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.8 — 2026-10-29
+Released with Orbit Collab 0.0.9. Round "Feature 3": admins close discussions, and the wheel scrolls the note over an open comment.
+
+- **The wheel scrolls the note over an open comment.** With the pointer over an expanded margin note, the wheel scrolls the note's text again; a long thread still scrolls by itself first and then hands the wheel on to the text.
+- Admins (the team's maintainers, Orbit Identity 0.0.9): **Resolve discussion** on every task and decision topic in the shared thread (also for the topic's person in charge), adding the resolved closing note; **Mark as resolved** / **Reopen** on another member's document thread, disabled with the waiting members in its tooltip until every member runs Orbit Collab 0.0.9. Admins never edit or delete others' comments.
+- Comments configures the shared permission checks with Identity's `isAdmin` on load.
+- The comments provider's `query()` / `topics()` pass Identity's admins: admins join `responsible` on task and decision topics, and document topics carry `adminResolve: { allowed, waiting }` for an admin who is not the thread's starter (null otherwise).
+
 ## 0.0.7 — 2026-10-29
 Released with Orbit Collab 0.0.8. The build includes the shared fixes for store layout 2 (member folders, history packing), the property model's new notification properties and the shared translations; Comments itself did not change.
 

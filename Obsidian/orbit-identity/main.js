@@ -34,13 +34,13 @@ const { moveStore, tidyLegacy, walk } = __orbitUse("orbit-collab-core/store-move
 const { reloadAccountStates } = __orbitUse("orbit-collab-core/account-state.js");
 const { WorkspaceService, localDate } = __orbitUse("orbit-collab-core/workspace.js");
 const { IdentityExtension } = __orbitUse("orbit-collab-core/identity-extension.js");
-const { ReminderService } = __orbitUse("orbit-collab-core/reminders.js");
+const { ReminderService, LATE_CATEGORIES } = __orbitUse("orbit-collab-core/reminders.js");
 const { ReviewService } = __orbitUse("orbit-collab-core/review.js");
 const { renderPerson, pickMember, pickMembers, validateAlias, mentionToken, personColor, MAX_ALIAS_LENGTH } = __orbitUse("orbit-collab-core/people.js");
 const { t, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
 const { assertPhysicalPath, splitFrontmatter, digest } = __orbitUse("orbit-collab-core/markdown.js");
 const { documentPolicy } = __orbitUse("orbit-collab-core/document-metadata.js");
-const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy } = __orbitUse("orbit-collab-core/permissions.js");
+const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy, configurePermissions } = __orbitUse("orbit-collab-core/permissions.js");
 const { folderPaths } = __orbitUse("orbit-collab-core/member-folders.js");
 const { PathMoves } = __orbitUse("orbit-collab-core/path-moves.js");
 const properties = __orbitUse("orbit-collab-core/properties.js");
@@ -74,13 +74,20 @@ function topicSpec(args) {
 }
 // The folders above a store path, outermost first ("Agent", "Agent/collaboration" for a layout 1 file).
 function parentFolders(path) { const parts = path.split("/").slice(0, -1); return parts.map((_, index) => parts.slice(0, index + 1).join("/")); }
-// Suite builds from 0.0.6 read store layout 2; a device record's `build` is "<suite version>+<date>".
-const STORE_BUILD = [0, 0, 6];
-function readsLayout2(build) {
+// A device record's `build` is "<suite version>+<date>". Suite builds from 0.0.6 read store layout 2, from 0.0.9 admin
+// events (the journal's `admin: true` mark).
+const STORE_BUILD = [0, 0, 6], ADMIN_BUILD = [0, 0, 9];
+function buildAtLeast(build, minimum) {
   const parts = String(build || "").split("+")[0].split(".").map(Number);
-  for (let index = 0; index < 3; index++) { if (!Number.isInteger(parts[index])) return false; if (parts[index] !== STORE_BUILD[index]) return parts[index] > STORE_BUILD[index]; }
+  for (let index = 0; index < 3; index++) { if (!Number.isInteger(parts[index])) return false; if (parts[index] !== minimum[index]) return parts[index] > minimum[index]; }
   return true;
 }
+const readsLayout2 = build => buildAtLeast(build, STORE_BUILD);
+const readsAdminEvents = build => buildAtLeast(build, ADMIN_BUILD);
+// The team's admins are its maintainers: Orbit Sync's verified list where it manages Identity's settings, else the
+// `maintainers` of Orbit Sync's team file.
+const SYNC_FILE = "tools/obsidian/sync.json", SYNC_BYTES = 262144;
+const adminLogins = list => Array.isArray(list) ? [...new Set(list.filter(item => typeof item === "string").map(item => item.trim().toLowerCase()).filter(validLogin))].sort() : [];
 // Orbit Sync's view of a plugin's team settings ({managed, editable, maintainers, local}), or null without Orbit Sync.
 function teamSettings(app, id) {
   try { const value = app?.plugins?.plugins?.["orbit-sync"]?.api?.teamSettings?.(id); return value && typeof value === "object" ? value : null; }
@@ -110,7 +117,8 @@ function commentsProvider(plugin) {
 
 function messageOf(error) {
   if (typeof error === "string") return t(error);
-  return t(error && typeof error.message === "string" ? error.message : "An unexpected error occurred.");
+  // A message key may come with its placeholder values (the journal's admin gate names the members it waits for).
+  return t(error && typeof error.message === "string" ? error.message : "An unexpected error occurred.", error?.values && typeof error.values === "object" ? error.values : {});
 }
 
 function hasConflicts(record) {
@@ -227,6 +235,9 @@ class OrbitIdentityPlugin extends Plugin {
     this.listeners = new Set();
     this.dialogs = new Set();
     this.issues = {};
+    // Admins first, before anything checks a permission: this bundle's guards (permissions.js) ask this plugin.
+    this.adminList = []; this.syncFileAdmins = null;
+    configurePermissions({ isAdmin: login => this.isAdmin(login) });
     // The device ID first, before anything awaits: account state (Notify, reminders, Sync's layout) keys its files by it,
     // and the shared deviceIdOf() reads the same local-storage value while this API is not published yet.
     this.device = null;
@@ -263,6 +274,9 @@ class OrbitIdentityPlugin extends Plugin {
       // Without a registered provider no document source is proven, so document comment writes fail closed.
       externalDocument: (values, id) => liveComments(this)?.sourceFor(values, id) || null,
       actor: () => this.getActor(),
+      // Admin writes into others' records need the admin mark, written only once every member reads it.
+      isAdmin: login => this.isAdmin(login),
+      adminReady: () => this.adminReadiness(),
       onChange: () => {
         if (this.disposed) return;
         this.changed();
@@ -291,14 +305,15 @@ class OrbitIdentityPlugin extends Plugin {
       registerCommentsProvider: factory => this.registerCommentsProvider(factory),
       request: request => this.request(request),
       mutate: (kind, id, patch, options = { resolve: false }) => this.mutate(kind, id, patch, options),
-      // Deletes your own comment thread or decision (with its ballots and discussion) from every view; returns the
-      // hidden "kind/id" keys. Events stay in the vault: hidden(kind, id).receipt names the deletion, restore(receipt)
+      // Deletes your own comment thread or decision (with its ballots and discussion; an admin also others' decisions)
+      // from every view; returns the hidden "kind/id" keys. Events stay in the vault: hidden(kind, id).receipt names the deletion, restore(receipt)
       // undoes it, receipts() lists them.
       purge: (kind, id, options) => this.purge(kind, id, options),
       hidden: (kind, id) => { this.assertActive(); return this.journal.hidden(kind, id); },
       receipts: () => { this.assertActive(); return this.journal.receiptList(); },
       restore: receiptId => this.restore(receiptId),
-      // Archive your own decision: read-only with its votes and discussion, listed apart (record.archived).
+      // Archive your own decision (an admin also others'): read-only with its votes and discussion, listed apart
+      // (record.archived). Restoring an archived decision and undoing a deletion follow the same rule.
       archive: (kind, id, options) => this.flagRecord("archive", kind, id, options),
       unarchive: (kind, id) => this.flagRecord("unarchive", kind, id),
       errors: () => { this.assertActive(); return this.journal.errors(); },
@@ -317,6 +332,12 @@ class OrbitIdentityPlugin extends Plugin {
       team: () => this.team(),
       setTeam: patch => this.setTeam(patch),
       readiness: () => { this.assertActive(); return this.readiness(); },
+      // The team's admins (its maintainers, sorted logins), whether a login (by default the current actor) is one, and
+      // whether every member runs a build that reads admin events ({ ready, waiting, devices }; 0.0.9 or later). Admin
+      // changes to others' comments and decisions wait for `ready`. Never throw; "orbit-identity:changed" fires on a change.
+      admins: () => this.admins(),
+      isAdmin: login => this.isAdmin(login === undefined ? this.getActor() : login),
+      adminReadiness: () => this.adminReadiness(),
       // This device's ID as written in its readiness record (null when local storage cannot keep one). Available as soon
       // as the API exists (it is created at the start of onload) and stable for the session.
       deviceId: () => this.disposed ? null : this.deviceId(),
@@ -377,7 +398,8 @@ class OrbitIdentityPlugin extends Plugin {
       if (this.disposed || this.layoutStarted) return;
       this.layoutStarted = true;
       // Orbit Sync's role or policy changed: an open settings tab shows whether the team manages these settings.
-      this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => this.settingTab?.settingsChanged?.()));
+      this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => { this.settingTab?.settingsChanged?.(); void this.refreshAdmins(); }));
+      this.watchAdmins();
       this.startDocumentUi();
       this.watchTeamFiles();
       // Vault hooks wait for layout readiness; the first check reads the layout from the disk (a switch that happened
@@ -809,16 +831,70 @@ class OrbitIdentityPlugin extends Plugin {
   // device records' `at`) runs a suite build that reads layout 2 (0.0.6 or later), and they have at least one such
   // device. `waiting` lists the members who are not ready (Notify's Task updates hold reads it too); `devices` lists the
   // devices that hold them back ({ login, device: the first 8 characters of its ID, build, at }).
-  storeReadiness(now = Date.now()) {
-    const recent = [...this.devices.values()].map(entry => entry.record).filter(Boolean)
-      .filter(item => now - Date.parse(item.at) <= 30 * 86400000);
-    const blocking = recent.filter(item => !readsLayout2(item.build));
+  storeReadiness(now = Date.now()) { return this.buildReadiness(readsLayout2, now); }
+  // The same rule for any build test (readsLayout2, readsAdminEvents). A record's `at` is when its device first recorded
+  // that build, not when it was last used, so a lasting rule (`lasting: true`) counts a member's newer build at any age:
+  // otherwise an up-to-date member would wait again 30 days after their last update.
+  buildReadiness(reads, now = Date.now(), { lasting = false } = {}) {
+    const all = [...this.devices.values()].map(entry => entry.record).filter(Boolean);
+    const recent = all.filter(item => now - Date.parse(item.at) <= 30 * 86400000);
+    const blocking = recent.filter(item => !reads(item.build));
     const members = this.getMembers().map(member => member.id);
-    const ready = new Set(members.filter(login => recent.some(item => item.login === login && readsLayout2(item.build)) && !blocking.some(item => item.login === login)));
+    const ready = new Set(members.filter(login => (lasting ? all : recent).some(item => item.login === login && reads(item.build)) && !blocking.some(item => item.login === login)));
     const devices = blocking.map(item => ({ login: item.login, device: item.device.slice(0, 8), build: item.build, at: item.at })).sort((a, b) => a.login.localeCompare(b.login) || a.device.localeCompare(b.device));
     return { ready: members.filter(login => ready.has(login)), waiting: members.filter(login => !ready.has(login)), devices,
       members: members.map(login => ({ login, ready: ready.has(login), builds: [...new Set(recent.filter(item => item.login === login).map(item => item.build))],
         waiting: devices.filter(item => item.login === login) })) };
+  }
+
+  // ---- Admins (the team's maintainers) ----
+
+  admins() { return this.disposed ? [] : [...(this.adminList || [])]; }
+  isAdmin(login) { return !this.disposed && validLogin(login) && (this.adminList || []).includes(login); }
+  // Admin events reach older builds as unreadable records, so admins write them only when every member is ready: each has
+  // a device that recorded a 0.0.9 or later build (at any time: the gate lasts) and no device that recorded an older build
+  // in the last 30 days. Without known members nobody is known to be ready.
+  adminReadiness(now = Date.now()) {
+    try {
+      if (this.disposed) return { ready: false, waiting: [], devices: [] };
+      const { waiting, devices, members } = this.buildReadiness(readsAdminEvents, now, { lasting: true });
+      return { ready: members.length > 0 && !waiting.length && !devices.length, waiting, devices };
+    } catch { return { ready: false, waiting: [], devices: [] }; }
+  }
+  // Orbit Sync's verified maintainers where it manages Identity's settings, else the team file's list (read here), else
+  // none. A change re-renders and fires "orbit-identity:changed" (changed() compares the list).
+  async refreshAdmins() {
+    if (this.disposed) return;
+    const team = teamSettings(this.app, "orbit-identity");
+    let next;
+    if (team?.managed === true) next = adminLogins(team.maintainers);
+    else {
+      if (this.syncFileAdmins === null) this.syncFileAdmins = await this.readSyncFileAdmins();
+      next = this.syncFileAdmins;
+    }
+    if (this.disposed || JSON.stringify(next) === JSON.stringify(this.adminList)) return;
+    this.adminList = next;
+    this.changed();
+    this.settingTab?.settingsChanged?.();
+  }
+  async readSyncFileAdmins() {
+    try {
+      const adapter = this.app.vault.adapter;
+      if (!await adapter.exists(SYNC_FILE)) return [];
+      const text = await adapter.read(SYNC_FILE);
+      if (text.length > SYNC_BYTES) return [];
+      return adminLogins(JSON.parse(text)?.maintainers);
+    } catch { return []; }
+  }
+  watchAdmins() {
+    const changed = (file, oldPath) => {
+      if (file?.path !== SYNC_FILE && oldPath !== SYNC_FILE) return;
+      this.syncFileAdmins = null;
+      window.clearTimeout(this.adminTimer);
+      this.adminTimer = window.setTimeout(() => { void this.refreshAdmins(); }, 300);
+    };
+    for (const name of ["create", "modify", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, changed));
+    void this.refreshAdmins();
   }
 
   // { layout, ready, waiting, legacy, tieBreaker, moving, progress, movedBy, movedAt, last }: `legacy` counts the files
@@ -838,7 +914,7 @@ class OrbitIdentityPlugin extends Plugin {
     if (layout === 1 && !this.storeMoving) { try { unfinished = (await walk(adapter, STORE_ROOT)).files.length > 0; } catch { unfinished = false; } }
     return { layout, ready, waiting, waitingDevices: devices, legacy, members, unfinished, tieBreaker: this.team().tieBreaker, moving: this.storeMoving,
       progress: this.storeMoving ? { done: state.done, total: state.total } : null, movedBy: marker?.movedBy || "", movedAt: marker?.movedAt || "",
-      last: state.result ? { ...state.result, kept: state.result.kept.slice(0, 50), failed: (state.result.failed || []).slice(0, 50) } : null, error: state.error };
+      last: state.result ? { ...state.result, kept: state.result.kept.slice(0, 50), failed: (state.result.failed || []).slice(0, 50), unresolved: (state.result.unresolved || []).slice(0, 50) } : null, error: state.error };
   }
 
   storeChanged() {
@@ -911,7 +987,8 @@ class OrbitIdentityPlugin extends Plugin {
       await this.layoutSwitched(2);
       new Notice(result.kept.length
         ? t("Orbit moved its shared records to {path}. {count} file(s) kept both copies because of a name clash; see Identity's settings.", { path: `${STORE_ROOT}/`, count: result.kept.length })
-        : t("Orbit moved its shared records to {path}.", { path: `${STORE_ROOT}/` }), 10000);
+        : result.unresolved?.length ? t("Orbit moved its shared records to {path}. {count} link(s) in moved notes point to no file; see Identity's settings.", { path: `${STORE_ROOT}/`, count: result.unresolved.length })
+          : t("Orbit moved its shared records to {path}.", { path: `${STORE_ROOT}/` }), 10000);
       return this.storeStatus();
     } catch (error) {
       this.storeState.error = messageOf(error);
@@ -1273,13 +1350,16 @@ class OrbitIdentityPlugin extends Plugin {
       case "comment.open": return commentsProvider(this).open(args.id, args);
       case "comment.react": return commentsProvider(this).react(args.id, args.value, args);
       case "comment.reactions": return commentsProvider(this).reactions(args.id);
-      case "reminders.list": return this.reminderService.list();
+      // Categories newer than 0.0.8 go only to callers that name them in `accept`: older inboxes reject unknown ones.
+      case "reminders.list": { const accept = new Set(Array.isArray(args.accept) ? args.accept.filter(item => typeof item === "string") : []);
+        return this.reminderService.list().filter(row => !LATE_CATEGORIES.includes(row.category) || accept.has(row.category)); }
       // Agents read review signals and report a finished revision; only a person approves or requests changes.
       case "review.list": return this.reviewService.list();
       case "review.timeline": return this.reviewService.timeline(args.path);
       case "review.revised": return this.reviewService.transition(args.path, "revised", { expected: "changes-requested" });
       case "review.request": return this.reviewService.ensureDecision(args.path);
-      // Deletions only hide records; an agent lists them and restores its operator's own deletion on request. Packed
+      // Deletions only hide records; an agent lists them and restores its operator's own deletion (an admin's: anyone's)
+      // on request. Packed
       // deletions are thawed first so their labels show; an unreadable pack leaves them unlabelled.
       case "journal.receipts":
         try { await this.thaw({ hidden: true }); } catch { /* Restoring reports the unreadable pack. */ }
@@ -1290,11 +1370,12 @@ class OrbitIdentityPlugin extends Plugin {
       case "journal.cold": return this.journal.coldTopics(topicSpec(args));
       case "journal.thaw": return this.thaw(topicSpec(args));
       case "journal.compact": return this.compact();
-      // Team settings with readiness (which members run a build that reads decision format 2); team.set writes them, and
-      // switching to format 2 waits for every member unless force: true.
+      // Team settings with readiness (which members run a build that reads decision format 2), the admins and whether
+      // admin changes to others' items may go out (adminReadiness); team.set writes them, and switching to format 2 waits
+      // for every member unless force: true.
       case "team.get":
         await this.readTeam(); await this.readDevices();
-        return { ...this.team(), problem: this.teamState.problem, readiness: this.readiness() };
+        return { ...this.team(), problem: this.teamState.problem, readiness: this.readiness(), admins: this.admins(), adminReadiness: this.adminReadiness() };
       case "team.set": return this.setTeam(args);
       // The store layout ({ layout, ready, waiting, legacy, … }); store.migrate moves the store to layout 2 (the
       // tie-breaker only; waits for every member's 0.0.6 build unless force: true).
@@ -1348,7 +1429,8 @@ class OrbitIdentityPlugin extends Plugin {
     for (const listener of this.listeners) listener();
     // A failed core refresh need not emit onChange. Notify dependants when the
     // service becomes unhealthy or recovers, even if no records changed.
-    const serviceState = JSON.stringify([this.actor, ...this.problems(), this.journal.errors().length]);
+    // The admin list and whether admin writes may go out count too: Board, Comments and Decisions enable admin actions by them.
+    const serviceState = JSON.stringify([this.actor, ...this.problems(), this.journal.errors().length, this.adminList, this.adminReadiness().ready]);
     if (identity || serviceState !== this.serviceState) {
       this.serviceState = serviceState;
       this.app.workspace.trigger("orbit-identity:changed");
@@ -1533,6 +1615,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.identityRequested = false;
     if (this.pollInterval !== undefined) window.clearInterval(this.pollInterval);
     if (this.teamTimer !== undefined) window.clearTimeout(this.teamTimer);
+    if (this.adminTimer !== undefined) window.clearTimeout(this.adminTimer);
     if (this.tidyTimer !== undefined) window.clearTimeout(this.tidyTimer);
     for (const dialog of [...(this.dialogs || [])]) dialog.close();
     this.listeners?.clear();
@@ -1681,7 +1764,7 @@ class IdentityOverviewModal extends IdentityModal {
     }
     const diagnostics = plugin.journal.errors(), problems = plugin.problems();
     if (this.changedSince("banners", [state, problems, diagnostics.map(diagnosticText)])) this.renderBanners(state, problems, diagnostics);
-    if (this.changedSince("members", [actor, members])) this.renderMembers(actor, members);
+    if (this.changedSince("members", [actor, members, plugin.admins()])) this.renderMembers(actor, members);
     this.checkedEl.setText(plugin.lastChecked
       ? t("Last checked {time}", { time: plugin.lastChecked.toLocaleTimeString(plugin.settings.language) }) : t("Waiting for the first journal check…"));
     this.refreshButton.disabled = !!this.refreshing;
@@ -1726,6 +1809,7 @@ class IdentityOverviewModal extends IdentityModal {
       copy.createSpan({ cls: "orbit-identity-member-login", text: `@${member.id}` });
       if (member.id === actor) chip(row, t("You"), "accent");
       else if (member.joined === false) chip(row, t("Not joined"), "gray");
+      if (this.plugin.isAdmin(member.id)) chip(row, t("Admin"), "purple", "shield");
       row.addEventListener("click", () => { this.close(); this.plugin.openMemberProfile(member.id); });
     }
     arrowKeys(list, "button");
@@ -2027,12 +2111,14 @@ class MemberProfileModal extends IdentityModal {
   render() {
     const plugin = this.plugin, actor = plugin.getActor(), members = plugin.getMembers();
     const member = members.find(item => item.id === this.login), label = member?.label || this.login;
-    if (this.changedSince("hero", [label, actor, member?.joined, !!member, member?.aliases || [], members.map(item => item.id)])) {
+    const admin = plugin.isAdmin(this.login);
+    if (this.changedSince("hero", [label, actor, member?.joined, !!member, member?.aliases || [], members.map(item => item.id), admin])) {
       const meta = personHero(this.hero, this.login, label, members);
       meta.createSpan({ text: `@${this.login}` });
       if (this.login === actor) chip(meta, t("You"), "accent");
       else if (!member) chip(meta, t("Not in the roster"), "gray");
       else if (member.joined === false) chip(meta, t("Not joined"), "gray");
+      if (admin) chip(meta, t("Admin"), "purple", "shield");
       this.aliasesEl.empty();
       const aliases = (member?.aliases || []).filter(alias => alias !== label);
       if (aliases.length) {
@@ -2330,8 +2416,9 @@ class IdentitySettingsTab extends PluginSettingTab {
     let readiness = { ready: [], waiting: [], devices: [], members: [] };
     try { readiness = plugin.readiness(); } catch { /* Identity is unloading. */ }
     const team = plugin.team(), problem = plugin.teamState?.problem || "", actor = plugin.getActor(), members = plugin.getMembers(), locale = plugin.settings.language === "en" ? "en-US" : "zh-CN";
+    const admins = plugin.admins(), adminGate = plugin.adminReadiness();
     if (team.decisionFormat >= 2 || !this.teamConfirm) { this.teamConfirm = 0; this.teamChecked = false; }
-    const revision = JSON.stringify([team, problem, actor, readiness, members.map(member => [member.id, member.label]), this.teamConfirm, this.teamChecked, this.teamBusy, this.teamError, this.teamNotice, locale]);
+    const revision = JSON.stringify([team, problem, actor, readiness, members.map(member => [member.id, member.label]), this.teamConfirm, this.teamChecked, this.teamBusy, this.teamError, this.teamNotice, locale, admins, adminGate]);
     if (this.teamRevision === revision) return;
     this.teamRevision = revision;
     box.empty();
@@ -2351,6 +2438,15 @@ class IdentitySettingsTab extends PluginSettingTab {
         ? t("The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}", { path: place("team"), login: team.tieBreaker, error: problem })
         : t("The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}", { path: place("team"), error: problem }), t("Repair or remove the file, then change the settings here."));
     } else if (guard) box.createDiv({ cls: "orbit-identity-team-guard", text: t("Only the tie-breaker @{login} can change the team settings.", { login: guard }) });
+    // The admins (the maintainers in Orbit Sync's team file) and, until every member runs 0.0.9, who holds back their
+    // changes to others' comments and decisions.
+    const adminSetting = new Setting(box).setName(t("Admins")).setDesc(admins.length
+      ? t("{members} may resolve others' comments and change others' tasks, documents and decisions.", { members: people(admins) })
+      : t("Nobody: Orbit Sync's team file names no maintainers."));
+    adminSetting.settingEl.addClass("orbit-identity-team-admins");
+    if (admins.length && !adminGate.ready) adminSetting.descEl.createDiv({ cls: "orbit-identity-team-warning", text: adminGate.waiting.length
+      ? t("Admin changes to others' comments and decisions wait until {members} run Orbit Collab 0.0.9 or later.", { members: people(adminGate.waiting) })
+      : t("Admin changes to others' comments and decisions wait until every member's devices record Orbit Collab 0.0.9 or later.") });
     // Each member with their recorded devices (Identity's readiness records), ready members first.
     const roster = Array.isArray(readiness.members) ? readiness.members : [...readiness.ready, ...readiness.waiting].map(login => ({ login, ready: readiness.ready.includes(login),
       devices: readiness.devices.filter(device => device.login === login).map(device => ({ ...device, recordedAt: device.at })) }));
@@ -2473,6 +2569,10 @@ class IdentitySettingsTab extends PluginSettingTab {
       if (status.last?.kept?.length) {
         const body = banner(box, "warning", t("{count} file(s) kept both copies because of a name clash:", { count: status.last.kept.length }));
         for (const item of status.last.kept.slice(0, 10)) body.createDiv({ cls: "orbit-identity-banner-fix", text: `${item.path} → ${item.target}` });
+      }
+      if (status.last?.unresolved?.length) {
+        const body = banner(box, "warning", t("{count} link(s) in moved notes point to no file and stay as they were:", { count: status.last.unresolved.length }));
+        for (const item of status.last.unresolved.slice(0, 10)) body.createDiv({ cls: "orbit-identity-banner-fix", text: `${item.path}: ${item.link}` });
       }
       if (status.layout === 1) {
         const list = box.createDiv({ cls: "orbit-identity-readiness" });
@@ -3569,26 +3669,36 @@ module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLog
 // One model for documents (orbit_permission/orbit_editors/orbit_priority), tasks and decisions.
 const PERMISSIONS = Object.freeze(["team", "participants", "owner"]);
 const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+// The team's admins (its maintainers) may edit every item. One resolver per bundle, registered by the plugin early in
+// onload; without one nobody is admin. It must be cheap and never throw; a throw counts as "not admin".
+let adminResolver = null;
+function configurePermissions({ isAdmin } = {}) { adminResolver = typeof isAdmin === "function" ? isAdmin : null; }
+function isAdmin(login) {
+  if (!adminResolver || typeof login !== "string" || !login) return false;
+  try { return adminResolver(login) === true; } catch { return false; }
+}
 function normalizePriority(value) { return PRIORITIES.includes(value) ? value : "none"; }
-function canEdit(record, actor) {
+// `admin: false` asks for the member's own rights: background work (reconciling, projecting) never acts on an admin's
+// rights alone, so an admin's device writes into others' protected items only when the admin asks it to.
+function canEdit(record, actor, { admin = true } = {}) {
   if (!actor || !record || Object.keys(record.conflicts || {}).length) return false;
   const value = record.values || record;
-  if (value.owner === actor) return true;
+  if (value.owner === actor || (admin && isAdmin(actor))) return true;
   const mode = value.permission || "team";
   if (mode === "team") return true;
   if (mode !== "participants") return false;
   return [...(record.assignees || []), value.assignee, ...(value.eligible || []), ...(value.editors || [])].includes(actor);
 }
-// Permission and editor policy changes stay owner-only.
-function canChangePolicy(record, actor) { return canEdit(record, actor) && (record.values || record).owner === actor; }
+// Permission and editor policy changes stay with the owner (and the team's admins).
+function canChangePolicy(record, actor) { return canEdit(record, actor) && ((record.values || record).owner === actor || isAdmin(actor)); }
 function assertCanEdit(record, actor, patch = {}) {
   if (!canEdit(record, actor)) throw new Error("You do not have permission to edit this item.");
   const value = record.values || record;
-  if (["permission", "editors"].some(field => Object.prototype.hasOwnProperty.call(patch, field)) && value.owner !== actor) {
+  if (["permission", "editors"].some(field => Object.prototype.hasOwnProperty.call(patch, field)) && value.owner !== actor && !isAdmin(actor)) {
     throw new Error("Only the owner can change permissions.");
   }
 }
-module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChangePolicy, assertCanEdit };
+module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChangePolicy, assertCanEdit, configurePermissions, isAdmin };
 
 },
 "orbit-collab-core/personal-tasks.js": (module, exports) => {
@@ -3901,6 +4011,9 @@ const DECISION_FORMAT = 2;
 const EDITING_OFF = "Decision editing is not switched on for this team yet.";
 const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
 const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
+// Admin events (see envelope): refused while a member's device runs a build before 0.0.9, and never for comment words.
+const ADMIN_WAITING = "Admin changes to others' items wait until every member runs Orbit Collab 0.0.9 or later (waiting: {members}).";
+const ADMIN_WORDS = "Admins can resolve or reopen others' comments but never change their words.";
 // History packs: settled topics (decisions that are not open, resolved threads, old deletions) leave `events/` for
 // immutable pairs of a body (the events exactly as their loose files held them) and a small index. Startup reads only
 // the indexes; a body is read when something needs its records. Builds that predate packs never read this folder.
@@ -4101,8 +4214,12 @@ function validateFields(kind, values, full = false) {
 function validateRecord(kind, id, values) {
   if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
 }
+// An admin event (an admin's write into another member's record, from 0.0.9) carries `admin: true`; nothing else may
+// appear there. Builds before 0.0.9 reject the key, so writing it waits for the team (Journal adminReady).
+const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
 function envelope(event) {
-  ensure(plain(event) && Object.keys(event).sort().join(",") === "actor,at,entity,entityId,id,parents,patch,schema", "Invalid event envelope.");
+  const keys = plain(event) && has(event, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
+  ensure(plain(event) && Object.keys(event).sort().join(",") === keys && (!has(event, "admin") || event.admin === true), "Invalid event envelope.");
   ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
   ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
   array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
@@ -4191,14 +4308,18 @@ function project(kind, id, events) {
   }
   ensure(order.length === events.length, "Cyclic event history.");
   for (const event of events) {
-    if (kind !== "task") ensure(event.actor === owner, `Only the owner may write ${kind} history.`);
+    // A marked event never creates a record and exists only for comments, decisions and tasks. Who is an admin is the
+    // write path's guard (Journal.mutate), as for tasks: the projection cannot know the list deterministically.
+    const admin = event.admin === true;
+    if (admin) ensure(event.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
+    if (kind !== "task") ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved"))), `Only the owner may write ${kind} history.`);
     if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
     if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
     if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
     if (event.parents.length) {
       ensure(!has(event.patch, "owner"), "Owner is immutable.");
       for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
-      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner, "Only the owner can change permissions.");
+      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner || admin, "Only the owner can change permissions.");
     }
   }
   const allParents = new Set(events.flatMap((event) => event.parents));
@@ -4569,9 +4690,13 @@ function gitIgnores(base, paths) {
 }
 
 class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null }) {
+  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null }) {
     this.adapter = adapter;
     this.actor = actor;
+    // The team's admins (Identity: its maintainers) and whether every member runs a build that reads admin events
+    // (`true`, or Identity's adminReadiness() shape { ready, waiting }). Without them nobody writes admin events.
+    this.adminOf = typeof isAdmin === "function" ? isAdmin : () => false;
+    this.adminReadyOf = typeof adminReady === "function" ? adminReady : () => false;
     // Team settings from Identity (`team.json`): the tie-breaker and the decision format. Without them: no tie-breaker,
     // format 1, so format-2 data is read but never written.
     this.team = typeof team === "function" ? team : () => null;
@@ -4618,6 +4743,19 @@ class Journal {
     return pending;
   }
   errors() { return clone(this.diagnostics); }
+  isAdmin(login) { try { return validLogin(login) && this.adminOf(login) === true; } catch { return false; } }
+  // { ready, waiting }: whether admin events may be written now, and who still runs an older build.
+  adminGate() {
+    let value;
+    try { value = this.adminReadyOf(); } catch { value = false; }
+    const ready = value === true || (plain(value) && value.ready === true);
+    return { ready, waiting: ready || !plain(value) || !Array.isArray(value.waiting) ? [] : value.waiting.filter(validLogin) };
+  }
+  // Refuses an admin write while older builds would reject its event; the message names who still has to update.
+  assertAdminReady() {
+    const gate = this.adminGate();
+    if (!gate.ready) throw Object.assign(new Error(ADMIN_WAITING), { values: { members: gate.waiting.join(", ") || "?" } });
+  }
   teamSettings() { try { return teamOf(this.team()); } catch { return teamOf(null); } }
   // Non-blocking notices ({path, message, detail?}): skipped pack files, oversized records and packing stops.
   notices() { return clone([...this.notes, ...this.passNotes]); }
@@ -5225,7 +5363,14 @@ class Journal {
       }
       const conflicts = Object.keys(previous?.conflicts || {});
       ensure(!conflicts.length || (resolve && conflicts.every((field) => has(patch, field))), "Review and explicitly resolve every conflicting field before writing.");
-      if (previous && kind !== "task") ensure(previous.values.owner === actor, "You can edit only your own record.");
+      // An admin's write into another member's record carries the admin mark where builds would otherwise reject it: any
+      // change of a decision, the resolved state of a comment, a task's permission or editors. Others' tasks stay open
+      // to everyone the task allows, without a mark.
+      const foreign = Boolean(previous) && previous.values.owner !== actor, admin = foreign && this.isAdmin(actor);
+      const marked = admin && (kind === "task" ? ["permission", "editors"].some((field) => has(patch, field)) : ADMIN_KINDS.includes(kind));
+      if (previous && kind !== "task" && !(admin && ADMIN_KINDS.includes(kind))) ensure(previous.values.owner === actor, "You can edit only your own record.");
+      if (marked && kind === "comment") ensure(Object.keys(patch).every((field) => field === "resolved"), ADMIN_WORDS);
+      if (marked) this.assertAdminReady();
       if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
       const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
       validateFields(kind, values, true);
@@ -5234,7 +5379,7 @@ class Journal {
       ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)), ARCHIVED);
       if (previous) {
         for (const field of frozenFields(kind)) if (has(patch, field)) ensure(stable(patch[field]) === stable(fieldValue(kind, previous.values, field)), `${field} is immutable. Create a new record for a revised definition.`);
-        if (kind === "task") assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
+        if (kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
       }
       if (kind === "member") {
         const tokens = [values.label, ...(values.aliases || [])].map(value => value.normalize("NFKC").toLowerCase());
@@ -5298,7 +5443,8 @@ class Journal {
         if (kind !== "comment") return;
         const type = values.decisionId ? "decision" : "task", target = values.decisionId || values.taskId;
         const topic = values.documentId ? this.externalDocument(values, id) : requireRecord(type, target);
-        assertCanEdit(topic, actor);
+        // Admins pass the topic's permission (they may edit every item), also without a permission resolver.
+        if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);
         if (values.documentId) {
           ensure(values.parentId ? values.documentId !== id : values.documentId === id, "A document topic ID must be its root comment ID.");
           if (values.parentId) {
@@ -5323,10 +5469,10 @@ class Journal {
         ensure(!comment.values.decisionId || !this.archived("decision", comment.values.decisionId), "This decision is archived. Restore it before changing it, voting or commenting.");
         const topic = comment.values.documentId ? this.externalDocument(comment.values, comment.id)
           : requireRecord(comment.values.decisionId ? "decision" : "task", comment.values.decisionId || comment.values.taskId);
-        assertCanEdit(topic, actor);
+        if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);
       };
       checkComment(); checkReaction();
-      const event = { schema: VERSION, id: newId(), entity: kind, entityId: id, actor, at,
+      const event = { schema: VERSION, id: newId(), entity: kind, entityId: id, actor, ...(marked ? { admin: true } : {}), at,
         parents: previous?.heads || [], patch: previous ? clone(patch) : values };
       envelope(event);
       const body = `${JSON.stringify(event, null, 2)}\n`;
@@ -5338,7 +5484,8 @@ class Journal {
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
       ensure(this.actor() === actor, "Identity changed before the journal append.");
-      if (previous && kind === "task") assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
+      if (previous && kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
+      if (marked) this.assertAdminReady();
       checkComment(); checkReaction();
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the journal append.");
@@ -5436,7 +5583,8 @@ class Journal {
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       const receipt = this.receipts.get(receiptId);
       ensure(receipt, "This deletion no longer exists. Refresh to see the current list.");
-      ensure(receipt.actor === actor, "Only the member who deleted these items can restore them.");
+      // Admins may undo anyone's deletion: receipts are separate files whose readers never check who wrote them.
+      ensure(receipt.actor === actor || this.isAdmin(actor), "Only the member who deleted these items can restore them.");
       ensure(receipt.entities.some(([kind, id]) => this.hiddenRecords.has(`${kind}/${id}`) || this.isColdKey(`${kind}/${id}`)), "These items' events are no longer in the vault. Restore them from Git history.");
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the restore.");
@@ -5459,7 +5607,8 @@ class Journal {
       ensure(FLAGGABLE.archived.includes(kind) && validId(kind, id), "Only decisions can be archived.");
       const record = this.get(kind, id);
       ensure(record, "This item no longer exists. Refresh to see the current list.");
-      ensure(record.values.owner === actor, "You can archive only your own decisions.");
+      // Admins archive others' decisions too: flags are separate files whose readers never check who wrote them.
+      ensure(record.values.owner === actor || this.isAdmin(actor), "You can archive only your own decisions.");
       ensure(!record.archived, "This decision is already archived.");
       ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before archiving.");
       const flag = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), flag: "archived", entities: [[kind, id]] };
@@ -5482,7 +5631,7 @@ class Journal {
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       const record = this.get(kind, id);
       ensure(record?.archived, "This decision is not archived. Refresh to see the current list.");
-      ensure(record.values.owner === actor, "You can restore only your own decisions.");
+      ensure(record.values.owner === actor || this.isAdmin(actor), "You can restore only your own decisions.");
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before restoring.");
       for (const flag of this.flagged.get(`${kind}/${id}`) || []) {
@@ -5542,7 +5691,9 @@ class Journal {
       ensure(PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted.");
       const record = this.get(kind, id);
       ensure(record, "This item no longer exists. Refresh to see the current list.");
-      ensure(record.values.owner === actor, "You can delete only your own comments and decisions.");
+      // Admins may delete others' decisions (a receipt, like a flag, is never checked for its writer); comments stay with
+      // their authors.
+      ensure(record.values.owner === actor || (kind === "decision" && this.isAdmin(actor)), "You can delete only your own comments and decisions.");
       ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before deleting.");
       const keys = this.purgeTargets(kind, id);
       const receipt = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), entities: keys.map((key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)]) };
@@ -6394,6 +6545,7 @@ module.exports = {
   "A store move stopped before it finished, so Orbit Sync stays paused on the tie-breaker's device.": "存储迁移未完成，因此拍板成员设备上的 Orbit Sync 保持暂停。",
   "The tie-breaker moves the store again to finish it.": "拍板成员再次迁移存储即可完成。",
   "{count} file(s) kept both copies because of a name clash:": "{count} 个文件因重名而保留了两份副本：",
+  "{count} link(s) in moved notes point to no file and stay as they were:": "已迁移笔记中有 {count} 个链接找不到目标文件，已保持原样：",
   "Members ready for layout 2": "可使用结构 2 的成员",
   "Device {device} still runs {build}.": "设备 {device} 仍在运行 {build}。",
   "No device has recorded its build yet.": "还没有设备记录它的版本。",
@@ -6415,6 +6567,7 @@ module.exports = {
   "Orbit Sync did not pause, so the store did not move.": "Orbit Sync 未能暂停，因此存储没有迁移。",
   "{count} file(s) could not be moved, so the store keeps its old layout and Orbit Sync stays paused: {files}. Fix them, then move the store again.": "{count} 个文件无法迁移，因此存储保持旧结构，Orbit Sync 保持暂停：{files}。修复后请再次迁移存储。",
   "Orbit moved its shared records to {path}. {count} file(s) kept both copies because of a name clash; see Identity's settings.": "Orbit 已把共享记录迁移到 {path}。{count} 个文件因重名保留了两份副本，请在 Identity 设置中查看。",
+  "Orbit moved its shared records to {path}. {count} link(s) in moved notes point to no file; see Identity's settings.": "Orbit 已把共享记录迁移到 {path}。已迁移笔记中有 {count} 个链接找不到目标文件，请在 Identity 设置中查看。",
   "Orbit moved its shared records to {path}.": "Orbit 已把共享记录迁移到 {path}。",
   "Resume Orbit Sync by hand: {error}": "请手动恢复 Orbit Sync：{error}",
   "{count} file(s) in {legacy} differ from their copy in {path} and stay where they are for review: {files}": "{legacy} 中有 {count} 个文件与 {path} 中的副本不同，已保留在原处等待检查：{files}",
@@ -6469,6 +6622,18 @@ module.exports = {
   "Could not reload {plugin}: {error}": "无法重新加载 {plugin}：{error}",
   "Reloading {plugins} when you pause.": "将在你停下操作时重新加载 {plugins}。",
   "Updated {plugins} load at the next pause or when Obsidian restarts.": "{plugins} 的更新将在你下次停下操作或重启 Obsidian 时加载。",
+  // A member's own appearance (appearance.json overrides)
+  "Appearance": "外观",
+  "Use the team's appearance": "使用团队外观",
+  "This device follows the team's appearance.": "本设备使用团队的外观设置。",
+  "This device keeps its own appearance changes ({changes}); the team's appearance applies to everything else.": "本设备保留自己的外观更改（{changes}）；其余外观仍使用团队设置。",
+  "snippets turned on: {names}": "开启的 CSS 片段：{names}",
+  "snippets turned off: {names}": "关闭的 CSS 片段：{names}",
+  "own values for: {keys}": "自定义的设置项：{keys}",
+  "Your appearance change stays on this device; the team's appearance still applies to everything else. Orbit Sync settings can reset it.":
+    "你的外观更改只保留在本设备；其余外观仍使用团队设置。可在 Orbit Sync 设置中恢复为团队外观。",
+  "{path} keeps changing on this device; Orbit Sync stopped writing your appearance changes until the team's appearance changes.":
+    "{path} 在本设备上反复被修改；在团队外观再次变化前，Orbit Sync 不再写入你的外观更改。",
   // Orbit Identity: Orbit Sync turned on but not loaded
 };
 
@@ -6684,6 +6849,8 @@ module.exports = {
   "{name} edited the decision {item}: please review it and vote again": "{name} 修改了决策{item}，请重新查看并投票",
   "{name} edited this decision: please review it and vote again": "{name} 修改了这个决策，请重新查看并投票",
   "Voting on {item} has ended: open it to see the result": "决策{item}已截止，点击查看结果",
+  "Everyone voted on {item}: end the vote to record the result": "《{item}》所有人都已投票：结束投票以记录结果",
+  "Everyone voted: end the vote to record the result": "所有人都已投票：结束投票以记录结果",
   "This vote has ended: open it to see the result": "该投票已截止，点击查看结果",
   "Decision {item} closed: {outcome}": "决策{item}已结束：{outcome}",
   "Decision closed: {outcome}": "决策已结束：{outcome}",
@@ -6763,6 +6930,7 @@ module.exports = {
   "No system notifications on this device": "本机不支持系统通知",
   "Checking Git activity…": "正在检查 Git 动态…",
   "Git activity up to date": "Git 动态已是最新",
+  "Waiting for Orbit Identity. The list updates when it is ready.": "正在等待 Orbit Identity，就绪后列表会更新。",
   "Git activity unavailable": "Git 动态不可用",
   "System banners need macOS to allow Obsidian to send notifications.": "系统横幅需要 macOS 允许 Obsidian 发送通知。",
   "System banners need Windows to allow Obsidian to send notifications.": "系统横幅需要 Windows 允许 Obsidian 发送通知。",
@@ -6811,6 +6979,13 @@ module.exports = {
   // To-do actions; kinds, review states and steps, and task fields come from their own catalogs.
   "Complete": "完成",
   "Cast your vote": "去投票",
+  "Submit for acceptance": "提交验收",
+  // A review to-do whose review moved on shows where it is now, with its round (0.0.9).
+  "Waiting for review in round {n}": "第 {n} 轮等待审阅",
+  "Changes were requested in round {n}": "第 {n} 轮已要求修改",
+  "Revised in round {n}, waiting for re-review": "第 {n} 轮已修改，等待复审",
+  "Approved in round {n}": "第 {n} 轮已通过",
+  "Update and enable Orbit Decisions to vote here.": "请更新并启用 Orbit Decisions 后再在这里投票。",
   "Remind me later": "稍后提醒",
   "Remind in 1 hour": "1 小时后提醒",
   "Remind tomorrow": "明天提醒",
@@ -7089,7 +7264,12 @@ module.exports = {
   "Could not load this decision": "无法加载这项决策",
   // Every decision linked to a task (task details and the card menu; decision format 2 links)
   "Linked decisions": "关联决策",
-  "Decision: {title}": "决策：{title}"
+  "Decision: {title}": "决策：{title}",
+  // Mentions sort (stored key `activity`): the newest mention notification first.
+  "Latest mention": "最新提及",
+  // Admin controls on others' items (0.0.9): wait for every member's update, named in the tooltip.
+  "Resolve this thread as an admin.": "以管理员身份解决这条讨论。",
+  "Reopen this thread as an admin.": "以管理员身份重新打开这条讨论。"
 };
 
 },
@@ -7512,7 +7692,10 @@ module.exports = {
   "Invalid device readiness record.": "设备就绪记录无效。",
   "A device readiness file must be named <login>--<device>.json.": "设备就绪记录的文件名须为 <login>--<device>.json。",
   "Team settings name who changed them last and when together (changedBy, changedAt).": "团队设置需要同时记录最后修改人和修改时间（changedBy、changedAt）。",
-  "Invalid write time.": "写入时间无效。"
+  "Invalid write time.": "写入时间无效。",
+  "Invalid admin event.": "管理员事件无效。",
+  "Admin changes to others' items wait until every member runs Orbit Collab 0.0.9 or later (waiting: {members}).": "管理员修改他人内容需要等每位成员都用上 Orbit Collab 0.0.9 或更高版本（尚未更新：{members}）。",
+  "Admins can resolve or reopen others' comments but never change their words.": "管理员可以解决或重新打开他人的评论，但不能改动评论内容。"
 };
 
 },
@@ -7559,6 +7742,8 @@ module.exports = {
   "Enable Orbit Comments to read and write comments.": "请启用 Orbit Comments 以读写评论。",
   "Enable Orbit Comments to use comments.": "请启用 Orbit Comments 以使用评论。",
   "The comment provider is incompatible. Update the collaboration plugins together.": "评论服务不兼容。请将各协作插件一起更新到最新版本。",
+  // An admin's Resolve or Reopen on another member's document thread.
+  "As an admin, you can resolve or reopen {member}'s thread.": "你是管理员，可以解决或重新打开 {member} 的讨论。",
 };
 
 },
@@ -7653,7 +7838,8 @@ module.exports = {
   "A comment on the whole document has no range to change.": "针对整篇文档的评论没有可更改的范围。",
   "Select the new passage in the thread's document.": "请在这条讨论所在的文档中选择新的文字。",
   "Only members who may edit the document can change a comment's range.": "只有可以编辑该文档的成员才能更改评论范围。",
-  "This passage is too long to keep as a comment range.": "这段文字太长，无法作为评论范围。"
+  "This passage is too long to keep as a comment range.": "这段文字太长，无法作为评论范围。",
+  "Only the comment owner can resolve it.": "只有评论作者可以解决这条讨论。"
 };
 
 },
@@ -7935,6 +8121,7 @@ module.exports = {
   "This decision has no available task link. Refresh its journal first.": "这项决策没有可用的关联任务，请先刷新。",
   "Enable Orbit Board with API v1 to open the linked task.": "请启用 Orbit Board（API v1）后再打开关联任务。",
   "Choose at least one option before saving your ballot.": "请至少选择一项再投票。",
+  "Answer a review on its page: approve it or request changes.": "请在页面上完成审阅：通过或要求修改。",
   "Type your Other response before saving.": "请先填写“其他”的回答再保存。",
   "The decision view closed before saving. No new ballot was submitted.": "保存前决策窗口已关闭，没有提交新选票。",
   "The decision is missing or conflicted. Refresh before voting.": "决策不存在或有冲突，请刷新后再投票。",
@@ -8080,6 +8267,9 @@ module.exports = {
   "Voting reopened until {date}.": "投票已重新开始，截止到 {date}。",
   "An open vote has no result: choose Closed, or no result.": "进行中的投票没有结果：请选择“已结束”，或不选结果。",
   "Explicit confirmation, a result of an ended vote and a linked task are required.": "需要明确确认、已结束投票的结果以及关联任务。",
+  // An admin on another member's decision.
+  "As an admin, you can change {name}'s decision.": "你是管理员，可以修改 {name} 的决策。",
+  "You are changing {name}'s decision as an admin.": "你正在以管理员身份修改 {name} 的决策。",
 };
 
 },
@@ -8124,6 +8314,8 @@ module.exports = {
   "Draft decision needs owner action": "决策草稿待你处理",
   "Decision deadline reached; owner review required": "决策已到截止时间，待你处理",
   "Your vote is requested": "邀请你投票",
+  // A vote without a deadline that every eligible member answered: its owner ends it (0.0.9).
+  "All votes are in: end the vote to record the result": "所有人都已投票：结束投票以记录结果",
   // The end of voting (computed by every device), a step that moved the deadline of an unanswered vote, and a ballot an
   // edit of the decision affected.
   "Voting has ended: open it to see the result": "投票已截止，点击查看结果",
@@ -8444,6 +8636,12 @@ module.exports = {
   "The team settings changed meanwhile. Reopen the settings to see them, or save to keep your draft.": "团队设置刚刚有变化。重新打开设置即可查看，或保存以保留你的草稿。",
   "Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own; otherwise these settings stay on this device.": "由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里；否则这些设置只保存在本机。",
   "Team settings · managed by {maintainers}": "团队设置 · 由 {maintainers} 统一管理",
+  "Admin": "管理员",
+  "Admins": "管理员",
+  "{members} may resolve others' comments and change others' tasks, documents and decisions.": "{members} 可以解决他人的评论，并修改他人的任务、文档和决策。",
+  "Nobody: Orbit Sync's team file names no maintainers.": "暂无：Orbit Sync 的团队文件没有指定维护者。",
+  "Admin changes to others' comments and decisions wait until {members} run Orbit Collab 0.0.9 or later.": "管理员修改他人的评论和决策，需要等 {members} 用上 Orbit Collab 0.0.9 或更高版本。",
+  "Admin changes to others' comments and decisions wait until every member's devices record Orbit Collab 0.0.9 or later.": "管理员修改他人的评论和决策，需要等每位成员的所有设备都记录为 Orbit Collab 0.0.9 或更高版本。",
 };
 
 },
@@ -10099,6 +10297,11 @@ const PENDING = Symbol("pending");
 // of 3 days, and each step tells the tie-breaker. Once voting ended, the tie-breaker hears about a tie that waits for
 // them (they can break it only under format 2, unless they own the vote) and, under format 1, about a vote nobody or too
 // few answered; everyone else eligible, and the owner, hears that voting ended, never who won.
+// A vote without a deadline ends only when its owner ends it: once every eligible member's vote counts, that is the
+// owner's to-do (0.0.9). Its category is newer than the reminder inboxes of builds before 0.0.9, which reject unknown
+// categories, so Identity lists it only to callers that accept it (`reminders.list` with `accept`).
+const ALL_VOTED = "All votes are in: end the vote to record the result";
+const LATE_CATEGORIES = Object.freeze(["decision-close"]);
 const TIE = "Tied at the deadline: break the tie", TIE_LATER = "Tied at the deadline: you can break the tie once decision editing is switched on";
 const UNANSWERED = Object.freeze({ empty: "No votes by the deadline: the vote waits until decision editing is switched on", quorum: "Too few voters by the deadline: the vote waits until decision editing is switched on" });
 const EXTENDED = Object.freeze({ empty: "No votes by the deadline: the vote now runs until {date}", quorum: "Too few voters by the deadline: the vote now runs until {date}" });
@@ -10168,6 +10371,11 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     }
     // Each step that moved the deadline of a vote nobody (or too few) answered tells the tie-breaker (decision format 2).
     if (state.extensions && state.unanswered && breaker === actor) add("decision", record, EXTENDED[state.unanswered], [record.id, "extended", due], "decision-unanswered", value.title, { due });
+    if (value.owner === actor && !due && state.phase === "voting") {
+      const voted = new Set(state.tally.ballots.filter(item => !item.preEdit).map(item => item.actor));
+      const everyone = value.eligible?.length ? value.eligible : members.map(member => member?.id).filter(Boolean);
+      if (everyone.length && everyone.every(login => voted.has(login))) add("decision", record, ALL_VOTED, [record.id, "close", state.tally.editedAt || ""], "decision-close", value.title);
+    }
     if (!eligible) continue;
     const ballot = ballots.find(r => r.id === `${record.id}--${actor}`);
     if (!clean(ballot) || ballot.values.withdrawn) { add("decision", record, "Your vote is requested", [record.id, "vote"], "vote", value.title, { due }); continue; }
@@ -10186,12 +10394,24 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     add(decision ? "decision" : document ? "document" : "task", topic, "Mentioned in a comment", [record.id, "comment-mention"], "comment-mention", topic.values.title,
       { sender: record.values.owner, commentId: record.id });
   }
+  // Changes requested on a page that names no member author (an agent page keeps `Author: []`): the to-do goes to the
+  // owner of its review decision, the member whose agent asked for the review, so the open vote is never nobody's.
+  // A reviewer who owns the decision asked for the review only when the decision existed before their first verdict: a
+  // verdict on a page without one creates it together with that ballot (review.js decisionFor), owned by the reviewer.
+  const requester = info => {
+    const record = info.decisionId ? decisions.find(r => r.id === info.decisionId) : null;
+    if (!clean(record) || record.archived) return "";
+    const owner = record.values.owner;
+    if (!info.reviewers.includes(owner)) return owner;
+    const created = Date.parse(record.history?.[0]?.at || ""), voted = Date.parse(ballots.find(r => r.id === `${record.id}--${owner}`)?.history?.[0]?.at || "");
+    return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
+  };
   for (const { page, info } of reviews) {
     const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round };
     // The first round keeps the earlier reminder ID, so pages that waited before this change are not announced twice.
     if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base });
     else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base });
-    else if (info.state === "changes-requested" && info.authors.includes(actor)) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
+    else if (info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester(info) === actor))) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
   }
   return rows;
 }
@@ -10520,7 +10740,7 @@ class ReminderModal extends Modal {
   }
   onClose() { this.service.modals.delete(this); this.contentEl.replaceChildren(); }
 }
-module.exports = { ReminderService, collectReminders, openReminderTarget, revealPage, revealSource, revealThread };
+module.exports = { ReminderService, collectReminders, openReminderTarget, revealPage, revealSource, revealThread, LATE_CATEGORIES };
 
 },
 "orbit-collab-core/account-state.js": (module, exports) => {
@@ -10858,7 +11078,7 @@ const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summ
 const FEED = 2;
 // `expired` comes only from Identity builds before the computed vote state; `decision-ended` replaced it.
 const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review",
-  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict", "release-update"];
+  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict", "release-update", "decision-close"];
 // Reminder kinds: Identity's (task, decision, document, page) and Notify's own: sync conflicts from Orbit Sync and
 // suite updates from release records.
 const REMINDER_KINDS = ["task", "decision", "document", "page", "sync", "release"];
@@ -10921,6 +11141,8 @@ const REMINDERS = {
   "decision-edited": [["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"], null],
   // Voting ended by its deadline (computed, so nobody sent it); it never names a result.
   "decision-ended": [null, ["Voting on {item} has ended: open it to see the result", "This vote has ended: open it to see the result"]],
+  // Every eligible member voted on the reader's vote without a deadline (0.0.9): only its owner ends it.
+  "decision-close": [null, ["Everyone voted on {item}: end the vote to record the result", "Everyone voted: end the vote to record the result"]],
 };
 const rank = reason => (Object.hasOwn(RANK, reason) ? RANK[reason] : -1);
 const HEADLINE = ["kind", "reason", "line", "endLine", "lineKey", "blockKey", "base", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
@@ -12842,7 +13064,8 @@ module.exports = { IdentityExtension, untracked, liveMentionExtension, contribut
 "use strict";
 const { parseYaml, stringifyYaml, TFile } = require("obsidian");
 const { newId, validLogin, safeNotePath, STATUSES, PRIORITIES, LEGACY_ROOT, eventPath } = __orbitUse("orbit-collab-core/core.js");
-const { place, storeRoot, currentLayout, recordAt, GROUPS } = __orbitUse("orbit-collab-core/store-layout.js");
+const { place, storeRoot, currentLayout, recordAt } = __orbitUse("orbit-collab-core/store-layout.js");
+const { storeReadme, packsReadme, tasksBase, readmeFolders } = __orbitUse("orbit-collab-core/store-pages.js");
 const { DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, splitFrontmatter, scanMarkdown, patchBlock, linkChildren } = __orbitUse("orbit-collab-core/markdown.js");
 const { canvasData, MAX_CANVAS_ITEMS } = __orbitUse("orbit-collab-core/canvas.js");
 const { assertCanEdit, canEdit } = __orbitUse("orbit-collab-core/permissions.js");
@@ -12863,24 +13086,8 @@ const REPAIR_DELAY_MS = 2500;
 const OBSERVED = "Observed source state, not proof that the observing member authored external changes.";
 const primaryText = record => record.source.text.split("\n")[(record.source.primaryLine ?? record.source.line) - record.source.line] || "";
 const MAP = { note: "orbit_related_note", title: "orbit_title", description: "orbit_description", status: "orbit_status", priority: "orbit_priority", labels: "orbit_labels", project: "orbit_project", cycle: "orbit_cycle", due: "orbit_due", decisionId: "orbit_decision", blockedBy: "orbit_blocked_by", rank: "orbit_rank", archived: "orbit_archived", parentId: "orbit_parent_id", permission: "orbit_permission", editors: "orbit_editors" };
-// The task Bases file; its filter names the active layout's task folder.
-const BASE = () => `filters:\n  and:\n    - 'file.inFolder("${place("tasks")}")'\n    - 'orbit_kind == "task"'\nproperties:\n  note.orbit_title:\n    displayName: Task\n  note.orbit_assignees:\n    displayName: Assigned to\n  note.orbit_status:\n    displayName: Status\nviews:\n  - type: table\n    name: Tasks\n    order:\n      - orbit_title\n      - orbit_assignees\n      - orbit_status\n      - orbit_priority\n      - orbit_due\n      - orbit_project\n      - orbit_decision\n      - file.name\n  - type: orbit-board\n    name: Board\n`;
-// README pages of the store's folders. Layout 1 keeps the pages it always wrote; layout 2 describes its groups.
-const GROUP_TEXT = {
-  team: "Team settings and people: team.json, the scan scope (scope.json), members.json and the member folder maps (folders/).",
-  records: "What people open: task notes (tasks/) and their Bases view (tasks.base), decision drafts (decisions/), Canvas snapshots (canvases/) and suite release records (releases/).",
-  log: "The append-only log: journal events (events/) and history observations (history/) in one folder per month, their packs (packs/), deletion receipts (purged/) and flags (flags/).",
-  state: "What devices and accounts know: account state (accounts/), device records (devices/), comment anchor hints (anchors/), index snapshots (index/) and sync conflict records (conflicts/).",
-  reports: "Agent run reports.",
-};
-function storeReadme(layout, root, folder) {
-  if (layout !== 2) return folder === root ? "# Collaboration records\n\n[Tasks](tasks/README.md) · [Decision drafts](decisions/README.md) · [Indexes](index/README.md) · [History](history/README.md) · [Events](events/README.md) · [Canvas snapshots](canvases/README.md)\n\nMarkdown task notes are editable. Index snapshots are derived. History and journal events are append-only.\n"
-    : `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[Collaboration index](../README.md)\n`;
-  if (folder === root) return `# Collaboration records\n\nThe Orbit collaboration suite keeps its shared records here, grouped by what they are. Markdown task notes are editable. Index snapshots are derived. History and journal events are append-only. Keep originals and both sides of conflicts.\n\n${GROUPS.map(group => `- [${group}](${group}/README.md): ${GROUP_TEXT[group]}`).join("\n")}\n- \`store.json\`: the layout marker. Its presence tells every Orbit build to read this layout.\n`;
-  const relative = folder.slice(root.length + 1), depth = relative.split("/").length;
-  if (depth === 1) return `# ${relative}\n\n${GROUP_TEXT[relative] || "Managed collaboration records."}\n\n[Collaboration index](../README.md)\n`;
-  return `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[${relative.split("/")[0]}](../README.md) · [Collaboration index](${"../".repeat(depth)}README.md)\n`;
-}
+// The task Bases file; its filter names the active layout's task folder (store-pages.js has the store's own pages).
+const BASE = () => tasksBase(currentLayout());
 function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 // Fields a conversion (promote) may set; source tracking and the stable task ID stay with the workspace.
 const PROMOTE_FIELDS = ["title", "description", "assignees", "priority", "due", "labels", "project", "cycle", "status"];
@@ -13160,9 +13367,7 @@ class WorkspaceService {
     this.assertWrite();
     const layout = currentLayout(), root = storeRoot();
     // Layout 1 keeps today's folders; layout 2 adds its group folders, each with a README, before the places in them.
-    const folders = layout === 2 ? [root, ...GROUPS.map(group => `${root}/${group}`), ...["tasks", "index", "history", "decisions", "events", "canvases", "memberFolders"].map(place)]
-      : [root, ...["tasks", "index", "history", "decisions", "events", "canvases", "memberFolders"].map(place)];
-    for (const folder of folders) {
+    for (const folder of readmeFolders(layout)) {
       await this.ensureFolder(folder);
       const path = `${folder}/README.md`;
       if (!await this.app.vault.adapter.exists(path)) {
@@ -13290,7 +13495,7 @@ class WorkspaceService {
       const completionMismatch = (record.values.status === "done") !== (record.source.checkStatus === "done");
       const reposition = record.source.personal && propertyChanged && record.source.section !== record.values.status;
       if ((checkboxChanged !== propertyChanged && completionMismatch) || reposition) {
-        if (!canEdit(record, this.actor)) continue; // An observer cannot reconcile an owner-only task.
+        if (!canEdit(record, this.actor, { admin: false })) continue; // An observer (an admin too) does not reconcile an owner-only task.
         try {
           const desired = checkboxChanged && !propertyChanged && completionMismatch ? record.source.checkStatus : record.values.status;
           await this.writeManaged(record, { status: desired }, "native-bases-reconcile", null);
@@ -13463,7 +13668,7 @@ class WorkspaceService {
   }
   async ensurePackFolder() {
     await this.ensureFolder(place("historyPacks")); const path = `${place("historyPacks")}/README.md`;
-    if (!await this.app.vault.adapter.exists(path)) await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\n---\n\n# packs\n\nImmutable packs of settled history records: a body \`<uuid>.json\` with its index \`<uuid>.index.json\`. Orbit reads them together with the loose records. Never edit or remove them.\n\n[History](../README.md)\n`);
+    if (!await this.app.vault.adapter.exists(path)) await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\n---\n\n${packsReadme(currentLayout())}`);
   }
   validateRelations(id, values) {
     const task = target => this.get(target) || this.plugin.journal.get("task", target);
@@ -13816,7 +14021,7 @@ class WorkspaceService {
       this.projectedComments ||= new Map(); let complete = true;
       for (const [id, heads] of byTask) {
         const task = this.records.get(id);
-        if (!task?.source.personal || !canEdit(task, actor)) continue;
+        if (!task?.source.personal || !canEdit(task, actor, { admin: false })) continue;
         if (this.projectedComments.get(id) === JSON.stringify([actor, heads, task.source.documentHash])) continue;
         try { const after = await this.syncTaskComments(id); this.projectedComments.set(id, JSON.stringify([actor, heads, after?.source?.documentHash || ""])); }
         catch { complete = false; }
@@ -13876,7 +14081,7 @@ class WorkspaceService {
       if (this.diagnostics.length) return;
       const files = new Map(), title = id => this.records.get(id)?.values.title;
       for (const record of this.records.values()) {
-        if (!record.source?.personal || this.documents.get(record.source.path)?.values.owner !== actor || !canEdit(record, actor)) continue;
+        if (!record.source?.personal || this.documents.get(record.source.path)?.values.owner !== actor || !canEdit(record, actor, { admin: false })) continue;
         if (!this.needsRepair(record.values, record.source.text, record.source.path, title(record.values.parentId))) continue;
         if (!files.has(record.source.path)) files.set(record.source.path, []);
         files.get(record.source.path).push(record.id);
@@ -14336,6 +14541,62 @@ function canvasData(records, { title = "Orbit tasks", actor = "" } = {}) {
 module.exports = { canvasData, MAX_CANVAS_ITEMS };
 
 },
+"orbit-collab-core/store-pages.js": (module, exports) => {
+"use strict";
+// The pages the collaboration store writes about itself where they are missing: README pages for its root, for layout
+// 2's groups and for the places people browse, a README for the history packs, and the task Bases file. Identity's
+// workspace writes them (ensureStore, ensurePackFolder); the store move tells them apart from pages that someone wrote or
+// changed, which survive the move (store-move.js). Pure text helpers with no Obsidian imports; store-layout.js has the
+// places.
+const { GROUPS, rootOf, storePath } = __orbitUse("orbit-collab-core/store-layout.js");
+
+// README pages of the store's folders. Layout 1 keeps the pages it always wrote; layout 2 describes its groups.
+const GROUP_TEXT = {
+  team: "Team settings and people: team.json, the scan scope (scope.json), members.json and the member folder maps (folders/).",
+  records: "What people open: task notes (tasks/) and their Bases view (tasks.base), decision drafts (decisions/), Canvas snapshots (canvases/) and suite release records (releases/).",
+  log: "The append-only log: journal events (events/) and history observations (history/) in one folder per month, their packs (packs/), deletion receipts (purged/) and flags (flags/).",
+  state: "What devices and accounts know: account state (accounts/), device records (devices/), comment anchor hints (anchors/), index snapshots (index/) and sync conflict records (conflicts/).",
+  reports: "Agent run reports.",
+};
+function storeReadme(layout, root, folder) {
+  if (layout !== 2) return folder === root ? "# Collaboration records\n\n[Tasks](tasks/README.md) · [Decision drafts](decisions/README.md) · [Indexes](index/README.md) · [History](history/README.md) · [Events](events/README.md) · [Canvas snapshots](canvases/README.md)\n\nMarkdown task notes are editable. Index snapshots are derived. History and journal events are append-only.\n"
+    : `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[Collaboration index](../README.md)\n`;
+  if (folder === root) return `# Collaboration records\n\nThe Orbit collaboration suite keeps its shared records here, grouped by what they are. Markdown task notes are editable. Index snapshots are derived. History and journal events are append-only. Keep originals and both sides of conflicts.\n\n${GROUPS.map(group => `- [${group}](${group}/README.md): ${GROUP_TEXT[group]}`).join("\n")}\n- \`store.json\`: the layout marker. Its presence tells every Orbit build to read this layout.\n`;
+  const relative = folder.slice(root.length + 1), depth = relative.split("/").length;
+  if (depth === 1) return `# ${relative}\n\n${GROUP_TEXT[relative] || "Managed collaboration records."}\n\n[Collaboration index](../README.md)\n`;
+  return `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[${relative.split("/")[0]}](../README.md) · [Collaboration index](${"../".repeat(depth)}README.md)\n`;
+}
+// The README of the history packs links the history folder's README: its parent in layout 1, a sibling of packs/ in
+// layout 2.
+const packsReadme = layout => `# packs\n\nImmutable packs of settled history records: a body \`<uuid>.json\` with its index \`<uuid>.index.json\`. Orbit reads them together with the loose records. Never edit or remove them.\n\n[History](${layout === 2 ? "../../history/README.md" : "../README.md"})\n`;
+// The task Bases file; its filter names the layout's task folder.
+const tasksBase = layout => `filters:\n  and:\n    - 'file.inFolder("${storePath(layout, "tasks")}")'\n    - 'orbit_kind == "task"'\nproperties:\n  note.orbit_title:\n    displayName: Task\n  note.orbit_assignees:\n    displayName: Assigned to\n  note.orbit_status:\n    displayName: Status\nviews:\n  - type: table\n    name: Tasks\n    order:\n      - orbit_title\n      - orbit_assignees\n      - orbit_status\n      - orbit_priority\n      - orbit_due\n      - orbit_project\n      - orbit_decision\n      - file.name\n  - type: orbit-board\n    name: Board\n`;
+// The folders whose README the store writes, root first; layout 2 adds its group folders before the places in them.
+function readmeFolders(layout) {
+  const root = rootOf(layout), places = ["tasks", "index", "history", "decisions", "events", "canvases", "memberFolders"].map(key => storePath(layout, key));
+  return layout === 2 ? [root, ...GROUPS.map(group => `${root}/${group}`), ...places] : [root, ...places];
+}
+// What the store writes at a path in a layout (a README page without its front matter), or "" where it writes nothing.
+function pageText(layout, path) {
+  if (typeof path !== "string") return "";
+  if (path === storePath(layout, "tasksBase")) return tasksBase(layout);
+  if (path === `${storePath(layout, "historyPacks")}/README.md`) return packsReadme(layout);
+  const folder = path.endsWith("/README.md") ? path.slice(0, -"/README.md".length) : "";
+  return folder && readmeFolders(layout).includes(folder) ? storeReadme(layout, rootOf(layout), folder) : "";
+}
+// A page's text as pages are compared: without its front matter (the dates it was written on) and the destinations of
+// its Markdown links (Obsidian rewrites them when pages move), line endings and outer white space aside.
+const prose = text => String(text).replace(/\r\n?/g, "\n").replace(/^﻿?---\n[\s\S]*?\n---(?:\n|$)/, "")
+  .replace(/\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(?:\s+"[^"\n]*")?\)/g, "]()").trim();
+// Whether a page says what the store writes at its path in a layout.
+function generatedPage(layout, path, text) {
+  const page = pageText(layout, path);
+  return Boolean(page) && typeof text === "string" && prose(text) === prose(page);
+}
+
+module.exports = { GROUP_TEXT, storeReadme, packsReadme, tasksBase, readmeFolders, pageText, prose, generatedPage };
+
+},
 "orbit-collab-core/store-move.js": (module, exports) => {
 "use strict";
 // The store move from layout 1 (Agent/collaboration/) to layout 2 (collaboration/), and the tidy pass that later carries
@@ -14343,16 +14604,22 @@ module.exports = { canvasData, MAX_CANVAS_ITEMS };
 // the move once, on the tie-breaker's device while Orbit Sync is paused, so the team receives it as one commit; the tidy
 // pass on every 0.0.6 device once the vault uses layout 2.
 //
-// Neither ever overwrites a file or rewrites a record's bytes. Markdown, canvas and Bases files move through Obsidian's
-// file manager, so links in notes follow them; other files through the adapter. A name clash with a different file keeps
-// both and is reported. Both are idempotent: run again, they continue where they stopped.
-const { LEGACY_ROOT, ROOT, MARKER, PLACES, storePath, placeOf, migratedPath, monthOf, MONTHLY } = __orbitUse("orbit-collab-core/store-layout.js");
+// Neither ever overwrites a file or rewrites a record's bytes; only a page that the store wrote itself gives way to one
+// that someone changed (isPage). Markdown, canvas and Bases files move through Obsidian's file manager, so links in notes
+// follow them; other files through the adapter. A name clash with a different file keeps both and is reported. Afterwards
+// the relative links of the moved notes that no longer resolve point where their targets went (relink). Both are
+// idempotent: run again, they continue where they stopped.
+const { LEGACY_ROOT, ROOT, MARKER, storePath, placeOf, migratedPath, monthOf, MONTHLY, inLayout } = __orbitUse("orbit-collab-core/store-layout.js");
+const { generatedPage, prose } = __orbitUse("orbit-collab-core/store-pages.js");
 const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
 const fs = require("node:fs");
 const nodePath = require("node:path");
 
-// Files every device writes when missing (README pages and the task Bases file): layout 2 has its own, so legacy copies go.
-const SEED = new Set(["readme", "tasksBase"]);
+// The store's own pages (store-pages.js): the README pages of its root and of its places, and the task Bases file. Every
+// device writes them where they are missing, so a copy the store wrote goes once layout 2 has its own. A page that someone
+// wrote or changed survives: it moves into its layout 2 place, where a page the store wrote gives way to it, or stays
+// beside a different page there and is reported.
+const isPage = place => Boolean(place?.key) && (place.key === "readme" || place.key === "tasksBase" || place.rest === "README.md");
 // Per-device state: one device writes each file, so the newer copy (by modification time) wins; an older device that
 // still writes the legacy folder keeps its marks. Derived files: the layout 2 copy wins, a later scan rewrites it. Either
 // moves when layout 2 has no copy yet.
@@ -14410,6 +14677,20 @@ async function same(adapter, a, b) {
   } catch { return false; }
 }
 
+async function readText(adapter, path) { try { return await adapter.read(path); } catch { return null; } }
+// The task Bases file names its folder in its filter; a moved copy points at layout 2's task folder.
+const retargeted = text => text.split(`file.inFolder("${storePath(1, "tasks")}")`).join(`file.inFolder("${storePath(2, "tasks")}")`);
+// Whether a page is one the store wrote: what either layout writes at its place (a moved copy keeps layout 1's text).
+const written = (path, target, text) => typeof text === "string" && (generatedPage(1, path, text) || generatedPage(2, target, text));
+// What becomes of a legacy page whose layout 2 place is taken: "remove" when the store wrote it or the page there says the
+// same (the task Bases file once repointed), "replace" when the page there is one the store wrote, else "keep" both.
+async function pageClash(adapter, path, target, key) {
+  const [text, other] = await Promise.all([readText(adapter, path), readText(adapter, target)]);
+  if (typeof text !== "string") return "keep";
+  if (written(path, target, text) || (typeof other === "string" && prose(key === "tasksBase" ? retargeted(text) : text) === prose(other))) return "remove";
+  return written(path, target, other) ? "replace" : "keep";
+}
+
 // Whether file `a` was modified after file `b` (false when either has no time).
 async function newerThan(adapter, a, b) {
   try { const [x, y] = await Promise.all([adapter.stat(a), adapter.stat(b)]); return Number(x?.mtime) > Number(y?.mtime); } catch { return false; }
@@ -14464,12 +14745,119 @@ async function removeEmpty(app, folders) {
   }
 }
 
-// The task Bases file names its folder in its filter; a moved copy points at layout 2's task folder.
 async function retargetBase(adapter, path) {
   try {
-    const text = await adapter.read(path), next = text.split(`file.inFolder("${storePath(1, "tasks")}")`).join(`file.inFolder("${storePath(2, "tasks")}")`);
+    const text = await adapter.read(path), next = retargeted(text);
     if (next !== text) await adapter.write(path, next);
   } catch { /* The file keeps its filter; Bases shows no tasks until it is edited. */ }
+}
+
+// ---- Links of moved notes ----
+// Obsidian rewrites the links to a note it moves and most links in it, but not a link whose target went first (a copy the
+// move removed) or moved through the adapter (records), nor always in a long batch. Relative link destinations: Markdown
+// links and embeds, bare or in <angle brackets>, and wikilinks whose path starts with ./ or ../.
+const MARKDOWN_LINK = /\]\((<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\)/g;
+const WIKILINK = /\[\[(\.{1,2}\/[^\]|#^\n]+)/g;
+const NOT_RELATIVE = /^(?:[a-z][a-z0-9+.-]*:|[/#])/i;
+
+// The relative links of a note outside code: { at, length, written } locate the path as written (an anchor after it
+// stays), `path` is decoded and without a trailing slash (`folder`), `bare` when it has no extension (Obsidian adds .md).
+function linksOf(text) {
+  const masked = text.replace(/(`+)[\s\S]*?\1/g, code => code.replace(/[^\n]/g, " ")), links = [];
+  const add = (at, written, wiki, angle) => {
+    const folder = written.endsWith("/"), raw = folder ? written.slice(0, -1) : written;
+    let path = raw;
+    if (!wiki) { try { path = raw.split("/").map(decodeURIComponent).join("/"); } catch { path = raw; } }
+    if (path) links.push({ at, length: written.length, written, path, folder, wiki, angle, bare: !folder && !/\.[^/.]+$/.test(path) });
+  };
+  for (const match of masked.matchAll(MARKDOWN_LINK)) {
+    const angle = match[1].startsWith("<"), destination = angle ? match[1].slice(1, -1) : match[1];
+    if (destination && !NOT_RELATIVE.test(destination)) add(match.index + 2 + (angle ? 1 : 0), destination.split("#")[0], false, angle);
+  }
+  for (const match of masked.matchAll(WIKILINK)) add(match.index + 2, match[1].trimEnd(), true, false);
+  return links;
+}
+// The vault path a relative link names from a folder ("" when it climbs out of the vault).
+function resolveLink(folder, link) {
+  const parts = folder ? folder.split("/") : [];
+  for (const part of link.split("/")) {
+    if (part === "..") { if (!parts.length) return ""; parts.pop(); }
+    else if (part && part !== ".") parts.push(part);
+  }
+  return parts.join("/");
+}
+// The relative link from a folder to a vault path.
+function linkFrom(folder, path) {
+  const from = folder ? folder.split("/") : [], to = path.split("/");
+  let common = 0;
+  while (common < from.length && common < to.length - 1 && from[common] === to[common]) common++;
+  return [...from.slice(common).map(() => ".."), ...to.slice(common)].join("/");
+}
+async function exists(adapter, path) { try { return Boolean(path) && await adapter.exists(path); } catch { return false; } }
+// The vault paths a link may name at a resolved path: Obsidian also finds a note by a link without its .md extension.
+const namesOf = (link, path) => (!path ? [] : link.bare ? [`${path}.md`, path] : [path]);
+async function resolves(adapter, folder, link) {
+  for (const name of namesOf(link, resolveLink(folder, link.path))) if (await exists(adapter, name)) return true;
+  return false;
+}
+// Where the target of a moved note's link is now: the link read from the note's new folder (Obsidian points links at
+// legacy paths that later moved through the adapter) and from its old one, followed through this run's moves (`planned`,
+// legacy path → layout 2 place) or into layout 2; "" when it is nowhere.
+async function whereNow(adapter, link, from, to, planned) {
+  const now = resolveLink(parentOf(to), link.path), before = resolveLink(parentOf(from), link.path);
+  for (const path of [now, before]) {
+    for (const name of namesOf(link, path)) {
+      if (planned.has(name)) return planned.get(name);
+      if (inLayout(name, 1)) {
+        let next = "";
+        try { next = migratedPath(name); } catch { next = ""; }
+        if (await exists(adapter, next)) return next;
+      } else if (path === before && await exists(adapter, name)) return name;
+    }
+  }
+  return "";
+}
+// A link to `path` from a folder, written the way the link it replaces was.
+function linkText(link, folder, path) {
+  const value = linkFrom(folder, link.bare && /\.md$/i.test(path) ? path.slice(0, -".md".length) : path) + (link.folder ? "/" : "");
+  if (link.wiki) return value.startsWith("../") ? value : `./${value}`;
+  return link.angle ? value : value.replace(/[ ()]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+// Writes a note's relinked text, unless the note changed since it was read.
+async function writeNote(app, path, text, next) {
+  const file = app.vault.getAbstractFileByPath(path);
+  if (file && !Array.isArray(file.children) && typeof app.vault.process === "function") {
+    let changed = false;
+    await app.vault.process(file, current => {
+      if (current !== text) return current;
+      changed = true;
+      return next;
+    });
+    return changed;
+  }
+  if (await app.vault.adapter.read(path) !== text) return false;
+  await app.vault.adapter.write(path, next);
+  return true;
+}
+// Points the relative links of moved notes (`moves`: [{ from, to }]) that no longer resolve where their targets went. A
+// link that resolves nowhere stays as written and is listed. Returns { relinked, unresolved: [{ path, link }] }.
+async function relink(app, moves, planned) {
+  const adapter = app.vault.adapter, result = { relinked: 0, unresolved: [] };
+  for (const { from, to } of moves) {
+    try {
+      const text = await adapter.read(to), folder = parentOf(to), edits = [];
+      for (const link of linksOf(text)) {
+        if (await resolves(adapter, folder, link)) continue;
+        const target = await whereNow(adapter, link, from, to, planned), value = target ? linkText(link, folder, target) : "";
+        if (!target) result.unresolved.push({ path: to, link: link.written });
+        else if (value !== link.written) edits.push({ ...link, value });
+      }
+      if (!edits.length) continue;
+      const next = edits.sort((a, b) => b.at - a.at).reduce((current, edit) => current.slice(0, edit.at) + edit.value + current.slice(edit.at + edit.length), text);
+      if (await writeNote(app, to, text, next)) result.relinked += edits.length;
+    } catch { /* The note keeps its links. */ }
+  }
+  return result;
 }
 
 // What the move would do now: files to move, legacy files that could not be filed, and whether layout 2 is in use.
@@ -14479,17 +14867,18 @@ async function plan(app) {
 }
 
 // The move. `progress({ done, total, path })` reports each file. Returns { moved, removed, kept: [{ path, target,
-// reason }], failed: [{ path, reason }], marker } where `marker` says whether store.json was written: only when every
-// legacy file found a place (clashes kept both and count as placed). A file that cannot be filed (a monthly record
-// without a valid time) stops the move before anything moves; a failure while moving leaves the rest for a second run.
+// reason }], failed: [{ path, reason }], relinked, unresolved: [{ path, link }], marker } where `relinked` counts the
+// links of moved notes that now point where their targets went, `unresolved` lists those that resolve nowhere, and
+// `marker` says whether store.json was written: only when every legacy file found a place (clashes kept both and count
+// as placed). A file that cannot be filed (a monthly record without a valid time) stops the move before anything moves;
+// a failure while moving leaves the rest for a second run.
 async function moveStore(app, { actor, at = new Date().toISOString(), progress = () => {} } = {}) {
-  const adapter = app.vault.adapter, result = { moved: 0, removed: 0, kept: [], failed: [], marker: false };
+  const adapter = app.vault.adapter, result = { moved: 0, removed: 0, kept: [], failed: [], relinked: 0, unresolved: [], marker: false };
   const { files, folders } = await walk(adapter, LEGACY_ROOT);
-  const work = files.filter(path => !IGNORED.has(nameOf(path)));
+  const work = files.filter(path => !IGNORED.has(nameOf(path))), moves = [];
   // Every file must have a place before the first one moves, so a record without a time never leaves a half move.
   const places = new Map();
   for (const path of work) {
-    if (path === storePath(1, "readme")) continue;
     const place = await targetOf(adapter, path);
     if (!place.problem) { try { checkPlace(adapter.getBasePath?.(), path); checkPlace(adapter.getBasePath?.(), place.target); } catch (error) { place.problem = error.message; } }
     if (place.problem) result.failed.push({ path, reason: place.problem }); else places.set(path, place);
@@ -14500,20 +14889,25 @@ async function moveStore(app, { actor, at = new Date().toISOString(), progress =
     progress({ done, total: work.length, path });
     done++;
     try {
-      // The legacy store's own README links layout 1 folders; layout 2 writes its own page.
-      if (path === storePath(1, "readme")) { await removeFile(app, path); result.removed++; continue; }
-      const place = places.get(path);
+      const place = places.get(path), page = isPage(placeOf(path));
+      // The root README that the store wrote links layout 1 folders, and layout 2 writes its own page; one that someone
+      // wrote moves like the other pages.
+      if (path === storePath(1, "readme") && written(path, place.target, await readText(adapter, path))) { await removeFile(app, path); result.removed++; continue; }
       if (await adapter.exists(place.target)) {
-        if (await same(adapter, path, place.target)) { await removeFile(app, path); result.removed++; }
-        else result.kept.push({ path, target: place.target, reason: "clash" });
-        continue;
+        const outcome = await same(adapter, path, place.target) ? "remove" : page ? await pageClash(adapter, path, place.target, place.key) : "keep";
+        if (outcome === "remove") { await removeFile(app, path); result.removed++; continue; }
+        if (outcome === "keep") { result.kept.push({ path, target: place.target, reason: "clash" }); continue; }
+        await removeFile(app, place.target);
       }
       await moveFile(app, path, place.target);
       if (place.key === "tasksBase") await retargetBase(adapter, place.target);
+      if (/\.md$/i.test(path)) moves.push({ from: path, to: place.target });
       result.moved++;
     } catch (error) { result.failed.push({ path, reason: error?.message || String(error) }); }
   }
   progress({ done, total: work.length, path: "" });
+  // Before the marker, so every build that switches finds the moved notes' links in place.
+  Object.assign(result, await relink(app, moves, new Map([...places].map(([path, place]) => [path, place.target]))));
   if (!result.failed.length) {
     await ensureFolder(adapter, ROOT);
     await adapter.write(MARKER, `${JSON.stringify({ schema: 1, layout: 2, from: LEGACY_ROOT, movedBy: actor, movedAt: at }, null, 2)}\n`);
@@ -14523,30 +14917,36 @@ async function moveStore(app, { actor, at = new Date().toISOString(), progress =
   return result;
 }
 
-// The tidy pass in layout 2 (see the file comment). Returns { moved, removed, kept: [{ path, target, reason }] }; a kept
-// file is an immutable record whose layout 2 copy differs, or one that cannot be filed.
+// The tidy pass in layout 2 (see the file comment). Returns { moved, removed, kept: [{ path, target, reason }], relinked,
+// unresolved: [{ path, link }] } as the move does; a kept file is a record or a changed page whose layout 2 copy differs,
+// or one that cannot be filed.
 async function tidyLegacy(app) {
-  const adapter = app.vault.adapter, result = { moved: 0, removed: 0, kept: [] };
+  const adapter = app.vault.adapter, result = { moved: 0, removed: 0, kept: [], relinked: 0, unresolved: [] };
   if (!await adapter.exists(MARKER)) return result;
-  const { files, folders } = await walk(adapter, LEGACY_ROOT);
+  const { files, folders } = await walk(adapter, LEGACY_ROOT), moves = [], planned = new Map();
   for (const path of files) {
     if (IGNORED.has(nameOf(path))) continue;
     try {
-      const place = placeOf(path), key = place?.key || "";
-      if (SEED.has(key) || (key && PLACES[key] && nameOf(path) === "README.md" && !place.rest.includes("/"))) { await removeFile(app, path); result.removed++; continue; }
+      const place = placeOf(path), key = place?.key || "", page = isPage(place);
       const found = await targetOf(adapter, path);
       if (found.problem) { result.kept.push({ path, target: "", reason: found.problem }); continue; }
+      planned.set(path, found.target);
+      if (page && written(path, found.target, await readText(adapter, path))) { await removeFile(app, path); result.removed++; continue; }
       if (await adapter.exists(found.target)) {
-        if (await same(adapter, path, found.target) || DERIVED.has(key) || (PER_DEVICE.has(key) && !await newerThan(adapter, path, found.target))) { await removeFile(app, path); result.removed++; }
-        else if (PER_DEVICE.has(key)) { await removeFile(app, found.target); await moveFile(app, path, found.target); result.moved++; }
-        else result.kept.push({ path, target: found.target, reason: "clash" });
-        continue;
+        // Pages are compared by what they say; of per-device state the newer copy stays, of derived files layout 2's.
+        const outcome = await same(adapter, path, found.target) ? "remove" : page ? await pageClash(adapter, path, found.target, key)
+          : DERIVED.has(key) || (PER_DEVICE.has(key) && !await newerThan(adapter, path, found.target)) ? "remove" : PER_DEVICE.has(key) ? "replace" : "keep";
+        if (outcome === "remove") { await removeFile(app, path); result.removed++; continue; }
+        if (outcome === "keep") { result.kept.push({ path, target: found.target, reason: "clash" }); continue; }
+        await removeFile(app, found.target);
       }
       await moveFile(app, path, found.target);
       if (found.key === "tasksBase") await retargetBase(adapter, found.target);
+      if (/\.md$/i.test(path)) moves.push({ from: path, to: found.target });
       result.moved++;
     } catch (error) { result.kept.push({ path, target: "", reason: error?.message || String(error) }); }
   }
+  Object.assign(result, await relink(app, moves, planned));
   await removeEmpty(app, folders);
   return result;
 }

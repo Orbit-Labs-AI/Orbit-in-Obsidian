@@ -88,5 +88,6 @@ module.exports = {
   "A comment on the whole document has no range to change.": "针对整篇文档的评论没有可更改的范围。",
   "Select the new passage in the thread's document.": "请在这条讨论所在的文档中选择新的文字。",
   "Only members who may edit the document can change a comment's range.": "只有可以编辑该文档的成员才能更改评论范围。",
-  "This passage is too long to keep as a comment range.": "这段文字太长，无法作为评论范围。"
+  "This passage is too long to keep as a comment range.": "这段文字太长，无法作为评论范围。",
+  "Only the comment owner can resolve it.": "只有评论作者可以解决这条讨论。"
 };

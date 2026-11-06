@@ -7,13 +7,13 @@ const { moveStore, tidyLegacy, walk } = require("../../orbit-collab-core/store-m
 const { reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { WorkspaceService, localDate } = require("../../orbit-collab-core/workspace");
 const { IdentityExtension } = require("../../orbit-collab-core/identity-extension");
-const { ReminderService } = require("../../orbit-collab-core/reminders");
+const { ReminderService, LATE_CATEGORIES } = require("../../orbit-collab-core/reminders");
 const { ReviewService } = require("../../orbit-collab-core/review");
 const { renderPerson, pickMember, pickMembers, validateAlias, mentionToken, personColor, MAX_ALIAS_LENGTH } = require("../../orbit-collab-core/people");
 const { t, configureI18n } = require("../../orbit-collab-core/i18n");
 const { assertPhysicalPath, splitFrontmatter, digest } = require("../../orbit-collab-core/markdown");
 const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
-const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy } = require("../../orbit-collab-core/permissions");
+const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy, configurePermissions } = require("../../orbit-collab-core/permissions");
 const { folderPaths } = require("../../orbit-collab-core/member-folders");
 const { PathMoves } = require("../../orbit-collab-core/path-moves");
 const properties = require("../../orbit-collab-core/properties");
@@ -47,13 +47,20 @@ function topicSpec(args) {
 }
 // The folders above a store path, outermost first ("Agent", "Agent/collaboration" for a layout 1 file).
 function parentFolders(path) { const parts = path.split("/").slice(0, -1); return parts.map((_, index) => parts.slice(0, index + 1).join("/")); }
-// Suite builds from 0.0.6 read store layout 2; a device record's `build` is "<suite version>+<date>".
-const STORE_BUILD = [0, 0, 6];
-function readsLayout2(build) {
+// A device record's `build` is "<suite version>+<date>". Suite builds from 0.0.6 read store layout 2, from 0.0.9 admin
+// events (the journal's `admin: true` mark).
+const STORE_BUILD = [0, 0, 6], ADMIN_BUILD = [0, 0, 9];
+function buildAtLeast(build, minimum) {
   const parts = String(build || "").split("+")[0].split(".").map(Number);
-  for (let index = 0; index < 3; index++) { if (!Number.isInteger(parts[index])) return false; if (parts[index] !== STORE_BUILD[index]) return parts[index] > STORE_BUILD[index]; }
+  for (let index = 0; index < 3; index++) { if (!Number.isInteger(parts[index])) return false; if (parts[index] !== minimum[index]) return parts[index] > minimum[index]; }
   return true;
 }
+const readsLayout2 = build => buildAtLeast(build, STORE_BUILD);
+const readsAdminEvents = build => buildAtLeast(build, ADMIN_BUILD);
+// The team's admins are its maintainers: Orbit Sync's verified list where it manages Identity's settings, else the
+// `maintainers` of Orbit Sync's team file.
+const SYNC_FILE = "tools/obsidian/sync.json", SYNC_BYTES = 262144;
+const adminLogins = list => Array.isArray(list) ? [...new Set(list.filter(item => typeof item === "string").map(item => item.trim().toLowerCase()).filter(validLogin))].sort() : [];
 // Orbit Sync's view of a plugin's team settings ({managed, editable, maintainers, local}), or null without Orbit Sync.
 function teamSettings(app, id) {
   try { const value = app?.plugins?.plugins?.["orbit-sync"]?.api?.teamSettings?.(id); return value && typeof value === "object" ? value : null; }
@@ -83,7 +90,8 @@ function commentsProvider(plugin) {
 
 function messageOf(error) {
   if (typeof error === "string") return t(error);
-  return t(error && typeof error.message === "string" ? error.message : "An unexpected error occurred.");
+  // A message key may come with its placeholder values (the journal's admin gate names the members it waits for).
+  return t(error && typeof error.message === "string" ? error.message : "An unexpected error occurred.", error?.values && typeof error.values === "object" ? error.values : {});
 }
 
 function hasConflicts(record) {
@@ -200,6 +208,9 @@ class OrbitIdentityPlugin extends Plugin {
     this.listeners = new Set();
     this.dialogs = new Set();
     this.issues = {};
+    // Admins first, before anything checks a permission: this bundle's guards (permissions.js) ask this plugin.
+    this.adminList = []; this.syncFileAdmins = null;
+    configurePermissions({ isAdmin: login => this.isAdmin(login) });
     // The device ID first, before anything awaits: account state (Notify, reminders, Sync's layout) keys its files by it,
     // and the shared deviceIdOf() reads the same local-storage value while this API is not published yet.
     this.device = null;
@@ -236,6 +247,9 @@ class OrbitIdentityPlugin extends Plugin {
       // Without a registered provider no document source is proven, so document comment writes fail closed.
       externalDocument: (values, id) => liveComments(this)?.sourceFor(values, id) || null,
       actor: () => this.getActor(),
+      // Admin writes into others' records need the admin mark, written only once every member reads it.
+      isAdmin: login => this.isAdmin(login),
+      adminReady: () => this.adminReadiness(),
       onChange: () => {
         if (this.disposed) return;
         this.changed();
@@ -264,14 +278,15 @@ class OrbitIdentityPlugin extends Plugin {
       registerCommentsProvider: factory => this.registerCommentsProvider(factory),
       request: request => this.request(request),
       mutate: (kind, id, patch, options = { resolve: false }) => this.mutate(kind, id, patch, options),
-      // Deletes your own comment thread or decision (with its ballots and discussion) from every view; returns the
-      // hidden "kind/id" keys. Events stay in the vault: hidden(kind, id).receipt names the deletion, restore(receipt)
+      // Deletes your own comment thread or decision (with its ballots and discussion; an admin also others' decisions)
+      // from every view; returns the hidden "kind/id" keys. Events stay in the vault: hidden(kind, id).receipt names the deletion, restore(receipt)
       // undoes it, receipts() lists them.
       purge: (kind, id, options) => this.purge(kind, id, options),
       hidden: (kind, id) => { this.assertActive(); return this.journal.hidden(kind, id); },
       receipts: () => { this.assertActive(); return this.journal.receiptList(); },
       restore: receiptId => this.restore(receiptId),
-      // Archive your own decision: read-only with its votes and discussion, listed apart (record.archived).
+      // Archive your own decision (an admin also others'): read-only with its votes and discussion, listed apart
+      // (record.archived). Restoring an archived decision and undoing a deletion follow the same rule.
       archive: (kind, id, options) => this.flagRecord("archive", kind, id, options),
       unarchive: (kind, id) => this.flagRecord("unarchive", kind, id),
       errors: () => { this.assertActive(); return this.journal.errors(); },
@@ -290,6 +305,12 @@ class OrbitIdentityPlugin extends Plugin {
       team: () => this.team(),
       setTeam: patch => this.setTeam(patch),
       readiness: () => { this.assertActive(); return this.readiness(); },
+      // The team's admins (its maintainers, sorted logins), whether a login (by default the current actor) is one, and
+      // whether every member runs a build that reads admin events ({ ready, waiting, devices }; 0.0.9 or later). Admin
+      // changes to others' comments and decisions wait for `ready`. Never throw; "orbit-identity:changed" fires on a change.
+      admins: () => this.admins(),
+      isAdmin: login => this.isAdmin(login === undefined ? this.getActor() : login),
+      adminReadiness: () => this.adminReadiness(),
       // This device's ID as written in its readiness record (null when local storage cannot keep one). Available as soon
       // as the API exists (it is created at the start of onload) and stable for the session.
       deviceId: () => this.disposed ? null : this.deviceId(),
@@ -350,7 +371,8 @@ class OrbitIdentityPlugin extends Plugin {
       if (this.disposed || this.layoutStarted) return;
       this.layoutStarted = true;
       // Orbit Sync's role or policy changed: an open settings tab shows whether the team manages these settings.
-      this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => this.settingTab?.settingsChanged?.()));
+      this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => { this.settingTab?.settingsChanged?.(); void this.refreshAdmins(); }));
+      this.watchAdmins();
       this.startDocumentUi();
       this.watchTeamFiles();
       // Vault hooks wait for layout readiness; the first check reads the layout from the disk (a switch that happened
@@ -782,16 +804,70 @@ class OrbitIdentityPlugin extends Plugin {
   // device records' `at`) runs a suite build that reads layout 2 (0.0.6 or later), and they have at least one such
   // device. `waiting` lists the members who are not ready (Notify's Task updates hold reads it too); `devices` lists the
   // devices that hold them back ({ login, device: the first 8 characters of its ID, build, at }).
-  storeReadiness(now = Date.now()) {
-    const recent = [...this.devices.values()].map(entry => entry.record).filter(Boolean)
-      .filter(item => now - Date.parse(item.at) <= 30 * 86400000);
-    const blocking = recent.filter(item => !readsLayout2(item.build));
+  storeReadiness(now = Date.now()) { return this.buildReadiness(readsLayout2, now); }
+  // The same rule for any build test (readsLayout2, readsAdminEvents). A record's `at` is when its device first recorded
+  // that build, not when it was last used, so a lasting rule (`lasting: true`) counts a member's newer build at any age:
+  // otherwise an up-to-date member would wait again 30 days after their last update.
+  buildReadiness(reads, now = Date.now(), { lasting = false } = {}) {
+    const all = [...this.devices.values()].map(entry => entry.record).filter(Boolean);
+    const recent = all.filter(item => now - Date.parse(item.at) <= 30 * 86400000);
+    const blocking = recent.filter(item => !reads(item.build));
     const members = this.getMembers().map(member => member.id);
-    const ready = new Set(members.filter(login => recent.some(item => item.login === login && readsLayout2(item.build)) && !blocking.some(item => item.login === login)));
+    const ready = new Set(members.filter(login => (lasting ? all : recent).some(item => item.login === login && reads(item.build)) && !blocking.some(item => item.login === login)));
     const devices = blocking.map(item => ({ login: item.login, device: item.device.slice(0, 8), build: item.build, at: item.at })).sort((a, b) => a.login.localeCompare(b.login) || a.device.localeCompare(b.device));
     return { ready: members.filter(login => ready.has(login)), waiting: members.filter(login => !ready.has(login)), devices,
       members: members.map(login => ({ login, ready: ready.has(login), builds: [...new Set(recent.filter(item => item.login === login).map(item => item.build))],
         waiting: devices.filter(item => item.login === login) })) };
+  }
+
+  // ---- Admins (the team's maintainers) ----
+
+  admins() { return this.disposed ? [] : [...(this.adminList || [])]; }
+  isAdmin(login) { return !this.disposed && validLogin(login) && (this.adminList || []).includes(login); }
+  // Admin events reach older builds as unreadable records, so admins write them only when every member is ready: each has
+  // a device that recorded a 0.0.9 or later build (at any time: the gate lasts) and no device that recorded an older build
+  // in the last 30 days. Without known members nobody is known to be ready.
+  adminReadiness(now = Date.now()) {
+    try {
+      if (this.disposed) return { ready: false, waiting: [], devices: [] };
+      const { waiting, devices, members } = this.buildReadiness(readsAdminEvents, now, { lasting: true });
+      return { ready: members.length > 0 && !waiting.length && !devices.length, waiting, devices };
+    } catch { return { ready: false, waiting: [], devices: [] }; }
+  }
+  // Orbit Sync's verified maintainers where it manages Identity's settings, else the team file's list (read here), else
+  // none. A change re-renders and fires "orbit-identity:changed" (changed() compares the list).
+  async refreshAdmins() {
+    if (this.disposed) return;
+    const team = teamSettings(this.app, "orbit-identity");
+    let next;
+    if (team?.managed === true) next = adminLogins(team.maintainers);
+    else {
+      if (this.syncFileAdmins === null) this.syncFileAdmins = await this.readSyncFileAdmins();
+      next = this.syncFileAdmins;
+    }
+    if (this.disposed || JSON.stringify(next) === JSON.stringify(this.adminList)) return;
+    this.adminList = next;
+    this.changed();
+    this.settingTab?.settingsChanged?.();
+  }
+  async readSyncFileAdmins() {
+    try {
+      const adapter = this.app.vault.adapter;
+      if (!await adapter.exists(SYNC_FILE)) return [];
+      const text = await adapter.read(SYNC_FILE);
+      if (text.length > SYNC_BYTES) return [];
+      return adminLogins(JSON.parse(text)?.maintainers);
+    } catch { return []; }
+  }
+  watchAdmins() {
+    const changed = (file, oldPath) => {
+      if (file?.path !== SYNC_FILE && oldPath !== SYNC_FILE) return;
+      this.syncFileAdmins = null;
+      window.clearTimeout(this.adminTimer);
+      this.adminTimer = window.setTimeout(() => { void this.refreshAdmins(); }, 300);
+    };
+    for (const name of ["create", "modify", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, changed));
+    void this.refreshAdmins();
   }
 
   // { layout, ready, waiting, legacy, tieBreaker, moving, progress, movedBy, movedAt, last }: `legacy` counts the files
@@ -811,7 +887,7 @@ class OrbitIdentityPlugin extends Plugin {
     if (layout === 1 && !this.storeMoving) { try { unfinished = (await walk(adapter, STORE_ROOT)).files.length > 0; } catch { unfinished = false; } }
     return { layout, ready, waiting, waitingDevices: devices, legacy, members, unfinished, tieBreaker: this.team().tieBreaker, moving: this.storeMoving,
       progress: this.storeMoving ? { done: state.done, total: state.total } : null, movedBy: marker?.movedBy || "", movedAt: marker?.movedAt || "",
-      last: state.result ? { ...state.result, kept: state.result.kept.slice(0, 50), failed: (state.result.failed || []).slice(0, 50) } : null, error: state.error };
+      last: state.result ? { ...state.result, kept: state.result.kept.slice(0, 50), failed: (state.result.failed || []).slice(0, 50), unresolved: (state.result.unresolved || []).slice(0, 50) } : null, error: state.error };
   }
 
   storeChanged() {
@@ -884,7 +960,8 @@ class OrbitIdentityPlugin extends Plugin {
       await this.layoutSwitched(2);
       new Notice(result.kept.length
         ? t("Orbit moved its shared records to {path}. {count} file(s) kept both copies because of a name clash; see Identity's settings.", { path: `${STORE_ROOT}/`, count: result.kept.length })
-        : t("Orbit moved its shared records to {path}.", { path: `${STORE_ROOT}/` }), 10000);
+        : result.unresolved?.length ? t("Orbit moved its shared records to {path}. {count} link(s) in moved notes point to no file; see Identity's settings.", { path: `${STORE_ROOT}/`, count: result.unresolved.length })
+          : t("Orbit moved its shared records to {path}.", { path: `${STORE_ROOT}/` }), 10000);
       return this.storeStatus();
     } catch (error) {
       this.storeState.error = messageOf(error);
@@ -1246,13 +1323,16 @@ class OrbitIdentityPlugin extends Plugin {
       case "comment.open": return commentsProvider(this).open(args.id, args);
       case "comment.react": return commentsProvider(this).react(args.id, args.value, args);
       case "comment.reactions": return commentsProvider(this).reactions(args.id);
-      case "reminders.list": return this.reminderService.list();
+      // Categories newer than 0.0.8 go only to callers that name them in `accept`: older inboxes reject unknown ones.
+      case "reminders.list": { const accept = new Set(Array.isArray(args.accept) ? args.accept.filter(item => typeof item === "string") : []);
+        return this.reminderService.list().filter(row => !LATE_CATEGORIES.includes(row.category) || accept.has(row.category)); }
       // Agents read review signals and report a finished revision; only a person approves or requests changes.
       case "review.list": return this.reviewService.list();
       case "review.timeline": return this.reviewService.timeline(args.path);
       case "review.revised": return this.reviewService.transition(args.path, "revised", { expected: "changes-requested" });
       case "review.request": return this.reviewService.ensureDecision(args.path);
-      // Deletions only hide records; an agent lists them and restores its operator's own deletion on request. Packed
+      // Deletions only hide records; an agent lists them and restores its operator's own deletion (an admin's: anyone's)
+      // on request. Packed
       // deletions are thawed first so their labels show; an unreadable pack leaves them unlabelled.
       case "journal.receipts":
         try { await this.thaw({ hidden: true }); } catch { /* Restoring reports the unreadable pack. */ }
@@ -1263,11 +1343,12 @@ class OrbitIdentityPlugin extends Plugin {
       case "journal.cold": return this.journal.coldTopics(topicSpec(args));
       case "journal.thaw": return this.thaw(topicSpec(args));
       case "journal.compact": return this.compact();
-      // Team settings with readiness (which members run a build that reads decision format 2); team.set writes them, and
-      // switching to format 2 waits for every member unless force: true.
+      // Team settings with readiness (which members run a build that reads decision format 2), the admins and whether
+      // admin changes to others' items may go out (adminReadiness); team.set writes them, and switching to format 2 waits
+      // for every member unless force: true.
       case "team.get":
         await this.readTeam(); await this.readDevices();
-        return { ...this.team(), problem: this.teamState.problem, readiness: this.readiness() };
+        return { ...this.team(), problem: this.teamState.problem, readiness: this.readiness(), admins: this.admins(), adminReadiness: this.adminReadiness() };
       case "team.set": return this.setTeam(args);
       // The store layout ({ layout, ready, waiting, legacy, … }); store.migrate moves the store to layout 2 (the
       // tie-breaker only; waits for every member's 0.0.6 build unless force: true).
@@ -1321,7 +1402,8 @@ class OrbitIdentityPlugin extends Plugin {
     for (const listener of this.listeners) listener();
     // A failed core refresh need not emit onChange. Notify dependants when the
     // service becomes unhealthy or recovers, even if no records changed.
-    const serviceState = JSON.stringify([this.actor, ...this.problems(), this.journal.errors().length]);
+    // The admin list and whether admin writes may go out count too: Board, Comments and Decisions enable admin actions by them.
+    const serviceState = JSON.stringify([this.actor, ...this.problems(), this.journal.errors().length, this.adminList, this.adminReadiness().ready]);
     if (identity || serviceState !== this.serviceState) {
       this.serviceState = serviceState;
       this.app.workspace.trigger("orbit-identity:changed");
@@ -1506,6 +1588,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.identityRequested = false;
     if (this.pollInterval !== undefined) window.clearInterval(this.pollInterval);
     if (this.teamTimer !== undefined) window.clearTimeout(this.teamTimer);
+    if (this.adminTimer !== undefined) window.clearTimeout(this.adminTimer);
     if (this.tidyTimer !== undefined) window.clearTimeout(this.tidyTimer);
     for (const dialog of [...(this.dialogs || [])]) dialog.close();
     this.listeners?.clear();
@@ -1654,7 +1737,7 @@ class IdentityOverviewModal extends IdentityModal {
     }
     const diagnostics = plugin.journal.errors(), problems = plugin.problems();
     if (this.changedSince("banners", [state, problems, diagnostics.map(diagnosticText)])) this.renderBanners(state, problems, diagnostics);
-    if (this.changedSince("members", [actor, members])) this.renderMembers(actor, members);
+    if (this.changedSince("members", [actor, members, plugin.admins()])) this.renderMembers(actor, members);
     this.checkedEl.setText(plugin.lastChecked
       ? t("Last checked {time}", { time: plugin.lastChecked.toLocaleTimeString(plugin.settings.language) }) : t("Waiting for the first journal check…"));
     this.refreshButton.disabled = !!this.refreshing;
@@ -1699,6 +1782,7 @@ class IdentityOverviewModal extends IdentityModal {
       copy.createSpan({ cls: "orbit-identity-member-login", text: `@${member.id}` });
       if (member.id === actor) chip(row, t("You"), "accent");
       else if (member.joined === false) chip(row, t("Not joined"), "gray");
+      if (this.plugin.isAdmin(member.id)) chip(row, t("Admin"), "purple", "shield");
       row.addEventListener("click", () => { this.close(); this.plugin.openMemberProfile(member.id); });
     }
     arrowKeys(list, "button");
@@ -2000,12 +2084,14 @@ class MemberProfileModal extends IdentityModal {
   render() {
     const plugin = this.plugin, actor = plugin.getActor(), members = plugin.getMembers();
     const member = members.find(item => item.id === this.login), label = member?.label || this.login;
-    if (this.changedSince("hero", [label, actor, member?.joined, !!member, member?.aliases || [], members.map(item => item.id)])) {
+    const admin = plugin.isAdmin(this.login);
+    if (this.changedSince("hero", [label, actor, member?.joined, !!member, member?.aliases || [], members.map(item => item.id), admin])) {
       const meta = personHero(this.hero, this.login, label, members);
       meta.createSpan({ text: `@${this.login}` });
       if (this.login === actor) chip(meta, t("You"), "accent");
       else if (!member) chip(meta, t("Not in the roster"), "gray");
       else if (member.joined === false) chip(meta, t("Not joined"), "gray");
+      if (admin) chip(meta, t("Admin"), "purple", "shield");
       this.aliasesEl.empty();
       const aliases = (member?.aliases || []).filter(alias => alias !== label);
       if (aliases.length) {
@@ -2303,8 +2389,9 @@ class IdentitySettingsTab extends PluginSettingTab {
     let readiness = { ready: [], waiting: [], devices: [], members: [] };
     try { readiness = plugin.readiness(); } catch { /* Identity is unloading. */ }
     const team = plugin.team(), problem = plugin.teamState?.problem || "", actor = plugin.getActor(), members = plugin.getMembers(), locale = plugin.settings.language === "en" ? "en-US" : "zh-CN";
+    const admins = plugin.admins(), adminGate = plugin.adminReadiness();
     if (team.decisionFormat >= 2 || !this.teamConfirm) { this.teamConfirm = 0; this.teamChecked = false; }
-    const revision = JSON.stringify([team, problem, actor, readiness, members.map(member => [member.id, member.label]), this.teamConfirm, this.teamChecked, this.teamBusy, this.teamError, this.teamNotice, locale]);
+    const revision = JSON.stringify([team, problem, actor, readiness, members.map(member => [member.id, member.label]), this.teamConfirm, this.teamChecked, this.teamBusy, this.teamError, this.teamNotice, locale, admins, adminGate]);
     if (this.teamRevision === revision) return;
     this.teamRevision = revision;
     box.empty();
@@ -2324,6 +2411,15 @@ class IdentitySettingsTab extends PluginSettingTab {
         ? t("The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}", { path: place("team"), login: team.tieBreaker, error: problem })
         : t("The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}", { path: place("team"), error: problem }), t("Repair or remove the file, then change the settings here."));
     } else if (guard) box.createDiv({ cls: "orbit-identity-team-guard", text: t("Only the tie-breaker @{login} can change the team settings.", { login: guard }) });
+    // The admins (the maintainers in Orbit Sync's team file) and, until every member runs 0.0.9, who holds back their
+    // changes to others' comments and decisions.
+    const adminSetting = new Setting(box).setName(t("Admins")).setDesc(admins.length
+      ? t("{members} may resolve others' comments and change others' tasks, documents and decisions.", { members: people(admins) })
+      : t("Nobody: Orbit Sync's team file names no maintainers."));
+    adminSetting.settingEl.addClass("orbit-identity-team-admins");
+    if (admins.length && !adminGate.ready) adminSetting.descEl.createDiv({ cls: "orbit-identity-team-warning", text: adminGate.waiting.length
+      ? t("Admin changes to others' comments and decisions wait until {members} run Orbit Collab 0.0.9 or later.", { members: people(adminGate.waiting) })
+      : t("Admin changes to others' comments and decisions wait until every member's devices record Orbit Collab 0.0.9 or later.") });
     // Each member with their recorded devices (Identity's readiness records), ready members first.
     const roster = Array.isArray(readiness.members) ? readiness.members : [...readiness.ready, ...readiness.waiting].map(login => ({ login, ready: readiness.ready.includes(login),
       devices: readiness.devices.filter(device => device.login === login).map(device => ({ ...device, recordedAt: device.at })) }));
@@ -2446,6 +2542,10 @@ class IdentitySettingsTab extends PluginSettingTab {
       if (status.last?.kept?.length) {
         const body = banner(box, "warning", t("{count} file(s) kept both copies because of a name clash:", { count: status.last.kept.length }));
         for (const item of status.last.kept.slice(0, 10)) body.createDiv({ cls: "orbit-identity-banner-fix", text: `${item.path} → ${item.target}` });
+      }
+      if (status.last?.unresolved?.length) {
+        const body = banner(box, "warning", t("{count} link(s) in moved notes point to no file and stay as they were:", { count: status.last.unresolved.length }));
+        for (const item of status.last.unresolved.slice(0, 10)) body.createDiv({ cls: "orbit-identity-banner-fix", text: `${item.path}: ${item.link}` });
       }
       if (status.layout === 1) {
         const list = box.createDiv({ cls: "orbit-identity-readiness" });

@@ -217,7 +217,7 @@ git ls-files -- .split-explorer .split-explorer-history/
 
 ## 开发与测试
 
-Split Explorer 在 `split-explorer` 分支上开发，只通过发布 pull request 进入 `main`；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。测试需要 Node.js 22.19 或更高版本：
+从套件 0.0.3 起，Split Explorer 在 `orbit-collab` 分支上开发，只通过套件的发布 pull request 进入 `main`（标签 `orbit-collab-v<套件版本>`）；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。测试需要 Node.js 22.19 或更高版本：
 
 ```sh
 cd Obsidian/split-explorer

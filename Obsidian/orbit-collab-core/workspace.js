@@ -1,7 +1,8 @@
 "use strict";
 const { parseYaml, stringifyYaml, TFile } = require("obsidian");
 const { newId, validLogin, safeNotePath, STATUSES, PRIORITIES, LEGACY_ROOT, eventPath } = require("./core");
-const { place, storeRoot, currentLayout, recordAt, GROUPS } = require("./store-layout");
+const { place, storeRoot, currentLayout, recordAt } = require("./store-layout");
+const { storeReadme, packsReadme, tasksBase, readmeFolders } = require("./store-pages");
 const { DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, splitFrontmatter, scanMarkdown, patchBlock, linkChildren } = require("./markdown");
 const { canvasData, MAX_CANVAS_ITEMS } = require("./canvas");
 const { assertCanEdit, canEdit } = require("./permissions");
@@ -22,24 +23,8 @@ const REPAIR_DELAY_MS = 2500;
 const OBSERVED = "Observed source state, not proof that the observing member authored external changes.";
 const primaryText = record => record.source.text.split("\n")[(record.source.primaryLine ?? record.source.line) - record.source.line] || "";
 const MAP = { note: "orbit_related_note", title: "orbit_title", description: "orbit_description", status: "orbit_status", priority: "orbit_priority", labels: "orbit_labels", project: "orbit_project", cycle: "orbit_cycle", due: "orbit_due", decisionId: "orbit_decision", blockedBy: "orbit_blocked_by", rank: "orbit_rank", archived: "orbit_archived", parentId: "orbit_parent_id", permission: "orbit_permission", editors: "orbit_editors" };
-// The task Bases file; its filter names the active layout's task folder.
-const BASE = () => `filters:\n  and:\n    - 'file.inFolder("${place("tasks")}")'\n    - 'orbit_kind == "task"'\nproperties:\n  note.orbit_title:\n    displayName: Task\n  note.orbit_assignees:\n    displayName: Assigned to\n  note.orbit_status:\n    displayName: Status\nviews:\n  - type: table\n    name: Tasks\n    order:\n      - orbit_title\n      - orbit_assignees\n      - orbit_status\n      - orbit_priority\n      - orbit_due\n      - orbit_project\n      - orbit_decision\n      - file.name\n  - type: orbit-board\n    name: Board\n`;
-// README pages of the store's folders. Layout 1 keeps the pages it always wrote; layout 2 describes its groups.
-const GROUP_TEXT = {
-  team: "Team settings and people: team.json, the scan scope (scope.json), members.json and the member folder maps (folders/).",
-  records: "What people open: task notes (tasks/) and their Bases view (tasks.base), decision drafts (decisions/), Canvas snapshots (canvases/) and suite release records (releases/).",
-  log: "The append-only log: journal events (events/) and history observations (history/) in one folder per month, their packs (packs/), deletion receipts (purged/) and flags (flags/).",
-  state: "What devices and accounts know: account state (accounts/), device records (devices/), comment anchor hints (anchors/), index snapshots (index/) and sync conflict records (conflicts/).",
-  reports: "Agent run reports.",
-};
-function storeReadme(layout, root, folder) {
-  if (layout !== 2) return folder === root ? "# Collaboration records\n\n[Tasks](tasks/README.md) · [Decision drafts](decisions/README.md) · [Indexes](index/README.md) · [History](history/README.md) · [Events](events/README.md) · [Canvas snapshots](canvases/README.md)\n\nMarkdown task notes are editable. Index snapshots are derived. History and journal events are append-only.\n"
-    : `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[Collaboration index](../README.md)\n`;
-  if (folder === root) return `# Collaboration records\n\nThe Orbit collaboration suite keeps its shared records here, grouped by what they are. Markdown task notes are editable. Index snapshots are derived. History and journal events are append-only. Keep originals and both sides of conflicts.\n\n${GROUPS.map(group => `- [${group}](${group}/README.md): ${GROUP_TEXT[group]}`).join("\n")}\n- \`store.json\`: the layout marker. Its presence tells every Orbit build to read this layout.\n`;
-  const relative = folder.slice(root.length + 1), depth = relative.split("/").length;
-  if (depth === 1) return `# ${relative}\n\n${GROUP_TEXT[relative] || "Managed collaboration records."}\n\n[Collaboration index](../README.md)\n`;
-  return `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[${relative.split("/")[0]}](../README.md) · [Collaboration index](${"../".repeat(depth)}README.md)\n`;
-}
+// The task Bases file; its filter names the active layout's task folder (store-pages.js has the store's own pages).
+const BASE = () => tasksBase(currentLayout());
 function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 // Fields a conversion (promote) may set; source tracking and the stable task ID stay with the workspace.
 const PROMOTE_FIELDS = ["title", "description", "assignees", "priority", "due", "labels", "project", "cycle", "status"];
@@ -319,9 +304,7 @@ class WorkspaceService {
     this.assertWrite();
     const layout = currentLayout(), root = storeRoot();
     // Layout 1 keeps today's folders; layout 2 adds its group folders, each with a README, before the places in them.
-    const folders = layout === 2 ? [root, ...GROUPS.map(group => `${root}/${group}`), ...["tasks", "index", "history", "decisions", "events", "canvases", "memberFolders"].map(place)]
-      : [root, ...["tasks", "index", "history", "decisions", "events", "canvases", "memberFolders"].map(place)];
-    for (const folder of folders) {
+    for (const folder of readmeFolders(layout)) {
       await this.ensureFolder(folder);
       const path = `${folder}/README.md`;
       if (!await this.app.vault.adapter.exists(path)) {
@@ -449,7 +432,7 @@ class WorkspaceService {
       const completionMismatch = (record.values.status === "done") !== (record.source.checkStatus === "done");
       const reposition = record.source.personal && propertyChanged && record.source.section !== record.values.status;
       if ((checkboxChanged !== propertyChanged && completionMismatch) || reposition) {
-        if (!canEdit(record, this.actor)) continue; // An observer cannot reconcile an owner-only task.
+        if (!canEdit(record, this.actor, { admin: false })) continue; // An observer (an admin too) does not reconcile an owner-only task.
         try {
           const desired = checkboxChanged && !propertyChanged && completionMismatch ? record.source.checkStatus : record.values.status;
           await this.writeManaged(record, { status: desired }, "native-bases-reconcile", null);
@@ -622,7 +605,7 @@ class WorkspaceService {
   }
   async ensurePackFolder() {
     await this.ensureFolder(place("historyPacks")); const path = `${place("historyPacks")}/README.md`;
-    if (!await this.app.vault.adapter.exists(path)) await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\n---\n\n# packs\n\nImmutable packs of settled history records: a body \`<uuid>.json\` with its index \`<uuid>.index.json\`. Orbit reads them together with the loose records. Never edit or remove them.\n\n[History](../README.md)\n`);
+    if (!await this.app.vault.adapter.exists(path)) await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\n---\n\n${packsReadme(currentLayout())}`);
   }
   validateRelations(id, values) {
     const task = target => this.get(target) || this.plugin.journal.get("task", target);
@@ -975,7 +958,7 @@ class WorkspaceService {
       this.projectedComments ||= new Map(); let complete = true;
       for (const [id, heads] of byTask) {
         const task = this.records.get(id);
-        if (!task?.source.personal || !canEdit(task, actor)) continue;
+        if (!task?.source.personal || !canEdit(task, actor, { admin: false })) continue;
         if (this.projectedComments.get(id) === JSON.stringify([actor, heads, task.source.documentHash])) continue;
         try { const after = await this.syncTaskComments(id); this.projectedComments.set(id, JSON.stringify([actor, heads, after?.source?.documentHash || ""])); }
         catch { complete = false; }
@@ -1035,7 +1018,7 @@ class WorkspaceService {
       if (this.diagnostics.length) return;
       const files = new Map(), title = id => this.records.get(id)?.values.title;
       for (const record of this.records.values()) {
-        if (!record.source?.personal || this.documents.get(record.source.path)?.values.owner !== actor || !canEdit(record, actor)) continue;
+        if (!record.source?.personal || this.documents.get(record.source.path)?.values.owner !== actor || !canEdit(record, actor, { admin: false })) continue;
         if (!this.needsRepair(record.values, record.source.text, record.source.path, title(record.values.parentId))) continue;
         if (!files.has(record.source.path)) files.set(record.source.path, []);
         files.get(record.source.path).push(record.id);

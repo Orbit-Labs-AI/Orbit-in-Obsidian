@@ -193,6 +193,13 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     // device never silently stops syncing. The saved values are copied now: uninstalling deletes device.json right after
     // this unload. The check runs from a timer that holds only `app` and this copy.
     const app = this.app, id = this.manifest.id, dir = this.manifest.dir, plugin = this, saved = this.local?.obsidianGit ? { ...this.local.obsidianGit } : null;
+    // Turned off for good (the same check): the team's appearance file returns, so Obsidian Git or another tool never
+    // commits a member's own appearance as the team's. A reload or Obsidian quitting keeps it.
+    const config = this.configSync;
+    if (config && !globalThis[RELOADING]) window.setTimeout(() => {
+      if (globalThis[RELOADING] || app.plugins?.plugins?.[id] || (!plugin._userDisabled && app.plugins?.enabledPlugins?.has(id))) return;
+      void Promise.resolve(config.suspendAppearance?.()).catch(() => {});
+    }, 1000);
     if (saved && !globalThis[RELOADING]) window.setTimeout(() => {
       if (globalThis[RELOADING] || app.plugins?.plugins?.[id] || (!plugin._userDisabled && app.plugins?.enabledPlugins?.has(id))) return;
       void (async () => {
@@ -280,6 +287,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         afterIntegrate: input => this.afterIntegrate(input),
         filterCommit: paths => (this.configSync?.filterCommit ? this.configSync.filterCommit(paths) : { stage: paths, revert: [] }),
         afterRevert: paths => this.configSync?.afterRevert?.(paths),
+        keepsLocal: path => this.configSync?.keepsLocal?.(path) || false,
         members: () => this.identity()?.getMembers?.() || [],
         onConflicts: () => this.queueConflicts(0),
         commitTrailer: staged => trailerBlock(this.tracker.sessionsFor(staged, Date.now())),
@@ -411,7 +419,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       finally { this.claiming = false; }
     })();
   }
-  async releaseObsidianGit() { this.claimed = false; this.markActive(); await restoreObsidianGit(this.app, this.localStore()); }
+  // Obsidian Git takes this device back: it would commit a member's own appearance as the team's, so the team's file
+  // returns first (the overrides stay stored for when Orbit Sync syncs again).
+  async releaseObsidianGit() { try { await this.configSync?.suspendAppearance?.(); } catch { /* The file stays as it is. */ } this.claimed = false; this.markActive(); await restoreObsidianGit(this.app, this.localStore()); }
   // Whether Orbit Sync has Obsidian Git's role on this device: its engine runs and the takeover holds (claimed in this
   // session, or Obsidian Git's earlier timers are kept in device.json).
   syncsDevice() {
