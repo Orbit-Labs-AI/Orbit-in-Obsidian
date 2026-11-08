@@ -4,6 +4,12 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## Unreleased
+
+### Fixed
+
+- Chinese answers and prompt originals are drawn again in Claude Code sessions that hold a message with several content blocks, such as a prompt with a pasted image. From that message on, the engine draws every message under a block id (the row's uuid cut to 24 characters, then the block's index) instead of the row's uuid, so the drawings, which were stored under the uuid, never appeared, although the `[Translator · Output · display only]` notice was written. Each drawing is now also kept under its block id, and a fork that names no parent finds the session it continues by such ids. Translations, notices, journals and settings are unchanged.
+
 ## 0.7.3 — 2026-10-29
 
 ### Changed

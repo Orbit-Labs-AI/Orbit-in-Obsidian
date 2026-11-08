@@ -26,6 +26,16 @@ let visibleSessionId;
 const completedOutputs = new Map();
 const ANSWERS = { plugin: 'translator', key: 'answers' };
 const PROMPTS = { plugin: 'translator', key: 'prompts' };
+// Once a transcript message holds more than one content block (a prompt with a
+// pasted image, for one), Claude Code draws that message and every later one under
+// a block id: the row's uuid cut to 24 characters, then the block's index in 12
+// hex digits. A drawing is kept under the row's uuid and under that block id.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const blockId = (uuid, block) => `${uuid.slice(0, 24)}${block.toString(16).padStart(12, '0')}`;
+const rowIds = (uuid, block = 0) => UUID.test(uuid)
+  ? [...new Set([uuid, blockId(uuid, Number.isSafeInteger(block) && block >= 0 ? block : 0)])] : [uuid];
+const setAnswer = ($, uuid, value, block) => Promise.all(rowIds(uuid, block).map((id) => $.state.set({ ...ANSWERS, id: `row:${id}` }, value)));
+const setPrompt = ($, uuid, value, block) => Promise.all(rowIds(uuid, block).map((id) => $.state.set({ ...PROMPTS, id: `row:${id}` }, value)));
 const TASKS = { plugin: 'translator', key: 'tasks' }; // tool/agent display records, never tool results
 const taskUpdates = new Map();
 const loopMember = (sessionId, agentId) => agentId ? `${member(sessionId)}:agent:${agentId}` : member(sessionId);
@@ -476,6 +486,14 @@ async function noteSurface($, e) {
 
 const isText = (block) => block?.type === 'text' && typeof block.text === 'string';
 const textOf = (content) => (Array.isArray(content) ? content : []).filter(isText).map((block) => block.text).join('\n');
+// The block a row's drawing goes under: an answer's last text block; the text
+// block holding a prompt's English, else its first. A string content is block 0.
+const answerBlock = (content) => Array.isArray(content) ? Math.max(0, content.findLastIndex(isText)) : 0;
+function promptBlock(content, sent) {
+  if (!Array.isArray(content)) return 0;
+  const holding = typeof sent === 'string' && sent.trim() ? content.findIndex((block) => isText(block) && block.text.includes(sent.trim())) : -1;
+  return Math.max(0, holding >= 0 ? holding : content.findIndex(isText));
+}
 // Context the Claude desktop app adds around a person's prompt, whole blocks at
 // its very start or end; never their own words, so never translated or drawn.
 const CONTEXT = 'system-reminder|widget_context_hint|session-mentions|terminal-selection|sync_sources|uploaded_files|cu_window_hints|preview-annotation-context|launch-selected-element';
@@ -607,7 +625,7 @@ async function placeOriginal($, e, stored, sessionId, taken) {
   if (!uuid) return;
   const join = (field) => taken.map((entry) => entry[field]).join('\n\n');
   const record = { original: join('original'), translated: join('translated'), submitted: join('text') };
-  await $.state.set({ ...PROMPTS, id: `row:${uuid}` }, record);
+  await setPrompt($, uuid, record, promptBlock(stored?.message?.content ?? e.message?.content, record.submitted));
   linkRow($, sessionId, taken[0].requestId, uuid);
   // Folded into a running turn, the prompt is drawn elsewhere under the id it was
   // sent with, which the worker reads once the engine has written this row; until
@@ -676,9 +694,10 @@ async function placeRows($, sessionId, result) {
   await Promise.all(result.rows.map(async (entry) => {
     if (entry.display) await placeTask($, sessionId, entry);
     if (!entry.row) return;
-    if (entry.direction === 'output') return $.state.set({ ...ANSWERS, id: `row:${entry.row}` }, { translated: entry.translated });
+    // A journal names a row, not its block: answers and prompts lead their rows.
+    if (entry.direction === 'output') return setAnswer($, entry.row, { translated: entry.translated });
     recallFor(sessionId).remember(entry);
-    return $.state.set({ ...PROMPTS, id: `row:${entry.row}` }, promptRecord(entry));
+    return setPrompt($, entry.row, promptRecord(entry));
   }));
   if (result.rows.length) {
     addUnmapped(sessionId, result.rows.filter((entry) => entry.row));
@@ -741,16 +760,18 @@ async function drawsLater($) {
 // (another copy noted them across a reload) this turn's last stored reply row,
 // and only when it ends the answer. Text alone never identifies a reply.
 async function replyRow($, job) {
-  if (job.rows.length) return job.rows.at(-1).uuid;
+  if (job.rows.length) return job.rows.at(-1);
   const { value } = await $.state.get({ ...REPLY, id: loopMember(job.sessionId, job.agentId) });
-  return value?.uuid && (!job.agentId || value.turnId === job.turnId) && value.text.trim() && job.answer.trimEnd().endsWith(value.text.trim()) ? value.uuid : undefined;
+  return value?.uuid && (!job.agentId || value.turnId === job.turnId) && value.text.trim() && job.answer.trimEnd().endsWith(value.text.trim()) ? value : undefined;
 }
 async function scheduleAnswer($, job, signal) {
   if (!(await claimAnswer($, job.sessionId, job.turnId, job.step, job.agentId))) return;
   // A bypass counts as taken: turn.complete may carry only an English last row
   // of a Chinese answer. Skip before model/mode reads or worker startup.
   if (!needsTranslation(job.answer, { output: true })) return;
-  const { rows, ...work } = { ...job, row: job.display?.kind === 'tool' ? undefined : job.row ?? await replyRow($, job) };
+  const reply = job.display?.kind === 'tool' || job.row ? undefined : await replyRow($, job);
+  const { rows, ...work } = { ...job, ...(job.display?.kind === 'tool' ? { row: undefined }
+    : reply && { row: reply.uuid, ...(Number.isSafeInteger(reply.block) && { block: reply.block }) }) };
   const wait = !(await drawsLater($)) && !job.selection && job.display?.kind !== 'tool';
   // A host/copy with no running session-start callback keeps its safe legacy path.
   if (wait && !outputRunner) return translateAnswer($, work, signal);
@@ -810,7 +831,7 @@ async function resumePending($, sessionId, wait = false) {
   const running = jobs.map((job) => runAnswer($, job));
   if (wait) await Promise.all([...running, outputQueues.get(sessionId)]);
 }
-async function translateAnswer($, { sessionId, turnId, answer, row, model, lease, agentId, display }, signal) {
+async function translateAnswer($, { sessionId, turnId, answer, row, block, model, lease, agentId, display }, signal) {
   if (signal?.aborted) return;
   const here = async () => await $.session.id() === sessionId;
   const task = beginTranslation($, sessionId, 'output', signal);
@@ -828,7 +849,7 @@ async function translateAnswer($, { sessionId, turnId, answer, row, model, lease
     }
     if (result.status === 'translated' && typeof result.data?.translated === 'string' && row) {
       try {
-        await $.state.set({ ...ANSWERS, id: `row:${row}` }, { translated: result.data.translated });
+        await setAnswer($, row, { translated: result.data.translated }, block);
         if (!result.linked) linkRow($, sessionId, result.data.requestId, row); // A worker of an older copy.
         addUnmapped(sessionId, [{ row, direction: 'output', translated: result.data.translated }]);
         void mapRows($, sessionId, { tries: 8 }).catch(() => {});
@@ -1214,8 +1235,9 @@ export function register(on, options) {
       const text = textOf(stored.message.content);
       if (stored.uuid && text.trim()) {
         const sessionId = await $.session.id(), rows = stepRows.get(loopKey(sessionId, e.agentId));
-        if (rows) rows.rows.push({ uuid: stored.uuid, text });
-        await $.state.set({ ...REPLY, id: loopMember(sessionId, e.agentId) }, { uuid: stored.uuid, text, ...(rows && { turnId: rows.turnId }) });
+        const block = answerBlock(stored.message.content);
+        if (rows) rows.rows.push({ uuid: stored.uuid, text, block });
+        await $.state.set({ ...REPLY, id: loopMember(sessionId, e.agentId) }, { uuid: stored.uuid, text, block, ...(rows && { turnId: rows.turnId }) });
       }
     } catch { /* Bookkeeping only; without an id the native notice remains. */ }
     return stored;
