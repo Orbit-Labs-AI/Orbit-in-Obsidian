@@ -17,6 +17,11 @@
  * moves files between folders. Moving a folder or another file that is not a note writes a
  * rule line, to `.split-explorer` by default so that Git shares it.
  *
+ * Records, such as iteration records, change logs and daily summaries, keep their section
+ * and their folder but are folded away there: rule lines `record: <pattern>` name them, and
+ * a folder that holds records shows how many on its row instead of listing them. A click on
+ * that number lists them after the folder's other items, on this device.
+ *
  * Every change made through the plugin is recorded in `.split-explorer-history/`, one JSON
  * Lines file per random device ID and month to reduce Git conflicts. Any device can undo
  * a supported recorded change, go back to before it, or
@@ -26,7 +31,9 @@
  * methods of the core explorer view (getSortedFolderItems, onFileOpen, revealActiveFile,
  * revealInFolder, afterCreate), checked against Obsidian 1.14.4, and stays off when they
  * are missing; a sixth, createAbstractFile, is wrapped when present so that a section's
- * New note and New folder buttons create in the folder picked there. Closing the Agent section turns the split off: Files then lists
+ * New note and New folder buttons create in the folder picked there, and each list's
+ * tree.setSearchFilter, so that its filter box also finds records folded away. Closing the
+ * Agent section turns the split off: Files then lists
  * everything again. Obsidian also leaves files and folders whose names start with a dot
  * out of the vault. The plugin wraps the file system adapter's reconcileDeletion so that
  * they are indexed like any other file: all of them by default, listed in the Agent
@@ -67,7 +74,7 @@ const TRASH_DIR = '.trash';                    // Obsidian's local trash: like t
 const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)/;
 const PENDING_TIMEOUT = 10e3;                // how long a note's new section waits for its property to be read back
 const MENU_SOURCES = new Set(['file-explorer-context-menu', 'more-options', 'tab-header']);
-const UNDOABLE = new Set(['move', 'create', 'rules', 'share', 'resolve', 'restore', 'drop']);
+const UNDOABLE = new Set(['move', 'create', 'rules', 'share', 'resolve', 'restore', 'drop', 'fold']);
 const FS_KINDS = new Set(['path', 'mkdir', 'rmdir']);  // history changes that move items or add and remove folders
 const PATH_TIMEOUT = 10e3;
 const PICK_TIMEOUT = 5 * 60e3;               // how long a row clicked in a section stays the place for new items                   // how long a move waits for the vault to report the new path
@@ -79,6 +86,9 @@ const DEVICE_KEYS = ['author', 'history'];   // settings that stay on each devic
 const RECENT_CHANGES = 5;                    // changes listed in the settings
 const HISTORY_PAGE = 50;                     // changes listed at a time in the history window
 const VAULT_RULES_HEADER = '# Split Explorer: Agent rules for this vault, written as in .gitignore';
+const RECORD_LINE = /^record:\s*(.*)$/i;       // a rule line that folds what its pattern matches away as records
+const RECORDS_KEY = 'split-explorer-records';  // per device and vault: the folders that show their records, or all
+const RECORDS_ICON = 'history';
 
 /* ---------- Settings ---------- */
 
@@ -98,7 +108,7 @@ const DEFAULTS = Object.freeze({
 });
 const POSITIONS = ['below', 'above'];
 const MOVE_TARGETS = ['vault', 'device'];
-const VAULT_EXAMPLES = [2, 6, 4, 1];           // the patterns shown as examples for the vault's rules
+const VAULT_EXAMPLES = [2, 6, 4, 1, 8, 9];     // the patterns shown as examples for the vault's rules
 const DEVICE_EXAMPLES = [0, 5, 3, 7];          // and for this device's
 
 // Keeps known keys only, with values of the right type. Rule lines are trimmed and blank ones dropped.
@@ -147,6 +157,18 @@ const STRINGS = {
     undoLast: 'Undo the last section change',
     showHistory: 'Show the history of section changes',
     saveSplit: 'Save the current split',
+    recordsFolded: (n) => `${n} ${n === 1 ? 'record' : 'records'} folded away here. Click to list ${n === 1 ? 'it' : 'them'}.`,
+    recordsShown: (n) => `${n} ${n === 1 ? 'record' : 'records'} listed here. Click to fold ${n === 1 ? 'it' : 'them'} away.`,
+    recordsAll: (n) => `Show all records (${n})`,
+    recordsAllShown: (n) => `Fold all records away (${n})`,
+    recordsCommand: 'Show or fold away all records',
+    foldMenu: { true: 'Fold away as a record', false: 'Stop folding away as a record' },
+    foldManyMenu: {
+      true: (n) => `Fold away ${n} ${n === 1 ? 'item' : 'items'} as records`,
+      false: (n) => `Stop folding away ${n} ${n === 1 ? 'item' : 'items'} as records`,
+    },
+    showRecordsMenu: (n) => `List the ${n} ${n === 1 ? 'record' : 'records'} folded away here`,
+    hideRecordsMenu: 'Fold the records here away again',
     empty: (property) => `Nothing here yet. Drop files or folders from the Human list on the Agent label, right-click one and choose “Move to Agent section”, or give a note the property ${property}: agent. Dropping them on a folder in this list moves them into that folder; dropping them on the empty area only changes their section.`,
     archiveMenu: 'Archive (keep the folder path)',
     archiveSuffix: 'archived',
@@ -183,6 +205,7 @@ const STRINGS = {
     statusOff: 'The split is off: Files lists every file.',
     statAgent: 'files in Agent',
     statHuman: 'files in Human',
+    statRecords: 'records folded away',
     statHidden: 'hidden items shown',
     place: { below: 'below', above: 'above' },
     groupCore: 'Core features',
@@ -197,7 +220,7 @@ const STRINGS = {
     labels: 'Section labels',
     labelsDesc: 'On: “Human” and “Agent” labels sit above the two lists, and items dropped on a label move to that section without moving on disk; off: the lists have no labels.',
     groupClassify: 'Classification',
-    classifyIntro: 'Where an item is listed, in this order: a note’s property; the Agent rules, where the last matching line wins and a line starting with ! sends a match to Human; for a hidden item shown by default, the section chosen under Show hidden items; then its folder. Everything else is Human.',
+    classifyIntro: 'Where an item is listed, in this order: a note’s property; the Agent rules, where the last matching line wins and a line starting with ! sends a match to Human; for a hidden item shown by default, the section chosen under Show hidden items; then its folder. Everything else is Human. Records, such as iteration records and change logs, keep their section: a line record: <pattern> folds them away in their folder, whose row shows how many it holds, and a click on that number lists them.',
     defaultIs: 'Default: ',
     defaultEmpty: 'empty',
     defaultNoFile: 'empty, and no .split-explorer file',
@@ -218,6 +241,8 @@ const STRINGS = {
       ['Logs/', 'Only folders named Logs: a trailing slash limits a pattern to folders'],
       ['!/00-System/Templates', 'Sends that folder back to Human'],
       ['# note', 'A comment'],
+      ['record: Changelog/', 'Folds every folder named Changelog away as records: they keep their section and folder and are listed when their folder’s records are shown'],
+      ['record: !/Changelog/Overview.md', 'Keeps this note unfolded among the records'],
     ],
     moves: 'Save moves in',
     movesDesc: 'Moving a folder or a file that is not a note adds or removes a rule line. In this vault, the line goes into .split-explorer at the vault root, which Git shares with everyone who has the vault. On this device only, it stays in this device’s rules.',
@@ -240,7 +265,7 @@ const STRINGS = {
     languageSuite: (name) => `Follows Orbit Identity: ${name}. Change it in Orbit Identity’s settings.`,
     authorIdentity: (login) => `Changes made here are recorded as ${login}, the GitHub account that Orbit Identity knows on this device. The name below is used only when Orbit Identity is not running.`,
     vaultRules: 'Agent rules for this vault',
-    vaultRulesDesc: 'Saved in .split-explorer at the vault root, so they travel with the vault to everyone who has it, for example through Git. Obsidian hides that file, but any editor or agent can open it. While this box is empty, no file is created.',
+    vaultRulesDesc: 'Saved in .split-explorer at the vault root, so they travel with the vault to everyone who has it, for example through Git. Obsidian hides that file, but any editor or agent can open it. Lines starting with record: fold records away. While this box is empty, no file is created.',
     vaultNone: 'There is no .split-explorer file yet.',
     vaultCount: (n) => `.split-explorer holds ${n} ${n === 1 ? 'rule' : 'rules'}.`,
     conflict: '.split-explorer has a Git merge conflict. Until it is resolved, the lines from both sides apply.',
@@ -268,6 +293,11 @@ const STRINGS = {
       default: 'Human: no property or rule places it or a folder above it.',
       store: (section) => `${section}: the Orbit collaboration suite keeps its shared records in this folder, so it is always listed in ${section}, whatever the rules say.`,
       storeFolder: (section, folder) => `${section}, like its folder ${folder}: the Orbit collaboration suite keeps its shared records there, and that folder is always listed in ${section}.`,
+      record: (rule, where, line) => `It is a record, folded away in its folder: the line ${rule} in ${where}, line ${line}.`,
+      recordFolder: (folder, rule, where, line) => `It is a record, like its folder ${folder}: the line ${rule} in ${where}, line ${line}.`,
+      notRecord: (rule, where, line) => `It is not a record: the line ${rule} in ${where}, line ${line}.`,
+      notRecordFolder: (folder, rule, where, line) => `It is not a record, like its folder ${folder}: the line ${rule} in ${where}, line ${line}.`,
+      recordsOnly: 'It holds only records, so it is folded away with them.',
     },
     where: { vault: 'this vault’s rules', device: 'this device’s rules' },
     groupHidden: 'Hidden items',
@@ -345,6 +375,8 @@ const STRINGS = {
       drop: (folder, list) => `Moved into ${folder}: ${list}`,
       archive: (list) => `Archived: ${list}`,
       create: (section, list) => `Created in ${section}: ${list}`,
+      fold: (list) => `Folded away as records: ${list}`,
+      unfold: (list) => `No longer folded away as records: ${list}`,
       vaultRules: (added, removed) => `Edited this vault’s rules (+${added} −${removed})`,
       deviceRules: (own, added, removed) => `Edited ${own ? 'this' : 'that'} device’s rules (+${added} −${removed})`,
       share: 'Moved this device’s rules to this vault’s rules',
@@ -371,6 +403,15 @@ const STRINGS = {
     undoLast: '撤销最近一次分区更改',
     showHistory: '查看分区更改历史',
     saveSplit: '保存当前分区',
+    recordsFolded: (n) => `此处收起了 ${n} 篇记录，点击列出`,
+    recordsShown: (n) => `此处列出了 ${n} 篇记录，点击收起`,
+    recordsAll: (n) => `显示所有记录（${n} 篇）`,
+    recordsAllShown: (n) => `收起所有记录（${n} 篇）`,
+    recordsCommand: '显示或收起所有记录',
+    foldMenu: { true: '收起为记录', false: '不再作为记录收起' },
+    foldManyMenu: { true: (n) => `把 ${n} 项收起为记录`, false: (n) => `${n} 项不再作为记录收起` },
+    showRecordsMenu: (n) => `列出此处收起的 ${n} 篇记录`,
+    hideRecordsMenu: '重新收起此处的记录',
     empty: (property) => `这里还没有内容。把人工列表中的文件或文件夹拖到“智能体”标签上，或者右键选择“移到智能体区”，也可以给笔记加上属性 ${property}: agent。拖到这个列表中的文件夹上时，项目会移进该文件夹；拖到空白处时只改变分区，不移动位置。`,
     archiveMenu: '归档（保留原目录结构）',
     archiveSuffix: '归档',
@@ -407,6 +448,7 @@ const STRINGS = {
     statusOff: '分区已关闭：文件列表显示全部文件。',
     statAgent: '智能体区的文件',
     statHuman: '人工区的文件',
+    statRecords: '收起的记录',
     statHidden: '已显示的隐藏项',
     place: { below: '下方', above: '上方' },
     groupCore: '核心功能',
@@ -421,7 +463,7 @@ const STRINGS = {
     labels: '分区标签',
     labelsDesc: '开启：两个列表上方显示“人工”和“智能体”标签，拖到标签上的项目只改到该区，不在磁盘上移动；关闭：列表上方不显示标签。',
     groupClassify: '分区规则',
-    classifyIntro: '一项列在哪个区，依次由以下几点决定：笔记的属性；智能体规则，多行匹配时以最后一行为准，以 ! 开头的行把匹配项送回人工区；对默认显示的隐藏项，看“显示隐藏项”中选择的分区；最后跟随所在文件夹。其余都在人工区。',
+    classifyIntro: '一项列在哪个区，依次由以下几点决定：笔记的属性；智能体规则，多行匹配时以最后一行为准，以 ! 开头的行把匹配项送回人工区；对默认显示的隐藏项，看“显示隐藏项”中选择的分区；最后跟随所在文件夹。其余都在人工区。迭代记录、更新日志等记录仍属于原来的区：record: <模式> 这样的行把它们收起在所在文件夹中，文件夹这一行显示收起了多少篇，点击数字即可列出。',
     defaultIs: '默认值：',
     defaultEmpty: '空',
     defaultNoFile: '空，不创建 .split-explorer 文件',
@@ -442,6 +484,8 @@ const STRINGS = {
       ['Logs/', '只匹配名为 Logs 的文件夹：末尾的斜杠表示只匹配文件夹'],
       ['!/00-System/Templates', '把这个文件夹送回人工区'],
       ['# 说明', '注释'],
+      ['record: 迭代记录/', '把所有名为 迭代记录 的文件夹收起为记录：它们仍在原来的区和文件夹中，展开所在文件夹的记录时才列出'],
+      ['record: !/迭代记录/总览.md', '在记录中保留这篇笔记，不收起'],
     ],
     moves: '移动后保存到',
     movesDesc: '移动文件夹或非笔记文件时，会添加或删除一行规则。选“本仓库”时，这一行写入仓库根目录的 .split-explorer，通过 Git 与所有拥有该仓库的人共享；选“仅本设备”时，它留在本设备的规则中。',
@@ -464,7 +508,7 @@ const STRINGS = {
     languageSuite: (name) => `跟随 Orbit Identity：${name}。请在 Orbit Identity 的设置中修改。`,
     authorIdentity: (login) => `本设备的更改记为 ${login}，即 Orbit Identity 在本设备上识别的 GitHub 账号。只有 Orbit Identity 未运行时才使用下面的名字。`,
     vaultRules: '本仓库的智能体规则',
-    vaultRulesDesc: '保存在仓库根目录的 .split-explorer 中，随仓库一起到达每个拥有它的人，例如通过 Git。Obsidian 会隐藏这个文件，但任何编辑器或智能体都能打开它。此框为空时不会创建该文件。',
+    vaultRulesDesc: '保存在仓库根目录的 .split-explorer 中，随仓库一起到达每个拥有它的人，例如通过 Git。Obsidian 会隐藏这个文件，但任何编辑器或智能体都能打开它。以 record: 开头的行用来收起记录。此框为空时不会创建该文件。',
     vaultNone: '还没有 .split-explorer 文件。',
     vaultCount: (n) => `.split-explorer 中有 ${n} 条规则。`,
     conflict: '.split-explorer 存在 Git 合并冲突。解决之前，冲突两侧的行都会生效。',
@@ -492,6 +536,11 @@ const STRINGS = {
       default: '人工：没有属性或规则指定它或它上层的文件夹。',
       store: (section) => `${section}：Orbit 协作套件在这个文件夹中保存共享记录，所以无论规则如何，它总是列在${section}区。`,
       storeFolder: (section, folder) => `${section}，跟随所在文件夹 ${folder}：Orbit 协作套件在那里保存共享记录，该文件夹总是列在${section}区。`,
+      record: (rule, where, line) => `它是记录，收起在所在文件夹中：${where}第 ${line} 行的 ${rule}。`,
+      recordFolder: (folder, rule, where, line) => `它是记录，跟随所在文件夹 ${folder}：${where}第 ${line} 行的 ${rule}。`,
+      notRecord: (rule, where, line) => `它不是记录：${where}第 ${line} 行的 ${rule}。`,
+      notRecordFolder: (folder, rule, where, line) => `它不是记录，跟随所在文件夹 ${folder}：${where}第 ${line} 行的 ${rule}。`,
+      recordsOnly: '它只包含记录，所以与这些记录一起收起。',
     },
     where: { vault: '本仓库规则', device: '本设备规则' },
     groupHidden: '隐藏项',
@@ -569,6 +618,8 @@ const STRINGS = {
       drop: (folder, list) => `移到 ${folder}：${list}`,
       archive: (list) => `归档：${list}`,
       create: (section, list) => `在 ${section} 区新建：${list}`,
+      fold: (list) => `收起为记录：${list}`,
+      unfold: (list) => `不再作为记录收起：${list}`,
       vaultRules: (added, removed) => `编辑了本仓库的规则（+${added} −${removed}）`,
       deviceRules: (own, added, removed) => `编辑了${own ? '本' : '该'}设备的规则（+${added} −${removed}）`,
       share: '把本设备的规则移入了本仓库的规则',
@@ -617,9 +668,23 @@ function globToRegExp(glob) {
   return new RegExp(`^${source}$`, 'iu');
 }
 
+// One pattern: { negated, anchored, foldersOnly, literal, regex }, or null when nothing is left of it.
+function parsePattern(pattern) {
+  let text = pattern.trim();
+  const negated = text.startsWith('!');
+  if (negated) text = text.slice(1).trim();
+  const foldersOnly = text.endsWith('/');
+  text = text.replace(/\/+$/, '');
+  const anchored = text.includes('/');
+  text = text.replace(/^\/+/, '');
+  if (!text) return null;
+  return { negated, anchored, foldersOnly, literal: anchored && !/[*?]/.test(text) ? text.toLowerCase() : null, regex: globToRegExp(text) };
+}
+
 // Parses rule lines. A pattern without a slash matches an item's name at any depth; one
 // with a slash (leading, or in the middle) matches the whole path from the vault root; a
 // trailing slash limits it to folders. `!` sends matches to Human; `#` starts a comment.
+// Lines starting with `record:` fold items away as records and never change a section.
 // Git's conflict markers are skipped, so the lines from both sides of a conflict apply.
 // A line may be a { text, source, line } record, which the parsed rule keeps, so that the
 // settings can say which line placed an item.
@@ -627,22 +692,42 @@ function parseRules(lines) {
   const rules = [];
   for (const entry of conflictSides(lines)) {
     const original = typeof entry === 'string' ? entry : String(entry?.text ?? '');
-    let text = original.trim();
-    if (!text || text.startsWith('#') || CONFLICT_MARKER.test(text)) continue;
-    const negated = text.startsWith('!');
-    if (negated) text = text.slice(1).trim();
-    const foldersOnly = text.endsWith('/');
-    text = text.replace(/\/+$/, '');
-    const anchored = text.includes('/');
-    text = text.replace(/^\/+/, '');
-    if (!text) continue;
+    const text = original.trim();
+    if (!text || text.startsWith('#') || CONFLICT_MARKER.test(text) || RECORD_LINE.test(text)) continue;
+    const pattern = parsePattern(text);
+    if (!pattern) continue;
     rules.push({
-      section: negated ? HUMAN : AGENT,
-      anchored,
-      foldersOnly,
-      literal: anchored && !/[*?]/.test(text) ? text.toLowerCase() : null,
-      regex: globToRegExp(text),
-      text: original.trim(),
+      section: pattern.negated ? HUMAN : AGENT,
+      anchored: pattern.anchored,
+      foldersOnly: pattern.foldersOnly,
+      literal: pattern.literal,
+      regex: pattern.regex,
+      text,
+      source: typeof entry === 'string' ? null : entry?.source ?? null,
+      line: typeof entry === 'string' ? null : entry?.line ?? null,
+    });
+  }
+  return rules;
+}
+
+// Parses the record lines among rule lines: `record: <pattern>` folds what the pattern matches away as
+// records, `record: !<pattern>` keeps it unfolded. The pattern is written like an Agent rule, and the last
+// matching line wins. Builds before records read these lines as patterns that match nothing.
+function parseRecordRules(lines) {
+  const rules = [];
+  for (const entry of conflictSides(lines)) {
+    const original = typeof entry === 'string' ? entry : String(entry?.text ?? '');
+    const text = original.trim();
+    const match = RECORD_LINE.exec(text);
+    const pattern = match ? parsePattern(match[1]) : null;
+    if (!pattern) continue;
+    rules.push({
+      record: !pattern.negated,
+      anchored: pattern.anchored,
+      foldersOnly: pattern.foldersOnly,
+      literal: pattern.literal,
+      regex: pattern.regex,
+      text,
       source: typeof entry === 'string' ? null : entry?.source ?? null,
       line: typeof entry === 'string' ? null : entry?.line ?? null,
     });
@@ -704,14 +789,43 @@ function vaultRulesForMove(text, deviceLines, item, target, parentSection) {
   return { text: sameLines(kept, lines) ? text : joinText(kept, text), device };
 }
 
+function isLiteralRecordLineFor(line, path) {
+  const [rule] = parseRecordRules([line]);
+  return rule?.literal === path.toLowerCase();
+}
+
+function recordLineFor(path, record) {
+  return `record: ${record ? '' : '!'}/${path}`;
+}
+
+// The vault's rule text and this device's lines after folding an item away as a record (`record` true) or
+// keeping it unfolded, with the new line in this vault's rules or this device's (`target`). Record lines naming
+// exactly this path go from both, and a line is added only when the other record lines and the item's folder
+// (`parentRecord`) would not already give it that; a device pattern that still overrides it gets a device line.
+function recordRulesForFold(text, deviceLines, item, record, parentRecord, target = 'vault') {
+  const lines = splitText(text);
+  const kept = lines.filter((line) => !isLiteralRecordLineFor(line, item.path));
+  const device = deviceLines.filter((line) => !isLiteralRecordLineFor(line, item.path));
+  const state = () => ruleMatch(parseRecordRules([...kept, ...device]), item)?.record ?? parentRecord;
+  if (state() !== record) {
+    if (target === 'vault') {
+      if (cleanLines(kept).length === 0 && kept.length === lines.length) kept.unshift(VAULT_RULES_HEADER);
+      kept.push(recordLineFor(item.path, record));
+    } else device.push(recordLineFor(item.path, record));
+  }
+  if (state() !== record) device.push(recordLineFor(item.path, record));
+  return { text: sameLines(kept, lines) ? text : joinText(kept, text), device };
+}
+
 // The rule lines with literal paths at or under `oldPath` moved to `newPath`, or null
-// when no line names that path. Name patterns and wildcards are left alone.
+// when no line names that path. Name patterns and wildcards are left alone; record lines
+// follow like the others.
 function renameInRules(lines, oldPath, newPath) {
   const from = oldPath.toLowerCase();
   let changed = false;
   const next = lines.map((line) => {
     if (line.trimStart().startsWith('#')) return line;
-    const match = /^(\s*!?\s*)(\/?)([^*?]*?)(\/*)(\s*)$/.exec(line);
+    const match = /^(\s*(?:record:\s*)?!?\s*)(\/?)([^*?]*?)(\/*)(\s*)$/i.exec(line);
     if (!match) return line;
     const [, bang, lead, body, trail, space] = match;
     if (!lead && !body.includes('/')) return line;
@@ -1498,6 +1612,7 @@ function describeEntry(entry, byId = new Map(), device = null, seen = new Set())
   switch (entry.type) {
     case 'move': return text.move(T.section[entry.section] ?? entry.section, items());
     case 'create': return text.create(T.section[entry.section] ?? entry.section, items());
+    case 'fold': return entry.record === false ? text.unfold(items()) : text.fold(items());
     case 'drop': return entry.archive ? text.archive(items()) : text.drop(entry.target || T.vaultRoot, items());
     case 'rules': {
       const change = (Array.isArray(entry.changes) ? entry.changes : []).find((item) => item && (item.kind === 'vault' || item.kind === 'device'));
@@ -1595,20 +1710,30 @@ class Classifier {
     this.isDisplayable = isDisplayable;   // (TFile) => whether Files shows the file at all
     this.hiddenDefault = hiddenDefault;   // (item) => the section a hidden item takes by default, or null
     this.rules = [];
+    this.records = [];                    // the record lines: `record: <pattern>`
     this.pending = new Map();             // item => { section, expect, value, timer }, until the note's property is read back
     this.properties = new WeakMap();      // note => the section its property named when last read
     this.sections = new Map();
     this.masks = new Map();
+    this.recordStates = new Map();        // item => whether it is a record
+    this.mainMasks = new Map();           // folder => the sections it holds something for that is not a record
+    this.fileCounts = new Map();          // folder => { agent, human }: the files each section lists below it
+    this.generation = 0;                  // counts invalidations, so that totals worked out elsewhere know when to redo them
   }
 
   setRules(lines) {
     this.rules = parseRules(lines);
+    this.records = parseRecordRules(lines);
     this.invalidate();
   }
 
   invalidate() {
     this.sections.clear();
     this.masks.clear();
+    this.recordStates.clear();
+    this.mainMasks.clear();
+    this.fileCounts.clear();
+    this.generation += 1;
   }
 
   propertySection(file) {
@@ -1707,6 +1832,95 @@ class Classifier {
   revealSection(item) {
     if (!(item instanceof TFolder)) return this.sectionOf(item);
     return this.shows(item, HUMAN) ? HUMAN : AGENT;
+  }
+
+  /* Records keep their section and their folder; a list folds them away under their folder. */
+
+  // Whether an item is a record: the last record line that matches the item itself decides, else its folder.
+  isRecord(item) {
+    if (!item || isRoot(item)) return false;
+    let state = this.recordStates.get(item);
+    if (state === undefined) {
+      state = ruleMatch(this.records, describe(item))?.record ?? this.isRecord(item.parent);
+      this.recordStates.set(item, state);
+    }
+    return state;
+  }
+
+  // Bit 1: the folder holds something for Agent that is not a record; bit 2: for Human. A folder with
+  // nothing to show counts for its own section, unless it is a record itself.
+  mainMaskOf(folder) {
+    let mask = this.mainMasks.get(folder);
+    if (mask === undefined) {
+      mask = 0;
+      let shown = false;
+      for (const child of folder.children) {
+        if (child instanceof TFolder) {
+          mask |= this.mainMaskOf(child);
+          shown = true;
+        } else if (this.isDisplayable(child)) {
+          if (!this.isRecord(child)) mask |= BIT[this.sectionOf(child)];
+          shown = true;
+        }
+      }
+      if (!shown && !this.isRecord(folder)) mask = BIT[this.sectionOf(folder)];
+      this.mainMasks.set(folder, mask);
+    }
+    return mask;
+  }
+
+  // Whether an item that a section lists is folded away there: a record, or a folder whose content in that
+  // section is all records.
+  folded(item, section) {
+    if (!item || isRoot(item)) return false;
+    if (item instanceof TFolder) return (this.mainMaskOf(item) & BIT[section]) === 0;
+    return this.isRecord(item);
+  }
+
+  // The outermost item on an item's path, itself included, that is folded away in a section, or null. Its
+  // folder is the one whose records switch lists it.
+  outermostFolded(item, section) {
+    const path = [];
+    for (let level = item; level && !isRoot(level); level = level.parent) path.unshift(level);
+    return path.find((level) => this.folded(level, section)) ?? null;
+  }
+
+  // How many files a section lists in a folder and below it; a file counts once.
+  filesIn(item, section) {
+    if (!(item instanceof TFolder)) return this.isDisplayable(item) && this.sectionOf(item) === section ? 1 : 0;
+    let counts = this.fileCounts.get(item);
+    if (!counts) {
+      counts = { [AGENT]: 0, [HUMAN]: 0 };
+      for (const child of item.children) {
+        if (child instanceof TFolder) {
+          for (const each of SECTIONS) counts[each] += this.filesIn(child, each);
+        } else if (this.isDisplayable(child)) counts[this.sectionOf(child)] += 1;
+      }
+      this.fileCounts.set(item, counts);
+    }
+    return counts[section];
+  }
+
+  // The records a folder folds away in a section: its items there that are folded away, and how many files
+  // they hold (an empty folder of records counts once). Inside a folder that is folded away itself, nothing is.
+  foldedIn(folder, section) {
+    if (!isRoot(folder) && this.outermostFolded(folder, section)) return { items: [], count: 0 };
+    const items = folder.children.filter((child) => (child instanceof TFolder || this.isDisplayable(child))
+      && this.shows(child, section) && this.folded(child, section));
+    const count = items.reduce((sum, child) => sum + Math.max(1, this.filesIn(child, section)), 0);
+    return { items, count };
+  }
+
+  // Why an item is or is not a record: the record line for it or for the nearest folder above it, or, for a
+  // folder, that everything it holds in its section is a record.
+  explainRecord(item) {
+    const record = this.isRecord(item);
+    for (let level = item; level && !isRoot(level); level = level.parent) {
+      const rule = ruleMatch(this.records, describe(level));
+      if (rule) return { record, rule, folder: level === item ? null : level.path };
+    }
+    if (item instanceof TFolder && this.folded(item, this.revealSection(item))) return { record, only: true };
+    return { record };
   }
 }
 
@@ -1927,8 +2141,15 @@ class SplitExplorerPlugin extends Plugin {
     this.headerViews = new WeakSet();    // explorer views whose header buttons are watched
     this.headerClick = null;             // the explorer view whose header button is being clicked
     this.opened = null;                  // { path, at }: the file opened last
-    // For the other plugins: the section an item is listed in ('human' or 'agent', or null for a bad path).
-    this.api = Object.freeze({ version: 1, sectionOf: (path) => this.apiSection(path) });
+    this.records = this.loadRecordsState(); // { all, open }: the records this device lists in place
+    this.recordButtons = new Map();      // explorer view => its header button that shows or folds away all records
+    // For the other plugins: the section an item is listed in ('human' or 'agent', or null for a bad path), and
+    // whether it is a record, folded away in its folder (true or false, or null for a bad path).
+    this.api = Object.freeze({
+      version: 2,
+      sectionOf: (path) => this.apiSection(path),
+      isRecord: (path) => this.apiRecord(path),
+    });
 
     this.historyCache = null;            // the entries of every history file, newest first, until one changes
     this.historyExists = (await this.loadHistory()).length > 0;
@@ -1962,6 +2183,15 @@ class SplitExplorerPlugin extends Plugin {
         },
       });
     }
+    this.addCommand({
+      id: 'toggle-records',
+      name: T.recordsCommand,
+      checkCallback: (checking) => {
+        if (!this.splitActive) return false;
+        if (!checking) this.showAllRecords(!this.records.all);
+        return true;
+      },
+    });
     this.addCommand({ id: 'undo-last-change', name: T.undoLast, callback: () => this.undoLast() });
     this.addCommand({ id: 'show-history', name: T.showHistory, callback: () => new HistoryModal(this.app, this).open() });
     this.addCommand({ id: 'save-split', name: T.saveSplit, callback: () => this.promptSnapshot() });
@@ -2206,10 +2436,33 @@ class SplitExplorerPlugin extends Plugin {
     if (section) {
       this.watchDrops(view);
       this.watchHeader(view);
-    }
+      this.watchSearch(view);
+    } else this.unmarkRecords(view);
+    this.paintRecordsButton(view);
+  }
+
+  // While the list's filter box has text, records are listed too, so that the filter finds them: the
+  // list is sorted again when the filter starts or ends. The box calls a copy of the view's search
+  // handler made when the view was built, so the patch goes on the view's tree. Optional: without the
+  // method the filter finds only what is listed.
+  watchSearch(view) {
+    const tree = view.tree;
+    this.searchTrees = this.searchTrees ?? new WeakSet();
+    if (!tree || typeof tree.setSearchFilter !== 'function' || this.searchTrees.has(tree)) return;
+    this.searchTrees.add(tree);
+    const plugin = this;
+    this.register(wrapMethod(tree, 'setSearchFilter', (original) => function (filter, ...rest) {
+      const before = Boolean(this.filter);
+      const result = original.call(this, filter, ...rest);
+      if (before !== Boolean(filter) && plugin.viewSection(view)) view.requestSort?.();
+      return result;
+    }));
   }
 
   undecorate(view) {
+    this.recordButtons.get(view)?.remove();
+    this.recordButtons.delete(view);
+    this.unmarkRecords(view);
     const container = view.navFileContainerEl?.parentElement;
     if (!container) return;
     container.querySelector(':scope > .split-explorer-label')?.remove();
@@ -2348,9 +2601,10 @@ class SplitExplorerPlugin extends Plugin {
     }
     this.patched = true;
     const plugin = this;
+    // Items of the other section, and records folded away, are not in a view's list.
     const outside = (view, item) => {
       const section = plugin.viewSection(view);
-      return Boolean(section && item && !plugin.classifier.shows(item, section));
+      return Boolean(section && item && (!plugin.classifier.shows(item, section) || plugin.foldedAway(view, item)));
     };
 
     this.register(wrapMethod(proto, 'getSortedFolderItems', (original) => function (folder) {
@@ -2361,7 +2615,7 @@ class SplitExplorerPlugin extends Plugin {
       if (section === AGENT && isRoot(folder)) {
         plugin.containerOf(this)?.toggleClass('split-explorer-is-empty', shown.length === 0);
       }
-      return shown;
+      return plugin.foldRecords(this, folder, shown, section);
     }));
     // The other section's files are neither highlighted nor revealed here. A view that
     // loaded before this patch still calls the original onFileOpen from its event
@@ -2434,6 +2688,7 @@ class SplitExplorerPlugin extends Plugin {
 
   // "Reveal file in navigation", breadcrumbs and bookmarks go through the core plugin,
   // which knows only the first Files view; Agent items are revealed in the Agent section.
+  // A record folded away is asked for by name, so its folder's records are shown first.
   patchRevealCommand() {
     const instance = this.app.internalPlugins?.plugins?.[CORE_VIEW]?.instance;
     if (typeof instance?.revealInFolder !== 'function') return;
@@ -2444,9 +2699,13 @@ class SplitExplorerPlugin extends Plugin {
         if (leaf) {
           await plugin.app.workspace.revealLeaf(leaf);
           plugin.app.workspace.setActiveLeaf(leaf, { focus: true });
+          plugin.uncoverRecord(leaf.view, file);
           leaf.view.revealInFolder?.(file);
           return;
         }
+      }
+      if (plugin.splitActive && file) {
+        for (const view of plugin.explorerViews()) if (plugin.viewSection(view) === HUMAN) plugin.uncoverRecord(view, file);
       }
       return original.call(this, file);
     }));
@@ -2454,6 +2713,242 @@ class SplitExplorerPlugin extends Plugin {
 
   containerOf(view) {
     return view.navFileContainerEl?.parentElement ?? null;
+  }
+
+  /* ----- Records ----- */
+
+  // The folders that list their records on this device, and whether every folder does. Kept in Obsidian's local
+  // storage for this vault, like the folders each list has open.
+  loadRecordsState() {
+    const saved = this.app.loadLocalStorage(RECORDS_KEY);
+    const open = Array.isArray(saved?.open) ? saved.open.filter((path) => path === '' || safeVaultPath(path)) : [];
+    return { all: saved?.all === true, open: new Set(open) };
+  }
+
+  saveRecordsState() {
+    const { all, open } = this.records;
+    this.app.saveLocalStorage(RECORDS_KEY, all || open.size ? { all, open: [...open].sort() } : null);
+  }
+
+  // Whether a folder lists its records in place: its own switch, or the one for all records.
+  recordsOpen(folder) {
+    return this.records.all || this.records.open.has(!folder || isRoot(folder) ? '' : folder.path);
+  }
+
+  // Whether a view leaves an item out because it is a record, or inside one, that its folder folds away. While the
+  // list's filter box has text, nothing is folded away.
+  foldedAway(view, item) {
+    const section = this.viewSection(view);
+    if (!section || !item || this.records.all || view.tree?.filter) return false;
+    const outer = this.classifier.outermostFolded(item, section);
+    return Boolean(outer) && !this.recordsOpen(outer.parent);
+  }
+
+  // A folder's items in a view with its records folded away: records, and folders that hold only records, are left
+  // out while the folder's records are folded away and listed after its other items while they are shown. Inside a
+  // folder of records everything is listed. The folder's row shows how many records it folds away.
+  foldRecords(view, folder, items, section) {
+    const { classifier } = this;
+    const inside = !isRoot(folder) && classifier.outermostFolded(folder, section) !== null;
+    const main = [], records = [];
+    for (const item of items) (!inside && classifier.folded(item.file, section) ? records : main).push(item);
+    const open = this.recordsOpen(folder) || Boolean(view.tree?.filter);
+    for (const item of main) this.markRecord(item, inside, false);
+    records.forEach((item, index) => this.markRecord(item, true, index === 0 && main.length > 0));
+    // An empty folder of records counts once. While every folder lists its records, no row needs a switch.
+    const count = this.records.all ? 0 : records.reduce((sum, item) => sum + Math.max(1, classifier.filesIn(item.file, section)), 0);
+    this.paintRecordsSwitch(view, folder, count, open);
+    return open ? [...main, ...records] : main;
+  }
+
+  // Records listed in place are quieter, and a line sets the first apart from the folder's other items.
+  markRecord(item, record, first) {
+    item.el?.toggleClass?.('split-explorer-record', record);
+    item.el?.toggleClass?.('split-explorer-records-start', first);
+  }
+
+  // The switch at the end of a folder's row: how many records the folder folds away. A click lists them in place, or
+  // folds them away again. The vault root has none; the header button shows every folder's records.
+  paintRecordsSwitch(view, folder, count, open) {
+    if (isRoot(folder)) return;
+    const self = view.fileItems?.[folder.path]?.selfEl;
+    if (!self) return;
+    let flair = self.querySelector(':scope > .split-explorer-records');
+    if (!count) {
+      flair?.remove();
+      return;
+    }
+    if (!flair) {
+      flair = self.createDiv({ cls: 'tree-item-flair-outer split-explorer-records' });
+      const badge = flair.createSpan({ cls: 'tree-item-flair split-explorer-records-badge' });
+      setIcon(badge.createSpan({ cls: 'split-explorer-records-icon' }), RECORDS_ICON);
+      badge.createSpan({ cls: 'split-explorer-records-count' });
+      flair.setAttribute('role', 'button');
+      // A click on the rest of the row still opens or closes the folder, as Obsidian does.
+      flair.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.toggleRecords(view, this.vaultItem(flair.dataset.path ?? ''));
+      });
+    }
+    const text = String(count);
+    if (flair.dataset.path !== folder.path) flair.dataset.path = folder.path;
+    const counter = flair.querySelector('.split-explorer-records-count');
+    if (counter && counter.textContent !== text) counter.textContent = text;
+    flair.toggleClass('is-open', open);
+    const tip = open ? T.recordsShown(count) : T.recordsFolded(count);
+    if (flair.dataset.tip !== tip) {
+      flair.dataset.tip = tip;
+      flair.setAttribute('aria-label', tip);
+      setTooltip?.(flair, tip);
+    }
+  }
+
+  // Takes the record marks and switches off a view's rows, when the split is off or the plugin stops.
+  unmarkRecords(view) {
+    for (const item of Object.values(view.fileItems ?? {})) {
+      item?.el?.removeClass?.('split-explorer-record', 'split-explorer-records-start');
+      item?.selfEl?.querySelector?.(':scope > .split-explorer-records')?.remove();
+    }
+  }
+
+  // Lists a folder's records in place, or folds them away again, on this device. Listing them also opens the folder.
+  // Without a view, the list that shows the folder first is sorted at once.
+  toggleRecords(view, folder, open = !this.records.open.has(folder?.path)) {
+    if (!(folder instanceof TFolder) || isRoot(folder)) return;
+    view = view ?? this.explorerViews().find((each) => this.viewSection(each) === this.classifier.revealSection(folder)) ?? null;
+    if (open) this.records.open.add(folder.path);
+    else this.records.open.delete(folder.path);
+    this.saveRecordsState();
+    this.sortAll(view);
+    const row = view?.fileItems?.[folder.path];
+    if (open && row?.collapsed) row.setCollapsed?.(false);
+  }
+
+  // The records a folder folds away in the lists, counted in both sections.
+  recordsIn(folder) {
+    return SECTIONS.reduce((sum, section) => sum + this.classifier.foldedIn(folder, section).count, 0);
+  }
+
+  // Folders keep their records' state when they are renamed or moved in Obsidian.
+  renameOpenRecords(oldPath, newPath) {
+    if (!this.records?.open?.size) return;
+    let changed = false;
+    for (const path of [...this.records.open]) {
+      if (!path || !inside(path, oldPath)) continue;
+      this.records.open.delete(path);
+      this.records.open.add(renamedPath(path, oldPath, newPath));
+      changed = true;
+    }
+    if (changed) this.saveRecordsState();
+  }
+
+  // Lists every folder's records in place, or folds them all away again, on this device.
+  showAllRecords(all) {
+    this.records.all = all;
+    if (!all) this.records.open.clear();
+    this.saveRecordsState();
+    this.sortAll();
+  }
+
+  // Sorts a view at once and the others soon, then shows the header buttons' state.
+  sortAll(first = null) {
+    for (const view of this.explorerViews()) {
+      if (view === first) view.sort?.();
+      else view.requestSort();
+      this.paintRecordsButton(view);
+    }
+  }
+
+  // Before a record folded away is revealed by name, lists its folder's records (at the vault root: the records
+  // that no folder holds).
+  uncoverRecord(view, file) {
+    if (!view || !this.foldedAway(view, file)) return;
+    const outer = this.classifier.outermostFolded(file, this.viewSection(view));
+    this.records.open.add(!outer?.parent || isRoot(outer.parent) ? '' : outer.parent.path);
+    this.saveRecordsState();
+    this.sortAll(view);
+  }
+
+  // How many records a section folds away in the whole vault, counted again only after the split changes.
+  recordCount(section) {
+    const { classifier } = this;
+    if (this.recordTotals?.generation !== classifier.generation) {
+      const totals = { generation: classifier.generation, [AGENT]: 0, [HUMAN]: 0 };
+      for (const file of this.app.vault.getFiles()) {
+        if (classifier.isDisplayable(file) && classifier.isRecord(file)) totals[classifier.sectionOf(file)] += 1;
+      }
+      this.recordTotals = totals;
+    }
+    return this.recordTotals[section];
+  }
+
+  // The header button of a list that shows every folder's records in place, or folds them away again. Lists without
+  // records have none.
+  paintRecordsButton(view) {
+    const section = this.viewSection(view);
+    const count = section ? this.recordCount(section) : 0;
+    let button = this.recordButtons.get(view);
+    if (!count) {
+      button?.remove();
+      this.recordButtons.delete(view);
+      return;
+    }
+    if (!button || !button.isConnected) {
+      if (typeof view.headerDom?.addNavButton !== 'function') return;
+      button = view.headerDom.addNavButton(RECORDS_ICON, '', () => this.showAllRecords(!this.records.all), 'split-explorer-records-button');
+      this.recordButtons.set(view, button);
+    }
+    button.toggleClass('is-active', this.records.all);
+    const tip = this.records.all ? T.recordsAllShown(count) : T.recordsAll(count);
+    if (button.dataset.tip !== tip) {
+      button.dataset.tip = tip;
+      button.setAttribute('aria-label', tip);
+      setTooltip?.(button, tip);
+    }
+  }
+
+  // For the other plugins: whether a path is a record, or null for a value that is not a vault path. A path not in
+  // the vault yet is one when its record line or its nearest existing folder makes it one.
+  apiRecord(path) {
+    if (typeof path !== 'string') return null;
+    const clean = normalizePath(path.replace(/\/+$/, ''));
+    if (!safeVaultPath(clean)) return null;
+    const item = this.vaultItem(clean);
+    if (item) return this.classifier.isRecord(item);
+    const rule = ruleMatch(this.classifier.records, { path: clean, name: clean.split('/').pop(), folder: false });
+    if (rule) return rule.record;
+    for (let folder = parentOf(clean); folder; folder = parentOf(folder)) {
+      const existing = this.vaultItem(folder);
+      if (existing) return this.classifier.isRecord(existing);
+    }
+    return false;
+  }
+
+  // Folds items away as records (`record` true) or keeps them unfolded, with a record line each where moves are
+  // saved. The change is recorded in the history.
+  async foldItems(items, record) {
+    const change = this.beginChange();
+    const rules = { vault: false, device: false };
+    const target = this.settings.moves === 'device' ? 'device' : 'vault';
+    for (const item of items) {
+      const next = recordRulesForFold(this.vaultText, this.settings.rules, describe(item), record,
+        this.classifier.isRecord(item.parent), target);
+      if (next.text !== this.vaultText) {
+        this.vaultText = next.text;
+        rules.vault = true;
+      }
+      if (!sameLines(next.device, this.settings.rules)) {
+        this.settings.rules = next.device;
+        rules.device = true;
+      }
+      // Later items read the lines this one added.
+      this.classifier.setRules(this.allRules());
+    }
+    this.saveRuleChanges(change, rules);
+    const entry = await this.endChange(change, { type: 'fold', record, items: items.map((item) => ({ path: item.path, kind: kindOf(item) })) });
+    this.sortAll();
+    return entry;
   }
 
   /* ----- Hidden files and folders ----- */
@@ -2660,6 +3155,26 @@ class SplitExplorerPlugin extends Plugin {
         .setIcon(ICONS[section])
         .onClick(() => this.moveItems(movable, section)));
     }
+    // Records keep their section: they are folded away, or kept unfolded, by a record line.
+    for (const record of [true, false]) {
+      const foldable = items.filter((item) => this.classifier.isRecord(item) !== record);
+      if (foldable.length === 0) continue;
+      menu.addItem((menuItem) => menuItem
+        .setSection('action')
+        .setTitle(items.length === 1 ? T.foldMenu[record] : T.foldManyMenu[record](foldable.length))
+        .setIcon(record ? RECORDS_ICON : 'list-restart')
+        .onClick(() => this.foldItems(foldable, record)));
+    }
+    const folder = items.length === 1 && items[0] instanceof TFolder ? items[0] : null;
+    const count = folder && !this.records.all ? this.recordsIn(folder) : 0;
+    if (count) {
+      const open = this.records.open.has(folder.path);
+      menu.addItem((menuItem) => menuItem
+        .setSection('action')
+        .setTitle(open ? T.hideRecordsMenu : T.showRecordsMenu(count))
+        .setIcon(RECORDS_ICON)
+        .onClick(() => this.toggleRecords(null, folder, !open)));
+    }
   }
 
   // Notes move by their property; folders and other files by a rule line, in this vault's
@@ -2823,6 +3338,7 @@ class SplitExplorerPlugin extends Plugin {
   // so that older entries in the history find their items; a folder's contents go with it.
   // A move this plugin makes itself is recorded with its change, which also moves the rule lines.
   onRename(file, oldPath) {
+    if (file instanceof TFolder) this.renameOpenRecords(oldPath, file.path);
     const own = [...(this.ownMoves ?? [])].some(({ from, to }) => inside(oldPath, from) && renamedPath(oldPath, from, to) === file.path);
     const next = own ? null : renameInRules(this.settings.rules, oldPath, file.path);
     const hidden = renameInRules(this.settings.hidden, oldPath, file.path);
@@ -3985,6 +4501,8 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     if (plugin.splitActive) {
       stat(counts[AGENT], T.statAgent);
       stat(counts[HUMAN], T.statHuman);
+      const records = plugin.recordCount(AGENT) + plugin.recordCount(HUMAN);
+      if (records) stat(records, T.statRecords);
     }
     if (plugin.hiddenSupported) stat(counts.hidden, T.statHidden);
     if (!stats.hasChildNodes()) stats.remove();
@@ -4153,18 +4671,30 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     const reason = plugin.classifier.explain(item);
     const section = T.section[reason.section];
     const where = (rule) => T.where[rule.source] ?? T.where.device;
+    const record = this.explainRecord(item, where);
+    const join = (text) => (record ? `${text}${T === STRINGS.zh ? '' : ' '}${record}` : text);
     switch (reason.by) {
-      case 'pending': return T.explain.pending(section);
-      case 'property': return T.explain.property(section, plugin.settings.property, reason.value);
-      case 'rule': return T.explain.rule(section, reason.rule.text, where(reason.rule), reason.rule.line);
-      case 'folder': return T.explain.folder(section, reason.folder, reason.rule.text, where(reason.rule), reason.rule.line);
-      case 'hidden': return reason.folder ? T.explain.hiddenFolder(section, reason.folder) : T.explain.hidden(section);
-      case 'store': return reason.folder ? T.explain.storeFolder(section, reason.folder) : T.explain.store(section);
+      case 'pending': return join(T.explain.pending(section));
+      case 'property': return join(T.explain.property(section, plugin.settings.property, reason.value));
+      case 'rule': return join(T.explain.rule(section, reason.rule.text, where(reason.rule), reason.rule.line));
+      case 'folder': return join(T.explain.folder(section, reason.folder, reason.rule.text, where(reason.rule), reason.rule.line));
+      case 'hidden': return join(reason.folder ? T.explain.hiddenFolder(section, reason.folder) : T.explain.hidden(section));
+      case 'store': return join(reason.folder ? T.explain.storeFolder(section, reason.folder) : T.explain.store(section));
       default: {
         const listed = plugin.listedHidden(item.path);
-        return listed ? T.explain.listed(section, listed) : T.explain.default;
+        return join(listed ? T.explain.listed(section, listed) : T.explain.default);
       }
     }
+  }
+
+  // Whether an item is a record, and the record line that decides it, or null when no record line is involved.
+  explainRecord(item, where) {
+    const reason = this.plugin.classifier.explainRecord(item);
+    if (reason.only) return T.explain.recordsOnly;
+    if (!reason.rule) return null;
+    const { text, line } = reason.rule;
+    if (reason.record) return reason.folder ? T.explain.recordFolder(reason.folder, text, where(reason.rule), line) : T.explain.record(text, where(reason.rule), line);
+    return reason.folder ? T.explain.notRecordFolder(reason.folder, text, where(reason.rule), line) : T.explain.notRecord(text, where(reason.rule), line);
   }
 
   // This device's exceptions to Show hidden items: a choice per hidden folder at the vault

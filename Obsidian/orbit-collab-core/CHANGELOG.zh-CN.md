@@ -12,6 +12,7 @@
 - **正文宽度。** 新增 `text-width.js`（Orbit Identity 的状态栏滑块，见 Identity 的更新日志）。`properties.js` 把 `editor-width` 列为可选的数字属性，规范属性时保留并排在最后。
 - **通知审查。** `reminders.js`：待验收的任务提醒其所有者验收（类别 `assignment`，原因“等待你验收”，`notifications.js` 的 `ACCEPTANCE`），不再提醒执行人。`activity.js` 读取提交说明，发送者的提交带 `Assisted-by:` 时标记条目（`agent: true`）；通过 Agent 桥写入的内容由 Orbit Sync 提交，无法标记。`notify-sections.js` 把 `decision-ended` 归为动态（`NEWS_CATEGORIES`，动态 → 通知）。没有新的记录格式或类别。
 - **评论栏跟随视图**（Orbit Comments 页边，见其更新日志）。
+- **Split Explorer 收起记录。** 迭代记录、更新日志和每日总结仍属于原来的区和文件夹；文件夹只有在点击其所在行上的记录数字后才列出它们（`.split-explorer` 中的 `record:` 行；见 Split Explorer 的更新日志）。
 - **Obsidian 1.15 下的 Diagrams。** Obsidian 1.15 改用 Pele 而不是 Mermaid 绘制图表；Diagrams 用 CSS 让它们沿用 Mermaid 版本的 Orbit 主题，自己绘制热力图，缩放按钮只在悬停时显示（见 Diagrams 的更新日志）。
 
 ## 0.0.9 — 2026-10-29

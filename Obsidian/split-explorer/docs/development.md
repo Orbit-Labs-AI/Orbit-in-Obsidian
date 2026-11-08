@@ -17,6 +17,28 @@ How Split Explorer came about and how it changed, newest first: what was asked, 
 | 0.0.2 | 2026-10-17 | [#41](https://github.com/Orbit-Labs-AI/orbit-tools/pull/41) | `split-explorer-v0.0.2` | Agent rules for the whole vault in `.split-explorer` |
 | 0.0.1 | 2026-10-17 | [#40](https://github.com/Orbit-Labs-AI/orbit-tools/pull/40) | `split-explorer-v0.0.1` | First version: Human and Agent sections, sorted by property or rule, with items dragged between them |
 
+## Unreleased — 2026-11-09: records fold away
+
+### Request
+
+On 2026-11-09 `yhyfhgs` reported that development and research produce many AI-written documents meant for people and many iteration records, such as change logs, and that their number grows quickly, so splitting the sidebar into Human and Agent is no longer enough. Iteration records and similar content should be hidden in some way while staying easy to open: they should not be expanded in the sidebar together with the other documents. They still belong to Human, not Agent.
+
+### Decisions
+
+- **Folded in place, not a third section.** Records stay in their folder and their section. A third list would take them away from their project and add a third value to every move, undo, restore and `api.sectionOf` answer; folding needs none of that, and a Human record stays Human everywhere.
+- **Record lines in the rules file.** `record: <pattern>` and `record: !<pattern>` lines live in `.split-explorer` (or a device's rules), so the shared file, its union merge, its live reload, rename following and the history's rule changes all work for them unchanged. The pattern is an Agent rule's pattern; the last matching line wins and a folder's state is inherited. Builds before records parse these lines as patterns that match nothing. No note property: marking the existing records would have rewritten about a hundred reviewed pages, and folder names (`迭代记录/`, `change log/`) already say what a record is.
+- **What a folder folds away.** Its records, and its folders whose content in that section is all records (`Classifier.mainMaskOf`, like `maskOf` for sections), so a folder that holds only records disappears with them. Inside such a folder everything is listed. The number counts files, an empty folder of records once.
+- **The number lives in the folder's row.** Obsidian 1.15's explorer is a virtual tree (`vChildren`, `infinityScroll`) that measures and positions its items, so the plugin adds no rows of its own: records are appended after the folder's other items, and the switch is an element in the folder's `selfEl` with Obsidian's `tree-item-flair-outer` style, kept current from `getSortedFolderItems`, which Obsidian calls for every folder on each sort. Records are quieter through `--nav-item-color`, so hover and the active file keep Obsidian's colours; the dashed line above the first record is a background, so no row changes height.
+- **Per device, like open folders.** Which folders list their records is kept in Obsidian's local storage (`split-explorer-records`), never in the vault: one member opening a folder's records must not open them for everyone. Folder renames in Obsidian carry the state along.
+- **Easy to open.** A header button (only in lists that have records) and a command list every record at once. An explicit **Reveal file in navigation** opens the records of the file's folder first; opening a record from a link (auto reveal) unfolds nothing, as asked. The filter box's callback is bound when the view is built, so a prototype patch cannot see it: the plugin wraps each list's `tree.setSearchFilter` and sorts again when a filter starts or ends, so the filter finds records.
+- **Menu and history.** Folding from the menu writes or removes literal `record:` lines where **Save moves in** says (`recordRulesForFold`, like `vaultRulesForMove`) and records a `fold` entry with the rule changes, so Undo works; older builds show it as a change from a newer version. The history format stays version 1. `api` becomes version 2 with `isRecord(path)`.
+
+### Open
+
+- Records at the vault root have no number; the header button and Reveal file list them.
+- Checked in Obsidian 1.15.0 only; devices on 1.14 run the same explorer methods but were not checked for this change.
+- After a drop, literal `record:` lines follow the moved items but are not pruned when the new folder already gives the same record state (`pruneLines` handles section lines only).
+
 ## Unreleased — 2026-10-23: a member of the Orbit suite
 
 ### Request

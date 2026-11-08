@@ -1,7 +1,8 @@
 /*
  * Split Explorer (Orbit Labs). The label above each section's list, which is also a drop
  * target (Obsidian's drag manager adds is-drop-target while items hover over it), the hint
- * the Agent section shows while it is empty, the settings page and the history window. The
+ * the Agent section shows while it is empty, the records folded away under folder rows, the
+ * settings page and the history window. The
  * lists themselves are Obsidian's own file explorer and keep the theme's styles. Colours and
  * sizes come from Obsidian's variables, and the Orbit suite's where it is loaded, so that light
  * and dark themes both apply.
@@ -304,4 +305,46 @@
   height: auto;
   border-radius: var(--orbit-ui-radius-s, var(--radius-s));
   font-size: var(--font-ui-small);
+}
+
+/* Records: the number at the end of a folder's row, in Obsidian's flair style, says how many records the folder
+   folds away; a click lists them after its other items, or folds them away again. */
+.split-explorer-records {
+  cursor: var(--cursor);
+}
+
+.split-explorer-records-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-2-1);
+  padding: var(--size-2-1) var(--size-2-2);
+}
+
+.split-explorer-records-icon {
+  display: flex;
+  --icon-size: var(--icon-xs);
+  --icon-stroke: var(--icon-xs-stroke-width);
+}
+
+.split-explorer-records:hover .split-explorer-records-badge {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.split-explorer-records.is-open .split-explorer-records-badge {
+  background-color: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+  color: var(--text-accent);
+}
+
+/* Records listed in place are quieter than the folder's other items; hover and the open file keep Obsidian's
+   colours. A dashed line, drawn as a background, sets the first record apart without changing any row's height. */
+.split-explorer-record {
+  --nav-item-color: var(--text-faint);
+}
+
+.split-explorer-records-start > .tree-item-self {
+  background-image: linear-gradient(to right, var(--background-modifier-border) 50%, transparent 0);
+  background-position: top left;
+  background-repeat: repeat-x;
+  background-size: 6px 1px;
 }

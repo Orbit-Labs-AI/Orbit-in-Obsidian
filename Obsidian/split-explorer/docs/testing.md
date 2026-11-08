@@ -2,6 +2,13 @@
 
 Verification for 0.0.4 and 0.0.3, followed by historical checks for 0.0.2 and 0.0.1. Automated tests run with `npm test`; host checks use an isolated Obsidian instance and synthetic vault, never the user's profile or notes. The [development record](development.md) explains the decisions behind the behaviour tested here.
 
+## Unreleased verification — 2026-11-09: records
+
+- **Offline:** `npm test` 105 passed, 0 failed, 0 skipped (Node.js 26.12.1, macOS). No tests were added (the suite adds tests only on the maintainer's request); one existing persistence test exposed that `onRename` ran on a plugin built without the records state, which `renameOpenRecords` now tolerates.
+- **Throwaway script outside the repository** on a synthetic vault shaped like the team vault: record lines never change a section; `isRecord` follows lines, folders and `record: !`; folders that hold only records fold away and a folder with one unfolded note does not; counts, `outermostFolded`, `explainRecord`; record lines follow renames (`renameInRules`, `laterNames`); `recordRulesForFold` adds, removes, writes a header into a new file, writes a device line when a device pattern overrides and saves on the device when asked; a `fold` entry is actionable and described.
+- **One isolated Obsidian 1.15.0 host** (own HOME, `--user-data-dir`, `--use-mock-keychain`, window at opacity 0, synthetic vault, CDP): the Human list left out `迭代记录`, `change log`, `Agent完成日志` and `/知识库/Daily`; folder rows showed 2, 3 and 2 with the clock icon. A real mouse click on a number listed the records after the folder's items, marked and below the dashed line, kept the folder open and stored the folder in local storage; a second folder level of records listed everything. The header button showed and folded all records; opening a record from a link unfolded nothing and highlighted nothing, while **Reveal file in navigation** listed its folder's records and focused it. The filter box listed a matching folded record and folded it again when cleared. Folding a note wrote `record: /…` (number 3 → 4), `undoLast` removed it; a folder rename moved `record: /知识库/Daily` with it. Menu entries for a folder, a record and two notes; **Check an item** names the record line. Light and dark themes checked by screenshot. No page errors. The host exited and its port closed.
+- **Not checked:** Obsidian 1.14; native context menus (the menu builder was called directly); keyboard navigation over folded folders; vaults with thousands of records.
+
 ## Unreleased verification — 2026-10-23
 
 Drops into folders and the archive, undo of moves, and the suite adaptation.

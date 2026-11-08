@@ -4,6 +4,18 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Split Explorer, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## Unreleased
+Records fold away in their folder: iteration records, change logs and daily summaries stay in their section and folder without burying the folder's other pages (toward Orbit Collab 0.1.0, installed in TeamHub as a development build).
+
+### Added
+
+- **Records.** A rule line `record: <pattern>` in `.split-explorer` or this device's rules folds what it matches away as records; `record: !<pattern>` keeps an item unfolded, and the last matching line wins. Records keep their section (Human or Agent) and their folder; a folder of records makes everything in it a record unless a line says otherwise.
+- **The number on a folder's row.** A folder lists no records and no folders that hold only records; its row ends with a clock icon and how many records it folds away. A click lists them after its other items, quieter and below a dashed line, and opens the folder; another click folds them away. Each device remembers which folders list their records.
+- **Show all records.** A header button in each list that has records, and the command **Show or fold away all records**, list every record in place or fold them all away.
+- **Fold away from the menu.** **Fold away as a record** and **Stop folding away as a record** write or remove a `record:` line where **Save moves in** says; the change is a history entry of type `fold` and can be undone. A folder that holds records offers **List the N records folded away here** and **Fold the records here away again**.
+- **Records stay findable.** Reveal file in navigation lists the records of the file's folder first; while a list's filter box has text, records are listed so that the filter finds them. Record lines naming a path follow renames and moves made in Obsidian.
+- **Settings and API.** The status card counts the records folded away, **Check an item** names the record line that decides an item, the vault rules show two record examples, and `api.isRecord(path)` answers for other plugins (`api.version` 2).
+
 ## 0.0.7 — 2026-10-29
 Split Explorer keeps the Orbit collaboration store in the Agent section.
 
