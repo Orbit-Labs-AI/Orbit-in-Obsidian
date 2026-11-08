@@ -4,6 +4,23 @@
 
 Diagrams 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
+## Unreleased
+面向 Orbit Collab 0.1.0（尚未发布；以开发版安装在 TeamHub）。Obsidian 1.15 改用自己的渲染器 Pele 绘制图表，不再使用 Mermaid；Diagrams 现在让 Pele 绘制的图表沿用 Mermaid 版本的外观，Pele 的缩放按钮也只在需要时出现。
+
+### 新增
+
+- **Obsidian 1.15 与 Pele。** 插件会识别 Obsidian 使用的渲染器。使用 Mermaid（Obsidian 1.14）时一切照旧。使用 Pele 时，插件包装 Obsidian 为每张图调用的 Pele `mount`，插件卸载时恢复原样。
+- **用 CSS 实现的 Orbit 主题。** 使用 Pele 时，主题是一份样式表：Mermaid 版本的配色（节点、分组、连线和标签由主题的正文色和背景色在 OKLab 中混合而成）、边框、样式类 `accent`、`ok`、`warn`、`crit` 和 `muted`、时序图细节（虚线生命线、强调色的激活条、警示色的注释、安静的分组框和编号），以及色盲友好的系列颜色；时间线图、树状图、象限图和甘特图的关键任务使用浅色调。切换明暗模式或主题时无需重新绘制。
+- **沿用 Mermaid 版本的比例。** 主题开启时，Pele 以 14 px 的文字绘制图表，时序图底部不再重复一排参与者；图表的 front matter 仍可设置这两项。
+- **Pele 下的热力图。** Pele 不认识 `heatmap` 类型，因此由插件自己绘制热力图代码块：按宽度绘制，宽度变化超过 6 % 或主题颜色变化时重新绘制；Obsidian 把同一个元素复用于其他文字时，会在 Pele 和热力图之间切换。
+
+### 变更
+
+- **缩放按钮只在需要时出现。** Pele 的缩放按钮和全尺寸按钮在图的右上角组成一个无边框的小按钮组，只有指针停在图上或键盘焦点在图内时才出现（在触屏上一直显示，但颜色很淡）。以前 Pele 的按钮在每张缩小的图上方显示为一个带边框的方框，并遮住部分图。按全尺寸按钮不会拖动或缩放图表。
+- **全尺寸查看。** 使用 Pele 时，全尺寸查看复制整张图（即使它在笔记中处于放大状态），并保留绘制它所用的颜色变量。
+- **检查 API。** 使用 Pele 时，`api.check` 像笔记一样用 Pele 绘制每个代码块，并报告 `engine`（`pele` 或 `mermaid`）；错误会说明位置和期望的内容，并给出 `errorLine`（在笔记或传入源码中的行号）和 `errorColumn`。它不再报 “this.mermaid.detectType is not a function”，使用 Pele 时也不需要信任该库。
+- **设置。** 使用 Pele 时隐藏尺寸设置，因为 Pele 自己适应空间并提供缩放；它们的值会保留。样式表依赖的 body 类名也会设置到弹出窗口中。
+
 ## 0.0.2 — 2026-10-27
 Diagrams 加入 Orbit 协作套件，随 Orbit Collab 0.0.5 发布。
 

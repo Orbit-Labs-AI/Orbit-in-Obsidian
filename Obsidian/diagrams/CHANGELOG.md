@@ -4,6 +4,23 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Diagrams, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## Unreleased
+Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as a development build). Obsidian 1.15 draws diagrams with its own renderer, Pele, instead of Mermaid; Diagrams now gives Pele's diagrams the look of the Mermaid version, and Pele's zoom buttons show only when wanted.
+
+### Added
+
+- **Obsidian 1.15 and Pele.** The plugin finds out which renderer Obsidian uses. With Mermaid (Obsidian 1.14) nothing changes. With Pele it wraps Pele's `mount`, which Obsidian calls for every diagram it shows, and restores it when the plugin unloads.
+- **The Orbit theme in CSS.** With Pele the theme is a stylesheet: the palette of the Mermaid version (nodes, groups, lines and labels mixed from the theme's text and background in OKLab), the frame, the style classes `accent`, `ok`, `warn`, `crit` and `muted`, the sequence details (dashed lifelines, activations in the accent colour, notes in the warn colour, quiet frames and numbers) and the colour-blind-safe series, with soft tints in timeline, treemap and quadrant charts and the critical tasks of Gantt charts. It follows light and dark mode and theme changes without drawing again.
+- **The proportions of the Mermaid version.** While the theme is on, Pele draws diagrams with 14 px text and sequence diagrams without the second row of actors at the bottom; a diagram's front matter can still set either.
+- **Heatmaps with Pele.** Pele does not know the `heatmap` type, so the plugin draws heatmap blocks itself, for their width, again when the width changes by more than 6 % or the theme's colours change, and switches a block between Pele and the heatmap when Obsidian reuses it for other text.
+
+### Changed
+
+- **Zoom buttons only when wanted.** Pele's zoom buttons and the full-size button form one small, borderless group at the top right of a diagram that appears only while the pointer is over the diagram or the keyboard is in it (on touch screens it stays, faint). Before, Pele's buttons stayed in a bordered box over every shrunk diagram and covered part of it. A press on the full-size button never pans or zooms the diagram.
+- **Full view.** With Pele, the full view copies the whole diagram, also while it is zoomed in the note, and keeps the colour variables it is painted with.
+- **Check API.** With Pele, `api.check` draws each block with Pele, as notes do, and reports `engine` (`pele` or `mermaid`); an error names its position and what was expected, with `errorLine` (the line in the note or the given source) and `errorColumn`. It no longer fails with "this.mermaid.detectType is not a function", and with Pele it needs no vault trust.
+- **Settings.** With Pele the size settings are hidden, because Pele fits and zooms diagrams itself; their values are kept. The body classes that the stylesheet waits for are set in popout windows too.
+
 ## 0.0.2 — 2026-10-27
 Diagrams joins the Orbit collaboration suite and ships with Orbit Collab 0.0.5.
 

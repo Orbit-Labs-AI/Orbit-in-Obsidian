@@ -3,8 +3,9 @@
 /*
  * Diagrams (Orbit Labs) — calm, theme-aware Mermaid diagrams that fit their space.
  *
- * Obsidian draws every ```mermaid block with the Mermaid build it bundles. This plugin keeps
- * that renderer and changes what happens around it:
+ * Obsidian draws every ```mermaid block itself: up to 1.14 with the Mermaid build it bundles,
+ * from 1.15 with Pele, its own renderer of Mermaid syntax. This plugin keeps that renderer and
+ * changes what happens around it. With Mermaid (Obsidian 1.14):
  *  - Theme: one palette read from the current Obsidian theme (background, text, accent),
  *    drawn natively in light and dark mode instead of Obsidian's colour inversion. Nodes can
  *    take the classes accent, ok, warn, crit and muted; charts use a colour-blind-safe series
@@ -16,8 +17,14 @@
  *  - Full view: a button opens a diagram at full size, with zoom and pan.
  *  - Heatmap: a `heatmap` diagram type for a matrix of numbers.
  *
+ * Pele (Obsidian 1.15 and later) takes its colours from CSS variables and fits each diagram to its
+ * width and zooms it itself. The same look is then CSS (styles.css): the palette mixed from the
+ * theme, the frame and the style classes. The plugin wraps Pele's mount, so diagrams keep the text
+ * size and sequence layout of the Mermaid version and heatmaps are drawn here, and the zoom
+ * buttons and the full-size button show only while the pointer is over a diagram.
+ *
  * Plain CommonJS with no build step: this file is the source. Obsidian supplies `obsidian`
- * and Mermaid (loadMermaid); there are no other dependencies and no network requests.
+ * and Mermaid or Pele (loadMermaid); there are no other dependencies and no network requests.
  */
 
 const { Plugin, PluginSettingTab, Setting, Modal, loadMermaid, setIcon, setTooltip, moment } = require('obsidian');
@@ -45,6 +52,13 @@ const SOFT_FLOOR = 0.9;            // text may go this far below the smallest si
 const NO_GROW = new Set(['pie', 'quadrantChart', 'radar', 'venn', 'xychart', 'sankey', 'gantt', 'packet', 'heatmap', 'treemap', 'journey', 'timeline', 'kanban', 'architecture', 'c4', 'gitGraph']);
 // Sankey colours nodes with d3's Tableau 10; they become the series colours in the same order.
 const TABLEAU = ['#4e79a7', '#f28e2c', '#e15759', '#76b7b2', '#59a14f', '#edc949', '#af7aa1', '#ff9da7', '#9c755f', '#bab0ab'];
+// Pele: Mermaid settings it takes as defaults; a diagram's own front matter still overrides them.
+// Sequence diagrams name their actors once, at the top, as with Mermaid before.
+const PELE_CONFIG = Object.freeze({ sequence: Object.freeze({ mirrorActors: false }) });
+// Inline properties that Pele's zoom gives a drawing in a note; the full view's copy drops them.
+const ZOOM_STYLES = ['width', 'height', 'max-width', 'margin', 'display', 'cursor', 'user-select', 'touch-action', 'outline', 'opacity'];
+const BODY_CLASSES = ['orbit-diagrams', 'orbit-diagrams-theme', 'orbit-diagrams-fit', 'orbit-diagrams-pele', 'orbit-diagrams-full'];
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /* ---------- Settings ---------- */
 
@@ -805,6 +819,211 @@ function heatmapDefinition() {
   return { id: 'heatmap', detector: (text) => /^\s*heatmap\b/i.test(text), loader: async () => ({ id: 'heatmap', diagram }) };
 }
 
+/* ---------- Pele ---------- */
+
+// The Pele renderer while Obsidian draws diagrams with it (1.15 and later), else null. Obsidian
+// loads Pele as the global `pele`, and loadMermaid() then gives a small Mermaid-like shim around
+// it; Mermaid's own build (Obsidian 1.14) has registerExternalDiagrams, which the shim lacks.
+function peleOf(mermaid) {
+  if (typeof mermaid?.registerExternalDiagrams === 'function') return null;
+  const pele = globalThis.pele;
+  return pele && typeof pele.mount === 'function' && typeof pele.render === 'function' ? pele : null;
+}
+
+// Mermaid settings over defaults: a section that both name is merged, the given values first.
+function withDefaults(defaults, config) {
+  if (!config || typeof config !== 'object') return defaults;
+  const merged = { ...defaults, ...config };
+  for (const [key, value] of Object.entries(defaults)) {
+    const own = config[key];
+    if (own && typeof own === 'object' && !Array.isArray(own)) merged[key] = { ...value, ...own };
+  }
+  return merged;
+}
+
+// A heatmap block's lines after its front matter, with the front matter's title; null for any
+// other diagram. Pele does not know the type, so the plugin draws it.
+function heatmapSource(text) {
+  const head = FRONT_MATTER.exec(text);
+  const body = head ? text.slice(head[0].length) : text;
+  const first = body.split(/\r?\n/).find((line) => line.trim() && !/^\s*%%/.test(line));
+  if (!first || !/^\s*heatmap\b/i.test(first)) return null;
+  const title = head ? /^\s*title\s*:\s*(.+?)\s*$/m.exec(head[0])?.[1] : '';
+  return { body, title: title ? unquote(title) : '' };
+}
+
+function parseHeatmapSource(text) {
+  const found = heatmapSource(text);
+  if (!found) throw new Error('Heatmap line 1: expected "heatmap".');
+  const model = parseHeatmap(found.body);
+  if (found.title && !model.title) model.title = found.title;
+  return model;
+}
+
+// A Pele error in one line: where it is and what was expected. Its message repeats the source
+// line with a caret under it, which the report leaves out.
+function peleErrorText(error) {
+  const lines = String(error?.message || error).split('\n').map((line) => line.trim()).filter(Boolean);
+  const reason = lines.slice(1).find((line) => /^Expecting\b/.test(line));
+  return reason ? `${lines[0]} ${reason}` : lines[0] || 'Unknown error';
+}
+
+// The width inside an element's padding; 0 while it has none.
+function roomOf(element) {
+  const style = (element.ownerDocument?.defaultView || window).getComputedStyle(element);
+  const width = element.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+  return width > 0 ? width : 0;
+}
+
+let heatmapCount = 0;
+let copyCount = 0;
+
+// A heatmap block while Pele draws the other diagrams. It offers Obsidian what Pele's mount offers
+// (result, source, error, zoom, update, refresh, destroy), is drawn for the element's width, and
+// is drawn again when that width changes noticeably or the theme's colours change.
+class HeatmapMount {
+  constructor(plugin, element, text, options) {
+    this.plugin = plugin;
+    this.element = element;
+    this.source = text;
+    this.options = options || {};
+    this.result = undefined;
+    this.error = undefined;
+    this.zoom = undefined;
+    this.drawn = null;
+    this.id = `orbit-heatmap-${++heatmapCount}`;
+    plugin.heatmaps.add(this);
+    this.observe();
+    this.draw();
+    const fonts = element.ownerDocument?.fonts;
+    if (fonts?.status === 'loading') fonts.ready.then(() => this.refresh(true));
+  }
+
+  // Watched from the window the element is in now: a popout window reports only its own resizes.
+  observe() {
+    const win = this.element.ownerDocument?.defaultView || window;
+    if (win === this.win || !win.ResizeObserver) return;
+    this.observer?.disconnect();
+    this.win = win;
+    this.observer = new win.ResizeObserver(() => this.refresh());
+    this.observer.observe(this.element);
+  }
+
+  draw() {
+    if (this.destroyed) return;
+    const width = roomOf(this.element);
+    // A hidden block is drawn once it is shown.
+    if (!width) { this.drawn = null; return; }
+    const doc = this.element.ownerDocument;
+    const palette = buildPalette(readTheme(doc));
+    let model;
+    try {
+      model = parseHeatmapSource(this.source);
+    } catch (error) {
+      this.fail(error);
+      return;
+    }
+    const svg = doc.createElementNS(SVG_NS, 'svg');
+    svg.id = this.id;
+    svg.setAttribute('class', 'pele orbit-heatmap-chart');
+    svg.setAttribute('role', 'img');
+    if (model.accTitle || model.title) svg.setAttribute('aria-label', model.accTitle || model.title);
+    drawHeatmap(model, svg, palette, Math.max(MIN_CHART, width));
+    if (model.accDescr) svgEl(svg, 'desc', {}, model.accDescr);
+    svg.style.maxWidth = '100%';
+    svg.style.height = 'auto';
+    this.element.replaceChildren(svg);
+    this.error = undefined;
+    this.drawn = { width, palette: JSON.stringify(palette) };
+    this.result = { svg: svg.outerHTML, width: Number(svg.getAttribute('width')), height: Number(svg.getAttribute('height')), type: 'heatmap', mermaidType: 'heatmap', links: [] };
+    this.options.onRender?.(this.result);
+  }
+
+  // The error in place of the drawing, as Pele shows one.
+  fail(error) {
+    this.error = error;
+    this.drawn = null;
+    const box = this.element.ownerDocument.createElement('div');
+    box.className = 'pele pele-error';
+    box.setAttribute('style', 'margin:0;font-size:0.8em;font-family:var(--pele-font-mono,monospace);color:var(--pele-error,#e45756);white-space:pre-wrap;');
+    box.textContent = String(error?.message || error);
+    this.element.replaceChildren(box);
+    this.options.onError?.(error);
+  }
+
+  refresh(force = false) {
+    if (this.destroyed) return;
+    this.observe();
+    const width = roomOf(this.element);
+    if (!width) return;
+    if (force || (!this.drawn && this.error === undefined)) { this.draw(); return; }
+    if (!this.drawn) return;
+    const palette = JSON.stringify(buildPalette(readTheme(this.element.ownerDocument)));
+    if (Math.abs(width - this.drawn.width) / this.drawn.width > REDRAW_SHIFT || palette !== this.drawn.palette) this.draw();
+  }
+
+  update(text, options) {
+    this.source = text;
+    if (options) this.options = options;
+    this.draw();
+  }
+
+  destroy() {
+    this.destroyed = true;
+    this.observer?.disconnect();
+    this.plugin.heatmaps.delete(this);
+  }
+}
+
+// What Obsidian keeps for each diagram it mounts while the plugin runs: Pele's own mount, or a
+// heatmap. Obsidian reuses a shown diagram for other text when it renders a note again, so an
+// update that turns one kind into the other starts the other kind in the same element.
+class DiagramHandle {
+  constructor(plugin, element, text, options) {
+    this.plugin = plugin;
+    this.element = element;
+    this.options = options || {};
+    this.begin(text);
+  }
+
+  begin(text) {
+    this.heatmap = Boolean(heatmapSource(text));
+    this.inner = this.heatmap
+      ? new HeatmapMount(this.plugin, this.element, text, this.options)
+      : this.plugin.peleOriginal.mount(this.element, text, this.plugin.mountOptions(this.options));
+  }
+
+  get result() { return this.inner.result; }
+  get source() { return this.inner.source; }
+  get error() { return this.inner.error; }
+  get zoom() { return this.inner.zoom; }
+
+  update(text, options) {
+    if (options) this.options = options;
+    if (Boolean(heatmapSource(text)) !== this.heatmap) {
+      this.inner.destroy();
+      this.begin(text);
+    } else if (this.heatmap) {
+      this.inner.update(text, this.options);
+    } else {
+      this.inner.update(text, this.plugin.mountOptions(this.options));
+    }
+  }
+
+  // The same text again, with the options of now: after a setting changed.
+  restyle() {
+    this.update(this.source);
+  }
+
+  refresh() {
+    this.inner.refresh();
+  }
+
+  destroy() {
+    this.inner.destroy();
+  }
+}
+
 /* ---------- Ids ---------- */
 
 const escapeRegex = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -882,13 +1101,25 @@ class FullView extends Modal {
     this.modalEl.addClass('orbit-diagrams-modal');
     const stage = this.contentEl.createDiv({ cls: 'orbit-diagrams-stage' });
     const svg = this.svg.cloneNode(true);
-    isolateIds(svg, `${this.svg.id}-full`);
+    // Pele's drawings have no id; the copy needs one for the ids it renames.
+    if (!svg.id) svg.id = `orbit-diagrams-copy-${++copyCount}`;
+    isolateIds(svg, `${svg.id}-full`);
     renameCopy(svg, '-full');
-    const box = this.svg.viewBox.baseVal;
-    this.size = { w: box.width || this.svg.clientWidth, h: box.height || this.svg.clientHeight };
+    if (this.plugin.pele) {
+      // Pele's zoom moves the viewBox and sizes of the drawing in the note: the copy shows all of
+      // it. Its style keeps the colour variables that the drawing is painted with.
+      const w = parseFloat(this.svg.getAttribute('width')), h = parseFloat(this.svg.getAttribute('height'));
+      this.size = { w: w || this.svg.clientWidth, h: h || this.svg.clientHeight };
+      svg.setAttribute('viewBox', `0 0 ${this.size.w} ${this.size.h}`);
+      for (const name of ZOOM_STYLES) svg.style.removeProperty(name);
+      svg.removeAttribute('tabindex');
+    } else {
+      const box = this.svg.viewBox.baseVal;
+      this.size = { w: box.width || this.svg.clientWidth, h: box.height || this.svg.clientHeight };
+      svg.removeAttribute('style');
+    }
     svg.setAttribute('width', String(this.size.w));
     svg.setAttribute('height', String(this.size.h));
-    svg.removeAttribute('style');
     stage.appendChild(svg);
     this.stage = stage;
     this.view = svg;
@@ -993,18 +1224,28 @@ class DiagramsPlugin extends Plugin {
     this.watchers = new Map();      // document → its MutationObserver
     this.waiters = new Map();       // window → IntersectionObserver for diagrams not laid out yet
     this.spaces = new Set();        // elements the ResizeObserver watches
+    this.handles = new WeakMap();     // Pele: .mermaid element → its DiagramHandle
+    this.heatmaps = new Set();        // Pele: heatmaps the plugin draws
+    this.mountCache = new WeakMap();  // Pele: Obsidian's mount options → the plugin's
+    this.styleVersion = 0;            // Pele: raised when the options for drawing change
     this.api = { check: (pathOrText) => this.check(pathOrText) };
     this.unturnable = new Set();     // flowchart sources that are no narrower top-down
     this.queued = new Set();
     this.mermaid = await loadMermaid();
     if (this.unloaded) return;
     globalThis[LIVE] = this;
-    this.patchRender();
-    this.mermaid.registerExternalDiagrams([heatmapDefinition()]);
+    this.pele = peleOf(this.mermaid);
+    if (this.pele) {
+      this.wrapPele();
+    } else {
+      this.patchRender();
+      this.mermaid.registerExternalDiagrams([heatmapDefinition()]);
+    }
     this.applySettings({ redraw: false });
 
     // Only a change of width moves diagrams; typing a line changes the height of the whole note.
-    this.resizeObserver = new ResizeObserver((entries) => {
+    // Pele fits diagrams to their width itself.
+    if (!this.pele) this.resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const width = Math.round(entry.contentRect.width);
         if (entry.target.__orbitWidth === width) continue;
@@ -1027,10 +1268,13 @@ class DiagramsPlugin extends Plugin {
     }
     // A post-processor registration makes Obsidian render every open note again, now with this
     // theme (and with heatmaps known). Drawings made before the plugin ran are removed first, so
-    // that Obsidian draws them again instead of recycling them.
+    // that Obsidian draws them again instead of recycling them. With Pele, the same event makes
+    // Obsidian mount them again, now through the plugin.
     this.app.workspace.onLayoutReady(() => {
+      if (this.unloaded) return;
       this.purge({ unknownOnly: true });
-      this.registerMarkdownPostProcessor(() => {});
+      if (this.pele) this.app.workspace.trigger('post-processor-change');
+      else this.registerMarkdownPostProcessor(() => {});
     });
   }
 
@@ -1038,14 +1282,21 @@ class DiagramsPlugin extends Plugin {
     this.unloaded = true;
     if (globalThis[LIVE] === this) delete globalThis[LIVE];
     if (this.frame) this.cancelFrame();
-    // Another plugin may have wrapped render after this one; then the wrapper stays and passes
-    // every call straight through (see patchRender).
-    if (this.mermaid && this.mermaid.render === this.wrappedRender) this.mermaid.render = this.originalRender;
-    this.mermaid?.initialize(obsidianConfig());
+    if (this.pele) {
+      // Another plugin may have wrapped Pele after this one; then its copy stays and this mount
+      // passes every call straight through (see wrapPele).
+      if (globalThis.pele === this.peleWrapped) globalThis.pele = this.peleOriginal;
+      for (const heatmap of [...this.heatmaps]) heatmap.destroy();
+    } else {
+      // Another plugin may have wrapped render after this one; then the wrapper stays and passes
+      // every call straight through (see patchRender).
+      if (this.mermaid && this.mermaid.render === this.wrappedRender) this.mermaid.render = this.originalRender;
+      this.mermaid?.initialize(obsidianConfig());
+    }
     this.resizeObserver?.disconnect();
     for (const observer of this.waiters?.values() || []) observer.disconnect();
     for (const observer of this.watchers?.values() || []) observer.disconnect();
-    for (const cls of ['orbit-diagrams', 'orbit-diagrams-theme', 'orbit-diagrams-fit']) document.body.removeClass(cls);
+    for (const doc of this.documents()) for (const cls of BODY_CLASSES) doc.body.removeClass(cls);
     if (!this.mermaid) return;
     this.purge();
     this.app.workspace.trigger('post-processor-change');
@@ -1124,13 +1375,59 @@ class DiagramsPlugin extends Plugin {
 
   applySettings({ redraw }) {
     const s = this.settings;
-    document.body.toggleClass('orbit-diagrams', true);
-    document.body.toggleClass('orbit-diagrams-theme', s.theme);
-    document.body.toggleClass('orbit-diagrams-fit', s.fit);
+    for (const doc of this.documents()) this.markBody(doc);
+    // Pele takes the theme from CSS; only the options it draws with change.
+    if (this.pele) {
+      if (redraw) this.redrawAll(true);
+      return;
+    }
     this.palette = buildPalette(readTheme(document));
     this.signature = this.signatureOf(this.palette);
     this.mermaid.initialize(s.theme ? mermaidConfig(this.palette) : obsidianConfig());
     if (redraw) this.redrawAll(true);
+  }
+
+  // The body classes that the stylesheet waits for, in a window of the app.
+  markBody(doc) {
+    const s = this.settings;
+    const body = doc.body;
+    body.toggleClass('orbit-diagrams', true);
+    body.toggleClass('orbit-diagrams-theme', s.theme);
+    body.toggleClass('orbit-diagrams-fit', s.fit && !this.pele);
+    body.toggleClass('orbit-diagrams-pele', Boolean(this.pele));
+    body.toggleClass('orbit-diagrams-full', s.fullView);
+  }
+
+  // Obsidian calls the global pele.mount for every diagram it shows; the plugin puts a copy of
+  // the global with its own mount in its place. Another plugin may wrap it again after this one,
+  // so the mount passes every call straight through once the plugin unloads.
+  wrapPele() {
+    const original = this.pele;
+    const plugin = this;
+    const wrapped = {};
+    for (const key of Object.keys(original)) wrapped[key] = original[key];
+    wrapped.mount = function mount(element, text, options) {
+      if (plugin.unloaded) return original.mount(element, text, options);
+      const handle = new DiagramHandle(plugin, element, text, options);
+      plugin.handles.set(element, handle);
+      return handle;
+    };
+    this.peleOriginal = original;
+    this.peleWrapped = Object.freeze(wrapped);
+    globalThis.pele = this.peleWrapped;
+  }
+
+  // The options Pele draws a diagram with: Obsidian's and, while the Orbit theme is on, the text
+  // size and Mermaid defaults of the Mermaid version. Kept per options object, so that Pele parses
+  // a diagram again only when they change.
+  mountOptions(options = {}) {
+    const kept = this.mountCache.get(options);
+    if (kept && kept.version === this.styleVersion) return kept.value;
+    const value = this.settings.theme
+      ? { ...options, fontSize: options.fontSize ?? FONT_SIZE, config: withDefaults(PELE_CONFIG, options.config) }
+      : options;
+    this.mountCache.set(options, { version: this.styleVersion, value });
+    return value;
   }
 
   // What a drawing was made with: a recycled drawing with another signature is drawn again.
@@ -1203,6 +1500,7 @@ class DiagramsPlugin extends Plugin {
   // Watches a document for new diagrams.
   watch(doc) {
     if (this.watchers.has(doc)) return;
+    this.markBody(doc);
     const observer = new MutationObserver((records) => {
       for (const record of records) {
         for (const node of record.addedNodes) {
@@ -1283,6 +1581,7 @@ class DiagramsPlugin extends Plugin {
   // Crops, sizes and decorates one rendered diagram.
   layout(div) {
     if (this.unloaded) return;
+    if (this.pele) { this.decorate(div); return; }
     const svg = div.querySelector(':scope > svg, :scope > .orbit-diagrams-scroller > svg');
     if (!svg) return;
     const known = this.sources.get(svg.id);
@@ -1411,10 +1710,19 @@ class DiagramsPlugin extends Plugin {
     return Math.max(0, (paneInner - sizer.clientWidth) / 2);
   }
 
+  // Pele lays a diagram out and redraws it itself; the plugin adds the full-size button, again after
+  // each redraw, which replaces what the element holds.
+  decorate(div) {
+    if (div.querySelector(':scope > svg') && this.settings.fullView) this.addTools(div);
+    else div.querySelector(':scope > .orbit-diagrams-tools')?.remove();
+  }
+
   addTools(div) {
     if (div.querySelector(':scope > .orbit-diagrams-tools')) return;
     const t = this.t();
     const tools = div.createDiv({ cls: 'orbit-diagrams-tools' });
+    // Pele's zoom listens on the whole diagram: a press on the button is no pan and no zoom.
+    for (const type of ['pointerdown', 'dblclick']) tools.addEventListener(type, (e) => e.stopPropagation());
     const open = tools.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': t.fullView } });
     setIcon(open, 'maximize-2');
     // In Live Preview a press would otherwise move the cursor into the code block.
@@ -1468,6 +1776,7 @@ class DiagramsPlugin extends Plugin {
 
   // Redraws every diagram whose source is known; others are rendered again by Obsidian.
   redrawAll(all) {
+    if (this.pele) { this.restyleAll(all); return; }
     let unknown = false;
     for (const doc of this.documents()) {
       for (const div of [...doc.body.getElementsByClassName('mermaid')]) {
@@ -1481,6 +1790,21 @@ class DiagramsPlugin extends Plugin {
     if (unknown) { this.purge(); this.app.workspace.trigger('post-processor-change'); }
   }
 
+  // Pele: draws every diagram mounted through the plugin again with the options of now; others
+  // are mounted again by Obsidian.
+  restyleAll(all) {
+    this.styleVersion++;
+    let unknown = false;
+    for (const doc of this.documents()) {
+      for (const div of [...doc.body.getElementsByClassName('mermaid')]) {
+        const handle = this.handles.get(div);
+        if (handle) handle.restyle();
+        else if (all && div.closest('.markdown-preview-view, .cm-embed-block')) unknown = true;
+      }
+    }
+    if (unknown) { this.purge({ unknownOnly: true }); this.app.workspace.trigger('post-processor-change'); }
+  }
+
   // Renders every ```mermaid block of a note (path) or one source (text) the way notes do, and
   // returns one result per block. Agents call it through the Obsidian CLI; the last result also
   // stays in window.orbitDiagramsCheck, because `obsidian eval` does not wait for promises.
@@ -1491,8 +1815,9 @@ class DiagramsPlugin extends Plugin {
     const fail = (error) => (window.orbitDiagramsCheck = { path: text, blocks: 0, failed: 1, results: [{ line: 0, ok: false, error }] });
     if (file && !('extension' in file)) return fail('This path is a folder, not a note.');
     if (!file && !text.includes('\n') && /\.(md|canvas)$/i.test(text.trim())) return fail('There is no note at this path.');
+    if (!this.mermaid) return fail('Diagrams is still loading. Try again in a moment.');
     // Obsidian 1.14 draws Mermaid only in a vault this device trusts; neither does the check.
-    if (this.app.loadLocalStorage?.('mermaid-vault-trust') !== true) return fail('Obsidian draws Mermaid diagrams in this vault only after you trust it on this device.');
+    if (!this.pele && this.app.loadLocalStorage?.('mermaid-vault-trust') !== true) return fail('Obsidian draws Mermaid diagrams in this vault only after you trust it on this device.');
     if (file) text = await this.app.vault.cachedRead(file);
     const blocks = [];
     if (file) {
@@ -1511,6 +1836,21 @@ class DiagramsPlugin extends Plugin {
     const results = [];
     for (const block of blocks) {
       const source = block.body.join('\n');
+      if (this.pele) {
+        try {
+          results.push({ line: block.line, ok: true, type: this.checkPele(source) });
+        } catch (error) {
+          const entry = { line: block.line, ok: false, error: peleErrorText(error) };
+          // Pele names the line and column of a syntax error within the source (one past its end
+          // when the source ends too early); the report names the line in the note.
+          if (Number.isInteger(error?.line) && error.line > 0) {
+            entry.errorLine = (file ? block.line : 0) + Math.min(error.line, block.body.length);
+            if (error.column > 0 && error.line <= block.body.length) entry.errorColumn = error.column;
+          }
+          results.push(entry);
+        }
+        continue;
+      }
       const tmp = document.body.createDiv({ cls: 'mermaid orbit-diagrams-temp' });
       tmp.style.cssText = 'width: 700px; visibility: hidden; position: absolute;';
       try {
@@ -1523,13 +1863,28 @@ class DiagramsPlugin extends Plugin {
         tmp.remove();
       }
     }
-    const report = { path: file ? file.path : null, blocks: results.length, failed: results.filter(r => !r.ok).length, results };
+    const report = { path: file ? file.path : null, engine: this.pele ? 'pele' : 'mermaid', blocks: results.length, failed: results.filter(r => !r.ok).length, results };
     window.orbitDiagramsCheck = report;
     return report;
   }
 
+  // Draws one source the way notes draw it while Pele runs, and gives its type; throws its error.
+  checkPele(source) {
+    if (heatmapSource(source)) {
+      parseHeatmapSource(source);
+      return 'heatmap';
+    }
+    const result = this.peleOriginal.render(source, this.mountOptions({}));
+    return result.mermaidType || result.type;
+  }
+
   refreshTheme() {
     if (this.unloaded) return;
+    // Pele's diagrams follow CSS variables; heatmaps are drawn with the theme's colours.
+    if (this.pele) {
+      for (const heatmap of [...this.heatmaps]) heatmap.refresh();
+      return;
+    }
     if (this.signatureOf(buildPalette(readTheme(document))) === this.signature) return;
     this.applySettings({ redraw: true });
   }
@@ -1538,8 +1893,11 @@ class DiagramsPlugin extends Plugin {
   purge({ unknownOnly = false } = {}) {
     for (const doc of this.documents()) {
       for (const div of [...doc.body.querySelectorAll('.markdown-preview-view .mermaid, .cm-embed-block .mermaid')]) {
-        const svg = div.querySelector('svg');
-        if (unknownOnly && svg && this.sources.has(svg.id)) continue;
+        if (unknownOnly) {
+          if (this.pele && this.handles.has(div)) continue;
+          const svg = div.querySelector('svg');
+          if (!this.pele && svg && this.sources.has(svg.id)) continue;
+        }
         div.remove();
       }
     }
@@ -1639,13 +1997,17 @@ class DiagramsSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName(t.look).setHeading();
     toggle('theme', t.theme, t.themeDesc);
     toggle('fullView', t.fullViewName, t.fullViewDesc);
-    new Setting(containerEl).setName(t.size).setHeading();
-    toggle('fit', t.fitName, t.fitDesc);
-    toggle('wide', t.wide, t.wideDesc);
-    toggle('reflow', t.reflow, t.reflowDesc);
-    slider('grow', t.grow, t.growDesc, 5);
-    slider('maxHeight', t.maxHeight, t.maxHeightDesc, 5);
-    slider('minFont', t.minFont, t.minFontDesc, 1);
+    // Pele (Obsidian 1.15) fits each diagram to its width and zooms it itself, so the size
+    // settings apply only while Obsidian draws with Mermaid; their values are kept.
+    if (!plugin.pele) {
+      new Setting(containerEl).setName(t.size).setHeading();
+      toggle('fit', t.fitName, t.fitDesc);
+      toggle('wide', t.wide, t.wideDesc);
+      toggle('reflow', t.reflow, t.reflowDesc);
+      slider('grow', t.grow, t.growDesc, 5);
+      slider('maxHeight', t.maxHeight, t.maxHeightDesc, 5);
+      slider('minFont', t.minFont, t.minFontDesc, 1);
+    }
     new Setting(containerEl).setName(t.other).setHeading();
     // While Orbit Identity runs, the words follow the suite's language, set there.
     const suite = plugin.identityLanguage();

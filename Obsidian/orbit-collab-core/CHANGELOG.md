@@ -12,6 +12,7 @@ Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as a development b
 - **Text width.** New `text-width.js` (Orbit Identity's status-bar slider, see Identity's changelog). `properties.js` knows `editor-width` as an optional number property, kept last when properties are normalized.
 - **Notify audit.** `reminders.js`: a task in review reminds its owner to accept it (category `assignment`, reason "Waiting for your acceptance", `notifications.js` `ACCEPTANCE`) instead of reminding its assignees. `activity.js` reads commit messages and marks rows whose sender's commit carries `Assisted-by:` (`agent: true`); writes through the agent bridge reach Git in Orbit Sync's commits and stay unmarked. `notify-sections.js` files `decision-ended` as news (`NEWS_CATEGORIES`, Activity → Updates). No new record format or category.
 - **The comment bar follows the view** (Orbit Comments' margin; see its changelog).
+- **Diagrams with Obsidian 1.15.** Obsidian 1.15 draws diagrams with Pele instead of Mermaid; Diagrams gives them the Orbit theme of the Mermaid version in CSS, draws heatmaps itself and shows the zoom buttons only on hover (see Diagrams' changelog).
 
 ## 0.0.9 — 2026-10-29
 Round "Feature 3": Board opens every tab on Related to me, with Mentions and Discussions folded and ordered by the latest notification or comment; the Notify list holds still during syncs; the team's maintainers become admins; members keep their own appearance; To-do cards act on tasks, votes and reviews, and every open decision has a to-do.

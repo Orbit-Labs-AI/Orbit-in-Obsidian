@@ -1,6 +1,8 @@
 /* Diagrams (Orbit Labs): the frame, the fitting and the full view of Mermaid diagrams.
-   Colours inside a diagram come from main.js, read from the theme; this file only frames
-   and sizes. Every rule waits for a body class, so turning a setting off restores Obsidian. */
+   With Mermaid (Obsidian 1.14) colours inside a diagram come from main.js, read from the theme,
+   and this file only frames and sizes. With Pele (Obsidian 1.15 and later) the colours are CSS
+   too: see the Pele section at the end. Every rule waits for a body class, so turning a setting
+   off restores Obsidian. */
 
 /* Mermaid measures labels in a hidden copy on <body>; the same line height there and in the
    note keeps every label inside its box. */
@@ -159,7 +161,8 @@ body:not(.orbit-diagrams-theme).theme-dark .orbit-diagrams-scroller > svg {
   transform-origin: 0 0;
 }
 
-body:not(.orbit-diagrams-theme).theme-dark .orbit-diagrams-stage > svg {
+/* Mermaid's drawings are light; Obsidian inverts them in dark mode. Pele draws dark ones itself. */
+body:not(.orbit-diagrams-theme):not(.orbit-diagrams-pele).theme-dark .orbit-diagrams-stage > svg {
   filter: invert(100%) hue-rotate(180deg) saturate(1.25);
 }
 
@@ -220,5 +223,374 @@ body:not(.orbit-diagrams-theme).theme-dark .orbit-diagrams-stage > svg {
   body.orbit-diagrams-theme .markdown-rendered .mermaid {
     border-color: #d9d9d9;
     break-inside: avoid;
+  }
+}
+
+/* ---------- Pele (Obsidian 1.15 and later) ----------
+   Obsidian 1.15 draws diagrams with Pele, which paints them with CSS variables. The Orbit theme is
+   therefore CSS only: the palette of the Mermaid version, mixed from the theme's text and background
+   in OKLab, so light and dark mode and theme changes apply without drawing again. Colours that a
+   diagram sets with style or classDef are inline and stay. Every rule waits for
+   body.orbit-diagrams-pele, which the plugin sets only while Obsidian draws with Pele. */
+
+body.orbit-diagrams-pele.orbit-diagrams-theme {
+  --orbit-diagram-bg: var(--background-primary);
+  --orbit-diagram-ink: var(--text-normal);
+  --orbit-diagram-node: color-mix(in oklab, var(--orbit-diagram-ink) 3.5%, var(--orbit-diagram-bg));
+  --orbit-diagram-node-border: color-mix(in oklab, var(--orbit-diagram-ink) 24%, var(--orbit-diagram-bg));
+  --orbit-diagram-cluster: color-mix(in oklab, var(--orbit-diagram-ink) 2.2%, var(--orbit-diagram-bg));
+  --orbit-diagram-cluster-border: color-mix(in oklab, var(--orbit-diagram-ink) 13%, var(--orbit-diagram-bg));
+  --orbit-diagram-line: color-mix(in oklab, var(--orbit-diagram-ink) 50%, var(--orbit-diagram-bg));
+  --orbit-diagram-grid: color-mix(in oklab, var(--orbit-diagram-ink) 10%, var(--orbit-diagram-bg));
+  --orbit-diagram-axis: color-mix(in oklab, var(--orbit-diagram-ink) 28%, var(--orbit-diagram-bg));
+  --orbit-diagram-done: color-mix(in oklab, var(--orbit-diagram-ink) 8%, var(--orbit-diagram-bg));
+  --orbit-diagram-accent: var(--color-accent);
+  --orbit-diagram-ok: #0ca30c;
+  --orbit-diagram-warn: #fab219;
+  --orbit-diagram-crit: #d03b3b;
+  --orbit-diagram-tone-fill: 12%;
+  --orbit-diagram-tone-border: 62%;
+  --orbit-diagram-tint-strong: 0.24;
+  --orbit-diagram-tint: 0.16;
+  --orbit-diagram-tint-soft: 0.08;
+  /* Obsidian maps each --pele-* variable to one of these. */
+  --mermaid-background: var(--orbit-diagram-bg);
+  --mermaid-text-color: var(--orbit-diagram-ink);
+  --mermaid-muted-color: var(--text-muted);
+  --mermaid-line-color: var(--orbit-diagram-line);
+  --mermaid-surface: var(--orbit-diagram-node);
+  --mermaid-surface-alt: var(--orbit-diagram-cluster);
+  --mermaid-border-color: var(--orbit-diagram-node-border);
+  --mermaid-accent: var(--orbit-diagram-accent);
+  --mermaid-critical: var(--orbit-diagram-crit);
+  --mermaid-radius: 4px;
+  --mermaid-title-weight: 600;
+  --mermaid-heading-weight: 600;
+  /* Series: blue, orange, aqua, yellow, magenta, green, violet, red (colour-blind safe). */
+  --mermaid-color-1: #2a78d6;
+  --mermaid-color-2: #eb6834;
+  --mermaid-color-3: #1baf7a;
+  --mermaid-color-4: #eda100;
+  --mermaid-color-5: #e87ba4;
+  --mermaid-color-6: #008300;
+  --mermaid-color-7: #6250d6;
+  --mermaid-color-8: #e34948;
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme.theme-dark {
+  --orbit-diagram-node: color-mix(in oklab, var(--orbit-diagram-ink) 7.5%, var(--orbit-diagram-bg));
+  --orbit-diagram-node-border: color-mix(in oklab, var(--orbit-diagram-ink) 30%, var(--orbit-diagram-bg));
+  --orbit-diagram-cluster: color-mix(in oklab, var(--orbit-diagram-ink) 3.5%, var(--orbit-diagram-bg));
+  --orbit-diagram-cluster-border: color-mix(in oklab, var(--orbit-diagram-ink) 17%, var(--orbit-diagram-bg));
+  --orbit-diagram-line: color-mix(in oklab, var(--orbit-diagram-ink) 55%, var(--orbit-diagram-bg));
+  --orbit-diagram-grid: color-mix(in oklab, var(--orbit-diagram-ink) 13%, var(--orbit-diagram-bg));
+  --orbit-diagram-axis: color-mix(in oklab, var(--orbit-diagram-ink) 32%, var(--orbit-diagram-bg));
+  --orbit-diagram-done: color-mix(in oklab, var(--orbit-diagram-ink) 14%, var(--orbit-diagram-bg));
+  --orbit-diagram-tone-fill: 24%;
+  --orbit-diagram-tone-border: 70%;
+  --orbit-diagram-tint-strong: 0.42;
+  --orbit-diagram-tint: 0.3;
+  --orbit-diagram-tint-soft: 0.16;
+  --mermaid-color-1: #3987e5;
+  --mermaid-color-2: #d95926;
+  --mermaid-color-3: #199e70;
+  --mermaid-color-4: #c98500;
+  --mermaid-color-5: #d55181;
+  --mermaid-color-6: #008300;
+  --mermaid-color-7: #9085e9;
+  --mermaid-color-8: #e66767;
+}
+
+/* The buttons over a diagram are placed in its box, with or without the frame. */
+body.orbit-diagrams-pele .mermaid {
+  position: relative;
+}
+
+/* The frame (shared with the Mermaid version above) clips a zoomed drawing to its round corners. */
+body.orbit-diagrams-pele.orbit-diagrams-theme .markdown-rendered .mermaid {
+  overflow: clip;
+}
+
+/* A drawing narrower than its box sits in the middle; Pele's zoom sets its own size while in use. */
+body.orbit-diagrams-pele .mermaid > svg.pele {
+  display: block;
+  margin-inline: auto;
+}
+
+/* Groups: subgraphs, composite states, boundaries, columns. Timeline and journey sections are
+   coloured headers, not groups. */
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-cluster:not(.pele-section) {
+  --_r: 10px;
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-cluster:not(.pele-section) > rect {
+  fill-opacity: 1;
+  stroke: var(--orbit-diagram-cluster-border);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.pele-cluster-label, .pele-cluster-title > text) {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-title {
+  font-size: 15px;
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-edge > path:not(.pele-marker) {
+  stroke-width: 1.3px;
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele:not(.pele-sequence) .pele-edge-labels {
+  fill: var(--text-muted);
+}
+
+/* Style classes: accent, ok, warn, crit and muted need no classDef. */
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .accent { --orbit-tone: var(--orbit-diagram-accent); }
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .ok { --orbit-tone: var(--orbit-diagram-ok); }
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .warn { --orbit-tone: var(--orbit-diagram-warn); }
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.crit, .pele-task.pele-crit) { --orbit-tone: var(--orbit-diagram-crit); }
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-activation { --orbit-tone: var(--orbit-diagram-accent); }
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note { --orbit-tone: var(--orbit-diagram-warn); }
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.accent, .ok, .warn, .crit, .pele-crit, .pele-activation, .pele-note) {
+  --orbit-tone-fill: color-mix(in oklab, var(--orbit-tone) var(--orbit-diagram-tone-fill), var(--orbit-diagram-bg));
+  --orbit-tone-border: color-mix(in oklab, var(--orbit-tone) var(--orbit-diagram-tone-border), var(--orbit-diagram-bg));
+  --orbit-tone-ink: color-mix(in oklab, var(--orbit-tone) 50%, var(--orbit-diagram-ink));
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme.theme-dark svg.pele :is(.accent, .ok, .warn, .crit) {
+  --orbit-tone-ink: color-mix(in oklab, var(--orbit-tone) 50%, #ffffff);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.pele-node, .pele-cluster):is(.accent, .ok, .warn, .crit) > :is(rect, polygon, path, circle, ellipse):not(.pele-marker),
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-activation,
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note > :is(rect, path),
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-gantt .pele-task.pele-crit > rect {
+  fill: var(--orbit-tone-fill);
+  stroke: var(--orbit-tone-border);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-node:is(.accent, .ok, .warn, .crit) .pele-label,
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-cluster:is(.accent, .ok, .warn, .crit) .pele-cluster-label {
+  fill: var(--orbit-tone-ink);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.pele-node, .pele-cluster).muted > :is(rect, polygon, path, circle, ellipse):not(.pele-marker) {
+  fill: var(--orbit-diagram-bg);
+  stroke: var(--orbit-diagram-axis);
+  stroke-dasharray: 4 3;
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.pele-node, .pele-cluster).muted :is(.pele-label, .pele-cluster-label) {
+  fill: var(--text-muted);
+}
+
+/* Sequence diagrams: dashed lifelines, accent activations, notes in the warn tone, quiet frames. */
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-lifeline {
+  stroke: var(--orbit-diagram-axis);
+  stroke-dasharray: 2 3;
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-actor .pele-label {
+  font-weight: 500;
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note > rect {
+  rx: 6px;
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note .pele-label {
+  fill: var(--orbit-diagram-ink);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-frame > :is(rect, path):not([stroke="none"]) {
+  stroke: var(--orbit-diagram-cluster-border);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-frame > rect[fill="none"] {
+  stroke-dasharray: 3 3;
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-frame > rect[fill="var(--_s)"] {
+  fill: var(--orbit-diagram-cluster);
+  rx: 3px;
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-sequence-number > rect {
+  fill: var(--text-muted);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-sequence-number > text {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Charts: series in soft tints with text in the note's ink, as in the Mermaid version. */
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-timeline .pele-section > rect {
+  fill-opacity: var(--orbit-diagram-tint-strong);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-timeline .pele-period > rect {
+  fill-opacity: var(--orbit-diagram-tint);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-timeline .pele-event > rect {
+  fill-opacity: var(--orbit-diagram-tint-soft);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-timeline :is(.pele-section, .pele-period) > text {
+  fill: var(--orbit-diagram-ink);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-treemap .pele-leaf > rect {
+  fill-opacity: var(--orbit-diagram-tint-strong);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-treemap .pele-leaves {
+  fill: var(--orbit-diagram-ink);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-treemap .pele-leaf .pele-value {
+  fill: var(--text-muted);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-quadrantChart .pele-quadrant > rect {
+  stroke: var(--orbit-diagram-cluster-border);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-quadrantChart .pele-quadrant[data-id="1"] > rect {
+  fill: color-mix(in oklab, var(--mermaid-color-1) 10%, var(--orbit-diagram-bg));
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-quadrantChart .pele-quadrant[data-id="2"] > rect {
+  fill: color-mix(in oklab, var(--mermaid-color-3) 10%, var(--orbit-diagram-bg));
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-quadrantChart .pele-quadrant[data-id="3"] > rect {
+  fill: var(--orbit-diagram-node);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-quadrantChart .pele-quadrant[data-id="4"] > rect {
+  fill: color-mix(in oklab, var(--mermaid-color-4) 11%, var(--orbit-diagram-bg));
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme.theme-dark svg.pele-quadrantChart .pele-quadrant[data-id="1"] > rect {
+  fill: color-mix(in oklab, var(--mermaid-color-1) 20%, var(--orbit-diagram-bg));
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme.theme-dark svg.pele-quadrantChart .pele-quadrant[data-id="2"] > rect {
+  fill: color-mix(in oklab, var(--mermaid-color-3) 20%, var(--orbit-diagram-bg));
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme.theme-dark svg.pele-quadrantChart .pele-quadrant[data-id="4"] > rect {
+  fill: color-mix(in oklab, var(--mermaid-color-4) 20%, var(--orbit-diagram-bg));
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-quadrantChart .pele-quadrant .pele-label {
+  fill: var(--text-muted);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-quadrantChart .pele-points {
+  fill: var(--orbit-diagram-accent);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-gantt .pele-grid path {
+  stroke: var(--orbit-diagram-grid);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-gantt .pele-task.pele-done > rect {
+  fill: var(--orbit-diagram-done);
+  stroke: var(--orbit-diagram-axis);
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-gantt .pele-task.pele-crit .pele-label {
+  fill: var(--orbit-diagram-ink);
+}
+
+/* Buttons over a diagram: Pele's zoom buttons (shown while a diagram is shrunk to fit) and the
+   full-size button form one small group at the top right. It appears only while the pointer is
+   over the diagram or the keyboard is in it, so it never covers a diagram that is being read. */
+body.orbit-diagrams-pele .mermaid {
+  --pele-zoom-top: 8px;
+  --pele-zoom-right: 8px;
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-full .mermaid {
+  --pele-zoom-right: 40px;
+}
+
+/* In Live Preview the code block's edit button takes the corner. */
+body.orbit-diagrams-pele .markdown-source-view.mod-cm6 .cm-embed-block .mermaid {
+  --pele-zoom-top: 8px;
+  --pele-zoom-right: 40px;
+}
+
+body.orbit-diagrams-pele.orbit-diagrams-full .markdown-source-view.mod-cm6 .cm-embed-block .mermaid {
+  --pele-zoom-right: 72px;
+}
+
+body.orbit-diagrams-pele .mermaid > .orbit-diagrams-tools {
+  top: 8px;
+  right: 8px;
+}
+
+body.orbit-diagrams-pele .markdown-source-view.mod-cm6 .cm-embed-block .mermaid > .orbit-diagrams-tools {
+  right: 40px;
+}
+
+body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
+  z-index: 2;
+  flex-direction: row !important;
+  gap: 0 !important;
+  padding: 2px !important;
+  border: 0 !important;
+  border-radius: 8px !important;
+  background: color-mix(in srgb, var(--background-primary) 90%, transparent) !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-normal) 9%, transparent), 0 1px 4px rgb(0 0 0 / 0.08);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  color: var(--text-muted) !important;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+body.orbit-diagrams-pele .mermaid:is(:hover, :focus-within) > :is(.pele-zoom, .orbit-diagrams-tools) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button {
+  width: 24px !important;
+  height: 24px !important;
+  padding: 0 !important;
+  border-radius: 6px !important;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+}
+
+body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button:not([disabled]):hover {
+  background: var(--background-modifier-hover) !important;
+  color: var(--text-normal);
+}
+
+body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Touch screens have no pointer to rest over a diagram: the buttons stay, faint. */
+@media (hover: none) {
+  body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
+    opacity: 0.75;
+    pointer-events: auto;
+  }
+}
+
+@media print {
+  body.orbit-diagrams-pele .mermaid > .pele-zoom {
+    display: none !important;
   }
 }

@@ -7,9 +7,10 @@ English | [简体中文](README.zh-CN.md)
 
 **Mermaid diagrams in calm colours from your theme, sized to the space they have.**
 
-Diagrams is an Obsidian plugin. Obsidian draws every ` ```mermaid ` block with the Mermaid build it bundles (Mermaid 11.13.0 in Obsidian 1.14.5). Diagrams keeps that renderer and changes what is around it: the colours, the size of each diagram, a full-size view, and one diagram type that Mermaid lacks, the heatmap. It has no dependencies and no build step: `main.js` is the source. From suite 0.0.5 on (Diagrams 0.0.2) it is part of the Orbit collaboration suite, [Orbit Collab](../orbit-collab-core/README.md); it also works on its own.
+Diagrams is an Obsidian plugin. Obsidian draws every ` ```mermaid ` block itself: up to 1.14 with the Mermaid build it bundles (Mermaid 11.13.0 in Obsidian 1.14.5), from 1.15 with Pele, its own renderer of Mermaid syntax (Pele 1.8.0 in Obsidian 1.15.0). Diagrams keeps that renderer and changes what is around it: the colours, the size of each diagram, a full-size view, and one diagram type that Mermaid lacks, the heatmap. It has no dependencies and no build step: `main.js` is the source. From suite 0.0.5 on (Diagrams 0.0.2) it is part of the Orbit collaboration suite, [Orbit Collab](../orbit-collab-core/README.md); it also works on its own.
 
 - [What it does](#what-it-does)
+- [With Obsidian 1.15 and Pele](#with-obsidian-115-and-pele)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
@@ -21,6 +22,8 @@ Diagrams is an Obsidian plugin. Obsidian draws every ` ```mermaid ` block with t
 - [Uninstalling](#uninstalling)
 
 ## What it does
+
+This list describes Diagrams with Mermaid (Obsidian 1.14). [With Obsidian 1.15 and Pele](#with-obsidian-115-and-pele) says what stays the same there and what changes.
 
 - **Colours from your theme.** The palette is read live from the current Obsidian theme: background, normal, muted and faint text, accent colour, and the text and monospace fonts. Diagrams are drawn natively in light and in dark mode, instead of Obsidian's colour inversion, and each one sits in a quiet frame. When you change the theme or switch between light and dark, open diagrams are drawn again in place.
 - **Five style classes, no `classDef` needed.** `accent`, `ok`, `warn`, `crit` and `muted` work on flowchart nodes, states, classes, entities, blocks, mindmap nodes and requirements (see [Usage](#usage)).
@@ -37,10 +40,20 @@ Diagrams is an Obsidian plugin. Obsidian draws every ` ```mermaid ` block with t
 - **Full view.** A button at the top right of each diagram (shown on hover; always shown on touch devices) opens it full size. Use the wheel or a pinch to zoom and drag to pan. The buttons zoom out, fit the window, show the actual size and zoom in; `+` or `=` zoom in, `-` zooms out, `0` fits; a double-click switches between fit and actual size.
 - **A heatmap diagram type.** A `heatmap` block draws a table of numbers as coloured cells, with values, hover details and a legend. See [Heatmaps](#heatmaps).
 
+## With Obsidian 1.15 and Pele
+
+Obsidian 1.15 replaced Mermaid with Pele. Pele reads Mermaid syntax (that of Mermaid 12.1), lays diagrams out itself and paints them with CSS variables. Diagrams finds out which renderer runs and keeps the same look with both:
+
+- **The same palette, in CSS.** Node, group, line and label colours are mixed from the theme's text and background as in the Mermaid version, and so are the five style classes, the frame and the sequence details (dashed lifelines, activations in the accent colour, notes in the warn colour). Charts use the same series colours; timeline, treemap and quadrant charts use soft tints of them. Light and dark mode and theme changes apply at once, without drawing again.
+- **The same proportions.** Diagrams are drawn with 14 px text, as before, and sequence diagrams name their actors once, at the top. A diagram's own front matter still overrides both.
+- **Pele fits diagrams itself.** A diagram wider than its space is laid out for that width (labels wrap; below 640 px a left-to-right flowchart turns top-down) and shrinks to fit. A shrunk diagram can be zoomed with Ctrl or ⌘ and the wheel, a pinch, a double-click or the zoom buttons, and dragged while zoomed. The size settings of the Mermaid version therefore do not apply and are hidden; their values are kept for devices that still run Obsidian 1.14.
+- **Buttons only when wanted.** Pele's zoom buttons and the full-size button form one small group at the top right of the diagram. It appears only while the pointer is over the diagram or the keyboard is in it, so it never covers a diagram that you are reading. On touch screens it stays, faint.
+- **Full view and heatmaps as before.** The full view shows the whole diagram, also while it is zoomed in the note. Pele does not know the heatmap, so Diagrams draws heatmap blocks itself, for their width and in the theme's colours.
+
 ## Requirements
 
-- Obsidian 1.14.0 or newer, which bundles Mermaid 11. The plugin is not desktop-only, but it has only been checked on desktop.
-- Obsidian 1.14 asks you to trust a vault before it renders Mermaid diagrams. Diagrams does not change that: in a vault that is not trusted, nothing is drawn.
+- Obsidian 1.14.0 or newer. Obsidian 1.14 bundles Mermaid 11; Obsidian 1.15 draws with Pele. The plugin is not desktop-only, but it has only been checked on desktop.
+- Obsidian 1.14 asks you to trust a vault before it renders Mermaid diagrams. Diagrams does not change that: in a vault that is not trusted, nothing is drawn. Obsidian 1.15 no longer asks.
 
 ## Installation
 
@@ -128,7 +141,7 @@ A heatmap is drawn only by Obsidian with this plugin. GitHub and other Mermaid r
 | **Look** | | |
 | Orbit theme | Draw diagrams in colours read from the current theme, in light and dark mode, inside a quiet frame. When off, Obsidian's own colours return | On |
 | Full-size button | Show the button that opens a diagram with zoom and pan | On |
-| **Size** | | |
+| **Size** (Mermaid only; hidden while Obsidian draws with Pele) | | |
 | Fit to the space | Crop each diagram to its drawing and scale it to the width and height it has. When off, Obsidian's own sizing returns | On |
 | Wide diagrams use the pane | In Reading view, a diagram too wide for the line may extend into the pane margins | On |
 | Turn wide flowcharts | Draw a left-to-right flowchart top-down where it would need scrolling; turn it back when there is room | On |
@@ -148,10 +161,10 @@ Command: **Redraw diagrams** draws every open diagram again, for example after e
 Scripts and agents can check whether diagrams render without opening the note. Given a vault path, `app.plugins.plugins['orbit-diagrams'].api.check(pathOrText)` renders every ` ```mermaid ` block of that note; given Mermaid source text, it renders that one diagram. It renders exactly as notes are drawn and resolves to:
 
 ```js
-{ path, blocks, failed, results: [{ line, ok, type } | { line, ok: false, error }] }
+{ path, engine, blocks, failed, results: [{ line, ok, type } | { line, ok: false, error, errorLine, errorColumn }] }
 ```
 
-`line` is the line where the block starts; `path` is `null` for a source. Blocks inside callouts and quotes are checked too. A path that names no note, or a folder, gives one failed result with `line` 0 that says so. Like Obsidian, the check draws nothing in a vault that this device does not trust yet, and says so. Checks never take the place of the drawings kept for redrawing. The last result also stays in `window.orbitDiagramsCheck`, because `obsidian eval` does not wait for promises. With the Obsidian CLI, start the check, then read the result a few seconds later:
+`engine` is `pele` (Obsidian 1.15 and later) or `mermaid`. `line` is the line where the block starts; `path` is `null` for a source. Blocks inside callouts and quotes are checked too. A path that names no note, or a folder, gives one failed result with `line` 0 that says so. With Pele, `error` names the position and what was expected, and a syntax error also gives `errorLine`, the line in the note (or in the given source) where it is, and `errorColumn` when Pele knows it. Like Obsidian 1.14, the check draws nothing in a vault that this device does not trust yet, and says so. Checks never take the place of the drawings kept for redrawing. The last result also stays in `window.orbitDiagramsCheck`, because `obsidian eval` does not wait for promises. With the Obsidian CLI, start the check, then read the result a few seconds later:
 
 ```sh
 obsidian vault=<name> eval code="app.plugins.plugins['orbit-diagrams'].api.check('folder/note.md')"
@@ -173,19 +186,23 @@ cd Obsidian/diagrams
 npm test
 ```
 
-`npm test` checks the syntax of `main.js` (`node --check`) and of the installer (`bash -n install.sh`). There are no automated rendering tests. Rendering was checked by hand in two ways: in a headless render harness that loads Obsidian 1.14.5's own app CSS, the Things theme and Obsidian's Mermaid 11.13.0 bundle, covering all 28 diagram types in light and dark mode, in panes 390, 900 and 1,500 px wide, with Reading view and Live Preview layout; and in an isolated Obsidian test vault on desktop. In that vault the checks covered Reading view and Live Preview; a switch between light and dark mode, after which every diagram was drawn again, including drawings Obsidian recycled; a 480 px window with the sidebar collapsed, where wide flowcharts turned top-down, width-driven charts were drawn again and the rest scrolled; the full view, opened in the first session (the sequence markers of its copy were then verified in the harness); and the check API. An independent code review before the first release found an endless redraw of width-driven charts in narrow panes or with the theme off, and other problems; all were fixed and checked again in a second isolated session: width-driven charts settle at the width of their line (or the 200 px minimum) with the theme off in a 480 px window and in a 180 px line, turning **Fit to the space** off leaves no scroller or margin behind, note links in flowchart nodes survive a redraw, the full view's copy has ids of its own, heatmaps are drawn by the running plugin after it was turned off and on and show an error while it is off, and the check API reports missing notes, folders and blocks inside callouts. Mobile Obsidian is untested; pinch zoom in the full view is untested on a touch screen. The [development guide](docs/development.md) maps the code and describes how the plugin hooks into Obsidian's Mermaid and how to check a change.
+`npm test` checks the syntax of `main.js` (`node --check`) and of the installer (`bash -n install.sh`). There are no automated rendering tests. Rendering was checked by hand in two ways: in a headless render harness that loads Obsidian 1.14.5's own app CSS, the Things theme and Obsidian's Mermaid 11.13.0 bundle, covering all 28 diagram types in light and dark mode, in panes 390, 900 and 1,500 px wide, with Reading view and Live Preview layout; and in an isolated Obsidian test vault on desktop. In that vault the checks covered Reading view and Live Preview; a switch between light and dark mode, after which every diagram was drawn again, including drawings Obsidian recycled; a 480 px window with the sidebar collapsed, where wide flowcharts turned top-down, width-driven charts were drawn again and the rest scrolled; the full view, opened in the first session (the sequence markers of its copy were then verified in the harness); and the check API. An independent code review before the first release found an endless redraw of width-driven charts in narrow panes or with the theme off, and other problems; all were fixed and checked again in a second isolated session: width-driven charts settle at the width of their line (or the 200 px minimum) with the theme off in a 480 px window and in a 180 px line, turning **Fit to the space** off leaves no scroller or margin behind, note links in flowchart nodes survive a redraw, the full view's copy has ids of its own, heatmaps are drawn by the running plugin after it was turned off and on and show an error while it is off, and the check API reports missing notes, folders and blocks inside callouts. Mobile Obsidian is untested; pinch zoom in the full view is untested on a touch screen. The [development guide](docs/development.md) maps the code and describes how the plugin hooks into Obsidian's Mermaid and Pele and how to check a change.
+
+The Pele version (Obsidian 1.15) was checked in two ways as well. A headless harness loads Obsidian 1.15.0's app CSS, the Things theme, TeamHub's CSS snippets and Obsidian's Pele 1.8.0 bundle, and runs `main.js` itself through a small stand-in for the `obsidian` module, mounting each diagram the way Obsidian does. It covered every type of the team's syntax reference (24 Mermaid types and the heatmap) in light and dark mode, the button group on hover, zoom, the full view opened while zoomed, a block switched between a heatmap and a flowchart, the check API with broken sources, the theme switch and unloading. Then one isolated Obsidian 1.15.0 test vault on desktop: the plugin wrapped Pele; six diagrams in Reading view were mounted through it, with 14 px text, actors shown once and the heatmap drawn; the full view opened; the check API reported all six blocks; in Live Preview the full-size button and the zoom buttons sat left of the code block's edit button without overlap; dark mode applied and the heatmap was drawn again; turning the plugin off gave Obsidian's own drawings back (16 px text, actors shown twice, an error for the heatmap) and turning it on again gave the plugin's. Screenshots of Live Preview and dark mode were not taken in that vault, because a full view stayed open over them; both were looked at in the harness.
 
 From suite 0.0.5 on, Diagrams is developed on the `orbit-collab` branch and released with Orbit Collab under the tag `orbit-collab-v<suite version>`, following the suite's [development conventions](../orbit-collab-core/docs/development.md) and the [release workflow](../../docs/releases.md). The `diagrams` branch, which carried it up to `diagrams-v0.0.1`, was deleted on 2026-10-29; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## Limitations
 
 - Diagrams drawn by other plugins that bring their own copy of Mermaid are not themed or fitted.
-- The stylesheet relies on class names of Mermaid 11.13. A later Obsidian with a newer Mermaid may change them, and some parts may then lose their theme colours.
-- C4 diagrams are themed coarsely: people and systems in a darkened accent, external ones in grey.
+- The stylesheet relies on the class names of Mermaid 11.13 and of Pele 1.8. A later Obsidian with a newer renderer may change them, and some parts may then lose their theme colours.
+- With Pele the layout is Pele's own: the same source can be laid out differently than by Mermaid in Obsidian 1.14 or on GitHub.
+- With Pele, a diagram whose front matter sets a `sequence` section replaces the plugin's sequence defaults, so its actors are shown at the bottom again; Pele merges front matter over defaults one section at a time.
+- With Pele, C4 diagrams keep Pele's neutral look; with Mermaid they are themed coarsely: people and systems in a darkened accent, external ones in grey.
 - Sankey node names must be ASCII, a limitation of Mermaid 11.13.
 - Colours that an author sets with `style` or `classDef` always win over the theme.
 - Heatmaps render only in Obsidian with this plugin.
-- Live Preview does not extend wide diagrams into the pane margins; they shrink or scroll instead.
+- With Mermaid, Live Preview does not extend wide diagrams into the pane margins; they shrink or scroll instead. With Pele no diagram extends into the margins.
 - Changing the language renames the command after Obsidian restarts.
 - Mobile Obsidian is untested.
 
