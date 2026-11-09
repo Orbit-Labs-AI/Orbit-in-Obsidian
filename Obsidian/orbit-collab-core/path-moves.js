@@ -81,7 +81,7 @@ class PathMoves {
   // moves after it, earliest first (the next step of a chain); without it, the latest first (the path's most recent
   // document). `since` (ms, the caller's clock) only filters the first step. A folder move carries every path below it.
   departures(path, { after = null, since = null } = {}) {
-    return this.moves.filter(move => move.from === path || (move.folder && within(path, move.from)))
+    return this.candidates("from", path)
       .filter(move => (after === null || move.seq > after) && (since === null || move.at >= since)).sort((a, b) => after === null ? b.seq - a.seq : a.seq - b.seq)
       .map(move => ({ ...move, target: move.from === path ? move.to : `${move.to}${path.slice(move.from.length)}` }));
   }
@@ -112,7 +112,7 @@ class PathMoves {
     let current = path, before = Infinity;
     for (let step = 0; step < MAX_STEPS && typeof current === "string" && !seen.has(current); step++) {
       seen.add(current);
-      const move = this.moves.filter(item => item.seq < before && (item.to === current || (item.folder && within(current, item.to)))).sort((a, b) => b.seq - a.seq)[0];
+      const move = this.candidates("to", current).filter(item => item.seq < before).sort((a, b) => b.seq - a.seq)[0];
       if (!move) break;
       before = move.seq;
       const from = move.to === current ? move.from : `${move.from}${current.slice(move.to.length)}`;
@@ -121,12 +121,30 @@ class PathMoves {
     }
     return chain;
   }
+  // The moves whose `side` (from or to) is `path` or, for a folder move, a folder above it, in the order of this.moves.
+  // Boards and lifecycles ask this for every record on every redraw, and TeamHub's history holds thousands of moves, so
+  // the moves are indexed by path; the index follows this.moves (moves are only appended, or the list is replaced).
+  candidates(side, path) {
+    const moves = this.moves;
+    if (this.index?.moves !== moves || this.index.length !== moves.length) {
+      const index = { moves, length: moves.length, from: new Map(), to: new Map(), folders: [], position: new Map() };
+      moves.forEach((move, position) => {
+        index.position.set(move, position);
+        if (move.folder) { index.folders.push(move); return; }
+        for (const key of ["from", "to"]) { const list = index[key].get(move[key]); if (list) list.push(move); else index[key].set(move[key], [move]); }
+      });
+      this.index = index;
+    }
+    const { position } = this.index, exact = (this.index[side].get(path) || []).filter(move => move[side] === path);
+    const folders = this.index.folders.filter(move => move[side] === path || within(path, move[side]));
+    return folders.length ? [...exact, ...folders].sort((a, b) => position.get(a) - position.get(b)) : exact;
+  }
   // Every known move in sequence order (Git topological order, then this session), as copies.
   list() { return this.moves.slice().sort((a, b) => a.seq - b.seq).map(({ seq, ...move }) => move); }
   dispose() {
     this.disposed = true; this.stopWatch?.(); this.stopWatch = null;
     if (this.ref) this.app?.vault?.offref?.(this.ref);
-    this.git?.dispose?.(); this.moves = []; this.keys.clear(); this.readers.clear();
+    this.git?.dispose?.(); this.moves = []; this.index = null; this.keys.clear(); this.readers.clear();
   }
 }
 

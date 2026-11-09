@@ -11,7 +11,7 @@ const { ReminderService, LATE_CATEGORIES } = require("../../orbit-collab-core/re
 const { ReviewService } = require("../../orbit-collab-core/review");
 const { renderPerson, pickMember, pickMembers, validateAlias, mentionToken, personColor, MAX_ALIAS_LENGTH } = require("../../orbit-collab-core/people");
 const { t, configureI18n } = require("../../orbit-collab-core/i18n");
-const { assertPhysicalPath, splitFrontmatter, digest } = require("../../orbit-collab-core/markdown");
+const { assertPhysicalPath, forgetPhysicalPaths, splitFrontmatter, digest } = require("../../orbit-collab-core/markdown");
 const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
 const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy, configurePermissions } = require("../../orbit-collab-core/permissions");
 const { folderPaths, layoutOf: memberLayoutOf, DEFAULT_LAYOUT } = require("../../orbit-collab-core/member-folders");
@@ -310,6 +310,10 @@ class OrbitIdentityPlugin extends Plugin {
       refresh: options => this.refresh(options),
       list: (kind) => { this.assertActive(); return kind === "task" ? [...this.workspaceService.list(), ...this.journal.list(kind).filter(r => !this.workspaceService.get(r.id))] : this.journal.list(kind); },
       get: (kind, id) => { this.assertActive(); return (kind === "task" && this.workspaceService.get(id)) || this.journal.get(kind, id); },
+      // Changes whenever list() or get() of a journal kind (every kind but task) could return something else: a new
+      // projection, or other admins (who annotate copies). Views that list the same kind many times per redraw reuse one
+      // listing while it holds.
+      journalRevision: () => { this.assertActive(); return `${this.journal.revision()}:${this.admins().join(",")}`; },
       getMembers: () => this.getMembers(),
       // Alias-first person chip with the shared roster color.
       renderPerson: (parent, login, options) => { const members = this.getMembers(); return renderPerson(parent, login, { label: members.find(m => m.id === login)?.label, members, ...options }); },
@@ -428,6 +432,9 @@ class OrbitIdentityPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       if (this.disposed || this.layoutStarted) return;
       this.layoutStarted = true;
+      // Physical path checks are reused for a moment (markdown.js); a file or folder that appears, goes or moves is
+      // checked again at once. Registered before Identity's other vault hooks, so they see fresh results.
+      for (const name of ["create", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, () => forgetPhysicalPaths()));
       // Orbit Sync's role or policy changed: an open settings tab shows whether the team manages these settings.
       this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => { this.settingTab?.settingsChanged?.(); void this.refreshAdmins(); }));
       this.watchAdmins();

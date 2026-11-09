@@ -12,6 +12,7 @@ Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development bui
 - **One redraw per change (0.1.0-dev.4).** One change fires several events; open Board views now redraw once per animation frame for all of them.
 - **Task history shows a change once (0.1.0-dev.4).** History keys an observed change by the fields that differ, so a whole record of an older build and a field-only record of the same change by another member show as one entry.
 - **Diagnostics (0.1.0-dev.4).** Slow and failed redraws are reported to the suite's diagnostics (`board.render`, `board.render-failed`).
+- **Faster redraws (0.1.0-dev.4).** Document property controls no longer list every record for each row, the discussions in a view share one listing of comments, and lookups of deleted or renamed pages use an index. On a copy of TeamHub a redraw of Mentions & requests takes about 0.1 s instead of 0.9–1.0 s, Decisions 0.1 s instead of 0.27 s, Tasks 0.04 s instead of 0.1 s.
 
 ## 0.0.9 — 2026-10-29
 Released with Orbit Collab 0.0.9. Round "Feature 3": Related to me by default, folded and time-ordered Mentions and Discussions, admin controls.

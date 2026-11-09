@@ -168,6 +168,7 @@ api.refresh({ identity: true })        // optional Git reread, journal refresh
 api.getMembers()                       // [{id, label, joined, source?, aliases?}] by login; conflicted cards omitted
 api.list(kind)
 api.get(kind, id)
+api.journalRevision()                  // a string that changes whenever list(kind)/get(kind, id) of a journal kind (not task) could differ (0.1.0-dev.4)
 api.mutate(kind, id, patch, { resolve, expectedHeads })
 api.purge(kind, id, { expectedHeads }) // hide your own comment thread or decision (an admin: anyone's) from every view; returns the hidden "kind/id" keys
 api.hidden(kind, id)                  // {receipt, actor, at} of the deletion that hides the record, or null
@@ -245,7 +246,7 @@ Default shared scope, until configured:
 
 These defaults apply only while `settings.json` does not exist; a configured scope is never changed automatically.
 
-The empty include prefix means **all safe vault Markdown for new scopes**; an explicitly configured existing scope remains unchanged. Managed member task documents and earlier `Agent/collaboration/tasks` notes are additionally included, excluding its README. Hidden/private/archive path segments, Identity exclusions and available Obsidian ignore rules take precedence. Scope uses vault-relative folders, not glob syntax. Invalid shared settings block subsequent scans and writes until repaired; a later file event cannot silently restore the old scope. Physical aliases cannot bypass protected source paths or escape the vault. Limits are 5,000 files, 1 MiB per source, 10,000 indexed items and 64 KiB per candidate block. Narrow scope rather than bypassing limits.
+The empty include prefix means **all safe vault Markdown for new scopes**; an explicitly configured existing scope remains unchanged. Managed member task documents and earlier `Agent/collaboration/tasks` notes are additionally included, excluding its README. Hidden/private/archive path segments, Identity exclusions and available Obsidian ignore rules take precedence. Scope uses vault-relative folders, not glob syntax. Invalid shared settings block subsequent scans and writes until repaired; a later file event cannot silently restore the old scope. Physical aliases cannot bypass protected source paths or escape the vault. The physical check (`assertPhysicalPath`) walks the path with synchronous file-system calls, so each bundle reuses a result (pass, or the outside-the-vault error) for 2 s per vault root, path and hidden roots; Identity forgets every result on each vault create, delete and rename (registered before its other vault hooks), and unexpected file-system errors are never reused. Scans are incremental (0.1.0-dev.4): a source whose size, modification and change times in Obsidian's index are unchanged since its last clean parse, with the same members and store layout, reuses that parse (fresh copies of its records, document facts and hash) without reading the file; a source without a modification time, or one that failed, is read and parsed on every scan, so its diagnostic stays exact. Every scope, exclusion, identity and limit check still runs for every source on every scan. Limits are 5,000 files, 1 MiB per source, 10,000 indexed items and 64 KiB per candidate block. Narrow scope rather than bypassing limits.
 
 ### Archive and hidden paths
 

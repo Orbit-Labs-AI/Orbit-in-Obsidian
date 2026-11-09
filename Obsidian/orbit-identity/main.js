@@ -38,7 +38,7 @@ const { ReminderService, LATE_CATEGORIES } = __orbitUse("orbit-collab-core/remin
 const { ReviewService } = __orbitUse("orbit-collab-core/review.js");
 const { renderPerson, pickMember, pickMembers, validateAlias, mentionToken, personColor, MAX_ALIAS_LENGTH } = __orbitUse("orbit-collab-core/people.js");
 const { t, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
-const { assertPhysicalPath, splitFrontmatter, digest } = __orbitUse("orbit-collab-core/markdown.js");
+const { assertPhysicalPath, forgetPhysicalPaths, splitFrontmatter, digest } = __orbitUse("orbit-collab-core/markdown.js");
 const { documentPolicy } = __orbitUse("orbit-collab-core/document-metadata.js");
 const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy, configurePermissions } = __orbitUse("orbit-collab-core/permissions.js");
 const { folderPaths, layoutOf: memberLayoutOf, DEFAULT_LAYOUT } = __orbitUse("orbit-collab-core/member-folders.js");
@@ -337,6 +337,10 @@ class OrbitIdentityPlugin extends Plugin {
       refresh: options => this.refresh(options),
       list: (kind) => { this.assertActive(); return kind === "task" ? [...this.workspaceService.list(), ...this.journal.list(kind).filter(r => !this.workspaceService.get(r.id))] : this.journal.list(kind); },
       get: (kind, id) => { this.assertActive(); return (kind === "task" && this.workspaceService.get(id)) || this.journal.get(kind, id); },
+      // Changes whenever list() or get() of a journal kind (every kind but task) could return something else: a new
+      // projection, or other admins (who annotate copies). Views that list the same kind many times per redraw reuse one
+      // listing while it holds.
+      journalRevision: () => { this.assertActive(); return `${this.journal.revision()}:${this.admins().join(",")}`; },
       getMembers: () => this.getMembers(),
       // Alias-first person chip with the shared roster color.
       renderPerson: (parent, login, options) => { const members = this.getMembers(); return renderPerson(parent, login, { label: members.find(m => m.id === login)?.label, members, ...options }); },
@@ -455,6 +459,9 @@ class OrbitIdentityPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       if (this.disposed || this.layoutStarted) return;
       this.layoutStarted = true;
+      // Physical path checks are reused for a moment (markdown.js); a file or folder that appears, goes or moves is
+      // checked again at once. Registered before Identity's other vault hooks, so they see fresh results.
+      for (const name of ["create", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, () => forgetPhysicalPaths()));
       // Orbit Sync's role or policy changed: an open settings tab shows whether the team manages these settings.
       this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => { this.settingTab?.settingsChanged?.(); void this.refreshAdmins(); }));
       this.watchAdmins();
@@ -4594,6 +4601,14 @@ class Journal {
     const key = `${event.entity}/${event.entityId}`, record = this.records.get(key) || this.hiddenRecords.get(key);
     return record && record.values.owner === receipt.owner && this.isAdmin(receipt.admin) ? receipt.admin : "";
   }
+  // A number that changes whenever list() or get() could return something else. A load replaces the projected records
+  // and the admin receipts that annotate copies; neither changes in place, so their identities are the version.
+  revision() {
+    if (this.revisionOf?.records !== this.records || this.revisionOf.admin !== this.adminReceipts) {
+      this.revisionOf = { records: this.records, admin: this.adminReceipts, value: (this.revisionOf?.value || 0) + 1 };
+    }
+    return this.revisionOf.value;
+  }
   // A copy of a record for callers: history entries that an admin wrote in the owner's name gain `by: <admin>` (the
   // `actor` stays the owner). Only copies are annotated; the journal's own events, which packing and write-back compare
   // with files, never carry `by`.
@@ -6108,7 +6123,23 @@ function safePath(path, extension = "md") {
     && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
       && !/^(private|archive|archives|archived|私有|私人|归档)$/i.test(part));
 }
+// Every check walks the path with synchronous lstat/realpath calls, and one scan, refresh or comment pass asks for the
+// same paths thousands of times. A result (pass, or the outside-the-vault error) is reused for PHYSICAL_TTL ms per
+// base, path and hidden roots; Identity forgets all of them on every vault create, delete and rename, so a link that
+// Obsidian sees appear is checked again at once. Unexpected filesystem errors are never cached.
+const PHYSICAL_TTL = 2000, PHYSICAL_MAX = 20000, physicalChecks = new Map();
+function forgetPhysicalPaths() { physicalChecks.clear(); }
 function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
+  const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`, now = Date.now(), cached = physicalChecks.get(key);
+  if (cached && now - cached.at < PHYSICAL_TTL) { if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path."); return; }
+  let outside = false;
+  try { checkPhysicalPath(base, relative, allowHiddenRoots); }
+  catch (error) { if (error?.physical !== true) throw error; outside = true; }
+  if (physicalChecks.size >= PHYSICAL_MAX) physicalChecks.clear();
+  physicalChecks.set(key, { at: now, outside });
+  if (outside) throw new Error("Source resolves outside the vault or into a protected path.");
+}
+function checkPhysicalPath(base, relative, allowHiddenRoots) {
   if (!base || !fs.existsSync(base)) return; // Synthetic adapters have no filesystem root.
   const root = fs.realpathSync(base);
   let candidate = paths.join(base, relative);
@@ -6120,7 +6151,7 @@ function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
   let visible = resolved.split(paths.sep).join("/");
   for (const prefix of allowHiddenRoots) if (within(visible, prefix)) { visible = `Legacy${visible.slice(prefix.length)}`; break; }
   if (resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
-    || (resolved && !safePath(`${visible}/probe.md`))) throw new Error("Source resolves outside the vault or into a protected path.");
+    || (resolved && !safePath(`${visible}/probe.md`))) throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
 }
 function within(path, folder) { return folder === "" || path === folder || path.startsWith(`${folder}/`); }
 // A scope folder that names an agent folder (vault-paths.js: Tools, Guides, Collaboration …) matches either spelling of its
@@ -6527,7 +6558,7 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
   lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
   return lines.join(eol);
 }
-module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
+module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
 
 },
 "orbit-collab-core/vault-paths.js": (module, exports) => {
@@ -6587,11 +6618,13 @@ function attachmentInbox(rootNamesList) {
   return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
 }
 // Which agent folder a path is in (its key), or null. Compares the first segment without regard to case.
+// Scope checks ask this for every excluded folder of every path, so the names are looked up in one map.
+const AGENT_KEYS = new Map();
+for (const [key, names] of Object.entries(AGENT_FOLDERS)) for (const name of names) if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
 function agentFolderOf(path) {
   const top = lower(firstSegment(path));
   if (!top) return null;
-  for (const [key, names] of Object.entries(AGENT_FOLDERS)) if (names.some(name => lower(name) === top)) return key;
-  return null;
+  return AGENT_KEYS.get(top) ?? null;
 }
 // Whether `path` is `folder` or inside it, with the first segment compared without regard to case and the rest exactly.
 function within(path, folder) {
@@ -11039,7 +11072,7 @@ class PathMoves {
   // moves after it, earliest first (the next step of a chain); without it, the latest first (the path's most recent
   // document). `since` (ms, the caller's clock) only filters the first step. A folder move carries every path below it.
   departures(path, { after = null, since = null } = {}) {
-    return this.moves.filter(move => move.from === path || (move.folder && within(path, move.from)))
+    return this.candidates("from", path)
       .filter(move => (after === null || move.seq > after) && (since === null || move.at >= since)).sort((a, b) => after === null ? b.seq - a.seq : a.seq - b.seq)
       .map(move => ({ ...move, target: move.from === path ? move.to : `${move.to}${path.slice(move.from.length)}` }));
   }
@@ -11070,7 +11103,7 @@ class PathMoves {
     let current = path, before = Infinity;
     for (let step = 0; step < MAX_STEPS && typeof current === "string" && !seen.has(current); step++) {
       seen.add(current);
-      const move = this.moves.filter(item => item.seq < before && (item.to === current || (item.folder && within(current, item.to)))).sort((a, b) => b.seq - a.seq)[0];
+      const move = this.candidates("to", current).filter(item => item.seq < before).sort((a, b) => b.seq - a.seq)[0];
       if (!move) break;
       before = move.seq;
       const from = move.to === current ? move.from : `${move.from}${current.slice(move.to.length)}`;
@@ -11079,12 +11112,30 @@ class PathMoves {
     }
     return chain;
   }
+  // The moves whose `side` (from or to) is `path` or, for a folder move, a folder above it, in the order of this.moves.
+  // Boards and lifecycles ask this for every record on every redraw, and TeamHub's history holds thousands of moves, so
+  // the moves are indexed by path; the index follows this.moves (moves are only appended, or the list is replaced).
+  candidates(side, path) {
+    const moves = this.moves;
+    if (this.index?.moves !== moves || this.index.length !== moves.length) {
+      const index = { moves, length: moves.length, from: new Map(), to: new Map(), folders: [], position: new Map() };
+      moves.forEach((move, position) => {
+        index.position.set(move, position);
+        if (move.folder) { index.folders.push(move); return; }
+        for (const key of ["from", "to"]) { const list = index[key].get(move[key]); if (list) list.push(move); else index[key].set(move[key], [move]); }
+      });
+      this.index = index;
+    }
+    const { position } = this.index, exact = (this.index[side].get(path) || []).filter(move => move[side] === path);
+    const folders = this.index.folders.filter(move => move[side] === path || within(path, move[side]));
+    return folders.length ? [...exact, ...folders].sort((a, b) => position.get(a) - position.get(b)) : exact;
+  }
   // Every known move in sequence order (Git topological order, then this session), as copies.
   list() { return this.moves.slice().sort((a, b) => a.seq - b.seq).map(({ seq, ...move }) => move); }
   dispose() {
     this.disposed = true; this.stopWatch?.(); this.stopWatch = null;
     if (this.ref) this.app?.vault?.offref?.(this.ref);
-    this.git?.dispose?.(); this.moves = []; this.keys.clear(); this.readers.clear();
+    this.git?.dispose?.(); this.moves = []; this.index = null; this.keys.clear(); this.readers.clear();
   }
 }
 
@@ -15278,6 +15329,12 @@ class WorkspaceService {
     const sourceFiles = this.app.vault.getMarkdownFiles().filter(file => this.allowedSource(file.path));
     if (sourceFiles.length > this.scope.maxFiles) throw new Error("Watched scope exceeds 5000 notes. Narrow the folders before scanning.");
     const next = new Map(), signatures = new Map(), documents = new Map(), errors = [];
+    // Incremental: a note whose size and times in Obsidian's index are unchanged since its last clean parse, for the same
+    // members and store layout, reuses that parse (copies of its records) without being read again. A note that failed
+    // is read and parsed again on every scan, so its diagnostic stays exact.
+    const members = this.members(), context = `${currentLayout()}\0${JSON.stringify(members)}`, parsed = this.parsed ||= new Map();
+    const listedPaths = new Set(sourceFiles.map(file => file.path));
+    for (const path of [...parsed.keys()]) if (!listedPaths.has(path)) parsed.delete(path);
     for (const file of sourceFiles) {
       if (this.disposed) return;
       checkScope();
@@ -15286,21 +15343,32 @@ class WorkspaceService {
         if (file.stat.size > this.scope.maxFileBytes) throw new Error("Source exceeds 1 MiB; narrow or split it.");
         const path = file.path;
         if (!this.allowedSource(path)) throw new Error("Source left the watched scope before reading.");
-        const raw = await this.app.vault.read(file); checkScope();
-        if (file.path !== path || this.app.vault.getAbstractFileByPath(path) !== file || !this.allowedSource(path)) throw new Error("Source moved or was replaced during scanning; refresh the scope.");
-        if (Buffer.byteLength(raw, "utf8") > this.scope.maxFileBytes) throw new Error("Source exceeds 1 MiB; narrow or split it.");
-        const records = scanMarkdown(path, raw, parseYaml, this.members());
-        const properties = splitFrontmatter(raw, parseYaml).properties;
-        const documentKey = properties.orbit_document_id || "";
-        if (documentKey && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(documentKey)) throw new Error("Invalid orbit_document_id; review the source identity.");
-        documents.set(path, { ...this.documentSnapshot(path, raw), documentKey, file });
+        // Without a modification time (synthetic adapters) nothing is reused.
+        const stampOf = () => Number.isFinite(file.stat?.mtime) && file.stat.mtime > 0 ? `${file.stat.size}:${file.stat.mtime}:${file.stat.ctime}\0${context}` : null;
+        const stamp = stampOf(), earlier = stamp ? parsed.get(path) : null;
+        let parse = earlier?.stamp === stamp ? earlier : null;
+        if (!parse) {
+          parsed.delete(path);
+          const raw = await this.app.vault.read(file); checkScope();
+          if (file.path !== path || this.app.vault.getAbstractFileByPath(path) !== file || !this.allowedSource(path)) throw new Error("Source moved or was replaced during scanning; refresh the scope.");
+          if (Buffer.byteLength(raw, "utf8") > this.scope.maxFileBytes) throw new Error("Source exceeds 1 MiB; narrow or split it.");
+          const records = scanMarkdown(path, raw, parseYaml, members);
+          const properties = splitFrontmatter(raw, parseYaml).properties;
+          const documentKey = properties.orbit_document_id || "";
+          if (documentKey && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(documentKey)) throw new Error("Invalid orbit_document_id; review the source identity.");
+          parse = { stamp, records: structuredClone(records), document: { ...this.documentSnapshot(path, raw), documentKey }, signature: digest(raw) };
+          // A note read while its stamp changed is parsed again next time.
+          if (stamp && stampOf() === stamp) parsed.set(path, parse);
+        } else if (this.app.vault.getAbstractFileByPath(path) !== file) throw new Error("Source moved or was replaced during scanning; refresh the scope.");
+        const records = structuredClone(parse.records);
+        documents.set(path, { ...structuredClone(parse.document), file });
         for (const record of records) {
           if (next.has(record.id)) throw new Error(`Duplicate task/block ID ${record.id}. Keep both sources and resolve the ID before editing.`);
           next.set(record.id, record);
           if (next.size > 10000) throw new Error("More than 10000 indexed items; narrow the watched folders.");
         }
-        signatures.set(file.path, digest(raw));
-      } catch (e) { if (!left(listed)) errors.push(`${file.path}: ${e.message}`); }
+        signatures.set(file.path, parse.signature);
+      } catch (e) { parsed.delete(listed); if (!left(listed)) errors.push(`${file.path}: ${e.message}`); }
     }
     if (errors.length) { this.diagnostics = errors; this.app.workspace.trigger("orbit-workspace:changed"); return; }
     // Validate parent chains across files as well as within each personal task note.

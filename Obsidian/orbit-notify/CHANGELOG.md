@@ -15,6 +15,7 @@ Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development bui
 - **The inbox redraws only while shown (0.1.0-dev.4).** A collapsed sidebar, a tab behind another or a hidden window redraws once it shows again.
 - **Update to-dos for development builds (0.1.0-dev.4).** An update to-do for a development build (a release record whose `build` ends in `-dev` or `-dev.N`) is done once this device runs that build or a later one, as Orbit Identity's `api.build` reports.
 - **One Git head watcher and diagnostics (0.1.0-dev.4).** Notify shares the vault's Git head watcher with Identity and Comments, reads the maintainers from `Tools/obsidian/sync.json` or `tools/obsidian/sync.json`, and reports slow refreshes (`notify.refresh`) and new failures (`notify.failed`) to the suite's diagnostics.
+- **Quicker refreshes (0.1.0-dev.4).** A refresh asks once per run whether a path counts for activity, keeps the answers Git gives about two commits (ancestor and merge base, which never change), and benefits from Identity's reused path checks. On a copy of TeamHub a refresh with nothing new takes about 40 ms instead of 110 ms, and the first one after a pull about 150 ms instead of 470 ms.
 
 ## 0.0.8 — 2026-10-29
 Released with Orbit Collab 0.0.9. Round "Feature 3": the list holds still during syncs, To-do cards act on tasks, votes and reviews, and review cards show their real state and round.

@@ -303,3 +303,15 @@ test("Canvas exports are new files, never task rewrites or replacements of edite
   assert.notEqual(second.path, first.path); assert.equal(f.files.get(first.path), "Manual Canvas layout");
   assert.equal(f.files.get("Notes/a.md"), source); assert.equal(f.writes.includes("Notes/a.md"), false);
 });
+
+test("a reused physical path check is forgotten when the vault changes", t => {
+  const fs = require("node:fs"), os = require("node:os");
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-path-fixture-")); t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const root = path.join(temp, "vault"); fs.mkdirSync(path.join(root, "Notes"), { recursive: true });
+  fs.writeFileSync(path.join(temp, "outside.md"), "Synthetic outside fixture");
+  assert.doesNotThrow(() => md.assertPhysicalPath(root, "Notes/late.md"));
+  fs.symlinkSync(path.join(temp, "outside.md"), path.join(root, "Notes", "late.md"));
+  md.forgetPhysicalPaths();
+  assert.throws(() => md.assertPhysicalPath(root, "Notes/late.md"), /outside.*protected/);
+  assert.throws(() => md.assertPhysicalPath(root, "Notes/late.md"), /outside.*protected/, "a reused failure still throws");
+});

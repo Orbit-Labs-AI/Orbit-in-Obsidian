@@ -3956,6 +3956,25 @@ const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
 const revision = record => JSON.stringify(record?.heads || []);
 const known = message => catalogs.some(catalog => Object.hasOwn(catalog, message));
 const createdAt = record => String(record?.history?.[0]?.at || "");
+// One Board redraw refreshes every visible thread, and each used to list (and copy) every comment of the vault. Threads
+// now share one listing per provider, grouped by topic in journal order, while Identity's journal revision holds; each
+// thread gets its own copies of its topic's comments. Without a revision (an older Identity) every call lists again.
+const listings = new WeakMap();
+function sharedListing(api) {
+  let revision = null;
+  try { revision = typeof api?.journalRevision === "function" ? api.journalRevision() : null; } catch { revision = null; }
+  if (revision === null || revision === undefined) return null;
+  const cached = listings.get(api);
+  if (cached?.revision === revision) return cached;
+  const byTopic = new Map();
+  for (const record of api.list("comment") || []) {
+    const topic = commentTopic(record.values), key = `${topic.kind}\0${topic.id}`;
+    if (byTopic.has(key)) byTopic.get(key).push(record); else byTopic.set(key, [record]);
+  }
+  const entry = { revision, byTopic, reactions: api.list("reaction") || [] };
+  listings.set(api, entry);
+  return entry;
+}
 // There is no floating panel any more; the shim keeps former panel callers harmless.
 const PANEL = Object.freeze({ get opened() { return false; }, show() {}, hide() {}, place() {}, setAnchor() {}, close() {}, dispose() {} });
 function node(parent, tag, className, text) {
@@ -4151,6 +4170,8 @@ function renderDiscussion(parent, options = {}) {
   const error = node(editorMain, "p", "orbit-discussion-error"); error.setAttribute("role", "alert");
 
   function records(api) {
+    const shared = sharedListing(api);
+    if (shared) return structuredClone(shared.byTopic.get(`${topicKind}\0${topicId}`) || []);
     return (api?.list("comment") || []).filter(record => { const topic = commentTopic(record.values); return topic.kind === topicKind && topic.id === topicId; });
   }
   // An archived decision keeps its discussion readable, but nothing in it can change; so does a document-bound decision
@@ -4527,7 +4548,7 @@ function renderDiscussion(parent, options = {}) {
     try { currentTopicRevision = topicRevision(api); } catch { /* Keep unavailable topic history readable. */ }
     const members = memberList(api), folded = isFolded(), { undo, ghosts } = pendingUndo(api, list);
     const actor = api?.getActor(), writable = available(api), archived = isArchived(api), access = adminAccess(api, actor);
-    const signature = JSON.stringify([list, ghosts.map(record => record.id), [...undo.keys()], renderPath(), api?.list("reaction"), actor, writable, archived, currentTopicRevision, access.readiness,
+    const signature = JSON.stringify([list, ghosts.map(record => record.id), [...undo.keys()], renderPath(), sharedListing(api)?.reactions ?? api?.list("reaction"), actor, writable, archived, currentTopicRevision, access.readiness,
       draft.editId, draft.confirm, busy, folded, draft.replies || [], rowError, members.map(member => [member?.id, member?.label])]);
     if (signature === commentsSignature) { placeComposer(); return; }
     if (editingInThread()) { pendingRebuild = true; return; }
@@ -5720,7 +5741,23 @@ function safePath(path, extension = "md") {
     && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
       && !/^(private|archive|archives|archived|私有|私人|归档)$/i.test(part));
 }
+// Every check walks the path with synchronous lstat/realpath calls, and one scan, refresh or comment pass asks for the
+// same paths thousands of times. A result (pass, or the outside-the-vault error) is reused for PHYSICAL_TTL ms per
+// base, path and hidden roots; Identity forgets all of them on every vault create, delete and rename, so a link that
+// Obsidian sees appear is checked again at once. Unexpected filesystem errors are never cached.
+const PHYSICAL_TTL = 2000, PHYSICAL_MAX = 20000, physicalChecks = new Map();
+function forgetPhysicalPaths() { physicalChecks.clear(); }
 function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
+  const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`, now = Date.now(), cached = physicalChecks.get(key);
+  if (cached && now - cached.at < PHYSICAL_TTL) { if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path."); return; }
+  let outside = false;
+  try { checkPhysicalPath(base, relative, allowHiddenRoots); }
+  catch (error) { if (error?.physical !== true) throw error; outside = true; }
+  if (physicalChecks.size >= PHYSICAL_MAX) physicalChecks.clear();
+  physicalChecks.set(key, { at: now, outside });
+  if (outside) throw new Error("Source resolves outside the vault or into a protected path.");
+}
+function checkPhysicalPath(base, relative, allowHiddenRoots) {
   if (!base || !fs.existsSync(base)) return; // Synthetic adapters have no filesystem root.
   const root = fs.realpathSync(base);
   let candidate = paths.join(base, relative);
@@ -5732,7 +5769,7 @@ function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
   let visible = resolved.split(paths.sep).join("/");
   for (const prefix of allowHiddenRoots) if (within(visible, prefix)) { visible = `Legacy${visible.slice(prefix.length)}`; break; }
   if (resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
-    || (resolved && !safePath(`${visible}/probe.md`))) throw new Error("Source resolves outside the vault or into a protected path.");
+    || (resolved && !safePath(`${visible}/probe.md`))) throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
 }
 function within(path, folder) { return folder === "" || path === folder || path.startsWith(`${folder}/`); }
 // A scope folder that names an agent folder (vault-paths.js: Tools, Guides, Collaboration …) matches either spelling of its
@@ -6139,7 +6176,7 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
   lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
   return lines.join(eol);
 }
-module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
+module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
 
 },
 "orbit-collab-core/vault-paths.js": (module, exports) => {
@@ -6199,11 +6236,13 @@ function attachmentInbox(rootNamesList) {
   return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
 }
 // Which agent folder a path is in (its key), or null. Compares the first segment without regard to case.
+// Scope checks ask this for every excluded folder of every path, so the names are looked up in one map.
+const AGENT_KEYS = new Map();
+for (const [key, names] of Object.entries(AGENT_FOLDERS)) for (const name of names) if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
 function agentFolderOf(path) {
   const top = lower(firstSegment(path));
   if (!top) return null;
-  for (const [key, names] of Object.entries(AGENT_FOLDERS)) if (names.some(name => lower(name) === top)) return key;
-  return null;
+  return AGENT_KEYS.get(top) ?? null;
 }
 // Whether `path` is `folder` or inside it, with the first segment compared without regard to case and the rest exactly.
 function within(path, folder) {
@@ -7360,6 +7399,14 @@ class Journal {
       || receipt.owner !== event.actor) return "";
     const key = `${event.entity}/${event.entityId}`, record = this.records.get(key) || this.hiddenRecords.get(key);
     return record && record.values.owner === receipt.owner && this.isAdmin(receipt.admin) ? receipt.admin : "";
+  }
+  // A number that changes whenever list() or get() could return something else. A load replaces the projected records
+  // and the admin receipts that annotate copies; neither changes in place, so their identities are the version.
+  revision() {
+    if (this.revisionOf?.records !== this.records || this.revisionOf.admin !== this.adminReceipts) {
+      this.revisionOf = { records: this.records, admin: this.adminReceipts, value: (this.revisionOf?.value || 0) + 1 };
+    }
+    return this.revisionOf.value;
   }
   // A copy of a record for callers: history entries that an admin wrote in the owner's name gain `by: <admin>` (the
   // `actor` stays the owner). Only copies are annotated; the journal's own events, which packing and write-back compare
