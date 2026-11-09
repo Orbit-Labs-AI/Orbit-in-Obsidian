@@ -7,15 +7,23 @@ const nodePath = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { classify } = require("./git");
 const { mergeFile, copyPath, extension } = require("./merge");
-const { storePath, place, inLayout, currentLayout, MARKER } = require("../../orbit-collab-core/store-layout");
+// The store layout module is used through its object: from Orbit Collab 0.1.0 its marker and root follow the vault's
+// spelling (MARKER is a live getter, markerPath() the call), so nothing is copied out of it at load time.
+const layoutModule = require("../../orbit-collab-core/store-layout");
+const { storePath, place, inLayout, currentLayout } = layoutModule;
 const { AGENT_FOLDERS, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { isProtected, topOf, keptFolder } = require("./protection");
-const within = (path, folder) => typeof path === "string" && path.startsWith(`${folder}/`);
+const markerPath = () => (typeof layoutModule.markerPath === "function" ? layoutModule.markerPath() : layoutModule.MARKER);
 // The store root is collaboration/ in store layout 2 and becomes Collaboration/ in TeamHub (a case-only rename after every
 // device runs Orbit Collab 0.1.0); a device may keep either spelling on disk while Git has the other. Store rules compare
-// the canonical lowercase form; whatever the engine writes into a tree takes that tree's spelling.
+// the canonical lowercase form (store-layout canonicalPath) or with the case-aware within; whatever the engine writes into
+// a tree takes that tree's spelling. The local fallbacks keep this file working with a core that lacks those helpers.
 const STORE_TOP = /^collaboration(?=\/|$)/i;
-const storeCanon = path => (typeof path === "string" && STORE_TOP.test(path) ? `collaboration${path.slice("collaboration".length)}` : path);
+const storeCanon = typeof layoutModule.canonicalPath === "function" ? layoutModule.canonicalPath
+  : path => (typeof path === "string" && STORE_TOP.test(path) ? `collaboration${path.slice("collaboration".length)}` : path);
+// Whether `path` is `folder` or inside it, with a store root compared without regard to case.
+const within = typeof layoutModule.within === "function" && typeof layoutModule.canonicalPath === "function" ? (path, folder) => layoutModule.within(path, folder)
+  : (path, folder) => typeof path === "string" && typeof folder === "string" && (storeCanon(path) === storeCanon(folder) || storeCanon(path).startsWith(`${storeCanon(folder)}/`));
 
 const PAUSE = "orbit-sync.pause", INDEX = "orbit-sync-index-", STALE_LOCK = 10 * 60000, MIN_GIT = [2, 38];
 // One cycle per vault at a time, across engine instances and plugin reloads in this window.
@@ -44,9 +52,20 @@ const HOT_MS = 3000;
 // (the marker on either side of a merge, or in the active layout), paths under the legacy root merge like derived files
 // too: older builds may still write there, and the tidy pass moves or drops what they wrote (store-move.js).
 const SEED = [/^Agent\/collaboration\/(?:(?:[^/]+\/)?README\.md|tasks\.base)$/, /^collaboration\/(?:(?:[^/]+\/){0,2}README\.md|records\/tasks\.base)$/];
+// Diagnostics files (diagnostics.js): <store>/log/diagnostics/<YYYY-MM>/<login>--<device>.jsonl, appended by the one device
+// in the name. Never a conflict record, a copy or a to-do; a merge keeps both sides' lines (union).
+const DIAGNOSTICS = /^(?:collaboration\/log|Agent\/collaboration)\/diagnostics\/\d{4}-\d{2}\/[^/]+\.jsonl$/;
+const diagnosticsPath = path => DIAGNOSTICS.test(storeCanon(path));
+// Ours' lines, then theirs' lines that ours lacks, in their order (each file has one appender, so nothing reorders).
+function unionLines(mine, other) {
+  const text = buffer => (buffer ? buffer.toString("utf8") : "");
+  const ours = text(mine).split("\n").filter(Boolean), seen = new Set(ours), out = [...ours];
+  for (const line of text(other).split("\n").filter(Boolean)) if (!seen.has(line)) { seen.add(line); out.push(line); }
+  return Buffer.from(out.length ? `${out.join("\n")}\n` : "", "utf8");
+}
 const DERIVED = (path, base = undefined) => {
   const canon = storeCanon(path);
-  return [1, 2].some(layout => within(canon, storePath(layout, "index")) && canon.endsWith(".json") || canon === storePath(layout, "members"))
+  return diagnosticsPath(path) || [1, 2].some(layout => within(path, storePath(layout, "index")) && canon.endsWith(".json") || storeCanon(storePath(layout, "members")) === canon)
     || (base === null && SEED.some(pattern => pattern.test(canon))) || (currentLayout() === 2 && inLayout(canon, 1));
 };
 // Store files that only say what a device or an account knows (read marks, open tabs, device records, anchors, index
@@ -772,7 +791,7 @@ class SyncEngine {
     const changed = await this.git.fields(["diff", "--name-only", "-z", before, "HEAD"]);
     if (changed.length) {
       await this.hooks.afterIntegrate?.({ changed, before, git: this.git });
-      if (changed.some(path => [1, 2].some(layout => storeCanon(path).startsWith(`${storePath(layout, "conflicts")}/`)))) this.hooks.onConflicts?.();
+      if (changed.some(path => [1, 2].some(layout => within(path, storePath(layout, "conflicts"))))) this.hooks.onConflicts?.();
     }
     return changed;
   }
@@ -826,7 +845,7 @@ class SyncEngine {
   async present(rev, path) { return (await this.git.run(["cat-file", "-e", `${rev}:${path}`], { ok: [0, 1, 128] })).code === 0; }
   // Whether a commit has the store's layout marker, under either spelling of the store root.
   async storeMarker(rev) {
-    const rest = MARKER.slice(MARKER.indexOf("/"));
+    const marker = markerPath(), rest = marker.slice(marker.indexOf("/"));
     for (const top of AGENT_FOLDERS.store) if (await this.present(rev, `${top}${rest}`)) return true;
     return false;
   }
@@ -871,6 +890,8 @@ class SyncEngine {
     const markerOurs = await this.storeMarker(ours), markerTheirs = await this.storeMarker(theirs), moved = markerOurs || markerTheirs;
     const derived = (path, base) => { try { return (moved && inLayout(storeCanon(path), 1)) || Boolean(this.settings.derived?.(path, base)); } catch { return false; } };
     const merge = async (path, base, mine, other, mode) => {
+      // Append-only diagnostics: both sides' lines, nothing recorded.
+      if (diagnosticsPath(path)) { if (mine === null && other === null) await drop(path); else await put(path, unionLines(mine, other), mode); return; }
       const theirsLogin = await author(theirs, path);
       const result = mergeFile({ path, base, ours: mine, theirs: other, theirsLogin, now: new Date(at) });
       if (derived(path, base) && (result.conflicts.length || result.copies.length)) {
