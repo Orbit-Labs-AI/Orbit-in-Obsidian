@@ -15,6 +15,7 @@ Split Explorer 更名为 **Orbit Split View**：用三个窗格代替成堆的�
 
 ### 新增
 
+- **供其他插件使用的各栏文件夹。** `api.paneFolders()` 在三栏布局中返回各栏一级文件夹路径 `{ upper, middle, agent }`（否则为 `null`），设置变化时触发工作区事件 `orbit-split-view:changed`；Orbit Diagrams 的文件夹图使用这两者。
 - **收起智能体栏。** 智能体栏那一行中的机器人是一个按钮，可把该栏收起到只剩这一行，再次点击恢复原来的高度；按设备保存（本地存储 `split-explorer-agent-folded`），在共享布局和各栏自动纠正后保持不变，该栏不会关闭。
 - **隐藏的文件类型**（团队设置 `hiddenExtensions`，扩展名不带点，默认为空）：这些类型的文件不出现在任何栏和列表中，例如在显示所有类型文件的仓库中用 `json` 隐藏 Orbit Collab 的 `orbit-member-folder.json`。搜索、快速切换和链接不受影响。
 - **新的在前**（团队设置 `newestFirst`，默认开启）：在每个栏和列表中，在文件夹之间、以及文件之间，名称以日期开头（YYYY-MM-DD、YYYYMMDD 或 YYYY-MM）的项目按从新到旧排列，例如会议记录和迭代记录；其他名称保持 Obsidian 的顺序。

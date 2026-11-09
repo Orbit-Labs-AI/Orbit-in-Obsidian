@@ -15,6 +15,7 @@ Split Explorer becomes **Orbit Split View**: three panes instead of a pile of to
 
 ### Added
 
+- **Pane folders for other plugins.** `api.paneFolders()` returns `{ upper, middle, agent }` top-level folder paths in the Panes layout (else `null`), and the workspace event `orbit-split-view:changed` fires when the settings change; Orbit Diagrams' folder maps use both.
 - **Fold the Agent pane.** The robot on the Agent pane's row is a button that folds the pane to that row and unfolds it to its earlier height; kept per device (local storage `split-explorer-agent-folded`), kept through shared layouts and the panes' repair, and the leaf stays open.
 - **Hidden file types** (team setting `hiddenExtensions`, extensions without the dot, empty by default): files of those types are not listed in any pane or list, for example `json` for Orbit Collab's `orbit-member-folder.json` in vaults that show all file types. Search, the quick switcher and links are unchanged.
 - **Newest first** (team setting `newestFirst`, on): among folders and among files, names that begin with a date (YYYY-MM-DD, YYYYMMDD or YYYY-MM) are listed newest first in every pane and list, such as meeting notes and iteration records; other names keep Obsidian's order.

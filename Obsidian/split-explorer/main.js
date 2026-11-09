@@ -2330,6 +2330,9 @@ class SplitExplorerPlugin extends Plugin {
         return state ? state.kind === 'record' : null;
       },
       kindOf: (path) => this.apiKind(path)?.kind ?? null,
+      // Read-only, for folder maps (Orbit Diagrams): in the Panes layout, the top-level folder paths of each pane,
+      // { upper, middle, agent }; null in another layout or while the split is off. Not versioned: check that it exists.
+      paneFolders: () => this.apiPaneFolders(),
     });
 
     this.historyCache = null;            // the entries of every history file, newest first, until one changes
@@ -3473,6 +3476,16 @@ class SplitExplorerPlugin extends Plugin {
     return Boolean(list?.length) && file instanceof TFile && list.includes(String(file.extension).toLowerCase());
   }
 
+  // The top-level folders of each pane, for other plugins; Agent lists the top-level folders whose own section is Agent.
+  apiPaneFolders() {
+    if (!this.isPanes() || !this.splitActive) return null;
+    const paths = (pane) => this.paneFolders(pane).map(({ folder }) => folder.path);
+    const agent = this.app.vault.getRoot().children
+      .filter((item) => item instanceof TFolder && !isHiddenPath(item.path) && this.classifier.sectionOf(item) === AGENT)
+      .map((folder) => folder.path).sort((a, b) => a.localeCompare(b));
+    return { upper: paths('upper'), middle: paths('middle'), agent };
+  }
+
   // Marks a listed row that is a record or an audit item (or a folder of them), and unmarks an ordinary one.
   markKind(item, section) {
     const el = item?.el;
@@ -4369,6 +4382,7 @@ class SplitExplorerPlugin extends Plugin {
     if (!sameLines(hidden, this.settings.hidden) || showHidden !== this.settings.showHidden) await this.syncHidden();
     if (layout !== this.settings.layout) await this.applyLayout();
     else if (switcher !== this.settings.switcher && this.isPanes() && !this.splitOff) await this.ensurePanes();   // the middle pane follows its folders
+    this.app.workspace?.trigger?.('orbit-split-view:changed');   // folder maps (Orbit Diagrams) draw the panes again
     return saved;
   }
 
@@ -5054,6 +5068,7 @@ class SplitExplorerPlugin extends Plugin {
     if (before.layout !== next.layout) await this.applyLayout();
     else if (before.position !== next.position) await this.placeAgentSection();
     else if (before.switcher !== next.switcher && this.isPanes() && !this.splitOff) await this.ensurePanes();
+    this.app.workspace?.trigger?.('orbit-split-view:changed');
     this.redrawSettings();
   }
 

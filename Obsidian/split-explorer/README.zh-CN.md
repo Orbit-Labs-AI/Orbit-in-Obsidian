@@ -304,7 +304,7 @@ npm test
 
 - 拖放由插件执行：它通过文件列表的行（`fileItems`，已对照 Obsidian 1.14.4 核实）找到指针下方的文件夹，并用 Obsidian 的文件管理器移动项目。没有这些行时，拖放交给 Obsidian，此时只会移动项目，不改变分区，也不记入历史。
 - 标题栏的 **新建笔记** 和 **新建文件夹** 按钮通过包装文件列表的 `createAbstractFile`（已对照 Obsidian 1.14.5 核实）在点击这两个按钮时改变新建位置；没有这个方法时由 Obsidian 决定位置。
-- 其他插件可以查询某个路径属于哪个区：`app.plugins.plugins['orbit-split-explorer'].api.sectionOf(path)` 返回 `'human'`、`'agent'`，路径不是仓库路径时返回 `null`。尚不存在的路径按它的规则或最近的已有文件夹决定。分区关闭时仍按分类结果回答。`api.isRecord(path)` 返回某个路径是不是[记录](#记录与-ai-审计)（`true` 或 `false`，路径不是仓库路径时为 `null`），`api.kindOf(path)` 返回 `'record'`、`'audit'` 或 `null`（普通项目，或不是仓库路径）；`api.version` 为 3。
+- 其他插件可以查询某个路径属于哪个区：`app.plugins.plugins['orbit-split-explorer'].api.sectionOf(path)` 返回 `'human'`、`'agent'`，路径不是仓库路径时返回 `null`。尚不存在的路径按它的规则或最近的已有文件夹决定。分区关闭时仍按分类结果回答。`api.isRecord(path)` 返回某个路径是不是[记录](#记录与-ai-审计)（`true` 或 `false`，路径不是仓库路径时为 `null`），`api.kindOf(path)` 返回 `'record'`、`'audit'` 或 `null`（普通项目，或不是仓库路径）；`api.version` 为 3。`api.paneFolders()`（只读，供 Orbit Diagrams 的文件夹图使用）在三栏布局中返回各栏一级文件夹的路径 `{ upper, middle, agent }`，其他情况下返回 `null`；Split View 的设置变化时会触发工作区事件 `orbit-split-view:changed`。
 - 某栏选中的文件夹之所以成为该栏的根，是因为插件把它的内容作为仓库根目录的内容返回，Obsidian 1.15.0 和 1.14.4 随后把它们列在根层级。三栏布局中，Obsidian 自带的标题栏按钮由样式隐藏；其他插件加在那里的按钮也会一起隐藏。“更多”菜单调用文件列表自己的排序、折叠和自动定位方法。
 - 由使用两个列表的设备或旧版本写入的共享工作区布局（例如 Orbit Sync 的团队布局）可能缺少中栏，或带来第二个智能体列表；应用后约一秒，各栏会被纠正。不认识中栏的旧版本会把它显示为空的“插件不再活动”标签页。
 - 三栏布局中没有显示整个人工区的单一列表：每个人工区项目都在上栏或中栏中。
