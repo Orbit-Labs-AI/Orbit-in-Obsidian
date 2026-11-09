@@ -225,6 +225,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (config && !globalThis[RELOADING]) window.setTimeout(() => {
       if (globalThis[RELOADING] || app.plugins?.plugins?.[id] || (!plugin._userDisabled && app.plugins?.enabledPlugins?.has(id))) return;
       void Promise.resolve(config.suspendAppearance?.()).catch(() => {});
+      // Its managed pre-commit hook must not outlive it.
+      void Promise.resolve(config.removeHook?.()).catch(() => {});
     }, 1000);
     if (saved && !globalThis[RELOADING]) window.setTimeout(() => {
       if (globalThis[RELOADING] || app.plugins?.plugins?.[id] || (!plugin._userDisabled && app.plugins?.enabledPlugins?.has(id))) return;
@@ -474,7 +476,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   // Obsidian Git takes this device back: it would commit a member's own appearance as the team's, so the team's file
   // returns first (the overrides stay stored for when Orbit Sync syncs again).
-  async releaseObsidianGit() { try { await this.configSync?.suspendAppearance?.(); } catch { /* The file stays as it is. */ } this.claimed = false; this.markActive(); await restoreObsidianGit(this.app, this.localStore()); }
+  async releaseObsidianGit() { try { await this.configSync?.suspendAppearance?.(); } catch { /* The file stays as it is. */ } try { await this.configSync?.removeHook?.(); } catch { /* Best effort. */ } this.claimed = false; this.markActive(); await restoreObsidianGit(this.app, this.localStore()); }
   // Whether Orbit Sync has Obsidian Git's role on this device: its engine runs and the takeover holds (claimed in this
   // session, or Obsidian Git's earlier timers are kept in device.json).
   syncsDevice() {

@@ -40,7 +40,18 @@ const SUMMARY_MS = 30 * 60000;
 // Reasons that always run a full status; MANUAL ones also commit waiting store-state changes at once.
 const FORCED = new Set(["startup", "manual", "resume", "lock removed"]), MANUAL = new Set(["manual", "resume"]);
 // Text for diagnostics without credentials: a remote URL with a user or token loses it.
-const scrubSecrets = text => String(text || "").replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, "$1***@").slice(0, 2000);
+// Text for diagnostics without local details: URL credentials, the vault's and the home folder's absolute paths (as
+// <vault> and ~) and e-mail addresses go.
+function scrubText(text, roots = []) {
+  let value = String(text || "").replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, "$1***@");
+  for (const [root, label] of roots) {
+    if (!root || root.length < 2) continue;
+    for (const form of new Set([root, root.replace(/\\/g, "/")])) value = value.split(form).join(label);
+  }
+  return value.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<email>").slice(0, 2000);
+}
+const homeDir = () => { try { return require("node:os").homedir(); } catch { return ""; } };
+const scrubSecrets = text => scrubText(text);
 // While the note in front is "hot" (another member changed it in the last minutes or is editing it), the fetch timer runs
 // this often instead of every fetchMs. Only the delay after a successful cycle is shortened; backoffs stay as they are.
 const HOT_MS = 3000;
@@ -63,10 +74,12 @@ function unionLines(mine, other) {
   for (const line of text(other).split("\n").filter(Boolean)) if (!seen.has(line)) { seen.add(line); out.push(line); }
   return Buffer.from(out.length ? `${out.join("\n")}\n` : "", "utf8");
 }
+// The store catalog (store-catalog.js), rewritten by the maintainers' devices whenever it differs.
+const CATALOG = /^(?:collaboration|Agent\/collaboration)\/catalog\.json$/;
 const DERIVED = (path, base = undefined) => {
   const canon = storeCanon(path);
   return diagnosticsPath(path) || [1, 2].some(layout => within(path, storePath(layout, "index")) && canon.endsWith(".json") || storeCanon(storePath(layout, "members")) === canon)
-    || (base === null && SEED.some(pattern => pattern.test(canon))) || (currentLayout() === 2 && inLayout(canon, 1));
+    || CATALOG.test(canon) || (base === null && SEED.some(pattern => pattern.test(canon))) || (currentLayout() === 2 && inLayout(canon, 1));
 };
 // Store files that only say what a device or an account knows (read marks, open tabs, device records, anchors, index
 // snapshots, observation history, diagnostics). Plugins rewrite them after every pull, which made a third of TeamHub's
@@ -75,6 +88,8 @@ const DERIVED = (path, base = undefined) => {
 const LAZY = /^(?:collaboration\/(?:state\/(?:accounts|devices|anchors|index)|log\/(?:history|diagnostics))|Agent\/collaboration\/(?:accounts|devices|anchors|index|history))\//;
 const lazyPath = path => LAZY.test(storeCanon(path));
 const LAZY_MS = 60000;
+const HELD_MAX = 500;
+const HELD_DELETE = "deleted together with a move the maintainers manage; stays until the move is settled";
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 // Executable binaries (and macOS .app bundles) are never committed when new: they are tool output, not team content.
 const EXECUTABLE = /\.(exe|dll|msi|dmg|pkg|so|dylib)$/i, APP_BUNDLE = /(^|\/)[^/]+\.app\/Contents\//i;
@@ -439,8 +454,9 @@ class SyncEngine {
     if (key === this.lastFailure) return;
     this.lastFailure = key;
     try {
-      if (error) this.log.error?.(event, { name: String(error?.name || "Error"), message: scrubSecrets(error?.message || error), code: error?.code ?? undefined }, { ...data, stderr: scrubSecrets(error?.stderr || "").slice(0, 300) });
-      else this.log.warn?.(event, data);
+      const roots = [[this.root, "<vault>"], [this.gitDir, "<git>"], [homeDir(), "~"]], scrub = value => scrubText(value, roots);
+      if (error) this.log.error?.(event, { name: String(error?.name || "Error"), message: scrub(error?.message || error), code: error?.code ?? undefined }, { ...data, args: scrub(data?.args || ""), stderr: scrub(error?.stderr || "").slice(0, 300) });
+      else this.log.warn?.(event, { ...data, message: data?.message === undefined ? undefined : scrub(data.message) });
     } catch { /* Diagnostics only. */ }
   }
 
@@ -590,11 +606,20 @@ class SyncEngine {
     // Cleared before Git looks, so an event during the status marks the next cycle again.
     this.dirty = false; this.lastFull = this.clock.now();
     const entries = parseStatus(await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"]));
-    if (!entries.length) { if (this.state.skipped.length) this.set({ skipped: [] }); this.lazySince = 0; return 0; }
+    if (!entries.length) { if (this.state.skipped.length) this.set({ skipped: [] }); this.lazySince = 0; await this.pruneHeld(new Set()); return 0; }
     // Tracked means in HEAD: anything only staged (agents' `git add`, Obsidian Git's views) passes the same checks.
     const tracked = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD"], { ok: [0, 128] })), lower = new Map();
     const dotFolders = new Set();
     for (const path of tracked) { lower.set(path.toLowerCase(), path); const slash = path.indexOf("/"); if (slash > 0 && path[0] === ".") dotFolders.add(path.slice(0, slash)); }
+    // Folder spellings Git already has (lowercase prefix → spelling): a new file is staged under them, so a folder renamed
+    // only in case (attachments/ → Attachments/) never becomes two folders in Git on a device whose disk kept the old name.
+    let folders = null;
+    const folderMap = () => {
+      if (folders) return folders;
+      folders = new Map();
+      for (const path of tracked) { const parts = path.split("/"); for (let index = 1; index < parts.length; index++) { const prefix = parts.slice(0, index).join("/"), key = prefix.toLowerCase(); if (!folders.has(key)) folders.set(key, prefix); } }
+      return folders;
+    };
     const candidates = new Map(), skipped = [];
     for (const entry of entries) {
       if (UNMERGED.has(entry.x + entry.y)) continue;
@@ -603,10 +628,21 @@ class SyncEngine {
       for (const item of items) {
         // The source of a rename whose new name is not synced stays as it is in this commit.
         if (item.source && skipped.some(other => other.path === entry.path)) { skipped.push({ path: item.path, reason: "renamed to a name that is not synced" }); continue; }
-        const path = item.path;
+        let path = item.path;
         if (path.endsWith("/") || candidates.has(path)) continue;
         const added = !tracked.has(path) && item.x !== "D", deleted = item.y === "D" || (item.x === "D" && item.y === " ");
         let reason = added ? invalidName(path) || unsharedName(path, dotFolders) : "";
+        if (!reason && added && path.includes("/")) {
+          const spelled = this.spellFolders(path, folderMap());
+          if (spelled !== path) {
+            // Only when both spellings name the same file (a case-insensitive disk); otherwise it is a second folder.
+            let same = false;
+            try { const [a, b] = [await this.fs.stat(this.workFile(path)), await this.fs.stat(this.workFile(spelled))]; same = a.ino === b.ino && a.dev === b.dev; } catch { same = false; }
+            if (same && !candidates.has(spelled)) { if (item.x !== "?") await this.git.run(["rm", "--cached", "-q", "--ignore-unmatch", "--", path]).catch(() => {}); path = spelled; }
+            else reason = "folder name differs from an existing folder only in letter case";
+          }
+          if (!reason) { const parts = path.split("/"); for (let index = 1; index < parts.length; index++) { const prefix = parts.slice(0, index).join("/"); if (!folders.has(prefix.toLowerCase())) folders.set(prefix.toLowerCase(), prefix); } }
+        }
         if (!reason && added) {
           const other = lower.get(path.toLowerCase());
           if (other && other !== path) reason = "name differs from another file only in letter case";
@@ -621,7 +657,11 @@ class SyncEngine {
     }
     // Protected paths on a member's device (protection.js): kept aside and restored, or held in place.
     let guard = null;
-    try { guard = this.hooks.protection ? await this.hooks.protection() : null; } catch { guard = null; }
+    let guardFailed = false;
+    try { guard = this.hooks.protection ? await this.hooks.protection() : null; } catch { guard = null; guardFailed = true; }
+    if (!guard?.rules && !guardFailed) await this.dropHeldDeletes();
+    else this.heldDropped = false;
+    if (guard?.rules && !candidates.size) await this.pruneHeld(new Set());
     if (guard?.rules && candidates.size) {
       const held = await this.step("protect", () => this.protect(candidates, tracked, guard));
       skipped.push(...held);
@@ -678,23 +718,41 @@ class SyncEngine {
   // Changed or deleted files inside a protected path: the member's version goes to .git/orbit-sync/kept/<UTC time>/<path>
   // (never deleted automatically) and the team's version comes back from HEAD. New files there move to the same place. A
   // top-level folder that is gone (deleted or renamed) comes back from HEAD; a copy that a rename left inside another folder
-  // moves aside as well. New top-level files and folders stay where they are, uncommitted. guard.hold (the role is not
-  // known yet): protected changes are only held, nothing is restored. Returns the held paths as skipped entries.
-  // Nothing is restored unless its version was kept first.
+  // moves aside as well. New top-level files and folders stay where they are, uncommitted. A move whose destination is
+  // refused is refused as a whole: the source (found by content) comes back from HEAD; when no source matches, every
+  // deletion of the cycle is held. guard.hold (the role is not known yet): protected changes are only held, nothing is
+  // restored. Returns the held paths as skipped entries. Nothing is restored unless its version was kept first, and a
+  // restore that fails holds the path instead of stopping the cycle.
   async protect(candidates, tracked, guard) {
     const rules = guard.rules, restore = [], aside = [], held = [];
     const lower = value => value.toLowerCase(), headTops = new Set([...tracked].map(path => lower(topOf(path))));
     const gone = new Map();
     const topGone = async top => { const key = lower(top); if (!gone.has(key)) gone.set(key, !(await this.exists(this.workFile(top)))); return gone.get(key); };
     const deletedOf = item => item.y === "D" || (item.x === "D" && item.y === " ");
+    this.loopHeld ||= new Map();
+    await this.loadHeldDeletes();
+    const heldBefore = JSON.stringify([...this.holdDeletes]);
+    // A looping path stays held until HEAD's version of it changes (or the session ends).
+    const loopPaths = [...candidates.keys()].filter(path => this.loopHeld.has(path));
+    if (loopPaths.length) {
+      const blobs = await this.headBlobs(loopPaths);
+      for (const path of loopPaths) {
+        const now = blobs.get(path) || "", stored = this.loopHeld.get(path);
+        if (stored === null) this.loopHeld.set(path, now);
+        else if (stored !== now) { this.loopHeld.delete(path); this.restores?.delete(path); }
+      }
+    }
+    // A held deletion ends when its path is back on disk or HEAD no longer has it (no deleted candidate any more).
+    for (const path of [...this.holdDeletes.keys()]) { const item = candidates.get(path); if (!item || !deletedOf(item) || !tracked.has(path)) this.holdDeletes.delete(path); }
     for (const item of candidates.values()) {
       const path = item.path, inHead = tracked.has(path), deleted = deletedOf(item);
       if (isProtected(path, rules)) {
-        if (guard.hold || this.looping(path)) held.push({ path, reason: guard.hold ? "managed by the maintainers" : "managed by the maintainers; it keeps changing on this device, so it stays uncommitted" });
+        if (guard.hold || this.loopHeld.has(path)) held.push({ path, reason: guard.hold ? "managed by the maintainers" : "managed by the maintainers; it keeps changing on this device, so it stays uncommitted" });
         else if (inHead) restore.push({ path, deleted });
         else aside.push(path);
         continue;
       }
+      if (this.holdDeletes.has(path)) { held.push({ path, reason: HELD_DELETE }); continue; }
       if (!rules.topLevel) continue;
       const top = topOf(path);
       if (!inHead && !headTops.has(lower(top))) held.push({ path, reason: "new top-level entry; only the maintainers add these", top: true });
@@ -712,18 +770,62 @@ class SyncEngine {
         if (restoredDeleted.some(old => path.endsWith(`/${old}`))) aside.push(item.path);
       }
     }
-    if (!restore.length && !aside.length && !held.length) return [];
-    const now = this.clock.now(), folder = keptFolder(now), keptRoot = this.gitFile(folder.split("/").join(nodePath.sep));
-    const target = path => nodePath.join(keptRoot, ...path.split("/"));
-    const kept = [], moved = [], failed = new Set();
-    for (const { path, deleted } of restore) {
-      if (deleted) continue;
-      try { await this.fs.mkdir(nodePath.dirname(target(path)), { recursive: true }); await this.fs.copyFile(this.workFile(path), target(path)); kept.push(path); }
-      catch (error) { if (error?.code !== "ENOENT") failed.add(path); }
+    // A refused destination is a refused move: the deleted source with the same content comes back from HEAD. Without a
+    // match the deletions of this cycle are held, so a moved note is never deleted for everyone.
+    const newlyHeld = [];
+    const refused = [...aside, ...held.filter(item => item.top).map(item => item.path)].filter(path => { const item = candidates.get(path); return item && !deletedOf(item); });
+    const settled = new Set([...restore.map(item => item.path), ...held.map(item => item.path), ...aside]);
+    const sources = [...candidates.values()].filter(item => tracked.has(item.path) && deletedOf(item) && !settled.has(item.path)).map(item => item.path);
+    if (refused.length && sources.length && !guard.hold) {
+      const hashes = await this.hashFiles(refused), blobs = await this.headBlobs(sources), bySha = new Map();
+      for (const path of sources) { const sha = blobs.get(path); if (sha) bySha.set(sha, [...(bySha.get(sha) || []), path]); }
+      let unmatched = false;
+      for (const path of refused) {
+        const list = bySha.get(hashes.get(path) || "");
+        if (list?.length) { const source = list.shift(); restore.push({ path: source, deleted: true }); settled.add(source); }
+        else unmatched = true;
+      }
+      if (unmatched) for (const path of sources) if (!settled.has(path)) { newlyHeld.push(path); held.push({ path, reason: HELD_DELETE }); settled.add(path); }
     }
-    const restoring = restore.map(item => item.path).filter(path => !failed.has(path));
-    if (restoring.length) await this.git.chunked(["checkout", "HEAD"], restoring);
-    for (const path of [...restoring, ...aside]) this.noteRestore(path, now);
+    const now = this.clock.now(), folder = keptFolder(now);
+    for (const path of newlyHeld) this.holdDeletes.set(path, { folder: `.git/${folder}`, at: new Date(now).toISOString() });
+    if (JSON.stringify([...this.holdDeletes]) !== heldBefore) await this.saveHeldDeletes();
+    if (!restore.length && !aside.length && !held.length) return [];
+    const keptRoot = this.gitFile(folder.split("/").join(nodePath.sep));
+    const target = path => nodePath.join(keptRoot, ...path.split("/"));
+    const kept = [], moved = [], failed = new Map(), copied = new Map();
+    // A kept copy identical to the previous kept copy of that path is not written again.
+    this.keptHash ||= new Map();
+    const changedPaths = restore.filter(item => !item.deleted).map(item => item.path);
+    const hashes = changedPaths.length ? await this.hashFiles(changedPaths) : new Map();
+    for (const path of changedPaths) {
+      try {
+        const stat = await this.fs.stat(this.workFile(path)), sha = hashes.get(path) || "";
+        if (!sha || this.keptHash.get(path) !== sha) {
+          await this.fs.mkdir(nodePath.dirname(target(path)), { recursive: true }); await this.fs.copyFile(this.workFile(path), target(path));
+          if (sha) this.keptHash.set(path, sha);
+        }
+        copied.set(path, { mtimeMs: stat.mtimeMs, size: stat.size }); kept.push(path);
+      } catch (error) { if (error?.code !== "ENOENT") failed.set(path, "managed by the maintainers; could not be kept aside"); }
+    }
+    // Changed again since the copy: nothing unkept is overwritten; the path waits for the next cycle.
+    for (const [path, before] of copied) {
+      try { const stat = await this.fs.stat(this.workFile(path)); if (stat.mtimeMs !== before.mtimeMs || stat.size !== before.size) failed.set(path, "managed by the maintainers; changed while it was kept aside"); }
+      catch { /* Deleted meanwhile: the checkout brings it back. */ }
+    }
+    const wanted = restore.map(item => item.path).filter(path => !failed.has(path));
+    for (const path of [...wanted, ...aside]) this.noteRestore(path, now);
+    const restoring = [];
+    for (let index = 0; index < wanted.length; index += 200) {
+      const chunk = wanted.slice(index, index + 200);
+      try { await this.git.chunked(["checkout", "HEAD"], chunk); restoring.push(...chunk); }
+      catch {
+        for (const path of chunk) {
+          try { await this.git.run(["checkout", "HEAD", "--", path]); restoring.push(path); }
+          catch { failed.set(path, "managed by the maintainers; could not be restored (locked or read-only)"); }
+        }
+      }
+    }
     for (const path of aside) {
       try {
         await this.fs.mkdir(nodePath.dirname(target(path)), { recursive: true });
@@ -731,10 +833,11 @@ class SyncEngine {
         catch { await this.fs.copyFile(this.workFile(path), target(path)); await this.fs.unlink(this.workFile(path)); }
         moved.push(path);
         await this.removeEmptyParents(path);
-      } catch (error) { if (error?.code !== "ENOENT") failed.add(path); }
+      } catch (error) { if (error?.code !== "ENOENT") failed.set(path, "managed by the maintainers; could not be kept aside"); }
     }
-    if (moved.length) await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], moved);
-    for (const path of failed) held.push({ path, reason: "managed by the maintainers; could not be kept aside" });
+    // Every refused new path leaves the index, also one that was staged and then deleted.
+    if (aside.length) { try { await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], aside); } catch { for (const path of aside) failed.set(path, "managed by the maintainers; could not be kept aside"); } }
+    for (const [path, reason] of failed) if (!held.some(item => item.path === path)) held.push({ path, reason });
     for (const path of [...restore.map(item => item.path), ...aside, ...held.map(item => item.path)]) candidates.delete(path);
     // New top-level entries stay and come up again every cycle: each is reported once per session.
     this.reportedTop ||= new Set();
@@ -746,27 +849,96 @@ class SyncEngine {
       this.set({ kept: { at: now, folder: report.folder, count: report.count, paths: [...restoring, ...moved, ...top].slice(0, 20) } });
       try {
         if (refusedCount) this.log?.info?.("protect.kept", { count: refusedCount, restored: restoring.length, moved: moved.length, folder: report.folder, paths: [...restoring, ...moved].slice(0, 20) }, { keep: true });
-        if (top.length && !top.every(path => this.reportedTop.has(path))) this.log?.info?.("protect.toplevel", { count: top.length, tops: [...new Set(top.map(topOf))].slice(0, 20) }, { keep: true });
+        if (newTop.length) this.log?.info?.("protect.toplevel", { count: top.length, tops: [...new Set(top.map(topOf))].slice(0, 20) }, { keep: true });
       } catch { /* Diagnostics only. */ }
       try { this.hooks.onProtected?.(report); } catch { /* The notice is a courtesy; the files are already safe. */ }
       for (const path of top) this.reportedTop.add(path);
     }
+    if (failed.size) { try { this.log?.warn?.("protect.failed", { count: failed.size, paths: [...failed.keys()].slice(0, 20) }); } catch { /* Diagnostics only. */ } }
     return held.map(({ path, reason }) => ({ path, reason }));
   }
+  // `path` with each folder segment spelled as Git already spells that folder (the file name stays as it is).
+  spellFolders(path, folders) {
+    const parts = path.split("/"), name = parts.pop();
+    let out = [];
+    for (const part of parts) { const known = folders.get([...out, part].join("/").toLowerCase()); out = known ? known.split("/") : [...out, part]; }
+    return [...out, name].join("/");
+  }
+  // Held deletions survive a restart: .git/orbit-sync/held-deletes.json, {schema: 1, entries: [{path, folder, at}]} with the
+  // kept-aside folder of the refused move each belongs to; read once per engine, written when the set changes, at most
+  // HELD_MAX entries (newest kept). Kept copies are never deleted.
+  heldFile() { return this.gitFile(nodePath.join("orbit-sync", "held-deletes.json")); }
+  async loadHeldDeletes() {
+    if (this.holdDeletes) return;
+    this.holdDeletes = new Map();
+    try {
+      await this.locate();
+      const value = JSON.parse(await this.fs.readFile(this.heldFile(), "utf8"));
+      for (const entry of Array.isArray(value?.entries) ? value.entries : []) {
+        if (typeof entry?.path === "string" && entry.path) this.holdDeletes.set(entry.path, { folder: String(entry.folder || ""), at: String(entry.at || "") });
+      }
+    } catch { /* No file yet. */ }
+  }
+  async saveHeldDeletes() {
+    try {
+      await this.locate();
+      const entries = [...this.holdDeletes].map(([path, value]) => ({ path, ...value })).slice(-HELD_MAX);
+      if (entries.length < this.holdDeletes.size) this.holdDeletes = new Map(entries.map(({ path, folder, at }) => [path, { folder, at }]));
+      if (!entries.length) { await this.fs.unlink(this.heldFile()).catch(() => {}); return; }
+      await this.fs.mkdir(nodePath.dirname(this.heldFile()), { recursive: true });
+      await this.fs.writeFile(this.heldFile(), JSON.stringify({ schema: 1, entries }, null, 2) + "\n");
+    } catch (error) { try { this.log?.warn?.("protect.held-write-failed", { error: scrubText(error?.message || error, [[this.root, "<vault>"], [homeDir(), "~"]]).slice(0, 200) }); } catch { /* Diagnostics only. */ } }
+  }
+  // Held deletions whose path is no longer deleted (back on disk, or gone from HEAD) end; `deleted` holds the paths that
+  // still are.
+  async pruneHeld(deleted) {
+    if (!this.holdDeletes?.size) { if (this.holdDeletes) return; await this.loadHeldDeletes(); if (!this.holdDeletes.size) return; }
+    let changed = false;
+    for (const path of [...this.holdDeletes.keys()]) if (!deleted.has(path)) { this.holdDeletes.delete(path); changed = true; }
+    if (changed) await this.saveHeldDeletes();
+  }
+  // A device that runs without member protection (a maintainer's, or no protection.json) settles nothing by holding: its
+  // held deletions are dropped once.
+  async dropHeldDeletes() {
+    if (this.heldDropped) return;
+    this.heldDropped = true;
+    await this.loadHeldDeletes();
+    if (!this.holdDeletes.size) return;
+    this.holdDeletes.clear();
+    await this.saveHeldDeletes();
+  }
+  // HEAD's blob of each path: Map path → sha (absent when HEAD has none).
+  async headBlobs(paths) {
+    const out = new Map();
+    for (let index = 0; index < paths.length; index += 200) {
+      const text = await this.git.text(["ls-tree", "-z", "HEAD", "--", ...paths.slice(index, index + 200)], { ok: [0, 128] });
+      for (const entry of text.split("\0")) { const match = /^\d+ blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry); if (match) out.set(match[2], match[1]); }
+    }
+    return out;
+  }
+  // The blob each working file would become (Git's filters applied): Map path → sha; unreadable files are left out.
+  async hashFiles(paths) {
+    const out = new Map(), list = paths.filter(path => !/[\r\n]/.test(path));
+    if (!list.length) return out;
+    try {
+      const shas = (await this.git.text(["hash-object", "--stdin-paths"], { input: Buffer.from(list.map(path => `${path}\n`).join(""), "utf8") })).split("\n").filter(Boolean);
+      if (shas.length === list.length) { list.forEach((path, index) => out.set(path, shas[index])); return out; }
+    } catch { /* One unreadable file fails the batch: one by one below. */ }
+    for (const path of list) { try { out.set(path, (await this.git.trimmed(["hash-object", "--", path])) || ""); } catch { /* Left out. */ } }
+    return out;
+  }
   // Convergence guard: a protected file that comes back changed again and again (a plugin or tool rewriting it) is held
-  // from the third time in ten minutes on, instead of being restored and kept aside every few seconds.
+  // from the third time in ten minutes on, until HEAD's version of it changes or the session ends.
   noteRestore(path, now) {
-    this.restores ||= new Map();
+    this.restores ||= new Map(); this.loopHeld ||= new Map();
     const times = (this.restores.get(path) || []).filter(at => now - at < 600000);
     times.push(now); this.restores.set(path, times);
+    if (times.length >= 3 && !this.loopHeld.has(path)) {
+      this.loopHeld.set(path, null);
+      try { this.log?.warn?.("protect.loop", { path, count: times.length }); } catch { /* Diagnostics only. */ }
+    }
   }
-  looping(path) {
-    const times = (this.restores?.get(path) || []).filter(at => this.clock.now() - at < 600000);
-    if (times.length < 3) return false;
-    this.loopReported ||= new Set();
-    if (!this.loopReported.has(path)) { this.loopReported.add(path); try { this.log?.warn?.("protect.loop", { path, count: times.length }); } catch { /* Diagnostics only. */ } }
-    return true;
-  }
+  looping(path) { return Boolean(this.loopHeld?.has(path)); }
   // Removes the folders a move emptied, from the deepest up; a folder that still holds anything stops it.
   async removeEmptyParents(path) {
     const parts = path.split("/").slice(0, -1);
@@ -970,4 +1142,4 @@ class SyncEngine {
   }
 }
 
-module.exports = { SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, loginOf, versionAtLeast, PAUSE, HOT_MS, DERIVED, unsharedName };
+module.exports = { scrubText, SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, loginOf, versionAtLeast, PAUSE, HOT_MS, DERIVED, unsharedName };
