@@ -61,6 +61,10 @@ Identity 实例化运行中的协作日志、工作区服务和本地 **Reminder
 | `editing.js` | [编辑会话（英文）](CONTRACT.md#editing-sessions-and-presence)：`Orbit-Editing` 提交尾注，以及 Orbit Sync（发送方、在线状态）和 Notify 动态（接收方）共用的暂缓、过期、分组和在线时长。 |
 | `git-history.js`、`activity.js` | Orbit Notify 动态背后的只读 Git 历史读取器和动态分类器；它把提交分组为编辑改动（`groupChanges`），让每台设备得出相同的动态行。`activity.js` 只打包进 Orbit Notify；`git-history.js` 也打包进 Identity，用于审阅时间线。 |
 | `canvas.js`、`bases-view.js` | 白板快照及可选 Bases 视图。 |
+| `diagnostics.js` | 套件的[诊断记录（英文）](CONTRACT.md#diagnostics)：每个应用一个汇集器（`app.orbitDiagnostics`），以 JSON Lines 收集所有插件的错误、警告和慢操作，不含笔记文本；由 Identity 写入存储中的 `log/diagnostics/<YYYY-MM>/<账号>--<设备>.jsonl`。 |
+| `store-catalog.js` | [存储目录（英文）](CONTRACT.md#store-catalog)（`catalog.json`）：供智能体使用，列出存储中的每个位置及其格式、格式版本、写入者和保留方式。只打包进 Orbit Identity。 |
+| `vault-paths.js` | 团队仓库中[智能体文件夹的名称（英文）](CONTRACT.md#agent-folder-names)（`Tools/`、`Guides/`、`Memory/` 等及其旧的小写名称），按仓库中实际存在的拼写解析。 |
+| `schedule.js` | `frameBatched`：一次变化会触发多个事件，视图对它们只在每个动画帧重绘一次。 |
 | `i18n.js`、`locales/` | 以英文文字为键、默认中文的界面词典；最先查找 `ui-dialogs.js`，第一个含有该键的词典生效。 |
 | `agent.mjs`、`build.mjs` | 本地 Agent CLI 桥接及构建器。 |
 
@@ -176,7 +180,8 @@ Agent 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一收件箱�
 | `Agent/collaboration/flags/` | 不含内容的记录标记；`archived` 把一项决策设为只读并单独列出，直到其所有者取消归档；`tiebreak`（决策格式 2）记录拍板成员对平票投票的选择。2026-10-21 之前的构建会忽略此文件夹。 |
 | `Agent/collaboration/team.json` | 团队设置：拍板成员和决策格式；每位成员都准备好后，由维护者切换到格式 2（见[团队设置](CONTRACT.md#team-settings-and-decision-format-2)）。文件指定了拍板成员时，只有该成员可以修改它。文件缺失或无效时使用格式 1，并沿用本设备上一次读到的有效拍板成员（从未读到过时不指定）；文件缺失期间，只有该拍板成员可以重新写入它。 |
 | `Agent/collaboration/devices/` | 每台成员设备一条就绪记录（`<login>--<device>.json`：登录名、设备 ID、版本、决策格式、时间），记录缺失或版本变化时由 Identity 写入。 |
-| `Agent/collaboration/index/` | 按观察者生成的派生 Markdown 快照，包含原文上下文。 |
+| `Agent/collaboration/index/` | 0.1.0 之前的版本按观察者写入的派生快照，包含原文上下文；从 0.1.0 起，每台设备把自己的快照保存在 `<配置目录>/plugins/orbit-identity/index/`，只读取这个文件夹（[索引快照（英文）](CONTRACT.md#index-snapshots-and-observation-history)）。 |
+| `Agent/collaboration/diagnostics/`、`catalog.json`（结构 2：`log/diagnostics/`、`catalog.json`） | 从 0.1.0 起的[诊断记录（英文）](CONTRACT.md#diagnostics)（每台设备每月一个 JSON Lines 文件），以及维护者设备写入的[存储目录（英文）](CONTRACT.md#store-catalog)。 |
 | `Agent/collaboration/accounts/` | [账号状态（英文）](CONTRACT.md#account-state)：`<login>/<namespace>--<device>.json`，只由文件名中的设备写入，读取时按“最新写入优先”合并。包括 Identity 的提醒回执（`identity`）、Notify 的已读、待办归档、快照和稍后提醒（`notify`），以及该账号打开的标签页（`workspace`）。不含内容，但每位成员都能读到。 |
 | `Agent/collaboration/releases/` | [发布记录（英文）](CONTRACT.md#release-records) `<tool>-v<version>.json`，安装某个版本时由维护者写入并提交；Notify 把每条记录变成一条动态和一条更新待办。 |
 | `Agent/collaboration/history/` | 仅追加的意图、完成和观察记录。各设备超过 30 天的记录会移入 `history/packs/`（正文和索引），见[历史记录协议（英文）](CONTRACT.md#index-snapshots-and-observation-history)。 |
@@ -199,7 +204,7 @@ Agent 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一收件箱�
 | `<config>/plugins/orbit-notify/data.json` | Orbit Notify 的通知状态（schema 3）：偏好（Orbit Sync 共享时是团队设置），以及本设备的投递回执、合并时间、Git 读取位置、动态格式和收件箱，不含笔记或评论文字。 |
 | Obsidian 本地存储 `orbit-notify-device` | Notify 在本机为该仓库保存的横幅测试回答、已迁移到账号状态的登录名，以及已显示待办的标题；不是文件。 |
 | `<config>/plugins/orbit-sync/device.json`、`config-state.json` | Orbit Sync 的本机设置、保存的 Obsidian Git 原值，以及设置同步的状态（包括受信任的维护者）；从不纳入 Git。 |
-| `tools/obsidian/sync.json`、`tools/obsidian/plugins/`、`tools/obsidian/layout.json` | Orbit Sync 的[团队设置（英文）](CONTRACT.md#team-settings)：同步策略、共享的插件设置值和维护者的侧栏布局（见[团队布局（英文）](CONTRACT.md#team-layout-and-account-tabs)）；只有维护者可以修改。 |
+| `<Tools>/obsidian/sync.json`、`<Tools>/obsidian/plugins/`、`<Tools>/obsidian/layout.json`、`<Tools>/obsidian/protection.json`（`Tools/` 或 `tools/`） | Orbit Sync 的[团队设置（英文）](CONTRACT.md#team-settings)：同步策略、共享的插件设置值、维护者的侧栏布局（见[团队布局（英文）](CONTRACT.md#team-layout-and-account-tabs)）和[受保护的路径（英文）](CONTRACT.md#protected-paths)；只有维护者可以修改。 |
 | `<config>/plugins/orbit-split-explorer/data.json` | Orbit Split View 的设置：Orbit Sync 共享时是团队设置，设备专属的 `author` 和 `history` 除外。 |
 | `<config>/plugins/orbit-diagrams/data.json` | Diagrams 的设置：Orbit Sync 共享时全部是团队设置。 |
 | Obsidian 本地存储 `orbit-identity-device` | 本设备的随机 ID，用作 `Agent/collaboration/devices/` 中就绪记录及本设备账号状态文件的名称；不是文件。 |

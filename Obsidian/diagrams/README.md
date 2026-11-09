@@ -49,6 +49,7 @@ Obsidian 1.15 replaced Mermaid with Pele. Pele reads Mermaid syntax (that of Mer
 - **The same proportions.** Diagrams are drawn with 14 px text, as before, and sequence diagrams name their actors once, at the top. A diagram's own front matter still overrides both.
 - **Pele fits diagrams itself.** A diagram wider than its space is laid out for that width (labels wrap; below 640 px a left-to-right flowchart turns top-down) and shrinks to fit. A shrunk diagram can be zoomed with Ctrl or ⌘ and the wheel, a pinch, a double-click or the zoom buttons, and dragged while zoomed. The size settings of the Mermaid version therefore do not apply and are hidden; their values are kept for devices that still run Obsidian 1.14.
 - **Buttons only when wanted.** Pele's zoom buttons and the full-size button form one small group at the top right of the diagram. It appears only while the pointer is over the diagram or the keyboard is in it, so it never covers a diagram that you are reading. On touch screens it stays, faint.
+- **Drawn when you reach them.** In a note, Pele draws a diagram only when it comes within 300 px of the visible part, so a long note opens faster; hover previews, canvases and printing draw at once. A visible diagram may appear one frame later than before.
 - **Full view and heatmaps as before.** The full view shows the whole diagram, also while it is zoomed in the note. Pele does not know the heatmap, so Diagrams draws heatmap blocks itself, for their width and in the theme's colours.
 
 ## Requirements
@@ -226,6 +227,7 @@ From suite 0.0.5 on, Diagrams is developed on the `orbit-collab` branch and rele
 - Heatmaps render only in Obsidian with this plugin.
 - With Mermaid, Live Preview does not extend wide diagrams into the pane margins; they shrink or scroll instead. With Pele no diagram extends into the margins.
 - Changing the language renames the command after Obsidian restarts.
+- With Pele, exporting a note to PDF while some of its diagrams have not been drawn yet is unchecked. With Mermaid, reused drawings depend on Obsidian 1.14's render IDs, and Obsidian 1.14 was not checked live for this build.
 - Mobile Obsidian is untested.
 
 ## Uninstalling
