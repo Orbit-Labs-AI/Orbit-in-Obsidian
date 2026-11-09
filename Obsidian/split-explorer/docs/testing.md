@@ -2,6 +2,13 @@
 
 Verification for 0.0.4 and 0.0.3, followed by historical checks for 0.0.2 and 0.0.1. Automated tests run with `npm test`; host checks use an isolated Obsidian instance and synthetic vault, never the user's profile or notes. The [development record](development.md) explains the decisions behind the behaviour tested here.
 
+## Unreleased verification — 2026-11-09: three panes and newest first
+
+- **Offline:** `npm test` 105 passed, 0 failed, 0 skipped (Node.js 26.12.1, macOS). No tests were added; `settings.test.mjs` expects `layout: "panes"`, the new `newestFirst` key and that a saved `switch` becomes `panes`.
+- **Throwaway script outside the repository:** `newestFirst` on mixed siblings (folders before files kept, dated names in descending order in their own slots, equal dates in their order, undated names unmoved) and `dateKey` for `YYYY-MM`, `YYYYMMDD`, `YYYY-MM-DD-…` and a bare year.
+- **Read, not run:** Obsidian 1.15.0's `app.js` for the explorer's sort, collapse-all, auto-reveal and new-item methods that the pane row calls.
+- **Not checked:** anything in Obsidian; the lead session runs the host check.
+
 ## Unreleased verification — 2026-11-09: Orbit Split View, switch views, record and audit views
 
 - **Offline:** `npm test` 105 passed, 0 failed, 0 skipped (Node.js 26.12.1, macOS). No tests were added. `settings.test.mjs` now expects the new keys `layout`, `switcher` and `memberRoot` and their validation; `history.test.mjs` expects the new name in the description of an entry from a newer version.

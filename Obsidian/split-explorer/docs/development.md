@@ -17,7 +17,30 @@ How Orbit Split View (named Split Explorer before 0.1.0) came about and how it c
 | 0.0.2 | 2026-10-17 | [#41](https://github.com/Orbit-Labs-AI/orbit-tools/pull/41) | `split-explorer-v0.0.2` | Agent rules for the whole vault in `.split-explorer` |
 | 0.0.1 | 2026-10-17 | [#40](https://github.com/Orbit-Labs-AI/orbit-tools/pull/40) | `split-explorer-v0.0.1` | First version: Human and Agent sections, sorted by property or rule, with items dragged between them |
 
-## Unreleased — 2026-11-09: Orbit Split View, switch views, record and audit views
+## Unreleased — 2026-11-09: three panes and newest first
+
+### Request
+
+After the lead session's isolated check of the single list, `yhyfhgs` rejected it the same day: it shows only one kind of folder at a time. In their words, the eight top-level folders split 3+5: the three are the upper tier, the five the middle tier, and Agent the lower tier, a division of the whole sidebar rather than one set of buttons switching everything in sync. Each tier should have only one row: folder sub-views on the left, action buttons on the right, with the five native buttons simplified. Meeting times, and every other file involving time, should be listed newest first.
+
+### Decisions
+
+- **Three explorer leaves, not one list.** Files stays the upper pane; the middle pane is a new view type `split-explorer-middle`, built like the Agent view from the core explorer's creator, and the Agent view is the lower pane. A distinct type (plus `splitPane` in `getState`) lets saved layouts and Orbit Sync's `layout.json` carry the panes like any leaf: applying a layout recreates them by type, so no duplicate arises from the plugin, and a missing or doubled pane is put right by `ensurePanes` one second after a `layout-change` (debounced), after whoever applied the layout has checked it. The middle pane exists only while it has folders, so a vault without groups keeps two panes.
+- **One row per pane.** The row sits before Obsidian's nav header; the header's native buttons are hidden by a style on the pane (`split-explorer-pane`), and the actions call the explorer's own methods (`onCreateNewNoteClick`, `onCreateNewFolderClick`, `setSortOrder`, `tree.setCollapseAll`, `onToggleAutoReveal`, read in Obsidian 1.15.0's `app.js`). New note and New folder go through `headerClick`, so `createAbstractFile` puts them in the pane's folder as before. The panes' tab groups get `split-explorer-pane-group`, which hides their tab header only while the group holds that one leaf. The row never wraps; icons may shrink.
+- **Independent scopes.** Scopes are per pane (`split-explorer-scopes`: `{upper, middle}`; `''` lists all of the pane's folders). Without a saved value a pane shows its first folder. The overview of the upper pane also lists files at the vault root, so they stay reachable: there is no whole Human list in this layout.
+- **Groups to panes.** The `switcher` text keeps its format: the first group is the upper pane's, the rest and every unnamed top-level Human folder the middle pane's. Empty text puts everything in the upper pane.
+- **Modes per pane.** Each pane has its own records or audit view and folder openings (`modes[pane]`, `restoreFolds` per view); the Agent pane has no buttons and lists every kind, so Agent records stay reachable. In Two lists both lists keep their own modes and native buttons.
+- **Newest first.** `newestFirst` reorders the explorer's sorted items in `getSortedFolderItems`: among folders, and among files, the items whose (base) names begin with `YYYY-MM-DD`, `YYYYMMDD` or `YYYY-MM` followed by the end, a space, a hyphen or an underscore are put in descending date order into the slots dated items held, so folders stay first and other names keep Obsidian's order. A month alone sorts after the days of that month. It applies in every pane and list, also with the split off, and is a team setting.
+- **Layout values.** `panes` replaces `switch`; a saved `switch` is read as `panes`. `lists` stays because its code paths are separate and cheap.
+
+### Open
+
+- Not checked in Obsidian: the three panes, hidden tab headers, the row's fit at 260–300 px, the More menu and the panes' repair after Orbit Sync applies a team layout.
+- A member device that applies a `layout.json` with the middle pane before it has this build shows that leaf as "plugin no longer active" until the build arrives; the maintainer should install the build before capturing a layout with three panes.
+
+## Unreleased — 2026-11-09: Orbit Split View, switch views, record and audit views (single list replaced the same day)
+
+The single list with one switcher described here was replaced by three panes the same day (above); the rest stands.
 
 ### Request
 

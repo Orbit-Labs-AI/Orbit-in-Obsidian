@@ -19,7 +19,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | [Translator](Hooks/translator/) | 用中文写提示词，向模型发送英文；可选地以中文阅读每个回答。原始提示词和显示用译文不进入模型上下文 | Pi、Claude Code | [简体中文](Hooks/translator/README.zh-CN.md) · [English](Hooks/translator/README.md) |
 | [Tweet Card](Obsidian/tweet-card/) | 把 X 帖子链接单独粘贴成一行，即可看到带正文、完整媒体、引用帖、链接预览、投票、文章或社区笔记的帖子卡片。从 0.0.6 起属于 Orbit 协作套件 | Obsidian | [简体中文](Obsidian/tweet-card/README.zh-CN.md) · [English](Obsidian/tweet-card/README.md) |
 | [Diagrams](Obsidian/diagrams/) | 用当前主题的颜色安静地绘制 Mermaid 图表，浅色和深色模式各自原生绘制，并适应所在空间；附可缩放、拖动的全尺寸查看和热力图类型。从 0.0.5 起属于 Orbit 协作套件 | Obsidian 1.14+ | [简体中文](Obsidian/diagrams/README.zh-CN.md) · [English](Obsidian/diagrams/README.md) |
-| [Orbit Split View](Obsidian/split-explorer/) | 把文件列表分成 Human 区和 Agent 区，两区沿用同一套文件夹，不新建文件夹，上方的图标在一级文件夹、整个人工区和 Agent 区之间切换（原名 Split Explorer）；记录和 AI 审计有各自的视图；笔记按属性归类，其他文件和文件夹按规则归类；拖放会把条目移入指针下的文件夹，归档保留原目录结构，`.claude` 等隐藏项默认显示在 Agent 区，可由 Git 同步的历史能撤销每次拖放并保存还原点。从 0.0.3 起属于 Orbit 协作套件 | Obsidian（桌面端） | [简体中文](Obsidian/split-explorer/README.zh-CN.md) · [English](Obsidian/split-explorer/README.md) |
+| [Orbit Split View](Obsidian/split-explorer/) | 把文件列表分成 Human 区和 Agent 区，两区沿用同一套文件夹，不新建文件夹，分布在侧栏的三个窗格中：两层一级文件夹各用一行图标选择，下方是 Agent 区（原名 Split Explorer）；记录和 AI 审计有各自的视图，名称以日期开头的项目从新到旧排列；笔记按属性归类，其他文件和文件夹按规则归类；拖放会把条目移入指针下的文件夹，归档保留原目录结构，`.claude` 等隐藏项默认显示在 Agent 区，可由 Git 同步的历史能撤销每次拖放并保存还原点。从 0.0.3 起属于 Orbit 协作套件 | Obsidian（桌面端） | [简体中文](Obsidian/split-explorer/README.zh-CN.md) · [English](Obsidian/split-explorer/README.md) |
 | [Orbit Identity](Obsidian/orbit-identity/) | Git 身份、别名与彩色提及、受管理成员文件夹、受保护的署名及结构化 Markdown 索引 | Obsidian（桌面端） | [简体中文](Obsidian/orbit-identity/README.zh-CN.md) · [English](Obsidian/orbit-identity/README.md) |
 | [Orbit Board](Obsidian/orbit-board/) | 按状态组织的个人任务与子任务、富文本提及行、分组决策及行内嵌套讨论 | Obsidian + Orbit Identity | [简体中文](Obsidian/orbit-board/README.zh-CN.md) · [English](Obsidian/orbit-board/README.md) |
 | [Orbit Decisions](Obsidian/orbit-decisions/) | Markdown／斜杠决策、成员提案、具名选票／Other 及明确确认后应用的结论 | Obsidian + Orbit Identity | [简体中文](Obsidian/orbit-decisions/README.zh-CN.md) · [English](Obsidian/orbit-decisions/README.md) |
@@ -77,11 +77,11 @@ cd "Orbit Tools/Obsidian/tweet-card"
 
 ### Orbit Split View
 
-面向与 AI Agent 共用仓库的 Obsidian 插件，原名 Split Explorer。文件列表分成 Human 和 Agent 两个区，上方一排图标在一级文件夹、整个人工区和 Agent 区之间切换（选择两个列表布局时，Agent 区位于文件列表下方）。
+面向与 AI Agent 共用仓库的 Obsidian 插件，原名 Split Explorer。文件列表分成 Human 和 Agent 两个区，放在三个窗格中：上栏和中栏各有一行图标，对应各自的一级文件夹，下方是 Agent 栏（选择两个列表布局时，Agent 区位于文件列表下方）。
 
 - **不新建文件夹。** 两个区都显示仓库里真实的文件夹，各自只列出本区的文件以及通往它们的文件夹。
 - **按属性或规则归类。** 带有 `workspace: agent` 的笔记进入 Agent 区；写法同 `.gitignore` 的规则可以把文件夹和其他文件送进 Agent 区。其余都在 Human 区。
-- **用视图代替成堆的文件夹。** 按你设定分组的图标把某个一级文件夹作为列表的根列出；在成员根目录（`团队`）中，你自己的文件夹会展开。由 `record:` 和 `audit:` 行指定的记录以及 AI 审计与调研不出现在列表中，由标题栏的两个按钮打开各自的视图。
+- **用分层代替成堆的文件夹。** 上栏和中栏各用自己的一级文件夹图标，把其中一个作为该栏的根列出，不影响另一栏；名称以日期开头的项目从新到旧排列；在成员根目录（`团队`）中，你自己的文件夹会展开。由 `record:` 和 `audit:` 行指定的记录以及 AI 审计与调研不出现在列表中，由标题栏的两个按钮打开各自的视图。
 - **拖动与 Obsidian 一致。** 把文件或文件夹拖到列表中的文件夹上，或拖到文件夹的图标上，它们会在磁盘上移入该文件夹并更新链接，并留在放下时所在的区。拖到 Agent 图标上（两个列表布局中是分区标签），或右键 → **移到 Agent 区**，则只改变所属分区。Agent 设置这个属性，就能自己归类笔记。
 - **归档保留原目录结构。** 拖进 `Archive`（或从右键菜单归档）的条目会移到 `Archive/<原路径>`，复用已有的归档文件夹；不会重复创建文件夹，每次拖放都可撤销。
 - **隐藏项放在 Agent 区。** `.claude`、`.agents`、`.github` 等名称以点开头的文件和文件夹默认显示在 Agent 区；每一项都可以改放到任意一个区，或者隐藏。
