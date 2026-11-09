@@ -30,7 +30,7 @@ Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development bui
 ### Fixed
 
 - **Heatmaps no longer hold closed notes (0.1.0-dev.4).** With Pele every heatmap ever mounted stayed in memory with its resize observer, which kept the pages of closed notes alive; a heatmap that leaves the page now stops observing.
-- **Folder maps and renamed folders (0.1.0-dev.4).** Folder maps find the panes' folders without regard to case (`memory/` matches `Memory/`), and while Orbit Split View shows its unified view (no pane folders) a map has one group.
+- **Folder maps and renamed folders (0.1.0-dev.4).** Folder maps find the panes' folders without regard to case (`memory/` matches `Memory/`), so a renamed agent folder stays in its group.
 
 ## 0.0.2 — 2026-10-27
 Diagrams joins the Orbit collaboration suite and ships with Orbit Collab 0.0.5.
