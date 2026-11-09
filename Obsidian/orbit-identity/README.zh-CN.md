@@ -68,7 +68,7 @@ bash install.sh /absolute/path/to/test-vault .custom-obsidian
 | **创建带署名的 Markdown 笔记**（`Create attributed Markdown note`） | 打开**新建带署名的笔记**：**标题**、**文件夹**（允许的现有文件夹，带建议；留空表示仓库根目录）和**作者**（你本人，以及用**添加**加入的人）。只有文件夹存在且其中没有同名笔记时，才创建 `<folder>/<title>.md`，写入创建者的 `Author` 和 `orbit_owner`，然后添加所选的共同作者。 |
 | **查看我的提醒**（`Show my reminders`） | 打开当前操作者的本地收件箱；打开相关项或在本机确认提醒。启用 Orbit Notify 后改为打开 Notify 的收件箱。 |
 | **设置文档优先级与权限**（`Set document priority and permission`） | 针对当前笔记打开**文档优先级与权限**：有编辑权限的人可设置优先级，只有所有者可设置权限和编辑者。文件菜单和编辑器菜单中的**设置优先级与权限**以及状态栏标记也能打开它。 |
-| **规范文档属性**（`Normalize document properties`） | 针对当前笔记：把遗留字段并入标准字段（`orbit_author`、`author`、`authors` 中的有效登录名并入 `Author`；移除 `reviewed_by`、`reviewed_at`、`review_basis`、`status: approved` 和 `people/<login>` 标签），用 `added` 补上 `updated`（Agent 页面另补 `Author: []`），并按统一顺序排列属性。通知会说明是否有改动，并列出仍缺少的必需属性；绝不猜测日期或人员。Excalidraw 绘图保持不变；Split Explorer 仍在加载时会提示稍后再试。 |
+| **规范文档属性**（`Normalize document properties`） | 针对当前笔记：把遗留字段并入标准字段（`orbit_author`、`author`、`authors` 中的有效登录名并入 `Author`；移除 `reviewed_by`、`reviewed_at`、`review_basis`、`status: approved` 和 `people/<login>` 标签），用 `added` 补上 `updated`（Agent 页面另补 `Author: []`），并按统一顺序排列属性。通知会说明是否有改动，并列出仍缺少的必需属性；绝不猜测日期或人员。Excalidraw 绘图保持不变；Orbit Split View 仍在加载时会提示稍后再试。 |
 | **加宽正文** / **收窄正文**（`Make text wider` / `Make text narrower`） | 把本机的[正文宽度](#正文宽度)调宽或调窄 5 级（50 px），范围 0–100。 |
 | **恢复默认正文宽度**（`Reset text width`） | 让本机恢复为团队默认的[正文宽度](#正文宽度)。 |
 
@@ -90,7 +90,7 @@ bash install.sh /absolute/path/to/test-vault .custom-obsidian
 
 创建意图绑定**实际创建的 `TFile` 和创建时捕获的操作者**，而不只是路径。只有同一文件对象重命名到允许路径时才转移意图，删除或替换文件时清除。署名前操作者仍须匹配。外部导入复用路径时，不能继承旧文件的创建意图或署名。
 
-人类分区中符合条件的新笔记会获得 `added`、`updated`、`Author: [<actor>]` 和 `orbit_owner`（只补缺失的项；日期取本地日历），按这个顺序排列。新笔记的文本没有 front matter、且创建时没有 Templater 模板填充它时，这些属性直接写进创建的文本，笔记一出现就能看到；否则在 1.5 秒后补上（Split Explorer 仍在加载时也是如此）。模板插件在创建后立即替换新笔记的文本、丢掉这些属性时（Templater 的“从模板新建笔记”），Identity 会补回一次。在智能体分区（Split Explorer 的分区）新建的笔记只获得 `added` 和 `updated`，绝不写入 `Author` 或 `orbit_owner`。**不添加 `people/<login>` 标签。** 已有标签和元数据不能作为推断所有权的依据。**不会普遍监听外部创建来署名，也不会在启动时补填。** Git 检出、外部导入、离线创建及已有文档不会被重新署名为当前观察者。使用 `Vault.create` 的本地插件／导入器会被视为本地创建者，应保留原件及原作者。捕获 API 调用表示本地创建意图，不是人工创作的证明；Agent 应使用 **`document.create`** 作为可靠、明确的创建入口，而不是在外部写文件后期待补填署名。该 API 默认使用 **`Author: []`**，而不是操作者登录名：操作者只是审计 actor，不是推断出的贡献者或所有者。作者未知就保持未知。
+人类分区中符合条件的新笔记会获得 `added`、`updated`、`Author: [<actor>]` 和 `orbit_owner`（只补缺失的项；日期取本地日历），按这个顺序排列。新笔记的文本没有 front matter、且创建时没有 Templater 模板填充它时，这些属性直接写进创建的文本，笔记一出现就能看到；否则在 1.5 秒后补上（Orbit Split View 仍在加载时也是如此）。模板插件在创建后立即替换新笔记的文本、丢掉这些属性时（Templater 的“从模板新建笔记”），Identity 会补回一次。在智能体分区（Orbit Split View 的分区）新建的笔记只获得 `added` 和 `updated`，绝不写入 `Author` 或 `orbit_owner`。**不添加 `people/<login>` 标签。** 已有标签和元数据不能作为推断所有权的依据。**不会普遍监听外部创建来署名，也不会在启动时补填。** Git 检出、外部导入、离线创建及已有文档不会被重新署名为当前观察者。使用 `Vault.create` 的本地插件／导入器会被视为本地创建者，应保留原件及原作者。捕获 API 调用表示本地创建意图，不是人工创作的证明；Agent 应使用 **`document.create`** 作为可靠、明确的创建入口，而不是在外部写文件后期待补填署名。该 API 默认使用 **`Author: []`**，而不是操作者登录名：操作者只是审计 actor，不是推断出的贡献者或所有者。作者未知就保持未知。
 
 显式创建命令在创建时即包含署名，例如：
 
@@ -107,7 +107,7 @@ orbit_owner: "your-login"
 
 **贡献者随净改动更新。** 你修改人类分区笔记的正文时（在编辑器中 front matter 以下输入、删除、撤销、重做或移动文字），Identity 会在你最后一次编辑 3 秒后，把你加入 `Author`（如果还不在其中）并把 `updated` 设为今天，一次写入，按统一的属性顺序排列。算数的是一次编辑过程的净改动：Identity 记下你第一次修改之前 front matter 以下的正文，只有正文与它不同时，这份贡献才保留。你的编辑把正文恢复原样时（撤销，或删掉你输入的内容），贡献随之还原：移除这次编辑过程加入的 `Author` 条目（原本就有的条目绝不移除），`updated` 恢复为之前的值；如果期间没有人改动属性，front matter 会逐字节恢复（原本没有 front matter 的笔记会再次去掉它）。关闭笔记、安静 30 分钟，或正文从外部发生变化（拉取、其他插件）时，编辑过程结束；之后的下一次修改开始新的过程。写入不打断输入：光标保持不变，不滚动，不进入撤销历史，输入法正在组字、光标位于 front matter 中或你正在编辑笔记属性时会等待，也不产生历史记录或通知。同步带来的修改、其他插件的修改以及只改属性的修改都不算。
 
-**每篇笔记都保持日期。** 智能体分区中已有 front matter 的笔记，以及共享范围排除的笔记，以同样方式只更新 `updated`，绝不写入 `Author`：智能体文件只带日期。缺少 `added` 时不会按文件的创建时间猜测（同步来的笔记，这个时间是本设备收到它的时间）；“规范化文档属性”会根据证据补上。以下内容不做任何改动：模板（`templates` 文件夹、Templater 的模板文件夹和核心模板插件的文件夹）、协作存储（`Agent/collaboration/` 与 `collaboration/`）、隐藏／私有／归档／本机排除的路径、Orbit 管理的成员文件、Excalidraw 绘图、没有 front matter 的智能体分区笔记、你无权编辑的笔记，以及 `Author` 格式错误或只有旧式 `author`／`authors` 的笔记（请先运行**规范文档属性**）；Split Explorer 已启用但仍在加载时，编辑不改动任何内容。两位成员同时加入作者时，Orbit Sync 会合并而不产生冲突。
+**每篇笔记都保持日期。** 智能体分区中已有 front matter 的笔记，以及共享范围排除的笔记，以同样方式只更新 `updated`，绝不写入 `Author`：智能体文件只带日期。缺少 `added` 时不会按文件的创建时间猜测（同步来的笔记，这个时间是本设备收到它的时间）；“规范化文档属性”会根据证据补上。以下内容不做任何改动：模板（`templates` 文件夹、Templater 的模板文件夹和核心模板插件的文件夹）、协作存储（`Agent/collaboration/` 与 `collaboration/`）、隐藏／私有／归档／本机排除的路径、Orbit 管理的成员文件、Excalidraw 绘图、没有 front matter 的智能体分区笔记、你无权编辑的笔记，以及 `Author` 格式错误或只有旧式 `author`／`authors` 的笔记（请先运行**规范文档属性**）；Orbit Split View 已启用但仍在加载时，编辑不改动任何内容。两位成员同时加入作者时，Orbit Sync 会合并而不产生冲突。
 
 Agent `document.create` 接受 `content` 中的 frontmatter，保留明确的规范贡献者（包括 `[]`）及所有权，添加缺失日期，并将缺省 `origin` 设为 `agent`。不会把操作者设为作者或所有者。传入的旧 `orbit_author` 只有在规范字段缺失、允许兼容回退时才规范化为相应字段。`document.author` **追加一位贡献者**，`document.authors` 接受 `add`／`remove` 列表或 `set`，两者都遵循笔记的文档策略；引入 `Author` 时保留有依据的旧所有者。`document.normalize` 执行与**规范文档属性**相同的操作，返回 `{path,kind,changed,changes,kept,missing}`。工作流 `document.update` 保留 `Author`（包括 `[]`）；操作者只作审计记录，不追加为贡献者。显式追加贡献者使用 `document.author`。Agent 请求字段及受保护的 `document.update` 行为见 [CONTRACT.md（英文）](../orbit-collab-core/CONTRACT.md)。
 
@@ -131,7 +131,7 @@ Agent `document.create` 接受 `content` 中的 frontmatter，保留明确的规
 
 | `data.json` 字段 | 默认值 | 含义 |
 | --- | --- | --- |
-| `language` | `"zh-CN"` | **语言**：套件的界面语言（Split Explorer 通过 `api.preferences()` 跟随）；`"en"` 表示英文。 |
+| `language` | `"zh-CN"` | **语言**：套件的界面语言（Orbit Split View 通过 `api.preferences()` 跟随）；`"en"` 表示英文。 |
 | `autoAttributeNewNotes` | `true` | **自动记录文档作者**：上述受来源条件限制的新笔记署名，你的编辑改动人类分区笔记正文时把你加入 `Author`（并把 `updated` 设为今天）、恢复原文时还原，以及在带 front matter 的智能体分区笔记中保持 `updated`。 |
 | `remindersEnabled` | `true` | **启用本机提醒**：新条目状态提示及其 `shown` 回执记录，不是自动弹窗。关闭后收件箱及待处理计数仍可用，不禁用确认操作，也不改变共享状态。 |
 | `enableFolderAttribution` | `false` | **从文件夹菜单创建带署名的笔记**：在允许的文件夹菜单中添加**新建带署名的 Markdown 笔记**，它会为该文件夹打开**新建带署名的笔记**。 |

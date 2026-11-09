@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-为**独立的 Obsidian 桌面插件**提供共享协议、Markdown 工作区服务、可重复构建、本地 Agent CLI 与离线检查。本目录不能作为插件安装。**作为 Orbit 协作套件 0.0.8 一起发布（Identity、Board、Decisions 0.0.8；Comments、Notify、Sync 0.0.7；Split Explorer 0.0.7、Diagrams 0.0.2 和 Tweet Card 0.0.5，套件的第七、第八和第九个插件）。请将所有已安装的 Orbit 插件与当前 Identity 构建同时更新。** 协议 API 版本 1 与插件版本不同。
+为**独立的 Obsidian 桌面插件**提供共享协议、Markdown 工作区服务、可重复构建、本地 Agent CLI 与离线检查。本目录不能作为插件安装。**作为 Orbit 协作套件 0.0.8 一起发布（Identity、Board、Decisions 0.0.8；Comments、Notify、Sync 0.0.7；Orbit Split View 0.0.7、Diagrams 0.0.2 和 Tweet Card 0.0.5，套件的第七、第八和第九个插件）。请将所有已安装的 Orbit 插件与当前 Identity 构建同时更新。** 协议 API 版本 1 与插件版本不同。
 
 | 插件 | 职责 |
 | --- | --- |
@@ -12,9 +12,9 @@
 | [Orbit Comments](../orbit-comments/README.zh-CN.md) | 评论服务及全部讨论串；以正文旁的页边便签（放不下页边时用浮层）提供 Markdown 文档／选区讨论，评论随所评文字的编辑移动，以及选区操作、成员色下划线、赞同／不赞同、本人解决／重新打开、分两级且可撤销地删除自己的评论，以及共享的看板讨论页。 |
 | [Orbit Notify](../orbit-notify/README.zh-CN.md) | 只读的 Git 动态（包括分配给你的新任务）、带横幅测试的 pi-notify macOS／Windows 原生横幅适配器、分“动态”和“待办”两个标签页的通知收件箱（点击条目先跳到确切位置再标为已读，待办可归档，渲染内容摘录，待办上有完成它的操作）、Agent 审阅请求、合并与延后；已读、归档和稍后提醒在同一账号的每台设备上一致，每台设备的动态历史相同，别人仍在编辑的修改在完成后只通知一次，发布记录会变成附带可复制 Agent 提示词的更新待办。 |
 | [Orbit Sync](../orbit-sync/README.zh-CN.md) | 桌面端 Git 同步：在一个提交、获取、合并、推送的周期内完成，并接管 Obsidian Git 的自动同步；合并不留冲突标记（段落内逐词合并），冲突记录以统一的冲突卡片显示，编辑会话写入提交尾注并显示在线状态（“@x 正在编辑”），正在使用的笔记会更快拉取，可为 Agent 暂停，并同步团队的插件设置、维护者的侧栏布局、主题、代码片段和插件构建，同时保留每个账号自己打开的标签页，并维护 `.gitignore` 中的受管理区块。 |
-| [Split Explorer](../split-explorer/README.zh-CN.md) | 把文件列表分为“人工”和“智能体”两个分区，显示同样的文件夹：拖放会把条目移入指针下的文件夹，归档保留原目录结构，每次拖放都可撤销；在套件中跟随 Identity 的语言和登录名以及 Orbit Sync 的团队设置。它的 `main.js` 就是源码，核心构建器不打包它。 |
+| [Orbit Split View](../split-explorer/README.zh-CN.md) | 原名 Split Explorer。把文件列表分为“人工”和“智能体”两个分区，显示同样的文件夹，用图标在一级文件夹和智能体区之间切换，记录和 AI 审计有各自的视图：拖放会把条目移入指针下的文件夹，归档保留原目录结构，每次拖放都可撤销；在套件中跟随 Identity 的语言和登录名（也用来展开成员自己的文件夹）以及 Orbit Sync 的团队设置。它的 `main.js` 就是源码，核心构建器不打包它。 |
 | [Diagrams](../diagrams/README.zh-CN.md) | 用当前主题的颜色绘制 Mermaid 图表并适应所在空间，附全尺寸查看、热力图类型和报告渲染错误的 `api.check`；在套件中跟随 Identity 的语言和 Orbit Sync 的团队设置。它的 `main.js` 就是源码，核心构建器不打包它。 |
-| [Tweet Card](../tweet-card/README.zh-CN.md) | 把单独成行的 X 帖子链接在实时预览和阅读视图中渲染为统一、跟随主题的卡片；从套件 0.0.6 起跟随 Identity 的语言和 Orbit Sync 的团队设置。与 Split Explorer 和 Diagrams 一样，它的 `main.js` 就是源码，核心构建器不打包它。 |
+| [Tweet Card](../tweet-card/README.zh-CN.md) | 把单独成行的 X 帖子链接在实时预览和阅读视图中渲染为统一、跟随主题的卡片；从套件 0.0.6 起跟随 Identity 的语言和 Orbit Sync 的团队设置。与 Orbit Split View 和 Diagrams 一样，它的 `main.js` 就是源码，核心构建器不打包它。 |
 
 ## 设计与参考
 
@@ -98,7 +98,7 @@ Identity 自动管理 `团队/成员与分工/<alias> (@<login>)/` 及 `团队/�
 
 这些默认值只在不存在 `settings.json` 时使用。已有显式配置保持不变，升级不会静默扩大或缩小扫描范围。文件夹条目是仓库相对前缀，不是通配符；看板的**扫描范围**对话框编辑共享包含／排除列表。受管理成员任务文档及早期 `Agent/collaboration/tasks/` 笔记独立于扫描范围被纳入，其他协作数据不作为任务输入扫描。**受保护路径、Identity 本地排除及 Obsidian 可用的排除 API 仍适用。** 隐藏段、不安全路径及私有／归档名称（`private`、`archive`、`archives`、`archived`、`私有`、`私人`、`归档`，不区分大小写）被阻止。排除设置无效或原文不安全／有冲突时停止操作，而不是扩大范围。物理路径别名不能绕过受保护的源文件夹，也不能越出仓库根目录。无效的扫描范围在修复并成功重新验证前持续阻止操作；后续扫描／刷新不会静默清除故障或恢复更宽的默认范围。被移除的共享设置须恢复并审阅。
 
-**归档内容在所有地方都视为不存在。** 含 `Archive` 路径段的路径，或被 Obsidian“已排除的文件”覆盖的路径（`metadataCache.isUserIgnored`，例如 TeamHub 的 `Archive/`），不会进入扫描、查询、候选、计数、提及补全、评论、讨论、讨论页、提醒、通知或白板导出。归档笔记里的决策块只显示一张不可操作的只读卡片。原文移入归档后，其记录立即移出索引，历史只记录一条精简的 `moved-to-archive` 观察（仅含记录 ID）；这些原文上的讨论不再显示，协作日志条目保留不变。`includeArchived` 只显示带 `orbit_archived` 标记的记录。这项保护是内置的，不要把 `Archive` 加入 `excludedFolders`。Split Explorer 可能列出的隐藏（点开头）路径会被扫描器、成员文件夹和所有仓库事件处理忽略。
+**归档内容在所有地方都视为不存在。** 含 `Archive` 路径段的路径，或被 Obsidian“已排除的文件”覆盖的路径（`metadataCache.isUserIgnored`，例如 TeamHub 的 `Archive/`），不会进入扫描、查询、候选、计数、提及补全、评论、讨论、讨论页、提醒、通知或白板导出。归档笔记里的决策块只显示一张不可操作的只读卡片。原文移入归档后，其记录立即移出索引，历史只记录一条精简的 `moved-to-archive` 观察（仅含记录 ID）；这些原文上的讨论不再显示，协作日志条目保留不变。`includeArchived` 只显示带 `orbit_archived` 标记的记录。这项保护是内置的，不要把 `Archive` 加入 `excludedFolders`。Orbit Split View 可能列出的隐藏（点开头）路径会被扫描器、成员文件夹和所有仓库事件处理忽略。
 
 - 已有待办保留在原 Markdown 中。结构化标题、嵌套列表、显式提及／唯一别名及 `#decision`、`#decision-needed`、`#决策`、`#待决策` 请求提供候选项上下文。代码／注释／链接及类似邮箱的文本不是指派。**显式提升提及会创建独立任务**：原文的文字和复选框状态保持不变，只多一个稳定的块 ID，这样之后修改提及时任务仍与它保持关联。
 - 提及的归属按结构确定：标题上的 @提及覆盖整个章节，列表项上的覆盖其子列表，段落、标注块首行或整篇文档上的覆盖该块。只是继承提及的子块不再重复列出；其中的待办仍是独立任务，嵌套在该块之下。在已列出的提及块内，又提到其他人的正文也不再单独列出：这些人并入该块的负责人，而待办、已固定的块和 `#decision` 请求仍单独提取。标题会去掉开头提及留下的分隔符（`- @alice ：每天…` 的标题为 `每天…`）。Excalidraw 绘图不被扫描，`@orbit/sdk` 之类的包名也不是提及。记录包含 `source.structure`、`source.headings` 标题路径、`childIds` 及跨文件统计的已完成／总数 `progress`。文档的 `orbit_priority` 会被继承，Tasks 优先级表情（🔺 ⏫ 🔼 🔽 ⏬）设置待办的优先级。
@@ -200,7 +200,7 @@ Agent 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一收件箱�
 | Obsidian 本地存储 `orbit-notify-device` | Notify 在本机为该仓库保存的横幅测试回答、已迁移到账号状态的登录名，以及已显示待办的标题；不是文件。 |
 | `<config>/plugins/orbit-sync/device.json`、`config-state.json` | Orbit Sync 的本机设置、保存的 Obsidian Git 原值，以及设置同步的状态（包括受信任的维护者）；从不纳入 Git。 |
 | `tools/obsidian/sync.json`、`tools/obsidian/plugins/`、`tools/obsidian/layout.json` | Orbit Sync 的[团队设置（英文）](CONTRACT.md#team-settings)：同步策略、共享的插件设置值和维护者的侧栏布局（见[团队布局（英文）](CONTRACT.md#team-layout-and-account-tabs)）；只有维护者可以修改。 |
-| `<config>/plugins/orbit-split-explorer/data.json` | Split Explorer 的设置：Orbit Sync 共享时是团队设置，设备专属的 `author` 和 `history` 除外。 |
+| `<config>/plugins/orbit-split-explorer/data.json` | Orbit Split View 的设置：Orbit Sync 共享时是团队设置，设备专属的 `author` 和 `history` 除外。 |
 | `<config>/plugins/orbit-diagrams/data.json` | Diagrams 的设置：Orbit Sync 共享时全部是团队设置。 |
 | Obsidian 本地存储 `orbit-identity-device` | 本设备的随机 ID，用作 `Agent/collaboration/devices/` 中就绪记录及本设备账号状态文件的名称；不是文件。 |
 | Obsidian 本地存储 `orbit-identity-team` | 本设备上一次从 `team.json` 读到的有效拍板成员，在该文件缺失或无效期间使用；不是文件。 |
@@ -249,7 +249,7 @@ node agent.mjs --vault "Example Vault" --path "/absolute/path/to/vault" --input 
 node Obsidian/orbit-collab-core/build.mjs
 ```
 
-套件的开发、调试、修复和升级遵循其[开发规范（英文）](docs/development.md)：每一轮先收集证据，并行工作前先定好协议，在隔离环境中做端到端测试，然后安装、发送分发通知并写双语修复记录。Split Explorer、Diagrams 和 Tweet Card 不需要构建步骤。
+套件的开发、调试、修复和升级遵循其[开发规范（英文）](docs/development.md)：每一轮先收集证据，并行工作前先定好协议，在隔离环境中做端到端测试，然后安装、发送分发通知并写双语修复记录。Orbit Split View、Diagrams 和 Tweet Card 不需要构建步骤。
 
 按各插件文档使用安装器，或将其 **`main.js`、`manifest.json`、`styles.css`** 复制到 `<vault>/<config>/plugins/<id>/`。替换前禁用插件，将已安装的使用方与 Identity 同时更新，然后先启用 Identity，再启用使用方。不要把本核心目录或源码适配器当插件安装。安装器不会启用插件或修改 Git／同步设置。使用稳定副本，保留本地安装链接／配置。
 
@@ -278,7 +278,7 @@ node --test scripts/release-policy.test.mjs
 
 2026-10-20 在隔离的 Obsidian 1.14.4 中检查了评论服务移交、页边便签、全员提及、基于合成仓库的 Git 动态以及 Notify 收件箱；2026-10-21 的隔离检查覆盖了改版，随后又覆盖了“审阅”页、审阅轨迹、可撤销的删除、归档、日期选择器、“转为任务”对话框及 Notify 的待办。见[验收记录（英文）](../../docs/orbit-upgrade-verification.md)；删除回执、归档标记和审阅状态在多设备间的表现仍未验证。**其他宿主 UI 交互、其他主题下的原生渲染、白板／Tasks／Bases 交互、Identity 提醒收件箱／状态计数／提示行为、系统横幅的实际显示及跨设备同步／投递仍未经验证。** 真实 Properties／提及／斜杠界面、嵌入式实时预览输入框及中文输入法输入、按宽度切换的看板布局、拖放、键盘／主题、白板原文卡片／锚点渲染与编辑、Tasks 重复规则、Bases 属性协调、实时预览生命周期、CLI 执行、崩溃及多设备冲突都需要隔离宿主验收。不要仅为验证使用私有／共享仓库或付费模型调用。已安装文件、本地构建或手动同步都不是验收证据。
 
-九个插件（Split Explorer 从套件 0.0.3 起加入，基线为 0.0.4；Diagrams 从套件 0.0.5 起加入，基线为 0.0.1；Tweet Card 从套件 0.0.6 起加入，基线为 0.0.4）和本核心作为同一个工具 `orbit-collab`（分支 `orbit-collab`，标签 `orbit-collab-v<套件版本>`）按[发布流程（英文）](../../docs/releases.md)一起发布，套件名为 **Orbit Collab**。套件有自己的版本，写在 [`suite.json`](suite.json)，同时列出每个插件在这次发布中的版本；本包的版本与套件版本相同。每个插件保留自己的版本：发布的文件（`main.js`、`styles.css`、除版本号外的 `manifest.json`）有变化时升一个补丁号，没有变化时保持不变。Identity 携带套件版本，设备记录因此写出套件构建号 `<套件版本>+<YYYY.MM.DD>`。规则见[Orbit Collab 的版本（英文）](../../docs/releases.md#orbit-collab-versions)。用以下命令验证候选版本：
+九个插件（Orbit Split View 从套件 0.0.3 起加入，基线为 0.0.4；Diagrams 从套件 0.0.5 起加入，基线为 0.0.1；Tweet Card 从套件 0.0.6 起加入，基线为 0.0.4）和本核心作为同一个工具 `orbit-collab`（分支 `orbit-collab`，标签 `orbit-collab-v<套件版本>`）按[发布流程（英文）](../../docs/releases.md)一起发布，套件名为 **Orbit Collab**。套件有自己的版本，写在 [`suite.json`](suite.json)，同时列出每个插件在这次发布中的版本；本包的版本与套件版本相同。每个插件保留自己的版本：发布的文件（`main.js`、`styles.css`、除版本号外的 `manifest.json`）有变化时升一个补丁号，没有变化时保持不变。Identity 携带套件版本，设备记录因此写出套件构建号 `<套件版本>+<YYYY.MM.DD>`。规则见[Orbit Collab 的版本（英文）](../../docs/releases.md#orbit-collab-versions)。用以下命令验证候选版本：
 
 ```sh
 node scripts/release-policy.mjs --base origin/main --head HEAD --branch orbit-collab
