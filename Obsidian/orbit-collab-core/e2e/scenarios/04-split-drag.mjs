@@ -57,6 +57,16 @@ export default {
   async run(ctx) {
     const host = ctx.hosts.maint, device = ctx.device('maint');
     const before = await folders(host);
+    // In the Panes layout an upper or middle pane without a saved choice lists only its first top-level folder (here
+    // Archive). The scenario drags between top-level folders, so each Human pane shows all of its folders first.
+    await host.eval((humanTypes) => {
+      const plugin = window.app.plugins.plugins['orbit-split-explorer'];
+      for (const type of humanTypes) {
+        const view = window.app.workspace.getLeavesOfType(type)[0]?.view;
+        if (view && plugin?.scopeFolder?.(view)) plugin.setScope(view, '');
+      }
+      return true;
+    }, HUMAN_VIEWS);
     ctx.require(await host.eval(() => window.app.workspace.getLeavesOfType('split-explorer-agent').length > 0), 'the Agent section view is not open');
     // 1. Cross-section drop: a Human note onto a folder row in the Agent section.
     const first = await drag(host, A, TARGET, 'agent');
@@ -69,7 +79,9 @@ export default {
     const second = await drag(host, B, 'Archive', 'human');
     ctx.check('drag 2 reached both rows', second.ok, second);
     ctx.check('drop on Archive moved the note to Archive/<its path>', await exists(device, ARCHIVED_B) && !(await exists(device, B)), ARCHIVED_B);
-    const after = await folders(host), created = after.filter(f => !before.includes(f));
+    // The Orbit store's own folders (account state written by Identity meanwhile) are not Split View's.
+    const store = f => /^(Agent\/)?collaboration(\/|$)/i.test(f);
+    const after = await folders(host), created = after.filter(f => !before.includes(f) && !store(f));
     ctx.check('only the missing folders were created', created.every(f => ['Archive/项目/拖拽测试', TARGET].includes(f)), created);
     ctx.check('no duplicate folder names (e.g. "项目 1")', !after.some(f => / \d+$/.test(f.split('/').pop())), after.filter(f => / \d+$/.test(f)));
     await ctx.shot(host, 'after-archive-drop');
