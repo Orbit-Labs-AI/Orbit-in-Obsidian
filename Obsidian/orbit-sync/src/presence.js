@@ -98,6 +98,14 @@ class PresenceBoard {
   rename(from, to) {
     for (const map of [this.editing, this.touched]) if (map.has(from)) { map.set(to, map.get(from)); map.delete(from); }
   }
+  // How many notes someone is editing now; expired entries are dropped on the way (callers skip work at 0).
+  size(now = Date.now()) {
+    for (const [path, people] of this.editing) {
+      for (const [who, item] of people) if (now - item.at > PRESENCE_MS) people.delete(who);
+      if (!people.size) this.editing.delete(path);
+    }
+    return this.editing.size;
+  }
   // [{ login, section, at }] of members editing `path` now, the most recent first.
   list(path, now) {
     const people = this.editing.get(path);

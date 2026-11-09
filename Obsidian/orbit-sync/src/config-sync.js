@@ -18,6 +18,8 @@ const { Notice, Setting } = require("obsidian");
 const { t } = require("../../orbit-collab-core/i18n");
 const policy = require("./config-policy");
 const { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup } = require("./config-apply");
+const { resolveTop, rootNames, agentFolderOf, TEAM_CONFIG } = require("../../orbit-collab-core/vault-paths");
+const { parseProtection, rulesFor, hookScript, HOOK_MARK } = require("./protection");
 
 const STATE_FILE = "config-state.json";
 const IDLE_MS = 5000, RETRY_MS = 3000, CAPTURE_MS = 2000, ROLE_POLL_MS = 2000, ROLE_WAIT_MS = 120000, GITIGNORE_EVERY_MS = 30000;
@@ -88,6 +90,42 @@ class ConfigSync {
     this.lastInput = 0;
     this.running = false;
     this.queue = Promise.resolve();
+    this.headTops = null;       // HEAD's top-level names (the spelling Git commands need), refreshed when they change
+    this.fileCache = new Map(); // path → { key: mtime and size, value }: configuration files are parsed again only after a change
+    this.protectionCache = undefined; // parsed protection.json, null without one; undefined: read it next time
+    this.warned = new Set();
+  }
+  get log() { return this.plugin.log || null; }
+
+  // ---- Paths: <tools>/obsidian as Git and this vault spell it ----
+
+  // A file in the team configuration folder, spelled as HEAD spells the tools folder (Git commands need the exact name),
+  // else as the disk does (Tools/ or tools/; vault-paths.js), else the current name. Never a second folder that differs
+  // only in case.
+  teamPath(file) { return `${resolveTop([...(this.headTops || []), ...rootNames(this.app)], "tools")}/${TEAM_CONFIG}/${file}`; }
+  async refreshHeadTops() {
+    if (!this.git) return;
+    try { this.headTops = await this.git.fields(["ls-tree", "-z", "--name-only", "HEAD"], { ok: [0, 128] }); } catch { /* Keep the last names. */ }
+  }
+  // Paths whose first segment is an agent folder in a spelling HEAD did not have: the cached names are read again.
+  async noteTops(paths) {
+    const known = new Set(this.headTops || []);
+    if (!this.headTops || (paths || []).some(path => { const top = String(path).split("/")[0]; return agentFolderOf(top) && !known.has(top); })) await this.refreshHeadTops();
+  }
+  // A JSON file of the configuration folder, parsed again only when its modification time or size changed.
+  async readCached(path) {
+    let stat = null;
+    try { stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null; } catch { stat = null; }
+    const key = stat ? `${stat.mtime}:${stat.size}` : "", hit = this.fileCache.get(path);
+    if (key && hit && hit.key === key) return hit.value;
+    const value = await readJson(this.adapter, path);
+    if (key) this.fileCache.set(path, { key, value }); else this.fileCache.delete(path);
+    return value;
+  }
+  warnOnce(event, data) {
+    if (this.warned.has(event)) return;
+    this.warned.add(event);
+    try { this.log?.warn?.(event, data); } catch { /* Diagnostics only. */ }
   }
 
   get configDir() { return this.app.vault.configDir || ".obsidian"; }
@@ -121,6 +159,7 @@ class ConfigSync {
     for (const name of ["keydown", "pointerdown", "wheel"]) window.addEventListener(name, this.onInput, true);
     this.rawRef = this.app.vault.on("raw", path => this.onRaw(path));
     await this.ensureState();
+    await this.refreshHeadTops();
     await this.serial(async () => {
       // The login first: a maintainer's device reads its own working copy of the description.
       this.resolveRole();
@@ -235,7 +274,7 @@ class ConfigSync {
   // ---- Shared description and role ----
 
   async readSync() {
-    const path = policy.SYNC_FILE;
+    const path = this.teamPath("sync.json");
     this.problems.delete("sync");
     let text = null;
     try { text = await this.trustedText(path); }
@@ -255,7 +294,7 @@ class ConfigSync {
     if (policy.stable(this.sync) !== policy.stable(parsed)) this.teamSettingsChanged();
     this.sync = parsed; this.syncError = null;
     // A maintainer-written description names the maintainers that later changes are checked against.
-    if (policy.stable(this.state.maintainers) !== policy.stable(parsed.maintainers)) { this.state.maintainers = parsed.maintainers; this.trustCache.clear(); }
+    if (policy.stable(this.state.maintainers) !== policy.stable(parsed.maintainers)) { this.state.maintainers = parsed.maintainers; this.trustCache.clear(); this.protectionCache = undefined; }
   }
 
   resolveRole() {
@@ -315,6 +354,69 @@ class ConfigSync {
     return (this.sync?.maintainers || this.trustedMaintainers()).map(login => `@${login}`).join(", ");
   }
 
+  // ---- Protected paths (protection.js) ----
+
+  // The rules for this device's next commit: null on a maintainer's device or without a usable protection.json (no
+  // protection, a diagnostics warning). { rules, hold: true } while the role is not known yet: protected changes are then
+  // held, never restored. Read through trustedText, so only a maintainer's version of the file counts.
+  async protection() {
+    if (!this.sync && !this.syncError) await this.readSync();
+    this.resolveRole();
+    if (this.role === "maintainer") { void this.syncHook(null); return null; }
+    const parsed = await this.protectionFile();
+    const rules = parsed ? rulesFor(parsed, this.login) : null;
+    if (this.role === "member") void this.syncHook(rules);
+    return rules ? { rules, hold: this.role !== "member" } : null;
+  }
+  async protectionFile() {
+    if (this.protectionCache !== undefined) return this.protectionCache;
+    const path = this.teamPath("protection.json");
+    let text;
+    try { text = await this.trustedText(path); }
+    catch (error) { this.warnOnce("protect.unreadable", { path, error: messageOf(error).slice(0, 200) }); return null; }
+    if (text == null) { this.protectionCache = null; this.warnOnce("protect.missing", { path }); return null; }
+    const parsed = parseProtection(text);
+    if (parsed.error) {
+      this.protectionCache = null;
+      this.warnOnce(`protect.${parsed.error}`, { path, detail: parsed.detail || "", schema: parsed.schema || undefined });
+      return null;
+    }
+    this.protectionCache = parsed;
+    return parsed;
+  }
+  // The managed pre-commit hook (protection.json gitHook, members' devices only): installed, rewritten or removed so that
+  // agents committing with Git meet the same rule. An existing hook of someone else and core.hooksPath are respected: the
+  // hook is then not installed (a diagnostics warning), never overwritten.
+  async syncHook(rules) {
+    const maintainers = this.sync?.maintainers || this.trustedMaintainers();
+    const want = rules?.gitHook && this.role === "member" ? hookScript(rules, maintainers) : "";
+    if (this.hookKey === want || this.hookBusy) return;
+    const git = this.git, engine = this.plugin.engine;
+    if (!git || typeof engine?.configFile !== "function") return;
+    this.hookBusy = true;
+    try {
+      const fs = require("node:fs").promises, nodePath = require("node:path");
+      await engine.locate();
+      const hooksPath = (await git.text(["config", "--get", "core.hooksPath"], { ok: [0, 1] })).trim();
+      if (hooksPath) { if (want) this.warnOnce("protect.hook-skipped", { reason: "core.hooksPath is set" }); this.hookKey = want; return; }
+      const file = nodePath.join(nodePath.dirname(await engine.configFile()), "hooks", "pre-commit");
+      let current = null;
+      try { current = await fs.readFile(file, "utf8"); } catch { current = null; }
+      const ours = current !== null && current.includes(HOOK_MARK);
+      if (!want) { if (ours) await fs.unlink(file); this.hookKey = want; return; }
+      if (current !== null && !ours) { this.warnOnce("protect.hook-skipped", { reason: "another pre-commit hook exists" }); this.hookKey = want; return; }
+      if (current !== want) {
+        await fs.mkdir(nodePath.dirname(file), { recursive: true });
+        await fs.writeFile(file, want, { mode: 0o755 });
+        await fs.chmod(file, 0o755).catch(() => {});
+        try { this.log?.info?.("protect.hook-installed", { rules: rules.paths.length }, { keep: true }); } catch { /* Diagnostics only. */ }
+      }
+      this.hookKey = want;
+    } catch (error) {
+      this.warnOnce("protect.hook-failed", { error: messageOf(error).slice(0, 200) });
+    } finally { this.hookBusy = false; }
+  }
+
   // ---- Engine hooks ----
 
   // entries: plain paths or porcelain entries { path, x, y, untracked }; options.untracked: a Set for plain paths.
@@ -326,7 +428,8 @@ class ConfigSync {
     if (!this.sync) await this.readSync();
     this.resolveRole();
     if (!this.sync && this.syncError?.error === "missing") return { stage: pathsOf(list), revert: [], held: [] };
-    const read = await readJson(this.adapter, `${this.configDir}/community-plugins.json`);
+    await this.noteTops(pathsOf(list));
+    const read = await this.readCached(`${this.configDir}/community-plugins.json`);
     if (Array.isArray(read)) this.sharedList = read;
     const base = { configDir: this.configDir, enabled: new Set(this.sharedList || []), untracked: options?.untracked || null, self: this.selfId, holdRevert: this.holdRevert };
     if (this.role === "unknown") {
@@ -344,7 +447,7 @@ class ConfigSync {
     }
     if (this.ready && (this.buffered.length || globalThis[HANDOFF]?.length)) void this.serial(() => this.flushBuffered());
     // A maintainer's own change to the description takes effect on this device too.
-    if (maintainer && this.ready && result.stage.includes(policy.SYNC_FILE)) {
+    if (maintainer && this.ready && result.stage.some(path => policy.samePath(path, policy.SYNC_FILE))) {
       void this.serial(async () => { await this.readSync(); this.resolveRole(); this.attempts.clear(); if (this.sync) await this.applyAll({ startup: false }); });
     }
     // A member's new shared settings file stays on the device; say so instead of holding it silently.
@@ -411,6 +514,9 @@ class ConfigSync {
     const paths = Array.isArray(changed) ? changed : Array.isArray(changed?.changed) ? changed.changed : [];
     if (!paths.length) return;
     this.trustCache.clear();
+    await this.noteTops(paths);
+    // A pulled protection.json (or sync.json, which names the maintainers) is read again at the next commit.
+    if (paths.some(path => ["protection", "sync"].includes(policy.classify(path, this.configDir)?.file))) this.protectionCache = undefined;
     if (this.running && this.role === "unknown") this.resolveRole();
     if (!this.running && this.stopped) { (globalThis[HANDOFF] ||= []).push({ paths, reverted: false }); return; }
     if (!this.ready) { this.buffered.push({ paths, reverted: false }); return; }
@@ -544,7 +650,11 @@ class ConfigSync {
 
   // ---- Applying ----
 
-  async applyPaths(paths, { reverted, revertedPaths = null }) {
+  async applyPaths(paths, options) {
+    const span = this.log?.span?.("sync.config-apply", { paths: Array.isArray(paths) ? paths.length : 0 });
+    try { return await this.applyPathsTimed(paths, options); } finally { span?.end?.(); }
+  }
+  async applyPathsTimed(paths, { reverted, revertedPaths = null }) {
     let items = paths.map(path => ({ path, kind: policy.classify(path, this.configDir) })).filter(item => item.kind);
     if (!items.length) return;
     // Author guard on pulled changes (an undo restores the committed version, which was checked when it arrived).
@@ -668,7 +778,7 @@ class ConfigSync {
   // the last agreed state win and are written to the shared file; elsewhere the maintainers' shared file wins.
   async settingsFor(id) {
     const entry = policy.policyOf(this.sync, id);
-    const sharedPath = `${policy.SHARED_PLUGINS}/${id}.json`, localPath = `${this.pluginDir(id)}/data.json`;
+    const sharedPath = this.teamPath(`plugins/${id}.json`), localPath = `${this.pluginDir(id)}/data.json`;
     let shared;
     try { shared = await this.trustedJson(sharedPath); }
     catch (error) { return { error: t("Could not check who changed {path}: {error}", { path: sharedPath, error: messageOf(error) }) }; }
@@ -897,7 +1007,7 @@ class ConfigSync {
     try {
       const dir = this.configDir, path = ".gitignore";
       const text = (await this.adapter.exists(path)) ? await this.adapter.read(path) : "";
-      const plugins = await readJson(this.adapter, `${dir}/community-plugins.json`), appearance = await readJson(this.adapter, `${dir}/appearance.json`);
+      const plugins = await this.readCached(`${dir}/community-plugins.json`), appearance = await this.readCached(`${dir}/appearance.json`);
       const block = policy.gitignoreBlock({ configDir: dir, plugins: [...(Array.isArray(plugins) ? plugins : []), this.selfId],
         theme: typeof appearance?.cssTheme === "string" ? appearance.cssTheme : "", snippets: Array.isArray(appearance?.enabledCssSnippets) ? appearance.enabledCssSnippets : [] });
       const next = policy.withGitignoreBlock(text.replace(/\r\n/g, "\n"), block);
@@ -943,7 +1053,7 @@ class ConfigSync {
     const problems = [...this.problems.values()], pending = [...this.pending.values()];
     if (this.reloads.size && !this.pending.has("reloads")) pending.push(t("Reloading {plugins} when you pause.", { plugins: [...this.reloads.keys()].join(", ") }));
     if (!this.running) return { state: "off", message: t("Team settings are not running."), problems, pending };
-    if (this.syncError?.error === "missing") return { state: "off", message: t("This vault shares no Obsidian settings ({path} is missing).", { path: policy.SYNC_FILE }), problems, pending };
+    if (this.syncError?.error === "missing") return { state: "off", message: t("This vault shares no Obsidian settings ({path} is missing).", { path: this.teamPath("sync.json") }), problems, pending };
     if (this.syncError?.error === "newer") return { state: "update-needed", message: t("Update Orbit Sync to read the team settings (format {schema}).", { schema: this.syncError.schema }), problems, pending };
     if (this.syncError) return { state: "problem", message: problems[0] || t("The team settings cannot be read."), problems, pending };
     const message = this.role === "maintainer" ? t("You maintain the team settings: changes on this device are shared.")
@@ -977,7 +1087,7 @@ class ConfigSync {
           }));
       }
       if (this.role !== "maintainer") return;
-      new Setting(section).setName(t("Share this device's plugin settings now")).setDesc(t("Writes the shared part of each plugin's settings to {path}.", { path: policy.SHARED_PLUGINS }))
+      new Setting(section).setName(t("Share this device's plugin settings now")).setDesc(t("Writes the shared part of each plugin's settings to {path}.", { path: this.teamPath("plugins") }))
         .addButton(button => button.setButtonText(t("Share")).onClick(async () => {
           button.setDisabled(true);
           try { await this.serial(async () => { for (const id of Object.keys(this.sync.plugins)) await this.applySettings(id); await this.saveState(); }); } finally { render(); }
