@@ -110,7 +110,12 @@ exit 1
 `;
 }
 
-module.exports = { SCHEMA, KEPT_DIR, HOOK_MARK, parseProtection, rulesFor, isProtected, topOf, keptFolder, hookScript, validEntry };
+// The paths held when protection.json cannot be read and no rules were read yet: the agent files and folders, first
+// segments without regard to case (matching ignores case throughout).
+const FALLBACK = Object.freeze({ schema: SCHEMA, paths: ["AGENTS.md", "README.md", ".agents/", ".github/", ".gitignore", ".gitattributes", ".ignore", ".split-explorer", "guides/", "memory/", "templates/", "tools/"],
+  allow: ["memory/members/{login}.md", "memory/members/{login}/"], topLevel: false, gitHook: false });
+
+module.exports = { FALLBACK, SCHEMA, KEPT_DIR, HOOK_MARK, parseProtection, rulesFor, isProtected, topOf, keptFolder, hookScript, validEntry };
 
 // Texts of the guardrail. They belong in orbit-collab-core/locales/sync.js; until they are there, the Simplified Chinese
 // versions below are used (t() returns a key it does not know unchanged).
@@ -126,7 +131,9 @@ const TEXTS_ZH = Object.freeze({
   "managed by the maintainers; it keeps changing on this device, so it stays uncommitted": "由维护者管理；它在这台设备上反复被修改，因此不会提交",
   "managed by the maintainers; changed while it was kept aside": "由维护者管理；另存时又被修改，下次同步再处理",
   "managed by the maintainers; could not be restored (locked or read-only)": "由维护者管理；无法还原（文件被锁定或只读），不会提交",
-  "deleted together with a move the maintainers manage; stays until the move is settled": "与一次由维护者管理的移动一起删除；在移动处理前不会提交删除",
+  "could not be staged under the folder's spelling; tried again at the next sync": "无法按已有文件夹的大小写暂存，下次同步重试",
+  "protection rules could not be read; held for safety": "无法读取保护规则，为安全起见暂不提交",
+  "The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.": "无法读取保护规则（{path}）；对智能体文件夹的修改会等到能读取时再处理。",
   "folder name differs from an existing folder only in letter case": "文件夹名与已有文件夹只差大小写",
 });
 // t() with the texts above as the fallback for keys the core catalogs do not have yet.

@@ -19,7 +19,10 @@ const { t } = require("../../orbit-collab-core/i18n");
 const policy = require("./config-policy");
 const { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup } = require("./config-apply");
 const { resolveTop, rootNames, agentFolderOf, TEAM_CONFIG } = require("../../orbit-collab-core/vault-paths");
-const { parseProtection, rulesFor, hookScript, HOOK_MARK } = require("./protection");
+const { parseProtection, rulesFor, hookScript, HOOK_MARK, FALLBACK, protectText } = require("./protection");
+const { language } = require("../../orbit-collab-core/i18n");
+// After a failed read of protection.json the next try waits this long (1, 5, then every 15 minutes).
+const PROTECTION_RETRY_MS = [60000, 300000, 900000];
 const { scrubText } = require("./engine");
 // protectionFile() when Git could not read protection.json (not the same as a missing file).
 const READ_FAILED = Symbol("protection read failed");
@@ -376,8 +379,7 @@ class ConfigSync {
     // The file could not be read (a Git failure): fail closed. The last rules read this session hold their paths; with
     // none read yet, every change waits for the next cycle.
     if (parsed === READ_FAILED) {
-      const last = this.lastProtection;
-      return { rules: last ? rulesFor(last, this.login) : { paths: [{ text: "", folder: true }], allow: [], topLevel: false, gitHook: false, login: "" }, hold: true };
+      return { rules: rulesFor(this.lastProtection || FALLBACK, this.login), hold: true, reason: "protection rules could not be read; held for safety" };
     }
     const rules = parsed ? rulesFor(parsed, this.login) : null;
     if (this.role === "member") void this.syncHook(rules);
@@ -385,11 +387,21 @@ class ConfigSync {
   }
   async protectionFile() {
     if (this.protectionCache !== undefined) return this.protectionCache;
+    // A failed read is not tried again before its backoff ends.
+    if (this.protectionRetryAt && Date.now() < this.protectionRetryAt) return READ_FAILED;
     if (!this.headTops) await this.refreshHeadTops();
     const path = this.teamPath("protection.json");
     let text;
     try { text = await this.trustedText(path); }
-    catch (error) { this.warnOnce("protect.unreadable", { path, error: scrubText(messageOf(error), [[this.adapter?.getBasePath?.(), "<vault>"]]).slice(0, 200) }); return READ_FAILED; }
+    catch (error) {
+      this.warnOnce("protect.unreadable", { path, error: scrubText(messageOf(error), [[this.adapter?.getBasePath?.(), "<vault>"]]).slice(0, 200) });
+      this.protectionFailures = (this.protectionFailures || 0) + 1;
+      this.protectionRetryAt = Date.now() + PROTECTION_RETRY_MS[Math.min(this.protectionFailures, PROTECTION_RETRY_MS.length) - 1];
+      this.problems.set("protection", protectText(t, language, "The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.", { path }));
+      this.plugin.render?.();
+      return READ_FAILED;
+    }
+    if (this.protectionFailures) { this.protectionFailures = 0; this.protectionRetryAt = 0; this.problems.delete("protection"); this.plugin.render?.(); }
     if (text == null) { this.protectionCache = null; this.warnOnce("protect.missing", { path }); return null; }
     const parsed = parseProtection(text);
     if (parsed.error) {
