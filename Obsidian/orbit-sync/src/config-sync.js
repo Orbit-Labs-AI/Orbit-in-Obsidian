@@ -20,6 +20,9 @@ const policy = require("./config-policy");
 const { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup } = require("./config-apply");
 const { resolveTop, rootNames, agentFolderOf, TEAM_CONFIG } = require("../../orbit-collab-core/vault-paths");
 const { parseProtection, rulesFor, hookScript, HOOK_MARK } = require("./protection");
+const { scrubText } = require("./engine");
+// protectionFile() when Git could not read protection.json (not the same as a missing file).
+const READ_FAILED = Symbol("protection read failed");
 
 const STATE_FILE = "config-state.json";
 const IDLE_MS = 5000, RETRY_MS = 3000, CAPTURE_MS = 2000, ROLE_POLL_MS = 2000, ROLE_WAIT_MS = 120000, GITIGNORE_EVERY_MS = 30000;
@@ -370,6 +373,12 @@ class ConfigSync {
     this.resolveRole();
     if (this.role === "maintainer") { void this.syncHook(null); return null; }
     const parsed = await this.protectionFile();
+    // The file could not be read (a Git failure): fail closed. The last rules read this session hold their paths; with
+    // none read yet, every change waits for the next cycle.
+    if (parsed === READ_FAILED) {
+      const last = this.lastProtection;
+      return { rules: last ? rulesFor(last, this.login) : { paths: [{ text: "", folder: true }], allow: [], topLevel: false, gitHook: false, login: "" }, hold: true };
+    }
     const rules = parsed ? rulesFor(parsed, this.login) : null;
     if (this.role === "member") void this.syncHook(rules);
     return rules ? { rules, hold: this.role !== "member" } : null;
@@ -380,7 +389,7 @@ class ConfigSync {
     const path = this.teamPath("protection.json");
     let text;
     try { text = await this.trustedText(path); }
-    catch (error) { this.warnOnce("protect.unreadable", { path, error: messageOf(error).slice(0, 200) }); return null; }
+    catch (error) { this.warnOnce("protect.unreadable", { path, error: scrubText(messageOf(error), [[this.adapter?.getBasePath?.(), "<vault>"]]).slice(0, 200) }); return READ_FAILED; }
     if (text == null) { this.protectionCache = null; this.warnOnce("protect.missing", { path }); return null; }
     const parsed = parseProtection(text);
     if (parsed.error) {
@@ -388,7 +397,7 @@ class ConfigSync {
       this.warnOnce(`protect.${parsed.error}`, { path, detail: parsed.detail || "", schema: parsed.schema || undefined });
       return null;
     }
-    this.protectionCache = parsed;
+    this.protectionCache = parsed; this.lastProtection = parsed;
     return parsed;
   }
   // The managed pre-commit hook (protection.json gitHook, members' devices only): installed, rewritten or removed so that
@@ -420,8 +429,25 @@ class ConfigSync {
       }
       this.hookKey = want;
     } catch (error) {
-      this.warnOnce("protect.hook-failed", { error: messageOf(error).slice(0, 200) });
+      this.warnOnce("protect.hook-failed", { error: scrubText(messageOf(error), [[this.adapter?.getBasePath?.(), "<vault>"]]).slice(0, 200) });
     } finally { this.hookBusy = false; }
+  }
+
+  // Removes Orbit Sync's managed pre-commit hook (only ours, by its mark): Obsidian Git takes the device back, or Orbit
+  // Sync is turned off for good. Works after stop(), with the engine's Git folder.
+  async removeHook() {
+    const engine = this.plugin.engine;
+    if (typeof engine?.configFile !== "function") return false;
+    try {
+      const fs = require("node:fs").promises, nodePath = require("node:path");
+      await engine.locate();
+      const file = nodePath.join(nodePath.dirname(await engine.configFile()), "hooks", "pre-commit");
+      const current = await fs.readFile(file, "utf8").catch(() => null);
+      if (current === null || !current.includes(HOOK_MARK)) return false;
+      await fs.unlink(file);
+      this.hookKey = undefined;
+      return true;
+    } catch { return false; }
   }
 
   // ---- Engine hooks ----

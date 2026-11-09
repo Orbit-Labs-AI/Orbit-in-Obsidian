@@ -79,18 +79,24 @@ function hookScript(rules, maintainers) {
   return `#!/bin/sh
 ${HOOK_MARK} (protection.json). Orbit Sync rewrites this file; turn gitHook off in protection.json to remove it.
 [ -n "$ORBIT_SYNC_COMMIT" ] && exit 0
+# Merges, cherry-picks and reverts carry other people's changes: never refused here.
+gitdir=$(git rev-parse --git-dir 2>/dev/null)
+for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do [ -n "$gitdir" ] && [ -e "$gitdir/$state" ] && exit 0; done
 email=$(git var GIT_COMMITTER_IDENT 2>/dev/null | sed -n 's/.*<\\(.*\\)>.*/\\1/p' | tr '[:upper:]' '[:lower:]')
 login=$(printf '%s' "$email" | sed -n 's/^\\([0-9]*+\\)\\{0,1\\}\\([^@]*\\)@users\\.noreply\\.github\\.com$/\\2/p')
 for maintainer in ${list.join(" ") || "''"}; do [ -n "$login" ] && [ "$login" = "$maintainer" ] && exit 0; done
 bad=""
 nl='
 '
-tops=$(git ls-tree --name-only HEAD 2>/dev/null | tr '[:upper:]' '[:lower:]')
+tops=$(git ls-tree --name-only -z HEAD 2>/dev/null | tr '\\000' '\\n' | tr '[:upper:]' '[:lower:]')
+# NUL-separated pairs (status, path), so no name is quoted; no globbing of names with * or ?.
+set -f
 IFS='
 '
-for line in $(git -c core.quotepath=false diff --cached --name-status --no-renames); do
-  status=$(printf '%s' "$line" | cut -c1)
-  path=$(printf '%s' "$line" | cut -f2-)
+next=""
+for field in $(git diff --cached --name-status --no-renames -z | tr '\\000' '\\n'); do
+  if [ -z "$next" ]; then next=$(printf '%s' "$field" | cut -c1); continue; fi
+  status=$next; next=""; path=$field
   lower=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')
 ${allow}${deny}${rules.topLevel ? `  if [ "$status" = "A" ]; then
     top=$(printf '%s' "$lower" | cut -d/ -f1)
@@ -118,6 +124,10 @@ const TEXTS_ZH = Object.freeze({
   "new top-level entry; only the maintainers add these": "新的一级文件或文件夹，只有维护者可以添加",
   "managed by the maintainers; could not be kept aside": "由维护者管理；无法另存，已留在原处",
   "managed by the maintainers; it keeps changing on this device, so it stays uncommitted": "由维护者管理；它在这台设备上反复被修改，因此不会提交",
+  "managed by the maintainers; changed while it was kept aside": "由维护者管理；另存时又被修改，下次同步再处理",
+  "managed by the maintainers; could not be restored (locked or read-only)": "由维护者管理；无法还原（文件被锁定或只读），不会提交",
+  "deleted together with a move the maintainers manage; stays until the move is settled": "与一次由维护者管理的移动一起删除；在移动处理前不会提交删除",
+  "folder name differs from an existing folder only in letter case": "文件夹名与已有文件夹只差大小写",
 });
 // t() with the texts above as the fallback for keys the core catalogs do not have yet.
 function protectText(t, language, key, values = {}) {
