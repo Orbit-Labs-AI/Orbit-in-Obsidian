@@ -2979,15 +2979,26 @@ class SplitExplorerPlugin extends Plugin {
           leaf.view.sort();
           leaf.view.tree?.loadFolds?.();
         }
-        const group = leaf.parent;
-        group?.containerEl?.toggleClass?.('split-explorer-pane-group', (group.children?.length ?? 1) === 1);
       }
+      this.markPaneGroups();
       if (created) this.sizePanes(files, middle, agent);
       if (created && previous && workspace.getMostRecentLeaf() !== previous) workspace.setActiveLeaf(previous, { focus: false });
     } finally {
       this.ensuring = false;
     }
     this.updateSplit();
+  }
+
+  // In Panes the tab groups of the middle and Agent panes hide Obsidian's tab header: each pane's own row replaces it,
+  // and in the folded Agent pane the header would cover the robot that unfolds it. Obsidian builds new tab groups
+  // whenever a layout is applied (its workspace load, Orbit Sync's team layout at startup, Apply team layout), so every
+  // layout change marks them again (updateSplit). A group that holds other tabs as well keeps its header.
+  markPaneGroups() {
+    const panes = this.isPanes() && !this.splitOff;
+    for (const leaf of this.paneLeaves()) {
+      const group = leaf.parent;
+      group?.containerEl?.toggleClass?.('split-explorer-pane-group', panes && (group.children?.length ?? 1) === 1);
+    }
   }
 
   // First heights of the panes, when their tab groups are the only groups of one split.
@@ -3068,7 +3079,9 @@ class SplitExplorerPlugin extends Plugin {
     if (this.isPanes() && !this.splitOff && !this.ensuring
       && (this.agentLeaves().length !== 1 || this.middleLeaves().length !== (this.paneFolders('middle').length ? 1 : 0))) this.repairPanes();
     if (!this.isPanes() && this.middleLeaves().length) this.repairLists();
-    // A restored or shared layout rebuilds the tab groups; the Agent pane stays folded on this device.
+    // A restored or shared layout rebuilds the tab groups: the panes' groups hide Obsidian's tab header again, and the
+    // Agent pane stays folded on this device.
+    this.markPaneGroups();
     this.applyAgentFold();
     const active = this.isPanes() ? !this.splitOff : this.agentLeaves().length > 0;
     const unified = this.isUnified();

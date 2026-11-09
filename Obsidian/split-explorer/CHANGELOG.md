@@ -38,6 +38,7 @@ Split Explorer becomes **Orbit Split View**: three panes instead of a pile of to
 
 ### Fixed
 
+- **One row per pane after a layout is applied again (0.1.0-dev.4 incremental build).** Applying a layout (Orbit Sync's team layout at startup, **Apply team layout**, or any `workspace.changeLayout`) builds the sidebar's tab groups anew. The middle and Agent panes then showed Obsidian's tab header above their own row, and in the folded Agent pane that header covered the robot, so the pane could not be unfolded. Every layout change now hides the header of the panes' tab groups again.
 - **No second set of panes after an update (0.1.0-dev.4).** When the plugin was reloaded (an update through Orbit Sync, or turned off and on), Obsidian reopened the middle and Agent panes a moment after the plugin had already created new ones, so the sidebar showed two of each with squeezed heights. A reloaded plugin now waits up to 1.5 s for the panes to come back and keeps their heights; a copy that still appears is closed by the repair two seconds later.
 - **A folder rename is one history entry (0.1.0-dev.4).** Renaming a folder recorded an entry for each item inside it; now only the folder's entry is written, which already covers its contents.
 - **Case-only renames (0.1.0-dev.4).** A rename that only changes the letter case (`memory` → `Memory`) no longer rewrites `.split-explorer` or writes history, so the devices that receive it through Git stay quiet.
