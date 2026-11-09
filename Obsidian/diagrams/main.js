@@ -27,7 +27,7 @@
  * and Mermaid or Pele (loadMermaid); there are no other dependencies and no network requests.
  */
 
-const { Plugin, PluginSettingTab, Setting, Modal, loadMermaid, setIcon, setTooltip, moment } = require('obsidian');
+const { Plugin, PluginSettingTab, Setting, Modal, Component, MarkdownRenderChild, MarkdownRenderer, debounce, loadMermaid, setIcon, setTooltip, moment } = require('obsidian');
 
 const FONT_SIZE = 14;              // Mermaid's base text size; the readable floor is relative to it
 const CROP_PAD = 10;               // drawing units kept around the cropped drawing
@@ -110,6 +110,7 @@ const STRINGS = {
     teamIntro: (maintainers) => `Team settings · managed by ${maintainers}. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device.`,
     teamMaintainer: 'Team settings: the settings marked Team are the same for every member, and as a maintainer your changes reach everyone through Orbit Sync.',
     reset: 'Reset settings', resetDesc: 'Restore every option on this page to its default.', resetButton: 'Reset',
+    mapUpper: 'Upper', mapMiddle: 'Middle', mapAgent: 'Lower (Agent)',
   },
   zh: {
     fullView: '全尺寸查看', fit: '适应窗口', actual: '实际大小', zoomIn: '放大', zoomOut: '缩小',
@@ -129,6 +130,7 @@ const STRINGS = {
     teamIntro: (maintainers) => `团队设置 · 由 ${maintainers} 统一管理。标有“团队”的设置对每位成员都相同，只能由维护者修改，Orbit Sync 会把它们应用到本设备。`,
     teamMaintainer: '团队设置：标有“团队”的设置对每位成员都相同。你是维护者，你的修改会通过 Orbit Sync 同步给所有人。',
     reset: '恢复默认', resetDesc: '把本页所有选项恢复为默认值。', resetButton: '恢复',
+    mapUpper: '上层', mapMiddle: '中层', mapAgent: '下层（智能体）',
   },
 };
 
@@ -1215,6 +1217,155 @@ class FullView extends Modal {
 
 /* ---------- Plugin ---------- */
 
+/* ---------- Folder maps ---------- */
+
+// A ```orbit-folders block draws the vault's folders as a left-to-right flowchart, through the same renderer as a
+// ```mermaid block (Pele on Obsidian 1.15, Mermaid on 1.14), so it gets the Orbit look, fit, zoom and dark mode. It is
+// drawn again when folders are created, deleted or renamed, and when Orbit Split View's panes change.
+const FOLDER_MAP = 'orbit-folders';
+const MAP_DELAY = 400;                      // ms; folder events are gathered this long before maps draw again
+const NEVER_MAPPED = new Set(['archive', '私有']); // top-level folders a map never draws, whatever the settings say
+const SPLIT_PLUGIN = 'orbit-split-explorer';
+
+// The block's options: root (a folder path, '' for the vault), depth (a number, or Infinity for all) and agent (top,
+// none or all). Unknown lines are ignored.
+function parseFolderMap(source) {
+  const options = { root: '', depth: Infinity, agent: 'top' };
+  for (const raw of String(source ?? '').split(/\r?\n/)) {
+    const match = /^\s*([a-z]+)\s*:\s*(.*?)\s*$/i.exec(raw);
+    if (!match) continue;
+    const key = match[1].toLowerCase(), value = match[2];
+    if (key === 'root') options.root = value.replace(/^\/+|\/+$/g, '');
+    else if (key === 'depth') options.depth = /^all$/i.test(value) ? Infinity : Math.max(1, Math.min(20, parseInt(value, 10) || 1));
+    else if (key === 'agent' && ['top', 'none', 'all'].includes(value.toLowerCase())) options.agent = value.toLowerCase();
+  }
+  return options;
+}
+
+// A label Mermaid and Pele both read inside ["…"]: no quotes, angle brackets or line breaks.
+const mapLabel = (name) => String(name).replace(/"/g, '\'').replace(/</g, '‹').replace(/>/g, '›').replace(/[\r\n]+/g, ' ');
+
+// Whether a folder is drawn: never a dot folder (at any depth; Orbit Split View hides no other folder), Archive or 私有
+// (at the vault root).
+function mappable(folder) {
+  if (!folder || folder.name.startsWith('.')) return false;
+  if (folder.parent && folder.parent.isRoot?.() && NEVER_MAPPED.has(folder.name.toLowerCase())) return false;
+  return !folder.path.split('/').some((part) => part.startsWith('.'));
+}
+
+// The Mermaid flowchart text of a folder map. `vault` is { root, name, get(path) }; `split` is Orbit Split View's API or
+// null; `labels` names the pane groups.
+function folderMapText(vault, options, split, labels) {
+  const lines = ['flowchart LR'], edges = [], kinds = [];
+  let count = 0;
+  const ids = new Map();
+  const id = (folder) => {
+    if (!ids.has(folder.path)) ids.set(folder.path, `f${count++}`);
+    return ids.get(folder.path);
+  };
+  const kindOf = (folder) => { try { return split?.kindOf?.(folder.path) ?? null; } catch { return null; } };
+  const sectionOf = (folder) => { try { return split?.sectionOf?.(folder.path) ?? null; } catch { return null; } };
+  const subfolders = (folder) => (folder.children || []).filter((child) => Array.isArray(child.children) && mappable(child))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }));
+  // A folder and, down to the depth, its subfolders; Human folders below a Human area leave out their Agent-only parts.
+  const draw = (folder, level, indent, { agent = false, limit = options.depth } = {}) => {
+    const node = id(folder);
+    lines.push(`${indent}${node}["${mapLabel(folder.name)}"]`);
+    if (kindOf(folder)) kinds.push(node);
+    if (level >= limit) return;
+    for (const child of subfolders(folder)) {
+      if (!agent && split && sectionOf(child) === 'agent') continue;
+      draw(child, level + 1, indent, { agent, limit });
+      edges.push(`  ${node} --> ${id(child)}`);
+    }
+  };
+  const top = vault.root;
+  const start = options.root ? vault.get(options.root) : top;
+  if (!start || !Array.isArray(start.children)) {
+    lines.push(`  f0["${mapLabel(options.root || vault.name)} ?"]`);
+    return lines.join('\n');
+  }
+  const rootNode = id(start);
+  lines.push(`  ${rootNode}["${mapLabel(start === top ? vault.name : start.name)}"]`);
+  let panes = null;
+  try { panes = start === top ? split?.paneFolders?.() ?? null : null; } catch { panes = null; }
+  const groups = [];
+  if (panes) {
+    const pick = (paths) => paths.map((path) => vault.get(path)).filter((folder) => folder && mappable(folder));
+    groups.push({ label: labels.upper, folders: pick(panes.upper || []) });
+    groups.push({ label: labels.middle, folders: pick(panes.middle || []) });
+    if (options.agent !== 'none') groups.push({ label: labels.agent, folders: pick(panes.agent || []), agent: true });
+  } else {
+    let folders = subfolders(start);
+    if (start === top && split && options.agent === 'none') folders = folders.filter((folder) => sectionOf(folder) !== 'agent');
+    groups.push({ label: '', folders });
+  }
+  groups.forEach((group, index) => {
+    if (!group.folders.length) return;
+    const indent = group.label ? '    ' : '  ';
+    if (group.label) lines.push(`  subgraph g${index}["${mapLabel(group.label)}"]`);
+    for (const folder of group.folders) {
+      const agentTop = group.agent || (split && start === top && sectionOf(folder) === 'agent');
+      draw(folder, 1, indent, { agent: Boolean(agentTop), limit: agentTop && options.agent === 'top' ? 1 : options.depth });
+      edges.push(`  ${rootNode} --> ${id(folder)}`);
+    }
+    if (group.label) lines.push('  end');
+  });
+  lines.push(...edges);
+  if (kinds.length) lines.push('  classDef orbitKind stroke-dasharray: 4 3', `  class ${kinds.join(',')} orbitKind`);
+  return lines.join('\n');
+}
+
+// One ```orbit-folders block on screen. It draws through Obsidian's own Markdown renderer as a ```mermaid block, and draws
+// again in place: the new drawing is laid out next to the old one and replaces it once rendered, so nothing flashes.
+class FolderMap extends MarkdownRenderChild {
+  constructor(plugin, containerEl, source, sourcePath) {
+    super(containerEl);
+    this.plugin = plugin;
+    this.source = source;
+    this.sourcePath = sourcePath;
+    this.text = null;
+    this.version = 0;
+  }
+
+  onload() {
+    this.containerEl.addClass('orbit-folder-map');
+    this.plugin.folderMaps.add(this);
+    this.draw();
+  }
+
+  onunload() {
+    this.plugin.folderMaps.delete(this);
+    this.drawn?.unload();
+  }
+
+  // Draws the map again when its text changed.
+  async draw() {
+    const text = this.plugin.folderMapText(this.source);
+    if (text === this.text) return;
+    this.text = text;
+    const version = ++this.version;
+    const host = this.containerEl, old = host.firstElementChild;
+    const next = host.createDiv({ cls: 'orbit-folder-map-body' });
+    if (old) next.addClass('is-pending');
+    const component = new Component();
+    component.load();
+    try {
+      await MarkdownRenderer.render(this.plugin.app, `\`\`\`mermaid\n${text}\n\`\`\``, next, this.sourcePath, component);
+    } catch (error) {
+      console.error('[Diagrams] could not draw the folder map', error);
+    }
+    if (version !== this.version || !host.isConnected) { component.unload(); next.remove(); return; }
+    // One more frame lets Pele or Mermaid finish laying out the drawing before it takes the old one's place.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (version !== this.version) { component.unload(); next.remove(); return; }
+    for (const child of [...host.children]) if (child !== next) child.remove();
+    next.removeClass('is-pending');
+    this.drawn?.unload();
+    this.drawn = component;
+  }
+}
+
 class DiagramsPlugin extends Plugin {
   async onload() {
     this.settings = sanitizeSettings(await this.loadData());
@@ -1242,6 +1393,7 @@ class DiagramsPlugin extends Plugin {
       this.mermaid.registerExternalDiagrams([heatmapDefinition()]);
     }
     this.applySettings({ redraw: false });
+    this.setUpFolderMaps();
 
     // Only a change of width moves diagrams; typing a line changes the height of the whole note.
     // Pele fits diagrams to their width itself.
@@ -1300,6 +1452,29 @@ class DiagramsPlugin extends Plugin {
     if (!this.mermaid) return;
     this.purge();
     this.app.workspace.trigger('post-processor-change');
+  }
+
+  // ```orbit-folders blocks, and what draws them again: folder events in the vault (gathered for 400 ms) and changes of
+  // Orbit Split View's panes. Obsidian removes the processor and the events when the plugin unloads.
+  setUpFolderMaps() {
+    this.folderMaps = new Set();
+    this.registerMarkdownCodeBlockProcessor(FOLDER_MAP, (source, el, ctx) => ctx.addChild(new FolderMap(this, el, source, ctx.sourcePath)));
+    const redraw = debounce(() => { for (const map of [...this.folderMaps]) if (map.containerEl.isConnected) map.draw(); }, MAP_DELAY, true);
+    this.register(() => redraw.cancel?.());
+    const folderEvent = (file) => { if (Array.isArray(file?.children)) redraw(); };
+    this.registerEvent(this.app.vault.on('create', folderEvent));
+    this.registerEvent(this.app.vault.on('delete', folderEvent));
+    this.registerEvent(this.app.vault.on('rename', folderEvent));
+    this.registerEvent(this.app.workspace.on('orbit-split-view:changed', redraw));
+  }
+
+  // The flowchart text of one block, from the vault's folders and Orbit Split View's panes when it runs.
+  folderMapText(source) {
+    const vault = this.app.vault, words = this.t();
+    let split = null;
+    try { split = this.app.plugins?.plugins?.[SPLIT_PLUGIN]?.api ?? null; } catch { split = null; }
+    return folderMapText({ root: vault.getRoot(), name: vault.getName(), get: (path) => vault.getAbstractFileByPath(path) },
+      parseFolderMap(source), split, { upper: words.mapUpper, middle: words.mapMiddle, agent: words.mapAgent });
   }
 
   // Words follow the suite's language while Orbit Identity runs, else this plugin's setting.

@@ -9,6 +9,7 @@ Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as a development b
 
 ### Added
 
+- **Folder maps.** A ` ```orbit-folders ` block draws the vault's folders (or one subtree: `root:`, `depth:`, `agent: top|none|all`) as a left-to-right flowchart through the same renderer as ` ```mermaid ` blocks, grouped by Orbit Split View's panes when it runs, and draws it again in place when folders change or the panes change.
 - **Obsidian 1.15 and Pele.** The plugin finds out which renderer Obsidian uses. With Mermaid (Obsidian 1.14) nothing changes. With Pele it wraps Pele's `mount`, which Obsidian calls for every diagram it shows, and restores it when the plugin unloads.
 - **The Orbit theme in CSS.** With Pele the theme is a stylesheet: the palette of the Mermaid version (nodes, groups, lines and labels mixed from the theme's text and background in OKLab), the frame, the style classes `accent`, `ok`, `warn`, `crit` and `muted`, the sequence details (dashed lifelines, activations in the accent colour, notes in the warn colour, quiet frames and numbers) and the colour-blind-safe series, with soft tints in timeline, treemap and quadrant charts and the critical tasks of Gantt charts. It follows light and dark mode and theme changes without drawing again.
 - **The proportions of the Mermaid version.** While the theme is on, Pele draws diagrams with 14 px text and sequence diagrams without the second row of actors at the bottom; a diagram's front matter can still set either.

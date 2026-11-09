@@ -9,6 +9,7 @@ Diagrams 的重要变化，按时间倒序排列。常规发布只提升版本�
 
 ### 新增
 
+- **文件夹图。** ` ```orbit-folders ` 代码块把仓库的文件夹（或某个子树：`root:`、`depth:`、`agent: top|none|all`）画成从左到右的流程图，与 ` ```mermaid ` 代码块使用同一渲染器；Orbit Split View 运行时按它的各栏分组，文件夹或各栏变化时在原处重新绘制。
 - **Obsidian 1.15 与 Pele。** 插件会识别 Obsidian 使用的渲染器。使用 Mermaid（Obsidian 1.14）时一切照旧。使用 Pele 时，插件包装 Obsidian 为每张图调用的 Pele `mount`，插件卸载时恢复原样。
 - **用 CSS 实现的 Orbit 主题。** 使用 Pele 时，主题是一份样式表：Mermaid 版本的配色（节点、分组、连线和标签由主题的正文色和背景色在 OKLab 中混合而成）、边框、样式类 `accent`、`ok`、`warn`、`crit` 和 `muted`、时序图细节（虚线生命线、强调色的激活条、警示色的注释、安静的分组框和编号），以及色盲友好的系列颜色；时间线图、树状图、象限图和甘特图的关键任务使用浅色调。切换明暗模式或主题时无需重新绘制。
 - **沿用 Mermaid 版本的比例。** 主题开启时，Pele 以 14 px 的文字绘制图表，时序图底部不再重复一排参与者；图表的 front matter 仍可设置这两项。

@@ -15,6 +15,7 @@ Diagrams is an Obsidian plugin. Obsidian draws every ` ```mermaid ` block itself
 - [Installation](#installation)
 - [Usage](#usage)
 - [Heatmaps](#heatmaps)
+- [Folder maps](#folder-maps)
 - [Settings and commands](#settings-and-commands)
 - [Data and privacy](#data-and-privacy)
 - [Development and tests](#development-and-tests)
@@ -131,6 +132,27 @@ heatmap
 Each cell shows its value; a missing value shows a dash. Hovering a cell shows its row, column and value. A row label longer than the label column is shortened with an ellipsis; hovering it shows the full label. A legend under the grid shows the scale. Lines starting with `%%` are comments; a line that cannot be read, or a row with the wrong number of values, shows an error that says what is wrong.
 
 A heatmap is drawn only by Obsidian with this plugin. GitHub and other Mermaid renderers show an error instead, so use heatmaps only in notes that stay in the vault. While the plugin is turned off, a heatmap block shows an error that says so.
+
+## Folder maps
+
+A code block with the language `orbit-folders` draws the vault's folders as a tree from left to right, and draws it again while the note is open whenever a folder is created, deleted or renamed (gathered for 0.4 s), and when Orbit Split View's panes change:
+
+````md
+```orbit-folders
+root: 团队
+depth: 3
+agent: top
+```
+````
+
+- **Options**, one `key: value` per line, all optional; an empty block draws the whole vault:
+  - `root: <folder>`: draw only that folder and what is below it. Default: the vault root.
+  - `depth: <n>` or `depth: all`: how many levels below the root. Default: all.
+  - `agent: top`, `none` or `all`: how much of the Agent section to draw: only its top-level folders (the default), nothing, or everything below them.
+- **Folders only.** Files are never drawn, nor are dot folders, `Archive/` and `私有/` at the vault root, on any device.
+- **Panes.** While [Orbit Split View](../split-explorer/README.md) runs in its Panes layout, a map of the whole vault puts the top-level folders into one group per pane, **Upper**, **Middle** and **Lower (Agent)** (上层, 中层, 下层（智能体）), as Split View's `api.paneFolders()` gives them; below a Human area, folders that are entirely in the Agent section are left out. Without Split View, or in another layout, there is one group with every top-level folder.
+- **Records and audits** (Split View's `record:` and `audit:` lines) are drawn with a dashed outline.
+- **Drawing.** The map is a Mermaid flowchart (`flowchart LR`, synthetic node ids, quoted labels) drawn by the same renderer as a ` ```mermaid ` block, Pele on Obsidian 1.15 and Mermaid on 1.14, so it has the Orbit look, fitting, the full-size view and dark mode. A new drawing is laid out over the old one and takes its place once drawn, so the map does not flash; a zoom of the old drawing is not carried over.
 
 ## Settings and commands
 

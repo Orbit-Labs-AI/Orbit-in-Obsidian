@@ -594,3 +594,15 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > but
     display: none !important;
   }
 }
+
+/* Folder maps (```orbit-folders): a new drawing is laid out over the old one and takes its place once drawn. */
+.orbit-folder-map {
+  position: relative;
+}
+
+.orbit-folder-map-body.is-pending {
+  position: absolute;
+  inset: 0 0 auto 0;
+  visibility: hidden;
+  pointer-events: none;
+}
