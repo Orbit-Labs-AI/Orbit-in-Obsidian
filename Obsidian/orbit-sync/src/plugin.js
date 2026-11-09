@@ -14,9 +14,19 @@ const ConfigSync = configSyncModule.ConfigSync || configSyncModule;
 
 const { place, storePath, followLayout } = require("../../orbit-collab-core/store-layout");
 const { reloadAccountStates } = require("../../orbit-collab-core/account-state");
+const { rootNames, spellAs } = require("../../orbit-collab-core/vault-paths");
+const { createLogger } = require("../../orbit-collab-core/diagnostics");
+const { protectText } = require("./protection");
 // Conflict records go to the active store layout's conflicts folder; the resolver lists both while legacy ones remain.
 const CONFLICT_FOLDERS = () => [storePath(1, "conflicts"), storePath(2, "conflicts")], HOUR = 3600000;
-const inConflicts = path => CONFLICT_FOLDERS().some(folder => String(path).startsWith(`${folder}/`));
+// The store root may be spelled collaboration/ or Collaboration/ (vault-paths.js): compared without regard to case.
+const inConflicts = path => CONFLICT_FOLDERS().some(folder => String(path).toLowerCase().startsWith(`${folder.toLowerCase()}/`));
+// The person counts as active this long after their last key, pointer or wheel input while the window has focus.
+const ACTIVE_MS = 2 * 60000;
+// Raw file events that never lead to a commit: Git's own folder, Obsidian's view state and plugin data (always held).
+const quietRaw = (path, configDir) => path === ".git" || path.startsWith(".git/") || path.startsWith(`${configDir}/workspace`)
+  || (path.startsWith(`${configDir}/plugins/`) && /\/(?:data|device|config-state)\.json$/.test(path));
+const tx = (key, values) => protectText(t, language, key, values);
 const DEFAULTS = { enabled: true, gitBinary: "", fetchSeconds: 10, letObsidianGit: false, obsidianGit: null, branch: "" };
 const STATE = {
   idle: ["refresh-cw", "Sync starting"], syncing: ["refresh-cw", "Syncing…"], synced: ["check", "Synced {time}"], offline: ["wifi-off", "Offline"],
@@ -77,8 +87,13 @@ class SyncPanel extends Modal {
     }
     if (info.skipped.length) {
       const box = section(t("Not synced"), info.skipped.length), list = node(box, "ul", undefined, "orbit-sync-list");
-      for (const item of info.skipped.slice(0, 50)) { const row = node(list, "li"); node(row, "span", item.path, "orbit-sync-list-path"); node(row, "span", t(item.reason), "orbit-sync-list-reason"); }
+      for (const item of info.skipped.slice(0, 50)) { const row = node(list, "li"); node(row, "span", item.path, "orbit-sync-list-path"); node(row, "span", tx(item.reason), "orbit-sync-list-reason"); }
       if (info.skipped.length > 50) node(box, "p", t("and {count} more", { count: info.skipped.length - 50 }), "orbit-ui-meta");
+    }
+    if (info.kept?.count) {
+      const box = section(tx("Kept aside (managed by the maintainers)"), info.kept.count), list = node(box, "ul", undefined, "orbit-sync-list");
+      for (const path of info.kept.paths || []) node(node(list, "li"), "span", path, "orbit-sync-list-path");
+      node(box, "p", tx("Saved in {folder}", { folder: info.kept.folder }), "orbit-ui-meta");
     }
     if (info.setAside?.length) {
       const box = section(t("Set aside as copies"), info.setAside.length), list = node(box, "ul", undefined, "orbit-sync-list");
@@ -139,6 +154,8 @@ class SyncSettings extends PluginSettingTab {
 module.exports = class OrbitSyncPlugin extends Plugin {
   async onload() {
     this.active = true; this.lastError = "";
+    // One JSONL diagnostics sink per app (orbit-collab-core/diagnostics.js): errors, slow phases, refusals, summaries.
+    this.log = createLogger(this.app, { plugin: "orbit-sync", build: this.manifest?.version || "" });
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
     this.local = { ...DEFAULTS, ...(await this.readLocal()) };
     // The engine reads the layout at every merge; the conflict list follows a switch.
@@ -176,7 +193,15 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const touch = file => { if (typeof file?.path === "string" && inConflicts(file.path)) this.queueConflicts(); this.engine?.touch(); };
     for (const name of ["modify", "create", "delete"]) this.registerEvent(this.app.vault.on(name, touch));
     this.registerEvent(this.app.vault.on("rename", (file, old) => { if (inConflicts(old)) this.queueConflicts(); touch(file); }));
-    this.registerDomEvent(window, "focus", () => { if (this.engine && !this.engine.stopped && Date.now() - (this.engine.status().at || 0) > 5000) void this.engine.sync("focus"); });
+    // Files Obsidian reports only as raw events (hidden folders, the configuration folder) make the next cycle look.
+    this.registerEvent(this.app.vault.on("raw", path => { if (typeof path === "string" && !quietRaw(path, this.app.vault.configDir || ".obsidian")) this.engine?.markDirty(); }));
+    const focused = () => { if (this.engine && !this.engine.stopped && Date.now() - (this.engine.status().at || 0) > 5000) void this.engine.sync("focus"); };
+    this.registerDomEvent(window, "focus", focused);
+    this.registerDomEvent(document, "visibilitychange", () => { if (document.visibilityState === "visible") { focused(); this.renderPresence(); } });
+    // Input after an idle spell brings the fetch interval back to normal at once.
+    this.lastInput = Date.now();
+    const input = () => { const idle = Date.now() - this.lastInput > ACTIVE_MS; this.lastInput = Date.now(); if (idle) this.engine?.wake("input"); };
+    for (const name of ["keydown", "pointerdown", "wheel"]) this.registerDomEvent(document, name, input, { capture: true, passive: true });
     this.render();
     this.app.workspace.onLayoutReady(() => { void this.run(() => this.boot()); });
   }
@@ -185,6 +210,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     globalThis.document?.body?.classList?.remove?.("orbit-sync-active");
     // A running cycle finishes under the vault lock; the next instance's cycles wait for it there.
     this.engine?.stop();
+    void this.log?.dispose?.().catch(() => {});
     try { this.configSync?.stop(); } catch { /* Stopping is best effort. */ }
     this.api = undefined;
     try { this.layoutSync?.stop(); } catch { /* Best effort. */ }
@@ -221,8 +247,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     else if ("gitBinary" in patch || "fetchSeconds" in patch || "branch" in patch || patch.enabled === true || patch.letObsidianGit === false) { await this.stopEngine(); await this.boot(); }
     this.render();
   }
-  conflictFolder() { return place("conflicts"); }
-  conflictFolders() { return CONFLICT_FOLDERS(); }
+  // Spelled as the vault spells the store root on disk (collaboration/ or Collaboration/).
+  conflictFolder() { return spellAs(place("conflicts"), rootNames(this.app)); }
+  conflictFolders() { const names = rootNames(this.app); return CONFLICT_FOLDERS().map(folder => spellAs(folder, names)); }
   identity() { const api = this.app.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; }
   async run(action) {
     try { return await action(); }
@@ -279,9 +306,16 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   createEngine(root, binary) {
     const { execFile } = require("node:child_process"), fs = require("node:fs").promises;
-    const git = createGit({ execFile, cwd: root, binary, env: process.env });
-    return new SyncEngine({ git, fs, root, settings: { fetchMs: Math.max(5, Number(this.local.fetchSeconds) || 10) * 1000, conflictFolder: () => place("conflicts"), branch: this.local.branch || "" },
+    // Every Git process is counted for the diagnostics summary (git processes per minute).
+    let engine = null;
+    const counted = (...args) => { engine?.countGit(); return execFile(...args); };
+    const git = createGit({ execFile: counted, cwd: root, binary, env: process.env });
+    engine = new SyncEngine({ git, fs, root, settings: { fetchMs: Math.max(5, Number(this.local.fetchSeconds) || 10) * 1000, conflictFolder: () => place("conflicts"), branch: this.local.branch || "", log: this.log },
       hooks: {
+        // Focused, visible and used in the last two minutes: the normal fetch interval; otherwise the idle one.
+        active: () => document.visibilityState === "visible" && document.hasFocus() && Date.now() - (this.lastInput || 0) < ACTIVE_MS,
+        protection: () => this.configSync?.protection?.() || null,
+        onProtected: report => this.onProtected(report),
         onStatus: status => { this.render(); this.claim(status); },
         saveEditors: () => this.saveEditors(),
         afterIntegrate: input => this.afterIntegrate(input),
@@ -294,6 +328,17 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         afterCommit: staged => this.tracker.committed(staged),
         hot: () => this.presence.hot(this.app.workspace.getActiveFile?.()?.path || "", Date.now()),
       } });
+    return engine;
+  }
+  // One notice per refusal batch (and per new top-level entry); the status bar and the panel keep the state.
+  onProtected(report) {
+    const maintainers = this.configSync?.maintainersLabel?.() || "@yhyfhgs";
+    if (report.restored.length || report.moved.length) new Notice(tx("These files are managed by the maintainers; your changes were saved to {folder}. To change them, contact {maintainers}.", { folder: `${report.folder}/`, maintainers }), 15000);
+    if (report.topLevel.length) {
+      const tops = [...new Set(report.topLevel.map(path => path.split("/")[0]))];
+      new Notice(tx("New top-level files and folders are not synced ({paths}). Only the maintainers add them; contact {maintainers}.", { paths: tops.slice(0, 5).join(", "), maintainers }), 15000);
+    }
+    this.render();
   }
 
   // Editor safety: open editors are saved before the commit, so the cycle carries what was typed. Integration changes files
@@ -350,6 +395,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     }));
     // Leaving the section, closing the note and pausing end a session; the next edit there starts a new one.
     this.registerInterval(window.setInterval(() => {
+      // Nothing is typed in a hidden window; sessions still end by time.
+      if (document.visibilityState !== "visible" && !this.tracker.live.size) return;
       const now = Date.now(), view = this.app.workspace.getActiveViewOfType?.(MarkdownView);
       try { if (view?.file && view.editor) this.tracker.cursor(view.file.path, this.sectionAt(view.file, view.editor.getCursor().line, view.editor), now); } catch { /* Next tick. */ }
       this.tracker.expire(now);
@@ -357,7 +404,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("layout-change", () => { this.tracker.keepOpen(new Set(this.markdownViews().map(view => view.file.path)), Date.now()); this.renderPresence(); }));
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.renderPresence()));
     this.registerEvent(this.app.vault.on("rename", (file, old) => { this.tracker.rename(old, file.path); this.presence.rename(old, file.path); }));
-    this.registerInterval(window.setInterval(() => this.renderPresence(), 20000));
+    // Presence pills age out; refreshed only while the window shows and someone is (or was just) editing.
+    this.registerInterval(window.setInterval(() => { if (document.visibilityState === "visible" && (this.presence.size?.() !== 0 || this.pillsShown)) this.renderPresence(); }, 20000));
   }
   // A member's alias from Identity's roster (as every other Orbit person chip shows it), else the login.
   presenceName(login) { return this.identity()?.getMembers?.()?.find?.(member => member.id === login)?.label || login; }
@@ -374,12 +422,16 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const now = Date.now(), active = this.app.workspace.getActiveFile?.()?.path || "";
     const text = this.presenceText(this.presence.list(active, now));
     this.presenceEl.hidden = !text; this.presenceEl.textContent = text;
+    // No one edits anything and no pill is shown: nothing to walk.
+    if (this.presence.size?.() === 0 && !this.pillsShown) return;
+    let shown = false;
     for (const view of this.markdownViews()) {
       const header = view.containerEl?.querySelector?.(".view-header");
       if (!header) continue;
       const list = this.presence.list(view.file.path, now);
       let pill = header.querySelector(".orbit-sync-presence");
       if (!list.length) { pill?.remove(); continue; }
+      shown = true;
       if (!pill) {
         pill = header.ownerDocument.createElement("span"); pill.className = "orbit-sync-presence";
         header.insertBefore(pill, header.querySelector(".view-actions"));
@@ -391,6 +443,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       pill.setAttribute("aria-label", list.map(item => { const text = this.presenceText([item]); return !item.self && this.presenceName(item.login) !== item.login ? `${text} (@${item.login})` : text; }).join("\n"));
       pill.setAttribute("data-tooltip-position", "bottom");
     }
+    this.pillsShown = shown;
   }
 
   // The shared conflict card wired to this plugin (resolve, open the note, the viewer's login).
@@ -449,11 +502,20 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (["blocked", "unsupported", "error"].includes(info.state) && info.message && info.message !== "Sync failed") text = t(info.message);
     if (info.skipped?.length) text += ` · ${t("{count} files not synced", { count: info.skipped.length })}`;
     if (info.conflicts) text += ` · ${t("{count} conflicts kept", { count: info.conflicts })}`;
+    // Changes to maintainer-managed files kept aside in the last hour.
+    if (info.kept?.count && Date.now() - (info.kept.at || 0) < HOUR) text += ` · ${tx("{count} changes kept aside", { count: info.kept.count })}`;
     return text;
   }
+  // The status bar and `orbit-sync:changed` (which Notify and others re-render on) follow only changes that show: the
+  // engine reports its timer and step changes several times per cycle.
   render() {
     if (!this.statusEl) return;
     const info = this.statusInfo(), [icon] = STATE[info.state] || STATE.idle;
+    const digest = JSON.stringify([info.state, info.message, info.detail, info.ahead, info.behind, info.conflicts, info.skipped?.length, info.setAside?.length,
+      info.paused, info.staleLock, info.teamLayoutPending, info.teamLayoutBlocked, info.kept?.at, Math.floor((info.at || 0) / 60000), info.config?.state,
+      info.config?.problems?.length, info.config?.pending?.length, info.config?.message, this.lastError, language()]);
+    if (digest === this.renderDigest) return;
+    this.renderDigest = digest;
     this.statusIcon.replaceChildren();
     try { setIcon(this.statusIcon, info.conflicts ? "git-merge" : icon); } catch { /* Icons are decoration. */ }
     this.statusEl.classList.toggle("is-syncing", info.state === "syncing");

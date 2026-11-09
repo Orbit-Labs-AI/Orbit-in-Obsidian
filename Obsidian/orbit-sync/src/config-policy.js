@@ -4,12 +4,21 @@
 // says, and how a plugin's shared settings merge into its device-local data.json. No Obsidian imports, so a Node script
 // can check them.
 
+const { within: inFolder } = require("../../orbit-collab-core/vault-paths");
+
 const SCHEMA = 1;
+// The team configuration folder. TeamHub renamed tools/ to Tools/ (Orbit Collab 0.1.0); a device may keep either spelling on
+// disk while Git has the other, so every comparison below ignores the case of the first segment (vault-paths.within) and
+// code that runs Git or writes a file spells the folder as the vault does (ConfigSync.teamPath).
 const SHARED_ROOT = "tools/obsidian";
 const SYNC_FILE = `${SHARED_ROOT}/sync.json`;
 const SHARED_PLUGINS = `${SHARED_ROOT}/plugins`;
 // The team layout (the maintainer's sidebars, layout-sync.js).
 const LAYOUT_FILE = `${SHARED_ROOT}/layout.json`;
+// Protected paths on members' devices (protection.js); old builds never read it.
+const PROTECTION_FILE = `${SHARED_ROOT}/protection.json`;
+// Whether two vault paths name the same file, with the first segment compared without regard to case.
+const samePath = (a, b) => typeof a === "string" && typeof b === "string" && a.length === b.length && inFolder(a, b);
 const DEFAULT_MAINTAINERS = Object.freeze(["yhyfhgs"]);
 // Files Obsidian reads at startup that hold team configuration. bookmarks.json (personal), graph.json and
 // workspace*.json (view state that changes with every click) stay on the device.
@@ -26,9 +35,10 @@ const PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 // or null for everything else.
 function classify(path, configDir = ".obsidian") {
   if (typeof path !== "string" || !path) return null;
-  if (path === SYNC_FILE) return { kind: "managed", file: "sync" };
-  if (path === LAYOUT_FILE) return { kind: "managed", file: "layout" };
-  if (path.startsWith(`${SHARED_PLUGINS}/`)) {
+  if (samePath(path, SYNC_FILE)) return { kind: "managed", file: "sync" };
+  if (samePath(path, LAYOUT_FILE)) return { kind: "managed", file: "layout" };
+  if (samePath(path, PROTECTION_FILE)) return { kind: "managed", file: "protection" };
+  if (path.length > SHARED_PLUGINS.length + 1 && inFolder(path, SHARED_PLUGINS)) {
     const name = path.slice(SHARED_PLUGINS.length + 1);
     return /^[^/]+\.json$/.test(name) && PLUGIN_ID.test(name.slice(0, -5)) ? { kind: "managed", file: "plugin", id: name.slice(0, -5) } : null;
   }
@@ -323,7 +333,7 @@ function applyAppearance(team, overrides) {
 
 module.exports = {
   appearanceOverrides, normalizeAppearance, applyAppearance,
-  SCHEMA, SYNC_FILE, SHARED_PLUGINS, LAYOUT_FILE, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
+  SCHEMA, SHARED_ROOT, SYNC_FILE, SHARED_PLUGINS, LAYOUT_FILE, PROTECTION_FILE, samePath, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
   gitignoreBlock, splitGitignore, withGitignoreBlock, GITIGNORE_BEGIN, GITIGNORE_END, GITIGNORE_CONFIG,
   classify, parseSync, policyOf, project, merge, threeWay, stable, same, formatJson, unsafePaths, scrub, filterPaths,
   compareVersions, resolveStartup, clone,

@@ -11,6 +11,7 @@
 
 const { t } = require("../../orbit-collab-core/i18n");
 
+// The default spelling; the file is addressed through ConfigSync.teamPath("layout.json") (Tools/obsidian or tools/obsidian).
 const LAYOUT_FILE = "tools/obsidian/layout.json";
 const SCHEMA = 1, MAX_TEXT = 262144, MAX_MAIN = 30000, MAX_TABS = 40;
 const CAPTURE_MS = 4000, OWN_APPLY_MS = 6000, STARTUP_QUIET_MS = 8000;
@@ -139,6 +140,7 @@ class LayoutSync {
     try { return this.config ? this.config.idle(null) : false; } catch { return false; }
   }
 
+  layoutPath() { return typeof this.config?.teamPath === "function" ? this.config.teamPath("layout.json") : LAYOUT_FILE; }
   currentSidebarKey() { try { return sidebarKey(sidebarsOf(this.app.workspace.getLayout())); } catch { return ""; } }
   onLayoutChange() {
     if (this.stopped || !this.desktop || !this.config?.ready) return;
@@ -156,13 +158,17 @@ class LayoutSync {
     // Without any team layout yet, the first capture seeds it (there is nothing to revert).
     if (this.config.role === "maintainer" && this.config.sync && sidebars && !this.pendingTeam) {
       let exists = true, raw = null;
-      try { exists = await this.app.vault.adapter.exists(LAYOUT_FILE); raw = exists ? await this.config.trustedJson(LAYOUT_FILE) : null; } catch { raw = undefined; }
+      const file = this.layoutPath();
+      try { exists = await this.app.vault.adapter.exists(file); raw = exists ? await this.config.trustedJson(file) : null; } catch { raw = undefined; }
       const current = validLayoutFile(raw);
       // A layout file that exists but cannot be read or used is never overwritten by this device's sidebars.
-      if (exists && !current) { this.config.problems?.set?.("layout", t("{path} cannot be read or is invalid; the team layout is not captured until it is fixed.", { path: LAYOUT_FILE })); return; }
+      if (exists && !current) { this.config.problems?.set?.("layout", t("{path} cannot be read or is invalid; the team layout is not captured until it is fixed.", { path: file })); return; }
       this.config.problems?.delete?.("layout");
       if (!exists || (key !== this.lastSidebarKey && sidebarKey(sidebarsOf(current)) !== key)) {
-        await this.config.serial(() => this.config.writeJson(LAYOUT_FILE, { schema: SCHEMA, by: this.config.login, ...sidebars }));
+        await this.config.serial(async () => {
+          const span = this.plugin.log?.span?.("sync.layout-write");
+          try { await this.config.writeJson(file, { schema: SCHEMA, by: this.config.login, ...sidebars }); } finally { span?.end?.(); }
+        });
         this.plugin.engine?.touch();
       }
       this.lastSidebarKey = key;
@@ -201,7 +207,7 @@ class LayoutSync {
   // saved newer tabs, those tabs.
   async startup() {
     if (this.stopped || !this.desktop) return;
-    const team = this.config?.sync ? validLayoutFile(await this.config.trustedJson(LAYOUT_FILE).catch(() => null)) : null;
+    const team = this.config?.sync ? validLayoutFile(await this.config.trustedJson(this.layoutPath()).catch(() => null)) : null;
     let main = null;
     const state = await this.accountState().catch(() => null);
     const entry = state?.entries("main").get("main");
@@ -227,7 +233,7 @@ class LayoutSync {
   // "Apply now" (also the command "Apply team layout").
   async teamChanged() {
     if (this.stopped || !this.desktop) return;
-    const team = validLayoutFile(await this.config?.trustedJson(LAYOUT_FILE).catch(() => null));
+    const team = validLayoutFile(await this.config?.trustedJson(this.layoutPath()).catch(() => null));
     let current = null;
     try { current = this.app.workspace.getLayout(); } catch { /* No layout yet. */ }
     const pending = Boolean(team) && sidebarKey(sidebarsOf(current)) !== sidebarKey(sidebarsOf(team));
@@ -246,7 +252,7 @@ class LayoutSync {
     const block = reason => { this.blocked = reason; this.plugin.render?.(); throw new Error(reason); };
     if (this.app.dragManager?.draggable) block("A drag is in progress; apply the team layout when it ends.");
     if (this.config?.hasDrafts?.()) block("Unsaved text is open outside a note; save or close it, then apply the team layout.");
-    const team = validLayoutFile(await this.config?.trustedJson(LAYOUT_FILE).catch(() => null));
+    const team = validLayoutFile(await this.config?.trustedJson(this.layoutPath()).catch(() => null));
     if (!team) block("There is no team layout yet.");
     await this.apply(team, null);
     this.blocked = "";
