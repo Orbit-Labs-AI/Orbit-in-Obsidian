@@ -2294,6 +2294,7 @@ class SplitExplorerPlugin extends Plugin {
     this.unwrapIconic?.();
     for (const { timer } of this.classifier.pending.values()) window.clearTimeout(timer);
     for (const view of this.explorerViews()) {
+      this.restoreFolds(view);
       this.undecorate(view);
       view.requestSort();
     }
@@ -2778,7 +2779,7 @@ class SplitExplorerPlugin extends Plugin {
       if (section && file) {
         plugin.assignCreated(file, section);
         const mode = plugin.modeFor(file, section);
-        if (mode !== plugin.mode) plugin.setMode(mode, this);
+        if (mode !== plugin.mode) plugin.setMode(mode);
       }
       return original.call(this, file, newLeaf);
     }));
@@ -2912,6 +2913,7 @@ class SplitExplorerPlugin extends Plugin {
     for (const view of this.explorerViews()) {
       this.decorate(view);
       view.sort?.();
+      if (this.mode) this.openModeFolders(view);
       view.onFileOpen?.(this.app.workspace.getActiveFile());
     }
     this.showMemberFolders();
@@ -3045,7 +3047,7 @@ class SplitExplorerPlugin extends Plugin {
       buttons?.audit?.remove();
       buttons = {};
       for (const kind of KINDS) {
-        const el = view.headerDom.addNavButton(KIND_ICONS[kind], '', () => this.setMode(this.mode === kind ? null : kind, view), 'split-explorer-mode-button');
+        const el = view.headerDom.addNavButton(KIND_ICONS[kind], '', () => this.setMode(this.mode === kind ? null : kind), 'split-explorer-mode-button');
         if (!el.querySelector('svg')) setIcon(el, kind === 'audit' ? 'file-search' : 'history');
         buttons[kind] = el;
       }
@@ -3072,13 +3074,52 @@ class SplitExplorerPlugin extends Plugin {
     this.modeButtons.delete(view);
   }
 
-  // Lists ordinary items (null), only records or only audits, in every list. `first` is sorted at once.
-  setMode(mode, first = null) {
-    this.mode = KINDS.includes(mode) ? mode : null;
-    for (const view of this.explorerViews()) {
+  // Lists ordinary items (null), only records or only audits, in every list. A records or audit view opens every
+  // folder on the way to its items; leaving it closes them again, so its openings never reach the usual list.
+  setMode(mode) {
+    const next = KINDS.includes(mode) ? mode : null;
+    const views = this.explorerViews();
+    if (next !== this.mode) for (const view of views) this.restoreFolds(view);
+    this.mode = next;
+    for (const view of views) {
       this.decorate(view);
-      if (view === first) view.sort?.();
-      else view.requestSort();
+      view.sort?.();
+      if (this.mode) this.openModeFolders(view);
+    }
+  }
+
+  // Opens the folders a view lists in the current records or audit view, inside the folder the switcher shows: only
+  // folders that lead to such items are visited. Each folder's earlier state is kept once, for restoreFolds.
+  openModeFolders(view) {
+    const section = this.viewSection(view);
+    const items = view.fileItems;
+    if (!this.mode || !section || !items) return;
+    this.modeFolds = this.modeFolds ?? new Map();
+    const saved = this.modeFolds.get(view) ?? new Map();
+    this.modeFolds.set(view, saved);
+    const walk = (folder) => {
+      for (const child of folder.children) {
+        if (!(child instanceof TFolder) || !this.classifier.visible(child, section, this.mode)) continue;
+        const item = items[child.path];
+        if (item && typeof item.setCollapsed === 'function') {
+          if (!saved.has(child.path)) saved.set(child.path, Boolean(item.collapsed));
+          if (item.collapsed) item.setCollapsed(false, false);
+        }
+        walk(child);
+      }
+    };
+    walk(this.scopeFolder(view) ?? this.app.vault.getRoot());
+  }
+
+  // Puts the folders a records or audit view opened back as they were before it.
+  restoreFolds(view) {
+    const saved = this.modeFolds?.get(view);
+    if (!saved) return;
+    this.modeFolds.delete(view);
+    const items = view.fileItems ?? {};
+    for (const [path, collapsed] of saved) {
+      const item = items[path];
+      if (item && typeof item.setCollapsed === 'function' && Boolean(item.collapsed) !== collapsed) item.setCollapsed(collapsed, false);
     }
   }
 
