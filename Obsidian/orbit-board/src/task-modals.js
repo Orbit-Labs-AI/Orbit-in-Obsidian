@@ -11,7 +11,7 @@ const { flashElement } = require("../../orbit-collab-core/reveal");
 const {
   pickTasks, pickDecision, pickNotes, taskItem, statusChip, taskStatus, chipList, tokenField, comboField, frequencyField, formatFrequency,
 } = require("../../orbit-collab-core/pickers");
-const { observedItem, stable } = require("../../orbit-collab-core/history-store");
+const { observedItem, stable, changedPair } = require("../../orbit-collab-core/history-store");
 const { STATUSES, newId, safeNotePath } = require("./core");
 const {
   VIEW_TYPE, TASK_FIELDS, PERMISSION_LABELS, DEFAULT_TASK, element, button, input, select, titleCase, conflicted, same, copy,
@@ -52,7 +52,9 @@ function observedChange(entry, id) {
   const find = list => Array.isArray(list) ? list.find(item => item?.id === id) : undefined;
   const full = [find(entry.before), find(entry.after)], [before, after] = full.map(observedItem);
   if (!before && !after) return null;
-  const key = stable([before, after]);
+  // The key names the change itself (the fields that differ), so a whole record of builds before 0.1.0 and a field-only
+  // record of the same change by another observer show once.
+  const key = before && after ? stable(changedPair(before, after)) : stable([before, after]);
   if ((!before || !after) && full.find(Boolean)?.source?.stable === false) return null;
   if (!before) return { key, text: entry.action === "initial-index" ? "First recorded" : "Appeared in the source" };
   if (!after) return { key, text: "Removed from the source" };

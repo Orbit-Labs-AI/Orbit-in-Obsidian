@@ -63,6 +63,37 @@ function observedItem(item) {
   if (item.source?.personal === true && typeof result.source.text === "string") result.source.text = result.source.text.replace(MEMBER_METADATA, "").replace(MEMBER_META_LINE, "").replace(MEMBER_COMMENTS, "");
   return result;
 }
+// What changed between two projections (observedItem) of one item: both sides keep the ID and, for each part (the item,
+// its values, its source), only the fields whose values differ (0.1.0). Readers that compare the fields both sides hold
+// (Board's task history, every build) read it like a whole projection. Returns [before, after].
+function changedPair(before, after) {
+  const left = { id: before?.id ?? after?.id }, right = { id: after?.id ?? before?.id };
+  for (const key of ITEM_FIELDS) {
+    if (key === "id" || stable(before?.[key]) === stable(after?.[key])) continue;
+    if (before?.[key] !== undefined) left[key] = before[key];
+    if (after?.[key] !== undefined) right[key] = after[key];
+  }
+  for (const [part, keys] of [["values", VALUE_FIELDS], ["source", SOURCE_FIELDS]]) {
+    const a = plain(before?.[part]) ? before[part] : {}, b = plain(after?.[part]) ? after[part] : {}, l = {}, r = {};
+    let any = false;
+    for (const key of keys) {
+      if (stable(a[key]) === stable(b[key])) continue;
+      any = true;
+      if (a[key] !== undefined) l[key] = a[key];
+      if (b[key] !== undefined) r[key] = b[key];
+    }
+    if (any) { left[part] = l; right[part] = r; }
+  }
+  return [left, right];
+}
+// Whether `record` (a history record, whole or field-only) holds the same change of `id` as `pair` (changedPair).
+function sameChange(record, id, pair) {
+  const find = list => Array.isArray(list) ? list.find(item => plain(item) && item.id === id) : undefined;
+  const before = find(record?.before), after = find(record?.after);
+  if (!before || !after) return false;
+  return stable(changedPair(observedItem(before), observedItem(after))) === stable(pair);
+}
+const OBSERVATION_ACTIONS = new Set(["source-observation", "initial-index"]);
 // Whether the observer's device records a change of this item (full index items; either may be missing): assignees
 // and owners record it; without either, its document's authors; with no authors either, every device, as before.
 function involved(before, after, observer) {
@@ -124,10 +155,46 @@ function packChunks(records, observer, limits, skipped) {
   return chunks;
 }
 
+// A cached entry: [id, at, action, items, taskId, observedBy] (history-entries.json, device-local).
+const cachedEntry = value => Array.isArray(value) && value.length === 6 && RECORD_ID.test(value[0]) && isoTime(value[1]) && typeof value[2] === "string" && value[2]
+  && Array.isArray(value[3]) && value[3].every(item => typeof item === "string") && typeof value[4] === "string" && validLogin(value[5]);
+const CACHE_SAVE_MS = 5000;
+
 class HistoryStore {
-  constructor(adapter) {
+  // `cache` (optional) is a device-local file path where the index entries of loose records are kept between sessions
+  // (0.1.0): history files never change, so a new session reads only the files it has not seen. `logger` records slow
+  // loads (diagnostics.js).
+  constructor(adapter, { cache = "", logger = null } = {}) {
     this.adapter = adapter; this.loose = new Map(); this.packs = new Map(); this.bodies = new Map(); this.problems = new Map(); this.lock = Promise.resolve();
+    this.cachePath = typeof cache === "string" ? cache : ""; this.cached = null; this.cacheTimer = null; this.logger = logger;
   }
+  async loadCache() {
+    if (this.cached) return this.cached;
+    this.cached = new Map();
+    if (!this.cachePath) return this.cached;
+    try {
+      if (!await this.adapter.exists(this.cachePath)) return this.cached;
+      const value = JSON.parse(await this.adapter.read(this.cachePath));
+      if (value?.schema === 1 && plain(value.entries)) for (const [file, entry] of Object.entries(value.entries)) if (cachedEntry(entry)) this.cached.set(file, entry);
+    } catch { /* A damaged cache is rebuilt from the files. */ }
+    return this.cached;
+  }
+  saveCacheSoon() {
+    if (!this.cachePath || this.cacheTimer) return;
+    this.cacheTimer = setTimeout(() => { this.cacheTimer = null; void this.saveCache(); }, CACHE_SAVE_MS);
+    this.cacheTimer?.unref?.();
+  }
+  async saveCache() {
+    if (!this.cachePath) return;
+    const entries = {};
+    for (const [file, entry] of this.loose) if (entry) entries[file] = [entry.id, entry.at, entry.action, entry.items, entry.taskId, entry.observedBy];
+    try {
+      const folder = this.cachePath.slice(0, this.cachePath.lastIndexOf("/"));
+      if (folder && typeof this.adapter.mkdir === "function" && !await this.adapter.exists(folder)) await this.adapter.mkdir(folder);
+      await this.adapter.write(this.cachePath, `${JSON.stringify({ schema: 1, entries })}\n`);
+    } catch (error) { this.logger?.warn?.("history.cache-write-failed", { error: error?.message }); }
+  }
+  dispose() { if (this.cacheTimer) { clearTimeout(this.cacheTimer); this.cacheTimer = null; return this.saveCache(); } return Promise.resolve(); }
   // Queries and packing take turns, so a query never sees half of a pack this device is writing.
   locked(operation) { const run = this.lock.then(operation); this.lock = run.catch(() => {}); return run; }
   read(path) { assertPhysicalPath(this.adapter.getBasePath?.(), path); return this.adapter.read(path); }
@@ -146,12 +213,24 @@ class HistoryStore {
     const listed = await historyFiles(adapter);
     if (!listed) { this.loose.clear(); this.packs.clear(); return; }
     const files = listed.filter(path => path.startsWith(`${HISTORY_ROOT_OF()}/`) && LOOSE.test(baseName(path)));
-    const present = new Set(files), fresh = files.filter(file => !this.loose.has(file));
+    const present = new Set(files), cache = await this.loadCache();
+    let fresh = files.filter(file => !this.loose.has(file));
     for (const file of this.loose.keys()) if (!present.has(file)) this.loose.delete(file);
+    // Entries known from an earlier session need no read.
+    let reused = 0;
+    fresh = fresh.filter(file => {
+      const entry = cache.get(file);
+      if (!entry) return true;
+      this.loose.set(file, { id: entry[0], at: entry[1], action: entry[2], items: entry[3], taskId: entry[4], observedBy: entry[5], file }); reused++;
+      return false;
+    });
+    const span = fresh.length ? this.logger?.span?.("history.load") : null;
     for (let start = 0; start < fresh.length; start += 16) await Promise.all(fresh.slice(start, start + 16).map(async file => {
       const record = await this.readLoose(file);
       if (record !== undefined) this.loose.set(file, record && { ...entryOf(record), observedBy: record.observedBy, file });
     }));
+    span?.end({ read: fresh.length, reused, files: files.length });
+    if (fresh.length || cache.size !== this.loose.size) { this.cached = new Map([...this.loose].filter(([, entry]) => entry).map(([file, entry]) => [file, [entry.id, entry.at, entry.action, entry.items, entry.taskId, entry.observedBy]])); this.saveCacheSoon(); }
     const indexes = await adapter.exists(PACK_ROOT_OF()) ? (await adapter.list(PACK_ROOT_OF())).files.filter(path => path.startsWith(`${PACK_ROOT_OF()}/`) && PACK_INDEX.test(path.slice(PACK_ROOT_OF().length + 1))) : [];
     const known = new Set(indexes);
     for (const file of this.packs.keys()) if (!known.has(file)) this.packs.delete(file);
@@ -196,6 +275,31 @@ class HistoryStore {
         if (!copies.length) continue;
         if (copies.length > 1 && new Set(copies.map(stable)).size > 1) throw new Error(`History record ${entry.id} has differing copies; keep both and review.`);
         result.push(clone(copies[0]));
+      }
+      return result;
+    });
+  }
+  // The newest observation (source-observation or initial-index) of each of `ids` that `observer` recorded, as a Map of
+  // id → record; only the matching record bodies are read.
+  latest(ids, observer) {
+    return this.locked(async () => {
+      await this.refresh();
+      const wanted = new Set(ids), best = new Map();
+      const consider = (entry, observedBy, location) => {
+        if (observedBy !== observer || !OBSERVATION_ACTIONS.has(entry.action)) return;
+        for (const id of entry.items) {
+          if (!wanted.has(id)) continue;
+          const current = best.get(id);
+          if (!current || compare(current.entry.at, entry.at) < 0 || (current.entry.at === entry.at && compare(current.entry.id, entry.id) < 0)) best.set(id, { entry, location });
+        }
+      };
+      for (const entry of this.loose.values()) if (entry) consider(entry, entry.observedBy, { file: entry.file });
+      for (const pack of this.packs.values()) if (pack) pack.entries.forEach((entry, index) => consider(entry, pack.observer, { pack, index }));
+      const result = new Map(), read = new Map();
+      for (const [id, { entry, location }] of best) {
+        if (!read.has(entry.id)) read.set(entry.id, await this.copy(location));
+        const record = read.get(entry.id);
+        if (record) result.set(id, record);
       }
       return result;
     });
@@ -278,7 +382,7 @@ class HistoryStore {
     });
   }
 }
-module.exports = { HistoryStore, observedItem, involved, stable, entryOf, PACK_LIMITS };
+module.exports = { HistoryStore, observedItem, involved, stable, entryOf, changedPair, sameChange, PACK_LIMITS };
 // Read at access time: the places follow the vault's store layout.
 Object.defineProperty(module.exports, "HISTORY_ROOT", { get: HISTORY_ROOT_OF, enumerable: true });
 Object.defineProperty(module.exports, "PACK_ROOT", { get: PACK_ROOT_OF, enumerable: true });

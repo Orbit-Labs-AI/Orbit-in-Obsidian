@@ -9,7 +9,7 @@ const { assertCanEdit, canEdit } = require("./permissions");
 const { appendTask, updatePersonalTask, parsePersonalTasks, staleParentLabel, syncComments, emptyRegion, MANAGED_NOTICE } = require("./personal-tasks");
 const { t } = require("./i18n");
 const { canonicalAuthors, documentAuthors, documentOwner } = require("./document-metadata");
-const { HistoryStore, observedItem, involved, stable } = require("./history-store");
+const { HistoryStore, observedItem, involved, stable, changedPair, sameChange } = require("./history-store");
 const { ordered, ORDER } = require("./properties");
 // A key's place in the canonical property order (properties.js); keys it does not list come after the listed ones.
 const propertyRank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
@@ -123,13 +123,24 @@ class WorkspaceService {
     // Record IDs of pages deleted on the shared branch (also in archivedIds, which hides their threads).
     this.deletedIds = new Set();
     // History: the reader and packer, the pending flush, and tasks whose explicit action explains their next change.
-    this.historyStore = new HistoryStore(this.app.vault.adapter); this.flushPlan = null; this.flushing = null; this.flushes = 0; this.explained = new Map();
+    this.historyStore = new HistoryStore(this.app.vault.adapter, { cache: this.localFile("history-entries.json"), logger: plugin.logger });
+    this.sharedIndex = null; this.flushPlan = null; this.flushing = null; this.flushes = 0; this.explained = new Map();
     this.packTimer = null; this.packStarted = false; this.packResult = null;
     // Relations that follow moves: tasks whose title changed on this device (their subtasks' meta lines name them) and
     // the pending repair of stored paths; movesSeen invalidates the cached baseline projection when moves arrive.
     this.repairTimer = null; this.movesSeen = 0; this.parentTitles = null;
   }
   get actor() { return this.plugin.getActor(); }
+  // A device-local file in Identity's plugin folder (never shared: TeamHub's .gitignore shares only the plugin builds).
+  localFile(name) {
+    const dir = this.plugin.manifest?.dir || `${this.app.vault.configDir || ".obsidian"}/plugins/orbit-identity`;
+    return `${dir}/${name}`;
+  }
+  // This device's index snapshot of an observer (0.1.0): device-local, compact JSON. Builds before 0.1.0 wrote it to the
+  // store (state/index/<login>.json), where every scan's rewrite of about 0.5 MB went through Git to every device; this
+  // build only reads that shared copy (it may still come from the account's older devices) and never writes it.
+  localIndexPath(actor) { return this.localFile(`index/${actor}.json`); }
+  sharedIndexPath(actor) { return `${place("index")}/${actor}.json`; }
   members() { return this.plugin.getMembers?.() || this.plugin.api?.getMembers?.() || [...this.roster, ...this.plugin.journal.list("member").map(record => ({ id: record.id, ...record.values }))]; }
   enqueue(operation) { const result = this.queue.then(operation); this.queue = result.catch(() => {}); return result; }
   allowedSource(path) {
@@ -280,9 +291,7 @@ class WorkspaceService {
   async loadArchived() {
     if (!validLogin(this.actor)) return;
     try {
-      const path = `${place("index")}/${this.actor}.json`; assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
-      if (!await this.app.vault.adapter.exists(path)) return;
-      const previous = JSON.parse(await this.app.vault.adapter.read(path));
+      const previous = await this.storedIndex(this.actor);
       for (const id of Array.isArray(previous?.archived) ? previous.archived : []) if (typeof id === "string") this.archivedIds.add(id);
     } catch { /* persistIndex reports an unreadable prior index. */ }
   }
@@ -490,12 +499,33 @@ class WorkspaceService {
     if (!plan.changed.length) { this.cancelFlush(); return; } // A change and its reversal leave nothing to record.
     this.scheduleFlush(actor, generation, plan.signature);
   }
+  // The newer of this device's snapshot and the shared one that builds before 0.1.0 write (by observedAt), or null. The
+  // shared copy is parsed again only when its size or time changes.
   async storedIndex(actor) {
-    const path = `${place("index")}/${actor}.json`; assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
-    if (!await this.app.vault.adapter.exists(path)) return null;
-    const stored = JSON.parse(await this.app.vault.adapter.read(path));
-    if (stored?.schema !== 1 || !Array.isArray(stored.items)) throw new Error("Invalid prior index; preserve it and repair before replacement.");
-    return stored;
+    const adapter = this.app.vault.adapter, valid = stored => stored?.schema === 1 && Array.isArray(stored.items) && stored.observer === actor;
+    let local = null;
+    try { if (await adapter.exists(this.localIndexPath(actor))) local = JSON.parse(await adapter.read(this.localIndexPath(actor))); } catch { local = null; }
+    if (local && !valid(local)) local = null;
+    const path = this.sharedIndexPath(actor); assertPhysicalPath(adapter.getBasePath?.(), path);
+    let shared = null;
+    const stat = this.app.vault.getAbstractFileByPath?.(path)?.stat || (typeof adapter.stat === "function" ? await adapter.stat(path).catch(() => null) : null);
+    const key = stat ? `${path}:${stat.size}:${stat.mtime}` : "";
+    if (key && this.sharedIndex?.key === key) shared = this.sharedIndex.value;
+    else if (await adapter.exists(path)) {
+      const span = this.plugin.logger?.span?.("index.shared-read");
+      shared = JSON.parse(await adapter.read(path));
+      span?.end({ bytes: stat?.size || 0 });
+      if (!valid(shared)) { if (local) shared = null; else throw new Error("Invalid prior index; preserve it and repair before replacement."); }
+      this.sharedIndex = key ? { key, value: shared } : null;
+    }
+    if (!local) return shared;
+    if (!shared) return local;
+    return String(shared.observedAt) > String(local.observedAt) ? shared : local;
+  }
+  async writeLocalIndex(actor, snapshot) {
+    const adapter = this.app.vault.adapter, path = this.localIndexPath(actor), folder = path.slice(0, path.lastIndexOf("/"));
+    if (typeof adapter.mkdir === "function" && !await adapter.exists(folder)) await adapter.mkdir(folder);
+    await adapter.write(path, `${JSON.stringify(snapshot)}\n`);
   }
   // Baseline against current items by observedItem: meaningful changes, and removed records whose source moved into
   // an archive (one compact observation of their IDs, never full snapshots).
@@ -529,8 +559,8 @@ class WorkspaceService {
       else if (this.plugin.settingsTrusted === false || this.scopeError || !validLogin(actor) || this.plugin.journal.errors().length) throw new Error("Collaboration data is not writable; the history flush stopped.");
       if (generation !== (this.scopeLoad || 0)) throw new Error("Scope changed before index persistence.");
     };
-    check(); if (unloading()) await this.ensureFolder(place("index")); else await this.ensureStore();
-    const path = `${place("index")}/${actor}.json`, stored = await this.storedIndex(actor); check();
+    check(); if (!unloading()) await this.ensureStore();
+    const stored = await this.storedIndex(actor); check();
     // A plugin reload on this device may have written a newer snapshot than the one in memory.
     const memory = this.persisted?.observer === actor ? this.persisted : null;
     const baseline = !memory || (stored && String(stored.observedAt) > String(memory.observedAt)) ? stored : memory;
@@ -539,15 +569,28 @@ class WorkspaceService {
     // An item without a stable identity gets a new ID when it is edited, so its appearance or removal would read as an
     // edit of another item: it is recorded only while its ID holds.
     const sameId = id => plan.oldItems.has(id) && plan.newItems.has(id), stableItem = id => (plan.oldItems.get(id) || plan.newItems.get(id))?.source?.stable !== false;
-    const kept = plan.changed.filter(id => (sameId(id) || stableItem(id)) && !this.explained.has(id) && involved(plan.oldItems.get(id), plan.newItems.get(id), actor)), records = [];
-    if (kept.length) records.push({ action: baseline ? "source-observation" : "initial-index", actor: null, before: kept.filter(id => plan.oldItems.has(id)).map(id => observedItem(plan.oldItems.get(id))),
-      after: kept.filter(id => plan.newItems.has(id)).map(id => observedItem(plan.newItems.get(id))), note: OBSERVED });
+    let kept = plan.changed.filter(id => (sameId(id) || stableItem(id)) && !this.explained.has(id) && involved(plan.oldItems.get(id), plan.newItems.get(id), actor));
+    const records = [];
+    // 0.1.0 records only what changed: an item that changed keeps its ID and only the changed fields on both sides
+    // (history-store.js changedPair); an item that appeared or left keeps its whole projection. Each device keeps its own
+    // baseline, so another device of the same account may already have recorded the same change: a change equal to the
+    // account's newest record of that item is not written again.
+    const pairs = new Map(kept.filter(sameId).map(id => [id, changedPair(observedItem(plan.oldItems.get(id)), observedItem(plan.newItems.get(id)))]));
+    if (baseline && pairs.size) {
+      let latest = new Map();
+      try { latest = await this.historyStore.latest([...pairs.keys()], actor); } catch (error) { this.plugin.logger?.warn?.("history.latest-failed", { error: error.message }); }
+      kept = kept.filter(id => !pairs.has(id) || !latest.has(id) || !sameChange(latest.get(id), id, pairs.get(id)));
+      check();
+    }
+    if (kept.length) records.push({ action: baseline ? "source-observation" : "initial-index", actor: null,
+      before: kept.filter(id => plan.oldItems.has(id)).map(id => pairs.get(id)?.[0] || observedItem(plan.oldItems.get(id))),
+      after: kept.filter(id => plan.newItems.has(id)).map(id => pairs.get(id)?.[1] || observedItem(plan.newItems.get(id))),
+      ...(pairs.size && baseline ? { changes: "fields" } : {}), note: OBSERVED });
     if (plan.archived.length) records.push({ action: "moved-to-archive", actor: null, ids: plan.archived, note: "Observed sources moving into an archive; their records left the live index." });
     if (plan.deleted.length) records.push({ action: "source-deleted", actor: null, ids: plan.deleted, note: "Observed sources deleted on the shared branch; their records left the live index and count as archived." });
     for (const record of records) { check(); await this.appendHistory(actor, record, check); }
     const snapshot = { schema: 1, observer: actor, observedAt: new Date().toISOString(), scope: this.scope, items, ...(this.archivedIds.size ? { archived: [...this.archivedIds].slice(-10000) } : {}) };
-    if (await this.app.vault.adapter.exists(path)) JSON.parse(await this.app.vault.adapter.read(path));
-    check(); await this.app.vault.adapter.write(path, `${JSON.stringify(snapshot, null, 2)}\n`); this.persisted = snapshot;
+    check(); await this.writeLocalIndex(actor, snapshot); this.persisted = snapshot;
     // An explanation is spent on the flush that sees its task change, or dropped after one more flush.
     const changed = new Set(plan.changed);
     for (const [id, flush] of this.explained) if (changed.has(id) || flush < this.flushes) this.explained.delete(id);
@@ -1180,6 +1223,7 @@ class WorkspaceService {
   dispose() {
     this.disposed = true; clearTimeout(this.timer); clearTimeout(this.packTimer); clearTimeout(this.repairTimer);
     void this.flushHistory({ final: true }).catch(() => {}); // Started, never awaited: unload does not wait for it.
+    void this.historyStore.dispose?.().catch?.(() => {});
   }
 }
 module.exports = { WorkspaceService, BASE, MAP, localDate, validateTaskPatch };
