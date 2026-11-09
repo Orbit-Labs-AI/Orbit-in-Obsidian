@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copy Split Explorer into an Obsidian vault: ./install.sh /path/to/vault
+# Copy Orbit Split View into an Obsidian vault: ./install.sh /path/to/vault
 # Only the three plugin files are written; the vault's data.json (settings and rules) is kept.
 set -euo pipefail
 
@@ -17,5 +17,5 @@ for file in main.js manifest.json styles.css; do
 done
 
 version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$source_dir/manifest.json")"
-echo "Installed Split Explorer $version to $target"
-echo "In Obsidian: Settings → Community plugins → reload the installed list → enable Split Explorer."
+echo "Installed Orbit Split View $version to $target"
+echo "In Obsidian: Settings → Community plugins → reload the installed list → enable Orbit Split View."

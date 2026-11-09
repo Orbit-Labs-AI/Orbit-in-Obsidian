@@ -2,7 +2,7 @@
   "name": "@orbit-labs-ai/split-explorer",
   "version": "0.0.7",
   "private": true,
-  "description": "Obsidian plugin that shows the file explorer as two sections, Agent and Human, without adding folders",
+  "description": "Orbit Split View: Obsidian plugin that splits the file explorer into Human and Agent without adding folders and switches between top-level folders",
   "license": "MIT",
   "repository": {
     "type": "git",

@@ -1,9 +1,9 @@
 {
   "id": "orbit-split-explorer",
-  "name": "Split Explorer",
+  "name": "Orbit Split View",
   "version": "0.0.7",
   "minAppVersion": "1.14.0",
-  "description": "Show the file explorer as two sections, Agent and Human, without adding folders. Notes are sorted by a property, other files and folders by rules.",
+  "description": "Split the file explorer into Human and Agent without adding folders, switch between top-level folders, and keep records and AI audits in views of their own. Part of the Orbit collaboration suite.",
   "author": "Orbit Labs",
   "authorUrl": "https://github.com/Orbit-Labs-AI",
   "isDesktopOnly": true

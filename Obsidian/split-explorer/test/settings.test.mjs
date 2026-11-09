@@ -17,6 +17,9 @@ const defaults = {
   history: true,
   author: "",
   archive: "Archive",
+  layout: "switch",
+  switcher: "",
+  memberRoot: "团队",
 };
 
 test("missing or invalid settings fall back to the defaults", () => {
@@ -25,6 +28,7 @@ test("missing or invalid settings fall back to the defaults", () => {
   assert.deepEqual(sanitizeSettings({
     property: "  ", rules: "AGENTS.md", labels: "no", position: "left", unknown: 1,
     moves: "cloud", showHidden: "yes", hiddenSection: "left", hidden: ".claude", history: "yes", author: 7,
+    layout: "tabs", switcher: ["团队"], memberRoot: "团队/成员",
   }), settings);
 });
 
@@ -33,6 +37,7 @@ test("valid settings are kept, with rule lines trimmed and blank lines dropped",
     property: " audience ", rules: ["  /Specs ", "", 3, "# note"], labels: false, position: "above",
     moves: "device", showHidden: false, hiddenSection: "human",
     hidden: [" .claude ", "", "/.github", null], history: false, author: "  yhyfhgs ",
+    layout: "lists", switcher: "团队 = users\r\n\r\n项目 = folder  \n\n", memberRoot: " /Team/ ",
   });
   assert.deepEqual(settings, {
     property: "audience",
@@ -47,6 +52,9 @@ test("valid settings are kept, with rule lines trimmed and blank lines dropped",
     history: false,
     author: "yhyfhgs",
     archive: "Archive",
+    layout: "lists",
+    switcher: "团队 = users\n\n项目 = folder",
+    memberRoot: "Team",
   });
 });
 

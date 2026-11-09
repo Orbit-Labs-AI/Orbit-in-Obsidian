@@ -1,12 +1,15 @@
 'use strict';
 
 /*
- * Split Explorer (Orbit Labs) — shows the file explorer as two sections, Agent and Human.
+ * Orbit Split View (Orbit Labs, plugin id orbit-split-explorer) — shows the file explorer as two
+ * sections, Agent and Human, and switches between top-level folders.
  *
- * The core Files view becomes the Human section and a second Files view, registered by
- * this plugin, becomes the Agent section, below it by default. Both show the vault's real
- * folders: each lists only the files that belong to it, with the folders needed to reach
- * them, so no "Agent" or "Human" folders are ever created.
+ * By default (the layout "Switch views") the core Files view shows one section at a time: an icon bar
+ * above its buttons switches between the top-level Human folders, each listed as the list's root, the
+ * whole Human list and the Agent section. The older layout "Two lists" adds a second Files view,
+ * registered by this plugin, for the Agent section. Either way the vault's real folders are shown: each
+ * section lists only the files that belong to it, with the folders needed to reach them, so no "Agent"
+ * or "Human" folders are ever created.
  *
  * A note belongs to the section its property names (`workspace: agent` or `human` by
  * default). Other files and folders follow Agent rules, patterns in the style of
@@ -17,10 +20,10 @@
  * moves files between folders. Moving a folder or another file that is not a note writes a
  * rule line, to `.split-explorer` by default so that Git shares it.
  *
- * Records, such as iteration records, change logs and daily summaries, keep their section
- * and their folder but are folded away there: rule lines `record: <pattern>` name them, and
- * a folder that holds records shows how many on its row instead of listing them. A click on
- * that number lists them after the folder's other items, on this device.
+ * Records (iteration records, change logs, daily summaries) and AI audits and research keep their
+ * section and their folder, but the lists leave them out: rule lines `record: <pattern>` and
+ * `audit: <pattern>` name them, and two buttons in the explorer's header switch the list to only
+ * the records, or only the audits, of the current view.
  *
  * Every change made through the plugin is recorded in `.split-explorer-history/`, one JSON
  * Lines file per random device ID and month to reduce Git conflicts. Any device can undo
@@ -32,10 +35,11 @@
  * revealInFolder, afterCreate), checked against Obsidian 1.14.4, and stays off when they
  * are missing; a sixth, createAbstractFile, is wrapped when present so that a section's
  * New note and New folder buttons create in the folder picked there, and each list's
- * tree.setSearchFilter, so that its filter box also finds records folded away. Closing the
- * Agent section turns the split off: Files then lists
- * everything again. Obsidian also leaves files and folders whose names start with a dot
- * out of the vault. The plugin wraps the file system adapter's reconcileDeletion so that
+ * tree.setSearchFilter, so that its filter box also finds records and audits. In the Two lists
+ * layout, closing the Agent section turns the split off: Files then lists everything again. A
+ * folder chosen in the switcher becomes the list's root because getSortedFolderItems returns its
+ * items for the vault root (Obsidian 1.15.0 re-parents them there) and nothing for the folder.
+ * Obsidian also leaves files and folders whose names start with a dot out of the vault. The plugin wraps the file system adapter's reconcileDeletion so that
  * they are indexed like any other file: all of them by default, listed in the Agent
  * section unless a property or rule places them, or only those the settings choose.
  * `.git`, Obsidian's configuration folder and trash, the history, `.DS_Store` and
@@ -85,10 +89,15 @@ const SYNC_CONFIG = 'tools/obsidian/sync.json';
 const DEVICE_KEYS = ['author', 'history'];   // settings that stay on each device when the team shares the rest
 const RECENT_CHANGES = 5;                    // changes listed in the settings
 const HISTORY_PAGE = 50;                     // changes listed at a time in the history window
-const VAULT_RULES_HEADER = '# Split Explorer: Agent rules for this vault, written as in .gitignore';
-const RECORD_LINE = /^record:\s*(.*)$/i;       // a rule line that folds what its pattern matches away as records
-const RECORDS_KEY = 'split-explorer-records';  // per device and vault: the folders that show their records, or all
-const RECORDS_ICON = 'history';
+const VAULT_RULES_HEADER = '# Orbit Split View: Agent rules for this vault, written as in .gitignore';
+const KIND_LINE = /^(record|audit):\s*(.*)$/i; // a line that marks what its pattern matches as records or audits
+const KINDS = Object.freeze(['record', 'audit']);
+const KIND_ICONS = Object.freeze({ record: 'history', audit: 'scan-search' });
+const LEGACY_RECORDS_KEY = 'split-explorer-records'; // the folders that listed their records in 0.1.0 development builds
+const SCOPE_KEY = 'split-explorer-scope';      // per device and vault: the view the switcher shows
+const SPLIT_OFF_KEY = 'split-explorer-split-off'; // per device and vault: the split was turned off in Switch views
+const LAYOUTS = ['switch', 'lists'];
+const MEMBER_MARKER = 'orbit-member-folder.json'; // Orbit Collab's member-folder binding: { schema, login, token, kind }
 
 /* ---------- Settings ---------- */
 
@@ -105,11 +114,19 @@ const DEFAULTS = Object.freeze({
   history: true,                             // record changes in the vault's history folder
   author: '',                                // the name shown next to this device's changes
   archive: 'Archive',                        // the archive folder: drops into it keep each item's folder path
+  layout: 'switch',                          // 'switch': one list with a view switcher; 'lists': two lists
+  switcher: '',                              // the switcher's folders: `folder = icon` lines, a blank line between groups
+  memberRoot: '团队',                         // the folder whose view opens the member's own folders
 });
 const POSITIONS = ['below', 'above'];
 const MOVE_TARGETS = ['vault', 'device'];
-const VAULT_EXAMPLES = [2, 6, 4, 1, 8, 9];     // the patterns shown as examples for the vault's rules
+const VAULT_EXAMPLES = [2, 6, 4, 1, 8, 9, 10];     // the patterns shown as examples for the vault's rules
 const DEVICE_EXAMPLES = [0, 5, 3, 7];          // and for this device's
+// The switcher's examples: the Orbit Labs vault today and as planned.
+const SWITCHER_EXAMPLES = [
+  ['团队 = users\n知识库 = library\n指南 = compass\n\n项目 = folder-kanban', 'Orbit Labs today · 今天的 Orbit Labs'],
+  ['公司 = building-2\n团队 = users\n知识与指南 = library\n\n产品与研发 = code\n市场与增长 = trending-up\n商务与销售 = handshake\n品牌与设计 = palette\n其他职能 = briefcase', 'Orbit Labs as planned · 规划中的 Orbit Labs'],
+];
 
 // Keeps known keys only, with values of the right type. Rule lines are trimmed and blank ones dropped.
 function sanitizeSettings(saved) {
@@ -128,6 +145,12 @@ function sanitizeSettings(saved) {
   if (typeof saved?.archive === 'string') {
     const archive = saved.archive.trim().replace(/^\/+|\/+$/g, '');
     if (!archive || (safeVaultPath(archive) && !isHiddenPath(archive))) settings.archive = archive;
+  }
+  if (LAYOUTS.includes(saved?.layout)) settings.layout = saved.layout;
+  if (typeof saved?.switcher === 'string') settings.switcher = saved.switcher.replace(/\r\n/g, '\n').replace(/\s+$/, '').slice(0, 4000);
+  if (typeof saved?.memberRoot === 'string') {
+    const root = saved.memberRoot.trim().replace(/^\/+|\/+$/g, '');
+    if (!root || (safeVaultPath(root) && !root.includes('/'))) settings.memberRoot = root;
   }
   return settings;
 }
@@ -157,18 +180,20 @@ const STRINGS = {
     undoLast: 'Undo the last section change',
     showHistory: 'Show the history of section changes',
     saveSplit: 'Save the current split',
-    recordsFolded: (n) => `${n} ${n === 1 ? 'record' : 'records'} folded away here. Click to list ${n === 1 ? 'it' : 'them'}.`,
-    recordsShown: (n) => `${n} ${n === 1 ? 'record' : 'records'} listed here. Click to fold ${n === 1 ? 'it' : 'them'} away.`,
-    recordsAll: (n) => `Show all records (${n})`,
-    recordsAllShown: (n) => `Fold all records away (${n})`,
-    recordsCommand: 'Show or fold away all records',
-    foldMenu: { true: 'Fold away as a record', false: 'Stop folding away as a record' },
-    foldManyMenu: {
-      true: (n) => `Fold away ${n} ${n === 1 ? 'item' : 'items'} as records`,
-      false: (n) => `Stop folding away ${n} ${n === 1 ? 'item' : 'items'} as records`,
+    modeCommand: { record: 'Show records', audit: 'Show AI audits and research' },
+    modeButton: { record: 'Records', audit: 'AI audits and research' },
+    markMenu: { record: 'Set as record', audit: 'Set as AI audit and research' },
+    markManyMenu: {
+      record: (n) => `Set ${n} ${n === 1 ? 'item' : 'items'} as records`,
+      audit: (n) => `Set ${n} ${n === 1 ? 'item' : 'items'} as AI audits and research`,
     },
-    showRecordsMenu: (n) => `List the ${n} ${n === 1 ? 'record' : 'records'} folded away here`,
-    hideRecordsMenu: 'Fold the records here away again',
+    unmarkMenu: { record: 'No longer a record', audit: 'No longer an AI audit and research item' },
+    unmarkManyMenu: {
+      record: (n) => `${n} ${n === 1 ? 'item is' : 'items are'} no longer records`,
+      audit: (n) => `${n} ${n === 1 ? 'item is' : 'items are'} no longer AI audits and research`,
+    },
+    dropInto: (folder) => `Move into ${folder}`,
+    emptySwitch: (property) => `Nothing here yet. Drop files or folders on the Agent icon above, right-click one and choose “Move to Agent section”, or give a note the property ${property}: agent.`,
     empty: (property) => `Nothing here yet. Drop files or folders from the Human list on the Agent label, right-click one and choose “Move to Agent section”, or give a note the property ${property}: agent. Dropping them on a folder in this list moves them into that folder; dropping them on the empty area only changes their section.`,
     archiveMenu: 'Archive (keep the folder path)',
     archiveSuffix: 'archived',
@@ -177,50 +202,65 @@ const STRINGS = {
     archivedDone: (n) => `Archived ${n} ${n === 1 ? 'item' : 'items'}, each under its original folder path in the archive.`,
     notMoved: (list) => `Not moved, because an item with that name is already there or the target is inside it: ${list}`,
     keptFolders: (list) => `These folders stay, because they still hold files that Obsidian does not list: ${list}`,
-    moveFailed: (path) => `Split Explorer couldn't move ${path}. The moves before it are in the history and can be undone.`,
-    sectionFailed: "Split Explorer couldn't change the section of the dropped items. Nothing was moved on disk.",
+    moveFailed: (path) => `Orbit Split View couldn't move ${path}. The moves before it are in the history and can be undone.`,
+    sectionFailed: "Orbit Split View couldn't change the section of the dropped items. Nothing was moved on disk.",
     sectionOnly: (n, section) => `Moved ${n} ${n === 1 ? 'item' : 'items'} to the ${section} section; ${n === 1 ? 'it stays' : 'they stay'} where ${n === 1 ? 'it is' : 'they are'} on disk.`,
     undoRefused: (list) => `Nothing was undone: ${list} changed since (moved, renamed, deleted or replaced), so moving the items back could overwrite or lose something.`,
-    writeFailed: (path) => `Split Explorer couldn't update the properties of ${path}. Check that its front matter is valid YAML.`,
-    unsupported: 'Split Explorer could not find the file explorer methods it needs in this version of Obsidian, so it stays off and Files is unchanged.',
+    writeFailed: (path) => `Orbit Split View couldn't update the properties of ${path}. Check that its front matter is valid YAML.`,
+    unsupported: 'Orbit Split View could not find the file explorer methods it needs in this version of Obsidian, so it stays off and Files is unchanged.',
     coreDisabled: 'Turn on the core Files plugin to use the Agent section.',
-    vaultWriteFailed: "Split Explorer couldn't save .split-explorer at the vault root.",
-    historyWriteFailed: "Split Explorer couldn't save its change history in .split-explorer-history. The change may have applied without an undo record; check disk permissions and save a restore point after fixing them.",
-    settingsWriteFailed: "Split Explorer couldn't save this device’s settings. Check disk permissions and try again.",
+    vaultWriteFailed: "Orbit Split View couldn't save .split-explorer at the vault root.",
+    historyWriteFailed: "Orbit Split View couldn't save its change history in .split-explorer-history. The change may have applied without an undo record; check disk permissions and save a restore point after fixing them.",
+    settingsWriteFailed: "Orbit Split View couldn't save this device’s settings. Check disk permissions and try again.",
     historyBlocked: 'This history is unreadable, contains an incomplete or unsupported record, or uses a different note property. Nothing was restored.',
     stalePlan: 'The split changed after the preview. Nothing from this preview was applied; open Restore again to review the current changes.',
     staleDraft: 'This list changed while you were editing. Copy your draft if needed, then discard it to reload the current list before saving.',
     draftHelp: 'Edits apply only when you press Save. Discard draft reloads the current values; Git pulls never overwrite your draft.',
     discard: 'Discard draft',
-    conflictNotice: '.split-explorer has a Git merge conflict. Until it is resolved, Split Explorer uses the lines from both sides; see Settings → Split Explorer.',
+    conflictNotice: '.split-explorer has a Git merge conflict. Until it is resolved, Orbit Split View uses the lines from both sides; see Settings → Orbit Split View.',
     nothingToUndo: 'This device has no section change left to undo.',
     undid: (summary) => `Undid: ${summary}`,
     alreadyThere: 'Nothing to change: the split is already like that.',
     restored: 'Restored the split. The restore is in the history, so it can be undone too.',
     skipped: (list) => `Left as they are, because they were renamed, deleted or changed since: ${list}`,
     savedSplit: 'Saved the current split in the history.',
-    historyOff: 'The change history is off. Turn it on in Settings → Split Explorer.',
-    intro: 'Split Explorer shows Files as two lists, Human and Agent, without moving anything on disk. A note’s property or an Agent rule decides where an item is listed.',
+    historyOff: 'The change history is off. Turn it on in Settings → Orbit Split View.',
+    intro: 'Orbit Split View splits Files into Human and Agent, without moving anything on disk, and switches between top-level folders. A note’s property or an Agent rule decides where an item is listed.',
     statusOn: (place) => `The split is on: the Agent section is ${place} Files.`,
+    statusSwitch: 'The split is on: the icons above Files switch between top-level folders, the whole Human list and Agent.',
     statusOff: 'The split is off: Files lists every file.',
     statAgent: 'files in Agent',
     statHuman: 'files in Human',
-    statRecords: 'records folded away',
+    statRecords: 'records',
+    statAudits: 'AI audits and research',
     statHidden: 'hidden items shown',
     place: { below: 'below', above: 'above' },
     groupCore: 'Core features',
     split: 'Split the file explorer',
-    splitDesc: 'On: Files shows two lists, Human and Agent; off: Files lists every file again, as it does without the plugin.',
+    splitDesc: 'On: Files shows Human and Agent apart; off: Files lists every file again, as it does without the plugin.',
+    layout: 'Layout',
+    layoutDesc: 'Switch views: one list, with icons above it that switch between top-level folders, the whole Human list and Agent. Two lists: Human in Files and Agent in a list of its own.',
+    layoutChoice: { switch: 'Switch views', lists: 'Two lists' },
+    groupSwitch: 'Switch views',
+    switcher: 'Folders in the switcher',
+    switcherDesc: 'One top-level folder per line, as folder = icon, with a Lucide icon name; a blank line starts a new group. Folders that do not exist are skipped; top-level Human folders not named here follow in a last group with the icon folder. Empty: one group with every top-level Human folder. Click an icon to list that folder, click it again for the whole Human list; the robot icon lists Agent.',
+    switcherExamples: [
+      ['团队 = users', 'The folder 团队 with the Lucide icon users'],
+      ['(blank line)', 'Starts a new group, set apart by a thin line'],
+      ['知识库', 'Without an icon: the icon folder'],
+    ],
+    memberRoot: 'Member root',
+    memberRootDesc: 'Choosing this top-level folder in the switcher opens your own folders, as Orbit Identity knows you (folders bound to your GitHub login by Orbit Collab, or named “alias (@login)”), and closes the other members’. Empty: nothing opens.',
     showHidden: 'Show hidden items',
     showHiddenDesc: 'On: every folder and file whose name starts with a dot, such as .claude, is listed in the section chosen here; off: only the hidden items you choose under Hidden items are.',
     hiddenSectionChoice: { [AGENT]: 'In Agent', [HUMAN]: 'In Human' },
     position: 'Agent section position',
-    positionDesc: 'Puts the Agent section below or above Files; an open Agent section moves at once.',
+    positionDesc: 'Two lists only. Puts the Agent section below or above Files; an open Agent section moves at once.',
     positionChoice: { below: 'Below Files', above: 'Above Files' },
     labels: 'Section labels',
-    labelsDesc: 'On: “Human” and “Agent” labels sit above the two lists, and items dropped on a label move to that section without moving on disk; off: the lists have no labels.',
+    labelsDesc: 'Two lists only. On: “Human” and “Agent” labels sit above the two lists, and items dropped on a label move to that section without moving on disk; off: the lists have no labels.',
     groupClassify: 'Classification',
-    classifyIntro: 'Where an item is listed, in this order: a note’s property; the Agent rules, where the last matching line wins and a line starting with ! sends a match to Human; for a hidden item shown by default, the section chosen under Show hidden items; then its folder. Everything else is Human. Records, such as iteration records and change logs, keep their section: a line record: <pattern> folds them away in their folder, whose row shows how many it holds, and a click on that number lists them.',
+    classifyIntro: 'Where an item is listed, in this order: a note’s property; the Agent rules, where the last matching line wins and a line starting with ! sends a match to Human; for a hidden item shown by default, the section chosen under Show hidden items; then its folder. Everything else is Human. Records, such as iteration records and change logs, and AI audits and research keep their section and folder: lines record: <pattern> and audit: <pattern> name them, the lists leave them out, and the Records and AI audits and research buttons above the list show only them. When both kinds of line match an item, the later line wins.',
     defaultIs: 'Default: ',
     defaultEmpty: 'empty',
     defaultNoFile: 'empty, and no .split-explorer file',
@@ -241,8 +281,9 @@ const STRINGS = {
       ['Logs/', 'Only folders named Logs: a trailing slash limits a pattern to folders'],
       ['!/00-System/Templates', 'Sends that folder back to Human'],
       ['# note', 'A comment'],
-      ['record: Changelog/', 'Folds every folder named Changelog away as records: they keep their section and folder and are listed when their folder’s records are shown'],
-      ['record: !/Changelog/Overview.md', 'Keeps this note unfolded among the records'],
+      ['record: Changelog/', 'Every folder named Changelog holds records: they keep their section and folder and are listed in the Records view'],
+      ['record: !/Changelog/Overview.md', 'Keeps this note an ordinary item, listed with the others'],
+      ['audit: AI Audits/', 'Every folder named AI Audits holds AI audits and research, listed in that view'],
     ],
     moves: 'Save moves in',
     movesDesc: 'Moving a folder or a file that is not a note adds or removes a rule line. In this vault, the line goes into .split-explorer at the vault root, which Git shares with everyone who has the vault. On this device only, it stays in this device’s rules.',
@@ -265,7 +306,7 @@ const STRINGS = {
     languageSuite: (name) => `Follows Orbit Identity: ${name}. Change it in Orbit Identity’s settings.`,
     authorIdentity: (login) => `Changes made here are recorded as ${login}, the GitHub account that Orbit Identity knows on this device. The name below is used only when Orbit Identity is not running.`,
     vaultRules: 'Agent rules for this vault',
-    vaultRulesDesc: 'Saved in .split-explorer at the vault root, so they travel with the vault to everyone who has it, for example through Git. Obsidian hides that file, but any editor or agent can open it. Lines starting with record: fold records away. While this box is empty, no file is created.',
+    vaultRulesDesc: 'Saved in .split-explorer at the vault root, so they travel with the vault to everyone who has it, for example through Git. Obsidian hides that file, but any editor or agent can open it. Lines starting with record: or audit: name records and AI audits and research. While this box is empty, no file is created.',
     vaultNone: 'There is no .split-explorer file yet.',
     vaultCount: (n) => `.split-explorer holds ${n} ${n === 1 ? 'rule' : 'rules'}.`,
     conflict: '.split-explorer has a Git merge conflict. Until it is resolved, the lines from both sides apply.',
@@ -280,7 +321,7 @@ const STRINGS = {
     checkPlaceholder: 'Projects/Specs',
     explain: {
       missing: 'There is no file or folder at this path.',
-      protected: 'Never shown: Split Explorer keeps Git data, Obsidian’s settings and trash, its history, .DS_Store and Thumbs.db out of the vault.',
+      protected: 'Never shown: Orbit Split View keeps Git data, Obsidian’s settings and trash, its history, .DS_Store and Thumbs.db out of the vault.',
       hiddenOff: 'Hidden: Show hidden items is off on this device, and nothing under Hidden items shows this item.',
       hiddenLine: (line) => `Hidden on this device by the line ${line} under Hidden items.`,
       pending: (section) => `${section}: it is being moved there.`,
@@ -293,11 +334,11 @@ const STRINGS = {
       default: 'Human: no property or rule places it or a folder above it.',
       store: (section) => `${section}: the Orbit collaboration suite keeps its shared records in this folder, so it is always listed in ${section}, whatever the rules say.`,
       storeFolder: (section, folder) => `${section}, like its folder ${folder}: the Orbit collaboration suite keeps its shared records there, and that folder is always listed in ${section}.`,
-      record: (rule, where, line) => `It is a record, folded away in its folder: the line ${rule} in ${where}, line ${line}.`,
-      recordFolder: (folder, rule, where, line) => `It is a record, like its folder ${folder}: the line ${rule} in ${where}, line ${line}.`,
-      notRecord: (rule, where, line) => `It is not a record: the line ${rule} in ${where}, line ${line}.`,
-      notRecordFolder: (folder, rule, where, line) => `It is not a record, like its folder ${folder}: the line ${rule} in ${where}, line ${line}.`,
-      recordsOnly: 'It holds only records, so it is folded away with them.',
+      kind: (kind, rule, where, line) => `It is ${kind === 'audit' ? 'an AI audit and research item' : 'a record'}, listed only in that view: the line ${rule} in ${where}, line ${line}.`,
+      kindFolder: (kind, folder, rule, where, line) => `It is ${kind === 'audit' ? 'an AI audit and research item' : 'a record'}, like its folder ${folder}: the line ${rule} in ${where}, line ${line}.`,
+      ordinary: (rule, where, line) => `It is an ordinary item: the line ${rule} in ${where}, line ${line}.`,
+      ordinaryFolder: (folder, rule, where, line) => `It is an ordinary item, like its folder ${folder}: the line ${rule} in ${where}, line ${line}.`,
+      kindOnly: 'It holds only records or AI audits and research, so it is listed only in their views.',
     },
     where: { vault: 'this vault’s rules', device: 'this device’s rules' },
     groupHidden: 'Hidden items',
@@ -308,7 +349,7 @@ const STRINGS = {
     hiddenDefaultChoice: { [AGENT]: 'Default (Agent)', [HUMAN]: 'Default (Human)', hidden: 'Default (hidden)' },
     hiddenGit: 'Git’s own data. Never shown.',
     hiddenConfig: 'Obsidian’s settings folder. Never shown.',
-    hiddenHistory: 'Split Explorer’s change history. Never shown.',
+    hiddenHistory: 'Orbit Split View’s change history. Never shown.',
     hiddenTrash: 'Obsidian’s trash for deleted files. Never shown.',
     hiddenList: 'Hidden item patterns',
     hiddenListDesc: 'One name or path per line, written like the Agent rules. A line starting with ! hides what it matches inside hidden items, with everything in it. A line without ! shows matches even with Show hidden items off; an item listed this way is placed by its rules and folder, as in earlier versions, not by the default section. The choices above add lines here.',
@@ -319,7 +360,7 @@ const STRINGS = {
       ['!/Projects/App/.vscode', 'Hides only this one folder'],
     ],
     hiddenNote: 'Notes in shown folders appear in search, the graph and links like any other note. JSON, YAML and other files that Obsidian cannot open are listed only when Files and links → Detect all file extensions is on.',
-    hiddenUnsupported: 'This version of Obsidian does not let Split Explorer show hidden items.',
+    hiddenUnsupported: 'This version of Obsidian does not let Orbit Split View show hidden items.',
     groupHistory: 'History',
     history: 'Keep a change history',
     historyDesc: 'On: every move, rules edit, undo and restore is saved in .split-explorer-history, so any device can undo it; off: nothing new is recorded, and undo and restore are unavailable.',
@@ -334,14 +375,14 @@ const STRINGS = {
     save: 'Save',
     show: 'Show',
     groupGit: 'Git',
-    gitOn: 'The Git plugin is on. Include .split-explorer, .split-explorer-history/ and the classified notes in Git; ignored files are not synced. Split Explorer notifies its edit timer but never enables automatic sync or commits, pulls or pushes itself. Check the Git plugin’s sync settings and changed-file list.',
+    gitOn: 'The Git plugin is on. Include .split-explorer, .split-explorer-history/ and the classified notes in Git; ignored files are not synced. Orbit Split View notifies its edit timer but never enables automatic sync or commits, pulls or pushes itself. Check the Git plugin’s sync settings and changed-file list.',
     gitOff: 'The Git plugin is installed but turned off. The files are saved in the vault anyway, for the Git plugin or any other Git tool to commit.',
     gitMissing: 'The Git plugin is not installed. The files are saved in the vault anyway, for any Git tool to commit.',
     union: 'Merge .split-explorer line by line',
     unionDesc: 'When two devices change .split-explorer between syncs, Git reports a merge conflict. With the line .split-explorer merge=union in .gitattributes, Git keeps the lines from both sides instead.',
     unionAdd: 'Add to .gitattributes',
     unionDone: 'The line is in .gitattributes.',
-    unionFailed: "Split Explorer couldn't update .gitattributes.",
+    unionFailed: "Orbit Split View couldn't update .gitattributes.",
     modalTitle: 'History of section changes',
     modalDesc: 'Undo reverts one change. Restore brings back the split as it was before a change, or a split that was saved.',
     historyOffNote: 'The history is off: new changes are not recorded. Enable it to undo or restore, so those changes can be undone too.',
@@ -375,8 +416,10 @@ const STRINGS = {
       drop: (folder, list) => `Moved into ${folder}: ${list}`,
       archive: (list) => `Archived: ${list}`,
       create: (section, list) => `Created in ${section}: ${list}`,
-      fold: (list) => `Folded away as records: ${list}`,
-      unfold: (list) => `No longer folded away as records: ${list}`,
+      fold: (list) => `Set as records: ${list}`,
+      unfold: (list) => `No longer records: ${list}`,
+      audit: (list) => `Set as AI audits and research: ${list}`,
+      unaudit: (list) => `No longer AI audits and research: ${list}`,
       vaultRules: (added, removed) => `Edited this vault’s rules (+${added} −${removed})`,
       deviceRules: (own, added, removed) => `Edited ${own ? 'this' : 'that'} device’s rules (+${added} −${removed})`,
       share: 'Moved this device’s rules to this vault’s rules',
@@ -388,7 +431,7 @@ const STRINGS = {
       snapshot: (name) => (name ? `Saved the split “${name}”` : 'Saved the split'),
       first: 'The split before the first recorded change',
       rename: (from, to) => `Renamed ${from} to ${to}`,
-      unknown: 'A change from a newer version of Split Explorer',
+      unknown: 'A change from a newer version of Orbit Split View',
     },
     list: (shown, more) => (more ? `${shown.join(', ')} and ${more} more` : shown.join(', ')),
   },
@@ -403,15 +446,14 @@ const STRINGS = {
     undoLast: '撤销最近一次分区更改',
     showHistory: '查看分区更改历史',
     saveSplit: '保存当前分区',
-    recordsFolded: (n) => `此处收起了 ${n} 篇记录，点击列出`,
-    recordsShown: (n) => `此处列出了 ${n} 篇记录，点击收起`,
-    recordsAll: (n) => `显示所有记录（${n} 篇）`,
-    recordsAllShown: (n) => `收起所有记录（${n} 篇）`,
-    recordsCommand: '显示或收起所有记录',
-    foldMenu: { true: '收起为记录', false: '不再作为记录收起' },
-    foldManyMenu: { true: (n) => `把 ${n} 项收起为记录`, false: (n) => `${n} 项不再作为记录收起` },
-    showRecordsMenu: (n) => `列出此处收起的 ${n} 篇记录`,
-    hideRecordsMenu: '重新收起此处的记录',
+    modeCommand: { record: '显示记录', audit: '显示 AI 审计与调研' },
+    modeButton: { record: '记录', audit: 'AI 审计与调研' },
+    markMenu: { record: '设为记录', audit: '设为 AI 审计与调研' },
+    markManyMenu: { record: (n) => `把 ${n} 项设为记录`, audit: (n) => `把 ${n} 项设为 AI 审计与调研` },
+    unmarkMenu: { record: '不再设为记录', audit: '不再设为 AI 审计与调研' },
+    unmarkManyMenu: { record: (n) => `${n} 项不再设为记录`, audit: (n) => `${n} 项不再设为 AI 审计与调研` },
+    dropInto: (folder) => `移到 ${folder}`,
+    emptySwitch: (property) => `这里还没有内容。把文件或文件夹拖到上方的智能体图标上，或者右键选择“移到智能体区”，也可以给笔记加上属性 ${property}: agent。`,
     empty: (property) => `这里还没有内容。把人工列表中的文件或文件夹拖到“智能体”标签上，或者右键选择“移到智能体区”，也可以给笔记加上属性 ${property}: agent。拖到这个列表中的文件夹上时，项目会移进该文件夹；拖到空白处时只改变分区，不移动位置。`,
     archiveMenu: '归档（保留原目录结构）',
     archiveSuffix: '归档',
@@ -420,50 +462,65 @@ const STRINGS = {
     archivedDone: (n) => `已归档 ${n} 项，各自保留原来的目录结构。`,
     notMoved: (list) => `以下项目没有移动，因为目标位置已有同名项目，或目标位于它的内部：${list}`,
     keptFolders: (list) => `以下文件夹保留，因为其中还有 Obsidian 不显示的文件：${list}`,
-    moveFailed: (path) => `Split Explorer 无法移动 ${path}。在它之前完成的移动已记入历史，可以撤销。`,
-    sectionFailed: 'Split Explorer 无法改变拖入项目所在的区，磁盘上没有移动任何内容。',
+    moveFailed: (path) => `Orbit Split View 无法移动 ${path}。在它之前完成的移动已记入历史，可以撤销。`,
+    sectionFailed: 'Orbit Split View 无法改变拖入项目所在的区，磁盘上没有移动任何内容。',
     sectionOnly: (n, section) => `已把 ${n} 项移到${section}区，磁盘上的位置不变。`,
     undoRefused: (list) => `未撤销任何内容：${list} 此后被移动、重命名、删除或替换过，把项目移回原处可能覆盖或丢失内容。`,
-    writeFailed: (path) => `Split Explorer 无法更新 ${path} 的属性，请检查它的文档属性是否为有效的 YAML。`,
-    unsupported: 'Split Explorer 在当前版本的 Obsidian 中找不到所需的文件列表方法，因此保持关闭，文件列表不受影响。',
+    writeFailed: (path) => `Orbit Split View 无法更新 ${path} 的属性，请检查它的文档属性是否为有效的 YAML。`,
+    unsupported: 'Orbit Split View 在当前版本的 Obsidian 中找不到所需的文件列表方法，因此保持关闭，文件列表不受影响。',
     coreDisabled: '请先启用核心插件“文件列表”，才能使用智能体区。',
-    vaultWriteFailed: 'Split Explorer 无法保存仓库根目录的 .split-explorer。',
-    historyWriteFailed: 'Split Explorer 无法把更改历史保存到 .split-explorer-history。更改可能已生效，但没有撤销记录；请检查磁盘权限，修复后保存恢复点。',
-    settingsWriteFailed: 'Split Explorer 无法保存本设备的设置。请检查磁盘权限后重试。',
+    vaultWriteFailed: 'Orbit Split View 无法保存仓库根目录的 .split-explorer。',
+    historyWriteFailed: 'Orbit Split View 无法把更改历史保存到 .split-explorer-history。更改可能已生效，但没有撤销记录；请检查磁盘权限，修复后保存恢复点。',
+    settingsWriteFailed: 'Orbit Split View 无法保存本设备的设置。请检查磁盘权限后重试。',
     historyBlocked: '历史无法读取、包含不完整或不支持的记录，或使用不同的笔记属性。本次未恢复任何内容。',
     stalePlan: '预览后分区已发生变化。本次预览未应用任何更改；请重新打开“恢复”查看最新变化。',
     staleDraft: '编辑期间列表已变化。如需保留草稿，请先复制，再放弃草稿以载入最新列表后重新保存。',
     draftHelp: '编辑内容仅在按下“保存”后生效。“放弃草稿”载入当前值；Git 拉取不会覆盖草稿。',
     discard: '放弃草稿',
-    conflictNotice: '.split-explorer 存在 Git 合并冲突。解决之前，Split Explorer 同时使用冲突两侧的行；详见“设置 → Split Explorer”。',
+    conflictNotice: '.split-explorer 存在 Git 合并冲突。解决之前，Orbit Split View 同时使用冲突两侧的行；详见“设置 → Orbit Split View”。',
     nothingToUndo: '本设备没有可以撤销的分区更改。',
     undid: (summary) => `已撤销：${summary}`,
     alreadyThere: '无需更改：分区已经是这样。',
     restored: '已恢复分区。这次恢复也记入了历史，同样可以撤销。',
     skipped: (list) => `以下项目自那以后被重命名、删除或修改过，保持不变：${list}`,
     savedSplit: '已把当前分区保存到历史中。',
-    historyOff: '更改历史已关闭，请在“设置 → Split Explorer”中开启。',
-    intro: 'Split Explorer 把文件列表分成人工和智能体两个列表，不移动磁盘上的任何文件；笔记的属性或智能体规则决定每一项列在哪个区。',
+    historyOff: '更改历史已关闭，请在“设置 → Orbit Split View”中开启。',
+    intro: 'Orbit Split View 把文件列表分成人工和智能体两个区，不移动磁盘上的任何文件，并可在一级文件夹之间切换；笔记的属性或智能体规则决定每一项列在哪个区。',
     statusOn: (place) => `分区已开启：智能体区位于文件列表${place}。`,
+    statusSwitch: '分区已开启：文件列表上方的图标在一级文件夹、整个人工区和智能体区之间切换。',
     statusOff: '分区已关闭：文件列表显示全部文件。',
     statAgent: '智能体区的文件',
     statHuman: '人工区的文件',
-    statRecords: '收起的记录',
+    statRecords: '记录',
+    statAudits: 'AI 审计与调研',
     statHidden: '已显示的隐藏项',
     place: { below: '下方', above: '上方' },
     groupCore: '核心功能',
     split: '拆分文件列表',
-    splitDesc: '开启：文件列表分成人工和智能体两个列表；关闭：文件列表重新显示全部文件，与未使用插件时相同。',
+    splitDesc: '开启：文件列表把人工和智能体分开显示；关闭：文件列表重新显示全部文件，与未使用插件时相同。',
+    layout: '布局',
+    layoutDesc: '切换视图：一个列表，上方的图标在一级文件夹、整个人工区和智能体区之间切换。两个列表：文件列表显示人工区，智能体区单独成为一个列表。',
+    layoutChoice: { switch: '切换视图', lists: '两个列表' },
+    groupSwitch: '切换视图',
+    switcher: '切换栏中的文件夹',
+    switcherDesc: '每行一个一级文件夹，写作 文件夹 = 图标，图标为 Lucide 图标名；空行开始新的一组。不存在的文件夹会被跳过；这里没有列出的人工区一级文件夹放在最后一组，图标为 folder。留空：所有人工区一级文件夹组成一组。点击图标只列出该文件夹，再次点击回到整个人工区；机器人图标列出智能体区。',
+    switcherExamples: [
+      ['团队 = users', '文件夹 团队，使用 Lucide 图标 users'],
+      ['（空行）', '开始新的一组，组之间用细线隔开'],
+      ['知识库', '不写图标：使用图标 folder'],
+    ],
+    memberRoot: '成员根目录',
+    memberRootDesc: '在切换栏中选择这个一级文件夹时，展开 Orbit Identity 识别的你自己的文件夹（Orbit Collab 绑定到你的 GitHub 账号的文件夹，或名为“别名 (@账号)”的文件夹），并收起其他成员的文件夹。留空：不展开任何文件夹。',
     showHidden: '显示隐藏项',
     showHiddenDesc: '开启：名称以点开头的文件夹和文件（例如 .claude）全部列在这里选择的分区；关闭：只显示你在“隐藏项”中选择显示的项目。',
     hiddenSectionChoice: { [AGENT]: '放在智能体区', [HUMAN]: '放在人工区' },
     position: '智能体区的位置',
-    positionDesc: '把智能体区放在文件列表下方或上方；修改后，已打开的智能体区会立即移动。',
+    positionDesc: '仅用于两个列表。把智能体区放在文件列表下方或上方；修改后，已打开的智能体区会立即移动。',
     positionChoice: { below: '文件列表下方', above: '文件列表上方' },
     labels: '分区标签',
-    labelsDesc: '开启：两个列表上方显示“人工”和“智能体”标签，拖到标签上的项目只改到该区，不在磁盘上移动；关闭：列表上方不显示标签。',
+    labelsDesc: '仅用于两个列表。开启：两个列表上方显示“人工”和“智能体”标签，拖到标签上的项目只改到该区，不在磁盘上移动；关闭：列表上方不显示标签。',
     groupClassify: '分区规则',
-    classifyIntro: '一项列在哪个区，依次由以下几点决定：笔记的属性；智能体规则，多行匹配时以最后一行为准，以 ! 开头的行把匹配项送回人工区；对默认显示的隐藏项，看“显示隐藏项”中选择的分区；最后跟随所在文件夹。其余都在人工区。迭代记录、更新日志等记录仍属于原来的区：record: <模式> 这样的行把它们收起在所在文件夹中，文件夹这一行显示收起了多少篇，点击数字即可列出。',
+    classifyIntro: '一项列在哪个区，依次由以下几点决定：笔记的属性；智能体规则，多行匹配时以最后一行为准，以 ! 开头的行把匹配项送回人工区；对默认显示的隐藏项，看“显示隐藏项”中选择的分区；最后跟随所在文件夹。其余都在人工区。迭代记录、更新日志等记录以及 AI 审计与调研仍属于原来的区和文件夹：record: <模式> 和 audit: <模式> 这样的行标出它们，列表不显示它们，列表上方的“记录”和“AI 审计与调研”按钮只显示它们。两种行都匹配同一项时，以后面的一行为准。',
     defaultIs: '默认值：',
     defaultEmpty: '空',
     defaultNoFile: '空，不创建 .split-explorer 文件',
@@ -484,8 +541,9 @@ const STRINGS = {
       ['Logs/', '只匹配名为 Logs 的文件夹：末尾的斜杠表示只匹配文件夹'],
       ['!/00-System/Templates', '把这个文件夹送回人工区'],
       ['# 说明', '注释'],
-      ['record: 迭代记录/', '把所有名为 迭代记录 的文件夹收起为记录：它们仍在原来的区和文件夹中，展开所在文件夹的记录时才列出'],
-      ['record: !/迭代记录/总览.md', '在记录中保留这篇笔记，不收起'],
+      ['record: 迭代记录/', '所有名为 迭代记录 的文件夹中都是记录：它们仍在原来的区和文件夹中，在“记录”视图中列出'],
+      ['record: !/迭代记录/总览.md', '让这篇笔记作为普通项目，与其他项目一起列出'],
+      ['audit: AI 审计/', '所有名为 AI 审计 的文件夹中都是 AI 审计与调研，在该视图中列出'],
     ],
     moves: '移动后保存到',
     movesDesc: '移动文件夹或非笔记文件时，会添加或删除一行规则。选“本仓库”时，这一行写入仓库根目录的 .split-explorer，通过 Git 与所有拥有该仓库的人共享；选“仅本设备”时，它留在本设备的规则中。',
@@ -508,7 +566,7 @@ const STRINGS = {
     languageSuite: (name) => `跟随 Orbit Identity：${name}。请在 Orbit Identity 的设置中修改。`,
     authorIdentity: (login) => `本设备的更改记为 ${login}，即 Orbit Identity 在本设备上识别的 GitHub 账号。只有 Orbit Identity 未运行时才使用下面的名字。`,
     vaultRules: '本仓库的智能体规则',
-    vaultRulesDesc: '保存在仓库根目录的 .split-explorer 中，随仓库一起到达每个拥有它的人，例如通过 Git。Obsidian 会隐藏这个文件，但任何编辑器或智能体都能打开它。以 record: 开头的行用来收起记录。此框为空时不会创建该文件。',
+    vaultRulesDesc: '保存在仓库根目录的 .split-explorer 中，随仓库一起到达每个拥有它的人，例如通过 Git。Obsidian 会隐藏这个文件，但任何编辑器或智能体都能打开它。以 record: 或 audit: 开头的行标出记录和 AI 审计与调研。此框为空时不会创建该文件。',
     vaultNone: '还没有 .split-explorer 文件。',
     vaultCount: (n) => `.split-explorer 中有 ${n} 条规则。`,
     conflict: '.split-explorer 存在 Git 合并冲突。解决之前，冲突两侧的行都会生效。',
@@ -523,7 +581,7 @@ const STRINGS = {
     checkPlaceholder: 'Projects/Specs',
     explain: {
       missing: '这个路径下没有文件或文件夹。',
-      protected: '始终隐藏：Split Explorer 不会把 Git 数据、Obsidian 的设置和回收站、它自己的更改历史、.DS_Store 和 Thumbs.db 收入仓库。',
+      protected: '始终隐藏：Orbit Split View 不会把 Git 数据、Obsidian 的设置和回收站、它自己的更改历史、.DS_Store 和 Thumbs.db 收入仓库。',
       hiddenOff: '隐藏：本设备关闭了“显示隐藏项”，“隐藏项”中也没有选择显示它。',
       hiddenLine: (line) => `隐藏：本设备“隐藏项”中的 ${line} 这一行隐藏了它。`,
       pending: (section) => `${section}：正在移到这里。`,
@@ -536,11 +594,11 @@ const STRINGS = {
       default: '人工：没有属性或规则指定它或它上层的文件夹。',
       store: (section) => `${section}：Orbit 协作套件在这个文件夹中保存共享记录，所以无论规则如何，它总是列在${section}区。`,
       storeFolder: (section, folder) => `${section}，跟随所在文件夹 ${folder}：Orbit 协作套件在那里保存共享记录，该文件夹总是列在${section}区。`,
-      record: (rule, where, line) => `它是记录，收起在所在文件夹中：${where}第 ${line} 行的 ${rule}。`,
-      recordFolder: (folder, rule, where, line) => `它是记录，跟随所在文件夹 ${folder}：${where}第 ${line} 行的 ${rule}。`,
-      notRecord: (rule, where, line) => `它不是记录：${where}第 ${line} 行的 ${rule}。`,
-      notRecordFolder: (folder, rule, where, line) => `它不是记录，跟随所在文件夹 ${folder}：${where}第 ${line} 行的 ${rule}。`,
-      recordsOnly: '它只包含记录，所以与这些记录一起收起。',
+      kind: (kind, rule, where, line) => `它是${kind === 'audit' ? ' AI 审计与调研' : '记录'}，只在对应视图中列出：${where}第 ${line} 行的 ${rule}。`,
+      kindFolder: (kind, folder, rule, where, line) => `它是${kind === 'audit' ? ' AI 审计与调研' : '记录'}，跟随所在文件夹 ${folder}：${where}第 ${line} 行的 ${rule}。`,
+      ordinary: (rule, where, line) => `它是普通项目：${where}第 ${line} 行的 ${rule}。`,
+      ordinaryFolder: (folder, rule, where, line) => `它是普通项目，跟随所在文件夹 ${folder}：${where}第 ${line} 行的 ${rule}。`,
+      kindOnly: '它只包含记录或 AI 审计与调研，所以只在对应视图中列出。',
     },
     where: { vault: '本仓库规则', device: '本设备规则' },
     groupHidden: '隐藏项',
@@ -551,7 +609,7 @@ const STRINGS = {
     hiddenDefaultChoice: { [AGENT]: '默认（智能体区）', [HUMAN]: '默认（人工区）', hidden: '默认（隐藏）' },
     hiddenGit: 'Git 自身的数据，始终隐藏。',
     hiddenConfig: 'Obsidian 的设置文件夹，始终隐藏。',
-    hiddenHistory: 'Split Explorer 的更改历史，始终隐藏。',
+    hiddenHistory: 'Orbit Split View 的更改历史，始终隐藏。',
     hiddenTrash: 'Obsidian 存放已删除文件的回收站，始终隐藏。',
     hiddenList: '隐藏项模式',
     hiddenListDesc: '每行一个名称或路径，写法同智能体规则。以 ! 开头的行让隐藏项中与它匹配的项目连同其中的全部内容不再显示；不带 ! 的行即使在关闭“显示隐藏项”时也会显示匹配项，这样列出的项目像以前一样由规则和所在文件夹决定分区，不使用默认分区。上方的选择也会在这里添加对应的行。',
@@ -562,7 +620,7 @@ const STRINGS = {
       ['!/Projects/App/.vscode', '只隐藏这一个文件夹'],
     ],
     hiddenNote: '已显示文件夹中的笔记会像其他笔记一样出现在搜索、关系图谱和链接中。JSON、YAML 等 Obsidian 无法打开的文件，只有开启“文件与链接 → 检测所有类型文件”后才会列出。',
-    hiddenUnsupported: '当前版本的 Obsidian 不允许 Split Explorer 显示隐藏项。',
+    hiddenUnsupported: '当前版本的 Obsidian 不允许 Orbit Split View 显示隐藏项。',
     groupHistory: '历史',
     history: '记录更改历史',
     historyDesc: '开启：每次移动、规则编辑、撤销和恢复都保存在 .split-explorer-history 中，任何设备都能撤销；关闭：不再记录新的更改，也无法撤销或恢复。',
@@ -577,14 +635,14 @@ const STRINGS = {
     save: '保存',
     show: '显示',
     groupGit: 'Git',
-    gitOn: 'Git 插件已启用。请将 .split-explorer、.split-explorer-history/ 和已分类的笔记纳入 Git；被忽略的文件不会同步。Split Explorer 只通知编辑计时器，不会启用自动同步，也不会自行提交、拉取或推送。请检查 Git 插件的同步设置和更改文件列表。',
+    gitOn: 'Git 插件已启用。请将 .split-explorer、.split-explorer-history/ 和已分类的笔记纳入 Git；被忽略的文件不会同步。Orbit Split View 只通知编辑计时器，不会启用自动同步，也不会自行提交、拉取或推送。请检查 Git 插件的同步设置和更改文件列表。',
     gitOff: 'Git 插件已安装但未启用。这些文件仍保存在仓库中，可以由 Git 插件或其他 Git 工具提交。',
     gitMissing: '未安装 Git 插件。这些文件仍保存在仓库中，可以用任何 Git 工具提交。',
     union: '按行合并 .split-explorer',
     unionDesc: '两台设备在两次同步之间都修改了 .split-explorer 时，Git 会报告合并冲突。在 .gitattributes 中加入 .split-explorer merge=union 这一行后，Git 会改为保留两侧的行。',
     unionAdd: '添加到 .gitattributes',
     unionDone: '这一行已在 .gitattributes 中。',
-    unionFailed: 'Split Explorer 无法更新 .gitattributes。',
+    unionFailed: 'Orbit Split View 无法更新 .gitattributes。',
     modalTitle: '分区更改历史',
     modalDesc: '“撤销”只撤回一次更改；“恢复”把分区还原到某次更改之前，或还原为一次保存的分区。',
     historyOffNote: '更改历史已关闭：新的更改不会被记录。请开启后再撤销或恢复，以便这些操作本身也可以撤销。',
@@ -618,8 +676,10 @@ const STRINGS = {
       drop: (folder, list) => `移到 ${folder}：${list}`,
       archive: (list) => `归档：${list}`,
       create: (section, list) => `在 ${section} 区新建：${list}`,
-      fold: (list) => `收起为记录：${list}`,
-      unfold: (list) => `不再作为记录收起：${list}`,
+      fold: (list) => `设为记录：${list}`,
+      unfold: (list) => `不再设为记录：${list}`,
+      audit: (list) => `设为 AI 审计与调研：${list}`,
+      unaudit: (list) => `不再设为 AI 审计与调研：${list}`,
       vaultRules: (added, removed) => `编辑了本仓库的规则（+${added} −${removed}）`,
       deviceRules: (own, added, removed) => `编辑了${own ? '本' : '该'}设备的规则（+${added} −${removed}）`,
       share: '把本设备的规则移入了本仓库的规则',
@@ -631,7 +691,7 @@ const STRINGS = {
       snapshot: (name) => (name ? `保存了分区“${name}”` : '保存了分区'),
       first: '第一次记录更改之前的分区',
       rename: (from, to) => `把 ${from} 重命名为 ${to}`,
-      unknown: '来自更新版本 Split Explorer 的更改',
+      unknown: '来自更新版本 Orbit Split View 的更改',
     },
     list: (shown, more) => (more ? `${shown.join('、')} 等 ${shown.length + more} 项` : shown.join('、')),
   },
@@ -684,7 +744,7 @@ function parsePattern(pattern) {
 // Parses rule lines. A pattern without a slash matches an item's name at any depth; one
 // with a slash (leading, or in the middle) matches the whole path from the vault root; a
 // trailing slash limits it to folders. `!` sends matches to Human; `#` starts a comment.
-// Lines starting with `record:` fold items away as records and never change a section.
+// Lines starting with `record:` or `audit:` mark records and audits and never change a section.
 // Git's conflict markers are skipped, so the lines from both sides of a conflict apply.
 // A line may be a { text, source, line } record, which the parsed rule keeps, so that the
 // settings can say which line placed an item.
@@ -693,7 +753,7 @@ function parseRules(lines) {
   for (const entry of conflictSides(lines)) {
     const original = typeof entry === 'string' ? entry : String(entry?.text ?? '');
     const text = original.trim();
-    if (!text || text.startsWith('#') || CONFLICT_MARKER.test(text) || RECORD_LINE.test(text)) continue;
+    if (!text || text.startsWith('#') || CONFLICT_MARKER.test(text) || KIND_LINE.test(text)) continue;
     const pattern = parsePattern(text);
     if (!pattern) continue;
     rules.push({
@@ -710,19 +770,22 @@ function parseRules(lines) {
   return rules;
 }
 
-// Parses the record lines among rule lines: `record: <pattern>` folds what the pattern matches away as
-// records, `record: !<pattern>` keeps it unfolded. The pattern is written like an Agent rule, and the last
-// matching line wins. Builds before records read these lines as patterns that match nothing.
-function parseRecordRules(lines) {
+// Parses the record and audit lines among rule lines, in their order: `record: <pattern>` marks what the pattern
+// matches as a record, `audit: <pattern>` as an AI audit or research item, and `record: !<pattern>` or
+// `audit: !<pattern>` as an ordinary item. The pattern is written like an Agent rule; the last line that matches an
+// item decides, whichever kind it names, and an item no line matches takes its folder's kind. Builds before
+// records and audits read these lines as patterns that match nothing.
+function parseKindRules(lines) {
   const rules = [];
   for (const entry of conflictSides(lines)) {
     const original = typeof entry === 'string' ? entry : String(entry?.text ?? '');
     const text = original.trim();
-    const match = RECORD_LINE.exec(text);
-    const pattern = match ? parsePattern(match[1]) : null;
+    const match = KIND_LINE.exec(text);
+    const pattern = match ? parsePattern(match[2]) : null;
     if (!pattern) continue;
     rules.push({
-      record: !pattern.negated,
+      kind: pattern.negated ? null : match[1].toLowerCase(),
+      prefix: match[1].toLowerCase(),
       anchored: pattern.anchored,
       foldersOnly: pattern.foldersOnly,
       literal: pattern.literal,
@@ -789,43 +852,77 @@ function vaultRulesForMove(text, deviceLines, item, target, parentSection) {
   return { text: sameLines(kept, lines) ? text : joinText(kept, text), device };
 }
 
-function isLiteralRecordLineFor(line, path) {
-  const [rule] = parseRecordRules([line]);
+function isLiteralKindLineFor(line, path) {
+  const [rule] = parseKindRules([line]);
   return rule?.literal === path.toLowerCase();
 }
 
-function recordLineFor(path, record) {
-  return `record: ${record ? '' : '!'}/${path}`;
+// The line that marks a path as `kind` (`set` true) or as an ordinary item again.
+function kindLineFor(path, kind, set) {
+  return `${kind}: ${set ? '' : '!'}/${path}`;
 }
 
-// The vault's rule text and this device's lines after folding an item away as a record (`record` true) or
-// keeping it unfolded, with the new line in this vault's rules or this device's (`target`). Record lines naming
-// exactly this path go from both, and a line is added only when the other record lines and the item's folder
-// (`parentRecord`) would not already give it that; a device pattern that still overrides it gets a device line.
-function recordRulesForFold(text, deviceLines, item, record, parentRecord, target = 'vault') {
+// The kind the kind lines give an item at its own level: 'record', 'audit' or null for an ordinary item, or undefined
+// when no line matches it.
+function ruleKind(rules, item) {
+  const rule = ruleMatch(rules, item);
+  return rule ? rule.kind : undefined;
+}
+
+// The vault's rule text and this device's lines after marking an item as `kind` (`set` true) or as an ordinary item
+// again, with the new line in this vault's rules or this device's (`target`). Record and audit lines naming exactly
+// this path go from both, and a line is added only when the other lines and the item's folder (`parentKind`) would
+// not already give it that; a device pattern that still overrides it gets a device line.
+function kindRulesFor(text, deviceLines, item, kind, set, parentKind, target = 'vault') {
+  const want = set ? kind : null;
   const lines = splitText(text);
-  const kept = lines.filter((line) => !isLiteralRecordLineFor(line, item.path));
-  const device = deviceLines.filter((line) => !isLiteralRecordLineFor(line, item.path));
-  const state = () => ruleMatch(parseRecordRules([...kept, ...device]), item)?.record ?? parentRecord;
-  if (state() !== record) {
+  const kept = lines.filter((line) => !isLiteralKindLineFor(line, item.path));
+  const device = deviceLines.filter((line) => !isLiteralKindLineFor(line, item.path));
+  const state = () => {
+    const own = ruleKind(parseKindRules([...kept, ...device]), item);
+    return own === undefined ? parentKind : own;
+  };
+  if (state() !== want) {
     if (target === 'vault') {
       if (cleanLines(kept).length === 0 && kept.length === lines.length) kept.unshift(VAULT_RULES_HEADER);
-      kept.push(recordLineFor(item.path, record));
-    } else device.push(recordLineFor(item.path, record));
+      kept.push(kindLineFor(item.path, kind, set));
+    } else device.push(kindLineFor(item.path, kind, set));
   }
-  if (state() !== record) device.push(recordLineFor(item.path, record));
+  if (state() !== want) device.push(kindLineFor(item.path, kind, set));
   return { text: sameLines(kept, lines) ? text : joinText(kept, text), device };
 }
 
+// The switcher's folders from its setting: one `folder = icon` per line (the icon is a Lucide name and may be left
+// out), a blank line between groups, `#` for comments. Returns the groups as [[{ folder, icon }]].
+function parseSwitcher(text) {
+  const groups = [];
+  let group = [];
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) {
+      if (group.length) groups.push(group);
+      group = [];
+      continue;
+    }
+    if (line.startsWith('#')) continue;
+    const at = line.lastIndexOf('=');
+    const folder = (at < 0 ? line : line.slice(0, at)).trim().replace(/^\/+|\/+$/g, '');
+    const icon = at < 0 ? '' : line.slice(at + 1).trim().replace(/^lucide-/i, '').toLowerCase();
+    if (folder) group.push({ folder, icon: /^[a-z0-9-]+$/.test(icon) ? icon : 'folder' });
+  }
+  if (group.length) groups.push(group);
+  return groups;
+}
+
 // The rule lines with literal paths at or under `oldPath` moved to `newPath`, or null
-// when no line names that path. Name patterns and wildcards are left alone; record lines
-// follow like the others.
+// when no line names that path. Name patterns and wildcards are left alone; record and audit
+// lines follow like the others.
 function renameInRules(lines, oldPath, newPath) {
   const from = oldPath.toLowerCase();
   let changed = false;
   const next = lines.map((line) => {
     if (line.trimStart().startsWith('#')) return line;
-    const match = /^(\s*(?:record:\s*)?!?\s*)(\/?)([^*?]*?)(\/*)(\s*)$/i.exec(line);
+    const match = /^(\s*(?:(?:record|audit):\s*)?!?\s*)(\/?)([^*?]*?)(\/*)(\s*)$/i.exec(line);
     if (!match) return line;
     const [, bang, lead, body, trail, space] = match;
     if (!lead && !body.includes('/')) return line;
@@ -928,7 +1025,7 @@ function parseShowList(lines) {
   return parseRules(lines.map((line) => String(line).trim().replace(/\/+$/, '')));
 }
 
-// Whether a path is one Split Explorer never shows, whatever the settings say: .git,
+// Whether a path is one Orbit Split View never shows, whatever the settings say: .git,
 // .DS_Store and Thumbs.db at any depth, the configuration folder, and the history and
 // Obsidian's trash at the vault root. Case does not matter, so .GIT cannot get past it.
 function protectedPath(path, configDir) {
@@ -988,7 +1085,7 @@ function revealHidden(original, shows) {
         // as well, rather than leaving a newly indexed hidden folder behind.
         if (shows(path)) return result;
       } catch (error) {
-        if (error?.code !== 'ENOENT') console.error('Split Explorer: could not read', path, error);
+        if (error?.code !== 'ENOENT') console.error('Orbit Split View: could not read', path, error);
       }
     }
     return original.call(this, realPath, path, ...rest);
@@ -1612,7 +1709,10 @@ function describeEntry(entry, byId = new Map(), device = null, seen = new Set())
   switch (entry.type) {
     case 'move': return text.move(T.section[entry.section] ?? entry.section, items());
     case 'create': return text.create(T.section[entry.section] ?? entry.section, items());
-    case 'fold': return entry.record === false ? text.unfold(items()) : text.fold(items());
+    case 'fold': {
+      if (entry.as === 'audit') return entry.record === false ? text.unaudit(items()) : text.audit(items());
+      return entry.record === false ? text.unfold(items()) : text.fold(items());
+    }
     case 'drop': return entry.archive ? text.archive(items()) : text.drop(entry.target || T.vaultRoot, items());
     case 'rules': {
       const change = (Array.isArray(entry.changes) ? entry.changes : []).find((item) => item && (item.kind === 'vault' || item.kind === 'device'));
@@ -1710,29 +1810,27 @@ class Classifier {
     this.isDisplayable = isDisplayable;   // (TFile) => whether Files shows the file at all
     this.hiddenDefault = hiddenDefault;   // (item) => the section a hidden item takes by default, or null
     this.rules = [];
-    this.records = [];                    // the record lines: `record: <pattern>`
+    this.kinds = [];                      // the record and audit lines: `record: <pattern>`, `audit: <pattern>`
     this.pending = new Map();             // item => { section, expect, value, timer }, until the note's property is read back
     this.properties = new WeakMap();      // note => the section its property named when last read
     this.sections = new Map();
     this.masks = new Map();
-    this.recordStates = new Map();        // item => whether it is a record
-    this.mainMasks = new Map();           // folder => the sections it holds something for that is not a record
-    this.fileCounts = new Map();          // folder => { agent, human }: the files each section lists below it
+    this.kindStates = new Map();          // item => 'record', 'audit' or null
+    this.kindMasks = new Map();           // folder => { none, record, audit }: the sections it holds items of each kind for
     this.generation = 0;                  // counts invalidations, so that totals worked out elsewhere know when to redo them
   }
 
   setRules(lines) {
     this.rules = parseRules(lines);
-    this.records = parseRecordRules(lines);
+    this.kinds = parseKindRules(lines);
     this.invalidate();
   }
 
   invalidate() {
     this.sections.clear();
     this.masks.clear();
-    this.recordStates.clear();
-    this.mainMasks.clear();
-    this.fileCounts.clear();
+    this.kindStates.clear();
+    this.kindMasks.clear();
     this.generation += 1;
   }
 
@@ -1834,93 +1932,66 @@ class Classifier {
     return this.shows(item, HUMAN) ? HUMAN : AGENT;
   }
 
-  /* Records keep their section and their folder; a list folds them away under their folder. */
+  /* Records and audits keep their section and their folder; the lists show them only in their own mode. */
 
-  // Whether an item is a record: the last record line that matches the item itself decides, else its folder.
-  isRecord(item) {
-    if (!item || isRoot(item)) return false;
-    let state = this.recordStates.get(item);
-    if (state === undefined) {
-      state = ruleMatch(this.records, describe(item))?.record ?? this.isRecord(item.parent);
-      this.recordStates.set(item, state);
+  // An item's kind: 'record', 'audit' or null for an ordinary item. The last record or audit line that matches the
+  // item itself decides, else its folder's kind.
+  kindOf(item) {
+    if (!item || isRoot(item)) return null;
+    let kind = this.kindStates.get(item);
+    if (kind === undefined) {
+      const own = ruleKind(this.kinds, describe(item));
+      kind = own === undefined ? this.kindOf(item.parent) : own;
+      this.kindStates.set(item, kind);
     }
-    return state;
+    return kind;
   }
 
-  // Bit 1: the folder holds something for Agent that is not a record; bit 2: for Human. A folder with
-  // nothing to show counts for its own section, unless it is a record itself.
-  mainMaskOf(folder) {
-    let mask = this.mainMasks.get(folder);
-    if (mask === undefined) {
-      mask = 0;
+  isRecord(item) {
+    return this.kindOf(item) === 'record';
+  }
+
+  // For each kind (`none` for ordinary items), bit 1: the folder holds such an item for Agent; bit 2: for Human. A
+  // folder with nothing to show counts for its own section and kind, so empty folders do not disappear.
+  masksOf(folder) {
+    let masks = this.kindMasks.get(folder);
+    if (masks === undefined) {
+      masks = { none: 0, record: 0, audit: 0 };
       let shown = false;
       for (const child of folder.children) {
         if (child instanceof TFolder) {
-          mask |= this.mainMaskOf(child);
+          const inner = this.masksOf(child);
+          for (const key of Object.keys(masks)) masks[key] |= inner[key];
           shown = true;
         } else if (this.isDisplayable(child)) {
-          if (!this.isRecord(child)) mask |= BIT[this.sectionOf(child)];
+          masks[this.kindOf(child) ?? 'none'] |= BIT[this.sectionOf(child)];
           shown = true;
         }
       }
-      if (!shown && !this.isRecord(folder)) mask = BIT[this.sectionOf(folder)];
-      this.mainMasks.set(folder, mask);
+      if (!shown) masks[this.kindOf(folder) ?? 'none'] = BIT[this.sectionOf(folder)];
+      this.kindMasks.set(folder, masks);
     }
-    return mask;
+    return masks;
   }
 
-  // Whether an item that a section lists is folded away there: a record, or a folder whose content in that
-  // section is all records.
-  folded(item, section) {
-    if (!item || isRoot(item)) return false;
-    if (item instanceof TFolder) return (this.mainMaskOf(item) & BIT[section]) === 0;
-    return this.isRecord(item);
+  // Whether a section lists an item in a mode: null lists ordinary items, 'record' only records and 'audit' only
+  // audits, each with the folders that lead to them.
+  visible(item, section, mode = null) {
+    if (item instanceof TFolder) return (this.masksOf(item)[mode ?? 'none'] & BIT[section]) !== 0;
+    return this.sectionOf(item) === section && (this.kindOf(item) ?? null) === (mode ?? null);
   }
 
-  // The outermost item on an item's path, itself included, that is folded away in a section, or null. Its
-  // folder is the one whose records switch lists it.
-  outermostFolded(item, section) {
-    const path = [];
-    for (let level = item; level && !isRoot(level); level = level.parent) path.unshift(level);
-    return path.find((level) => this.folded(level, section)) ?? null;
-  }
-
-  // How many files a section lists in a folder and below it; a file counts once.
-  filesIn(item, section) {
-    if (!(item instanceof TFolder)) return this.isDisplayable(item) && this.sectionOf(item) === section ? 1 : 0;
-    let counts = this.fileCounts.get(item);
-    if (!counts) {
-      counts = { [AGENT]: 0, [HUMAN]: 0 };
-      for (const child of item.children) {
-        if (child instanceof TFolder) {
-          for (const each of SECTIONS) counts[each] += this.filesIn(child, each);
-        } else if (this.isDisplayable(child)) counts[this.sectionOf(child)] += 1;
-      }
-      this.fileCounts.set(item, counts);
-    }
-    return counts[section];
-  }
-
-  // The records a folder folds away in a section: its items there that are folded away, and how many files
-  // they hold (an empty folder of records counts once). Inside a folder that is folded away itself, nothing is.
-  foldedIn(folder, section) {
-    if (!isRoot(folder) && this.outermostFolded(folder, section)) return { items: [], count: 0 };
-    const items = folder.children.filter((child) => (child instanceof TFolder || this.isDisplayable(child))
-      && this.shows(child, section) && this.folded(child, section));
-    const count = items.reduce((sum, child) => sum + Math.max(1, this.filesIn(child, section)), 0);
-    return { items, count };
-  }
-
-  // Why an item is or is not a record: the record line for it or for the nearest folder above it, or, for a
-  // folder, that everything it holds in its section is a record.
-  explainRecord(item) {
-    const record = this.isRecord(item);
+  // Why an item has its kind: the line for it or for the nearest folder above it, or, for an ordinary folder, that
+  // everything it holds in its section is a record or an audit.
+  explainKind(item) {
+    const kind = this.kindOf(item);
     for (let level = item; level && !isRoot(level); level = level.parent) {
-      const rule = ruleMatch(this.records, describe(level));
-      if (rule) return { record, rule, folder: level === item ? null : level.path };
+      const rule = ruleMatch(this.kinds, describe(level));
+      if (rule) return { kind, rule, folder: level === item ? null : level.path };
     }
-    if (item instanceof TFolder && this.folded(item, this.revealSection(item))) return { record, only: true };
-    return { record };
+    const section = this.revealSection(item);
+    if (item instanceof TFolder && this.shows(item, section) && !this.visible(item, section)) return { kind, only: true };
+    return { kind };
   }
 }
 
@@ -2141,14 +2212,26 @@ class SplitExplorerPlugin extends Plugin {
     this.headerViews = new WeakSet();    // explorer views whose header buttons are watched
     this.headerClick = null;             // the explorer view whose header button is being clicked
     this.opened = null;                  // { path, at }: the file opened last
-    this.records = this.loadRecordsState(); // { all, open }: the records this device lists in place
-    this.recordButtons = new Map();      // explorer view => its header button that shows or folds away all records
-    // For the other plugins: the section an item is listed in ('human' or 'agent', or null for a bad path), and
-    // whether it is a record, folded away in its folder (true or false, or null for a bad path).
+    this.app.saveLocalStorage(LEGACY_RECORDS_KEY, null);   // 0.1.0 development builds kept unfolded folders here
+    this.scope = this.loadScope();       // { agent, path }: what the switcher shows; neither is the whole Human list
+    this.splitOff = this.app.loadLocalStorage(SPLIT_OFF_KEY) === '1';   // the split is off in Switch views
+    this.mode = null;                    // null, 'record' or 'audit': which items the lists show
+    this.switchers = new Map();          // explorer view => its switcher bar
+    this.modeButtons = new Map();        // explorer view => { record, audit }: its header buttons
+    this.memberShown = false;            // the member's folders were opened since the member root was chosen
+    this.retireAgentLeaves = debounce(() => {
+      if (this.isSwitch()) for (const leaf of this.agentLeaves()) leaf.detach();
+    }, 1000, true);
+    // For the other plugins: the section an item is listed in ('human' or 'agent', or null for a bad path), whether
+    // it is a record (true or false, or null for a bad path) and its kind ('record', 'audit' or null).
     this.api = Object.freeze({
-      version: 2,
+      version: 3,
       sectionOf: (path) => this.apiSection(path),
-      isRecord: (path) => this.apiRecord(path),
+      isRecord: (path) => {
+        const state = this.apiKind(path);
+        return state ? state.kind === 'record' : null;
+      },
+      kindOf: (path) => this.apiKind(path)?.kind ?? null,
     });
 
     this.historyCache = null;            // the entries of every history file, newest first, until one changes
@@ -2170,7 +2253,7 @@ class SplitExplorerPlugin extends Plugin {
     this.registerView(AGENT_VIEW, (leaf) => this.createAgentView(leaf));
     this.settingTab = new SplitExplorerSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
-    this.addCommand({ id: 'show-agent-section', name: T.showAgent, callback: () => this.showAgentSection(true) });
+    this.addCommand({ id: 'show-agent-section', name: T.showAgent, callback: () => this.showAgent() });
     for (const section of SECTIONS) {
       this.addCommand({
         id: `move-to-${section}`,
@@ -2183,15 +2266,17 @@ class SplitExplorerPlugin extends Plugin {
         },
       });
     }
-    this.addCommand({
-      id: 'toggle-records',
-      name: T.recordsCommand,
-      checkCallback: (checking) => {
-        if (!this.splitActive) return false;
-        if (!checking) this.showAllRecords(!this.records.all);
-        return true;
-      },
-    });
+    for (const kind of KINDS) {
+      this.addCommand({
+        id: kind === 'record' ? 'show-records' : 'show-audits',
+        name: T.modeCommand[kind],
+        checkCallback: (checking) => {
+          if (!this.splitActive) return false;
+          if (!checking) this.setMode(this.mode === kind ? null : kind);
+          return true;
+        },
+      });
+    }
     this.addCommand({ id: 'undo-last-change', name: T.undoLast, callback: () => this.undoLast() });
     this.addCommand({ id: 'show-history', name: T.showHistory, callback: () => new HistoryModal(this.app, this).open() });
     this.addCommand({ id: 'save-split', name: T.saveSplit, callback: () => this.promptSnapshot() });
@@ -2202,6 +2287,7 @@ class SplitExplorerPlugin extends Plugin {
     this.hiddenActive = false;
     this.settingTab?.cancelSaves();
     this.reloadVaultRules?.cancel?.();
+    this.retireAgentLeaves?.cancel?.();
     this.historyChanged?.cancel?.();
     this.notifyGit?.cancel?.();
     for (const { observer } of this.iconicWatches.values()) observer.disconnect();
@@ -2216,7 +2302,9 @@ class SplitExplorerPlugin extends Plugin {
 
   async start() {
     this.registerEvents();
-    if (!this.app.loadLocalStorage(SET_UP_KEY)) {
+    if (this.isSwitch()) {
+      for (const leaf of this.agentLeaves()) leaf.detach();
+    } else if (!this.app.loadLocalStorage(SET_UP_KEY)) {
       this.app.saveLocalStorage(SET_UP_KEY, '1');
       if (this.agentLeaves().length === 0) await this.showAgentSection(false);
     }
@@ -2224,6 +2312,7 @@ class SplitExplorerPlugin extends Plugin {
     if (view) this.patchExplorer(Object.getPrototypeOf(view));
     this.patchRevealCommand();
     this.updateSplit(true);
+    this.showMemberFolders();
     if (this.vaultConflict) new Notice(T.conflictNotice, 10e3);
     this.syncHidden();
     // Iconic sets up its explorer support only once the layout is ready, after this runs,
@@ -2278,6 +2367,7 @@ class SplitExplorerPlugin extends Plugin {
         this.refresh();
         for (const leaf of this.agentLeaves()) leaf.updateHeader?.();
       }
+      this.showMemberFolders();
       this.redrawSettings();
     };
     for (const name of ['orbit-identity:preferences', 'orbit-language:changed', 'orbit-identity:loaded', 'orbit-identity:changed', 'orbit-sync:team-settings']) {
@@ -2314,9 +2404,39 @@ class SplitExplorerPlugin extends Plugin {
       .filter((view) => typeof view?.getSortedFolderItems === 'function' && typeof view.requestSort === 'function');
   }
 
+  // The section a view lists: the Agent view's Agent; Files lists Human, or in Switch views what the switcher chose.
   viewSection(view) {
     if (this.agentViews.has(view)) return AGENT;
-    return this.splitActive ? HUMAN : null;
+    if (!this.splitActive) return null;
+    return this.isSwitch() && this.scope.agent ? AGENT : HUMAN;
+  }
+
+  isSwitch() {
+    return this.settings.layout === 'switch';
+  }
+
+  // "Show Agent section": the Agent view in Switch views, the Agent list in Two lists.
+  async showAgent() {
+    if (!this.isSwitch()) return this.showAgentSection(true);
+    this.setSplitOff(false);
+    this.setScope({ agent: true, path: '' });
+  }
+
+  // Turns the split on or off in Switch views, on this device.
+  setSplitOff(off) {
+    this.splitOff = off;
+    this.app.saveLocalStorage(SPLIT_OFF_KEY, off ? '1' : null);
+    this.updateSplit();
+  }
+
+  // Applies the layout setting: Switch views closes the Agent list, Two lists opens it unless the split is off.
+  async applyLayout() {
+    if (this.isSwitch()) {
+      for (const leaf of this.agentLeaves()) leaf.detach();
+    } else if (!this.splitOff && this.agentLeaves().length === 0) {
+      await this.showAgentSection(false);
+    }
+    this.updateSplit(true);
   }
 
   // Opens the Agent section below or above Files, as the settings say (or in the left
@@ -2366,7 +2486,7 @@ class SplitExplorerPlugin extends Plugin {
   // folders are kept; they are saved under the section's own tree id.
   async placeAgentSection() {
     const leaves = this.agentLeaves();
-    if (leaves.length === 0) return;
+    if (leaves.length === 0 || this.isSwitch()) return;
     for (const leaf of leaves) leaf.detach();
     await this.showAgentSection(false);
   }
@@ -2380,7 +2500,10 @@ class SplitExplorerPlugin extends Plugin {
         this.iconicWatches.delete(view);
       }
     }
-    const active = this.agentLeaves().length > 0;
+    // In Switch views an Agent list only arrives with a restored or shared layout; it closes a moment later, so
+    // that whatever applied that layout sees it applied first.
+    if (this.isSwitch() && this.agentLeaves().length > 0) this.retireAgentLeaves();
+    const active = this.isSwitch() ? !this.splitOff : this.agentLeaves().length > 0;
     if (active === this.splitActive && !force) {
       for (const view of views) this.decorate(view);
       return;
@@ -2400,14 +2523,15 @@ class SplitExplorerPlugin extends Plugin {
     }
   }
 
-  // Adds or removes the section label and the Agent section's empty-state hint.
+  // Adds or removes a view's chrome: in Switch views the switcher above the header, in Two lists the section label;
+  // the empty-state hint of the Agent section and the header buttons of the records and audit modes.
   decorate(view) {
     const section = this.viewSection(view);
     const list = view.navFileContainerEl;
     const container = list?.parentElement;
     if (!container) return;
     let label = container.querySelector(':scope > .split-explorer-label');
-    if (section && this.settings.labels) {
+    if (section && this.settings.labels && !this.isSwitch()) {
       if (!label) {
         label = this.createLabel();
         container.insertBefore(label, list);
@@ -2427,18 +2551,21 @@ class SplitExplorerPlugin extends Plugin {
         hint = createDiv({ cls: 'split-explorer-empty' });
         container.insertBefore(hint, list);
       }
-      hint.setText(T.empty(this.settings.property));
+      hint.setText(this.isSwitch() ? T.emptySwitch(this.settings.property) : T.empty(this.settings.property));
     } else {
       hint?.remove();
       container.removeClass('split-explorer-is-empty');
     }
+    if (section && this.isSwitch() && !this.agentViews.has(view)) this.paintSwitcher(view);
+    else this.removeSwitcher(view);
+    if (section) this.paintModeButtons(view);
+    else this.removeModeButtons(view);
     if (section === AGENT) this.watchIconic(view);
     if (section) {
       this.watchDrops(view);
       this.watchHeader(view);
       this.watchSearch(view);
-    } else this.unmarkRecords(view);
-    this.paintRecordsButton(view);
+    }
   }
 
   // While the list's filter box has text, records are listed too, so that the filter finds them: the
@@ -2460,9 +2587,8 @@ class SplitExplorerPlugin extends Plugin {
   }
 
   undecorate(view) {
-    this.recordButtons.get(view)?.remove();
-    this.recordButtons.delete(view);
-    this.unmarkRecords(view);
+    this.removeSwitcher(view);
+    this.removeModeButtons(view);
     const container = view.navFileContainerEl?.parentElement;
     if (!container) return;
     container.querySelector(':scope > .split-explorer-label')?.remove();
@@ -2474,33 +2600,43 @@ class SplitExplorerPlugin extends Plugin {
   // moving on disk. Obsidian's drag manager highlights it and names the action, as for its own targets.
   createLabel() {
     const label = createDiv({ cls: 'split-explorer-label' });
-    const handle = (event, draggable, over) => {
+    this.dropTarget(label, (items, over) => {
       const section = label.dataset.section;
-      const items = this.itemsOf(draggable);
-      if (!section || items.length === 0) return null;
+      if (!section) return null;
       if (!over) {
         this.endDrag();
         this.moveItems(items, section);
       }
-      return { action: T.moveTo[section], dropEffect: 'move', hoverEl: label, hoverClass: 'is-drop-target' };
+      return T.moveTo[section];
+    });
+    return label;
+  }
+
+  // Makes an element a drop target for files and folders dragged in Obsidian. `handle(items, over)` returns the action's
+  // name, or null to refuse; it acts when `over` is false.
+  dropTarget(el, handle) {
+    const run = (draggable, over) => {
+      const items = this.itemsOf(draggable);
+      if (items.length === 0) return null;
+      const action = handle(items, over);
+      return action ? { action, dropEffect: 'move', hoverEl: el, hoverClass: 'is-drop-target' } : null;
     };
     const manager = this.app.dragManager;
     if (typeof manager?.handleDrop === 'function') {
-      manager.handleDrop(label, handle, false);
-      return label;
+      manager.handleDrop(el, (event, draggable, over) => run(draggable, over), false);
+      return;
     }
-    label.addEventListener('dragover', (event) => {
-      if (!handle(event, manager?.draggable, true)) return;
+    el.addEventListener('dragover', (event) => {
+      if (!run(manager?.draggable, true)) return;
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-      label.addClass('is-drop-target');
+      el.addClass('is-drop-target');
     });
-    label.addEventListener('dragleave', () => label.removeClass('is-drop-target'));
-    label.addEventListener('drop', (event) => {
-      label.removeClass('is-drop-target');
-      if (handle(event, manager?.draggable, false)) event.preventDefault();
+    el.addEventListener('dragleave', () => el.removeClass('is-drop-target'));
+    el.addEventListener('drop', (event) => {
+      el.removeClass('is-drop-target');
+      if (run(manager?.draggable, false)) event.preventDefault();
     });
-    return label;
   }
 
   // What Obsidian is dragging: a file, a folder or a selection of them.
@@ -2553,7 +2689,7 @@ class SplitExplorerPlugin extends Plugin {
         this.moveItems(items, section).then((entry) => {
           if (entry) this.noticeUndo(T.sectionOnly(items.length, T.section[section]), entry);
         }).catch((error) => {
-          console.error('Split Explorer: could not change the section', error);
+          console.error('Orbit Split View: could not change the section', error);
           new Notice(T.sectionFailed);
         });
         return;
@@ -2576,7 +2712,7 @@ class SplitExplorerPlugin extends Plugin {
       const folder = folders.get(el);
       if (folder) return folder;
     }
-    return this.app.vault.getRoot();
+    return this.scopeFolder(view) ?? this.app.vault.getRoot();
   }
 
   // Whether items dropped into `target` go to the archive with their folder paths: the target is the archive
@@ -2601,21 +2737,25 @@ class SplitExplorerPlugin extends Plugin {
     }
     this.patched = true;
     const plugin = this;
-    // Items of the other section, and records folded away, are not in a view's list.
-    const outside = (view, item) => {
-      const section = plugin.viewSection(view);
-      return Boolean(section && item && (!plugin.classifier.shows(item, section) || plugin.foldedAway(view, item)));
-    };
+    // Items of the other section, outside the folder the switcher chose or not shown in the mode are not in a list.
+    const outside = (view, item) => Boolean(plugin.viewSection(view) && item && !plugin.listed(view, item));
 
+    // A folder chosen in the switcher is the list's root: its items are listed at the root, without its own row or
+    // an indentation, and its row lists nothing.
     this.register(wrapMethod(proto, 'getSortedFolderItems', (original) => function (folder) {
-      const items = original.call(this, folder);
       const section = plugin.viewSection(this);
-      if (!section) return items;
-      const shown = items.filter((item) => plugin.classifier.shows(item.file, section));
-      if (section === AGENT && isRoot(folder)) {
-        plugin.containerOf(this)?.toggleClass('split-explorer-is-empty', shown.length === 0);
+      if (!section) return original.call(this, folder);
+      const scope = plugin.scopeFolder(this);
+      if (scope && folder === scope) return [];
+      const root = isRoot(folder);
+      const items = original.call(this, scope && root ? scope : folder);
+      const shown = items.filter((item) => plugin.listed(this, item.file, section));
+      if (section === AGENT && root) {
+        plugin.containerOf(this)?.toggleClass('split-explorer-is-empty', shown.length === 0 && !plugin.mode && !this.tree?.filter);
       }
-      return plugin.foldRecords(this, folder, shown, section);
+      // Top-level folders come and go with sorting: the switcher follows.
+      if (root && plugin.switchers.has(this)) plugin.paintSwitcher(this);
+      return shown;
     }));
     // The other section's files are neither highlighted nor revealed here. A view that
     // loaded before this patch still calls the original onFileOpen from its event
@@ -2632,9 +2772,14 @@ class SplitExplorerPlugin extends Plugin {
       return original.call(this, file);
     }));
     // A note or folder created from a section stays in that section.
+    // It is listed at once: the records or audit mode ends unless the new item belongs to it.
     this.register(wrapMethod(proto, 'afterCreate', (original) => function (file, newLeaf) {
       const section = plugin.viewSection(this);
-      if (section && file) plugin.assignCreated(file, section);
+      if (section && file) {
+        plugin.assignCreated(file, section);
+        const mode = plugin.modeFor(file, section);
+        if (mode !== plugin.mode) plugin.setMode(mode, this);
+      }
       return original.call(this, file, newLeaf);
     }));
     // The header's "New folder" always creates at the vault root, and "New note" where the settings say; from a
@@ -2662,13 +2807,16 @@ class SplitExplorerPlugin extends Plugin {
   }
 
   // The folder that "New folder" or "New note" in a section creates in: the folder of the row clicked last in that
-  // section (in the last 5 minutes, while that section kept the focus, never inside the archive), unless a file opened since is the active one; for a folder, else the active file's folder when that
-  // file is listed in the section. Null leaves the choice to Obsidian (its default location for new notes).
+  // section (in the last 5 minutes, while that section kept the focus, never inside the archive), unless a file opened
+  // since is the active one; for a folder, else the active file's folder when that file is listed in the section; else
+  // the folder the switcher chose. Null leaves the choice to Obsidian (its default location for new notes).
   newItemParent(view, kind) {
     const section = this.splitActive ? this.viewSection(view) : null;
     if (!section) return null;
     const archive = this.archivePath();
-    const usable = (folder) => folder && (isRoot(folder) || (this.classifier.shows(folder, section) && !(archive && inside(folder.path, archive))));
+    const scope = this.scopeFolder(view);
+    const usable = (folder) => folder && (scope ? folder === scope || inside(folder.path, scope.path) : true)
+      && (isRoot(folder) || folder === scope || (this.classifier.shows(folder, section) && !(archive && inside(folder.path, archive))));
     const folderOf = (path) => {
       const item = path === undefined ? null : this.vaultItem(path);
       const folder = item instanceof TFolder ? item : item?.parent;
@@ -2683,29 +2831,34 @@ class SplitExplorerPlugin extends Plugin {
       const folder = folderOf(picked.path);
       if (folder) return folder;
     }
-    return kind === 'folder' && listed && usable(listed.parent) ? listed.parent : null;
+    if (kind === 'folder' && listed && usable(listed.parent)) return listed.parent;
+    return scope;
   }
 
-  // "Reveal file in navigation", breadcrumbs and bookmarks go through the core plugin,
-  // which knows only the first Files view; Agent items are revealed in the Agent section.
-  // A record folded away is asked for by name, so its folder's records are shown first.
+  // "Reveal file in navigation", breadcrumbs and bookmarks go through the core plugin, which knows only the first
+  // Files view. An item is revealed where it is listed: the switcher goes to its top-level folder or to Agent (in Two
+  // lists, the Agent list opens), and the lists go to its mode, records or audits, or back to ordinary items.
   patchRevealCommand() {
     const instance = this.app.internalPlugins?.plugins?.[CORE_VIEW]?.instance;
     if (typeof instance?.revealInFolder !== 'function') return;
     const plugin = this;
     this.register(wrapMethod(instance, 'revealInFolder', (original) => async function (file) {
-      if (plugin.splitActive && file && plugin.classifier.revealSection(file) === AGENT) {
-        const leaf = plugin.agentLeaves()[0];
-        if (leaf) {
-          await plugin.app.workspace.revealLeaf(leaf);
-          plugin.app.workspace.setActiveLeaf(leaf, { focus: true });
-          plugin.uncoverRecord(leaf.view, file);
-          leaf.view.revealInFolder?.(file);
-          return;
-        }
-      }
       if (plugin.splitActive && file) {
-        for (const view of plugin.explorerViews()) if (plugin.viewSection(view) === HUMAN) plugin.uncoverRecord(view, file);
+        const section = plugin.classifier.revealSection(file);
+        const mode = plugin.modeFor(file, section);
+        if (mode !== plugin.mode) plugin.setMode(mode);
+        if (plugin.isSwitch()) plugin.scopeTo(file, section);
+        else if (section === AGENT) {
+          const leaf = plugin.agentLeaves()[0];
+          if (leaf) {
+            await plugin.app.workspace.revealLeaf(leaf);
+            plugin.app.workspace.setActiveLeaf(leaf, { focus: true });
+            leaf.view.sort?.();
+            leaf.view.revealInFolder?.(file);
+            return;
+          }
+        }
+        for (const view of plugin.explorerViews()) view.sort?.();
       }
       return original.call(this, file);
     }));
@@ -2715,225 +2868,269 @@ class SplitExplorerPlugin extends Plugin {
     return view.navFileContainerEl?.parentElement ?? null;
   }
 
-  /* ----- Records ----- */
+  /* ----- Switch views ----- */
 
-  // The folders that list their records on this device, and whether every folder does. Kept in Obsidian's local
-  // storage for this vault, like the folders each list has open.
-  loadRecordsState() {
-    const saved = this.app.loadLocalStorage(RECORDS_KEY);
-    const open = Array.isArray(saved?.open) ? saved.open.filter((path) => path === '' || safeVaultPath(path)) : [];
-    return { all: saved?.all === true, open: new Set(open) };
+  // The view the switcher showed last on this device: { agent: true } for Agent, { path } for a top-level folder, or
+  // neither for the whole Human list.
+  loadScope() {
+    const saved = this.app.loadLocalStorage(SCOPE_KEY);
+    if (saved?.agent === true) return { agent: true, path: '' };
+    const path = typeof saved?.path === 'string' && safeVaultPath(saved.path) && !saved.path.includes('/') ? saved.path : '';
+    return { agent: false, path };
   }
 
-  saveRecordsState() {
-    const { all, open } = this.records;
-    this.app.saveLocalStorage(RECORDS_KEY, all || open.size ? { all, open: [...open].sort() } : null);
+  saveScope() {
+    const { agent, path } = this.scope;
+    this.app.saveLocalStorage(SCOPE_KEY, agent ? { agent: true } : path ? { path } : null);
   }
 
-  // Whether a folder lists its records in place: its own switch, or the one for all records.
-  recordsOpen(folder) {
-    return this.records.all || this.records.open.has(!folder || isRoot(folder) ? '' : folder.path);
+  // The top-level folder a view lists as its root, or null: only Files in Switch views, while the split is on.
+  scopeFolder(view = null) {
+    if (!this.isSwitch() || !this.splitActive || this.scope.agent || !this.scope.path) return null;
+    if (view && this.agentViews.has(view)) return null;
+    const folder = this.vaultItem(this.scope.path);
+    return folder instanceof TFolder && folder.parent && isRoot(folder.parent) ? folder : null;
   }
 
-  // Whether a view leaves an item out because it is a record, or inside one, that its folder folds away. While the
-  // list's filter box has text, nothing is folded away.
-  foldedAway(view, item) {
-    const section = this.viewSection(view);
-    if (!section || !item || this.records.all || view.tree?.filter) return false;
-    const outer = this.classifier.outermostFolded(item, section);
-    return Boolean(outer) && !this.recordsOpen(outer.parent);
+  // Whether a view lists an item: in its section, inside the folder the switcher chose, and of the mode's kind; while
+  // the filter box has text, items of every kind are listed so that the filter finds them.
+  listed(view, item, section = this.viewSection(view)) {
+    if (!section || !item) return false;
+    const scope = this.scopeFolder(view);
+    if (scope && (item === scope || !inside(item.path, scope.path))) return false;
+    if (view.tree?.filter) return this.classifier.shows(item, section);
+    return this.classifier.visible(item, section, this.mode);
   }
 
-  // A folder's items in a view with its records folded away: records, and folders that hold only records, are left
-  // out while the folder's records are folded away and listed after its other items while they are shown. Inside a
-  // folder of records everything is listed. The folder's row shows how many records it folds away.
-  foldRecords(view, folder, items, section) {
-    const { classifier } = this;
-    const inside = !isRoot(folder) && classifier.outermostFolded(folder, section) !== null;
-    const main = [], records = [];
-    for (const item of items) (!inside && classifier.folded(item.file, section) ? records : main).push(item);
-    const open = this.recordsOpen(folder) || Boolean(view.tree?.filter);
-    for (const item of main) this.markRecord(item, inside, false);
-    records.forEach((item, index) => this.markRecord(item, true, index === 0 && main.length > 0));
-    // An empty folder of records counts once. While every folder lists its records, no row needs a switch.
-    const count = this.records.all ? 0 : records.reduce((sum, item) => sum + Math.max(1, classifier.filesIn(item.file, section)), 0);
-    this.paintRecordsSwitch(view, folder, count, open);
-    return open ? [...main, ...records] : main;
+  // Shows another view: a top-level folder, Agent, or the whole Human list. Choosing the shown view again goes back to
+  // the whole Human list.
+  setScope(next, { toggle = false } = {}) {
+    const same = next.agent === this.scope.agent && next.path === this.scope.path;
+    this.scope = toggle && same ? { agent: false, path: '' } : { agent: Boolean(next.agent), path: next.agent ? '' : next.path ?? '' };
+    this.saveScope();
+    this.memberShown = false;
+    for (const view of this.explorerViews()) {
+      this.decorate(view);
+      view.sort?.();
+      view.onFileOpen?.(this.app.workspace.getActiveFile());
+    }
+    this.showMemberFolders();
   }
 
-  // Records listed in place are quieter, and a line sets the first apart from the folder's other items.
-  markRecord(item, record, first) {
-    item.el?.toggleClass?.('split-explorer-record', record);
-    item.el?.toggleClass?.('split-explorer-records-start', first);
-  }
-
-  // The switch at the end of a folder's row: how many records the folder folds away. A click lists them in place, or
-  // folds them away again. The vault root has none; the header button shows every folder's records.
-  paintRecordsSwitch(view, folder, count, open) {
-    if (isRoot(folder)) return;
-    const self = view.fileItems?.[folder.path]?.selfEl;
-    if (!self) return;
-    let flair = self.querySelector(':scope > .split-explorer-records');
-    if (!count) {
-      flair?.remove();
+  // Before a reveal: the view that lists the item. The whole Human list already lists every Human item.
+  scopeTo(item, section) {
+    if (section === AGENT) {
+      if (!this.scope.agent) this.setScope({ agent: true });
       return;
     }
-    if (!flair) {
-      flair = self.createDiv({ cls: 'tree-item-flair-outer split-explorer-records' });
-      const badge = flair.createSpan({ cls: 'tree-item-flair split-explorer-records-badge' });
-      setIcon(badge.createSpan({ cls: 'split-explorer-records-icon' }), RECORDS_ICON);
-      badge.createSpan({ cls: 'split-explorer-records-count' });
-      flair.setAttribute('role', 'button');
-      // A click on the rest of the row still opens or closes the folder, as Obsidian does.
-      flair.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        this.toggleRecords(view, this.vaultItem(flair.dataset.path ?? ''));
+    const top = item.path.split('/')[0];
+    const folder = item.path.includes('/') ? this.vaultItem(top) : null;
+    if (!folder) {
+      if (this.scope.agent || this.scope.path) this.setScope({ agent: false, path: '' });
+      return;
+    }
+    if (this.scope.agent || (this.scope.path && this.scope.path !== top)) this.setScope({ agent: false, path: top });
+  }
+
+  // The switcher's groups of top-level folders: the setting's groups, with folders that do not exist left out, then the
+  // top-level Human folders that the setting does not name, under the icon `folder`.
+  switcherGroups() {
+    const top = this.app.vault.getRoot().children.filter((item) => item instanceof TFolder);
+    const find = (name) => top.find((folder) => folder.name === name)
+      ?? top.find((folder) => folder.name.toLowerCase() === name.toLowerCase());
+    const used = new Set();
+    const groups = [];
+    for (const group of parseSwitcher(this.settings.switcher)) {
+      const entries = [];
+      for (const { folder: name, icon } of group) {
+        const folder = find(name);
+        if (!folder || used.has(folder.path)) continue;
+        used.add(folder.path);
+        entries.push({ folder, icon });
+      }
+      if (entries.length) groups.push(entries);
+    }
+    const rest = top.filter((folder) => !used.has(folder.path) && this.classifier.shows(folder, HUMAN))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((folder) => ({ folder, icon: 'folder' }));
+    if (rest.length) groups.push(rest);
+    return groups;
+  }
+
+  // The bar of view icons above a view's header buttons: folder groups, then Agent, separated by thin lines. Built again
+  // only when the folders, icons or language change; the active icon is marked on every call.
+  paintSwitcher(view) {
+    const container = this.containerOf(view);
+    if (!container) return;
+    let bar = this.switchers.get(view);
+    if (!bar || bar.parentElement !== container) {
+      bar?.remove();
+      bar = createDiv({ cls: 'split-explorer-switcher' });
+      bar.setAttribute('role', 'toolbar');
+      const header = view.headerDom?.navHeaderEl;
+      container.insertBefore(bar, header?.parentElement === container ? header : container.firstChild);
+      this.switchers.set(view, bar);
+    }
+    const groups = this.switcherGroups();
+    const key = JSON.stringify([groups.map((group) => group.map(({ folder, icon }) => [folder.path, icon])), T.section[AGENT]]);
+    if (bar.dataset.key !== key) {
+      bar.dataset.key = key;
+      bar.empty();
+      const button = (parent, label, icon, scope, accept) => {
+        const el = parent.createDiv({ cls: 'clickable-icon split-explorer-switch', attr: { role: 'button', tabindex: '0', 'aria-label': label } });
+        el.dataset.scope = scope.agent ? '' : scope.path;
+        if (scope.agent) el.dataset.agent = '1';
+        setIcon(el, icon);
+        if (!el.querySelector('svg')) setIcon(el, 'folder');
+        setTooltip?.(el, label, { placement: 'bottom' });
+        el.addEventListener('click', () => this.setScope(scope, { toggle: true }));
+        el.addEventListener('keydown', (event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          this.setScope(scope, { toggle: true });
+        });
+        this.dropTarget(el, accept);
+      };
+      for (const group of groups) {
+        const groupEl = bar.createDiv({ cls: 'split-explorer-switcher-group' });
+        for (const { folder, icon } of group) {
+          const path = folder.path;
+          button(groupEl, folder.name, icon, { agent: false, path }, (items, over) => this.dropOnFolderIcon(items, path, over));
+        }
+        bar.createDiv({ cls: 'split-explorer-switcher-divider' });
+      }
+      const agentEl = bar.createDiv({ cls: 'split-explorer-switcher-group' });
+      button(agentEl, T.section[AGENT], ICONS[AGENT], { agent: true, path: '' }, (items, over) => {
+        if (!over) {
+          this.endDrag();
+          this.moveItems(items, AGENT);
+        }
+        return T.moveTo[AGENT];
       });
     }
-    const text = String(count);
-    if (flair.dataset.path !== folder.path) flair.dataset.path = folder.path;
-    const counter = flair.querySelector('.split-explorer-records-count');
-    if (counter && counter.textContent !== text) counter.textContent = text;
-    flair.toggleClass('is-open', open);
-    const tip = open ? T.recordsShown(count) : T.recordsFolded(count);
-    if (flair.dataset.tip !== tip) {
-      flair.dataset.tip = tip;
-      flair.setAttribute('aria-label', tip);
-      setTooltip?.(flair, tip);
+    const current = this.scopeFolder(view)?.path ?? '';
+    for (const el of bar.querySelectorAll('.split-explorer-switch')) {
+      const active = el.dataset.agent ? this.scope.agent : !this.scope.agent && Boolean(current) && el.dataset.scope === current;
+      el.toggleClass('is-active', active);
+      el.setAttribute('aria-pressed', String(active));
     }
   }
 
-  // Takes the record marks and switches off a view's rows, when the split is off or the plugin stops.
-  unmarkRecords(view) {
-    for (const item of Object.values(view.fileItems ?? {})) {
-      item?.el?.removeClass?.('split-explorer-record', 'split-explorer-records-start');
-      item?.selfEl?.querySelector?.(':scope > .split-explorer-records')?.remove();
+  removeSwitcher(view) {
+    this.switchers.get(view)?.remove();
+    this.switchers.delete(view);
+  }
+
+  // Items dropped on a folder icon move into that folder, exactly as on its row in the Human list.
+  dropOnFolderIcon(items, path, over) {
+    const folder = this.vaultItem(path);
+    if (!(folder instanceof TFolder) || !this.splitActive || !this.dragSection) return null;
+    if (!over) {
+      const cross = this.dragSection !== HUMAN;
+      const archive = this.isArchiveDrop(items, path);
+      this.endDrag();
+      this.dropItems(items, path, { section: HUMAN, archive, notify: cross || archive });
+    }
+    return T.dropInto(folder.name);
+  }
+
+  /* ----- Records and audits ----- */
+
+  // The header buttons that switch a list to its records or to its AI audits and research, after Obsidian's own.
+  paintModeButtons(view) {
+    let buttons = this.modeButtons.get(view);
+    if (!buttons || !buttons.record.isConnected || !buttons.audit.isConnected) {
+      if (typeof view.headerDom?.addNavButton !== 'function') return;
+      buttons?.record?.remove();
+      buttons?.audit?.remove();
+      buttons = {};
+      for (const kind of KINDS) {
+        const el = view.headerDom.addNavButton(KIND_ICONS[kind], '', () => this.setMode(this.mode === kind ? null : kind, view), 'split-explorer-mode-button');
+        if (!el.querySelector('svg')) setIcon(el, kind === 'audit' ? 'file-search' : 'history');
+        buttons[kind] = el;
+      }
+      this.modeButtons.set(view, buttons);
+    }
+    for (const kind of KINDS) {
+      const el = buttons[kind];
+      const active = this.mode === kind;
+      el.toggleClass('is-active', active);
+      el.setAttribute('aria-pressed', String(active));
+      const tip = T.modeButton[kind];
+      if (el.dataset.tip !== tip) {
+        el.dataset.tip = tip;
+        el.setAttribute('aria-label', tip);
+        setTooltip?.(el, tip);
+      }
     }
   }
 
-  // Lists a folder's records in place, or folds them away again, on this device. Listing them also opens the folder.
-  // Without a view, the list that shows the folder first is sorted at once.
-  toggleRecords(view, folder, open = !this.records.open.has(folder?.path)) {
-    if (!(folder instanceof TFolder) || isRoot(folder)) return;
-    view = view ?? this.explorerViews().find((each) => this.viewSection(each) === this.classifier.revealSection(folder)) ?? null;
-    if (open) this.records.open.add(folder.path);
-    else this.records.open.delete(folder.path);
-    this.saveRecordsState();
-    this.sortAll(view);
-    const row = view?.fileItems?.[folder.path];
-    if (open && row?.collapsed) row.setCollapsed?.(false);
+  removeModeButtons(view) {
+    const buttons = this.modeButtons.get(view);
+    buttons?.record?.remove();
+    buttons?.audit?.remove();
+    this.modeButtons.delete(view);
   }
 
-  // The records a folder folds away in the lists, counted in both sections.
-  recordsIn(folder) {
-    return SECTIONS.reduce((sum, section) => sum + this.classifier.foldedIn(folder, section).count, 0);
-  }
-
-  // Folders keep their records' state when they are renamed or moved in Obsidian.
-  renameOpenRecords(oldPath, newPath) {
-    if (!this.records?.open?.size) return;
-    let changed = false;
-    for (const path of [...this.records.open]) {
-      if (!path || !inside(path, oldPath)) continue;
-      this.records.open.delete(path);
-      this.records.open.add(renamedPath(path, oldPath, newPath));
-      changed = true;
-    }
-    if (changed) this.saveRecordsState();
-  }
-
-  // Lists every folder's records in place, or folds them all away again, on this device.
-  showAllRecords(all) {
-    this.records.all = all;
-    if (!all) this.records.open.clear();
-    this.saveRecordsState();
-    this.sortAll();
-  }
-
-  // Sorts a view at once and the others soon, then shows the header buttons' state.
-  sortAll(first = null) {
+  // Lists ordinary items (null), only records or only audits, in every list. `first` is sorted at once.
+  setMode(mode, first = null) {
+    this.mode = KINDS.includes(mode) ? mode : null;
     for (const view of this.explorerViews()) {
+      this.decorate(view);
       if (view === first) view.sort?.();
       else view.requestSort();
-      this.paintRecordsButton(view);
     }
   }
 
-  // Before a record folded away is revealed by name, lists its folder's records (at the vault root: the records
-  // that no folder holds).
-  uncoverRecord(view, file) {
-    if (!view || !this.foldedAway(view, file)) return;
-    const outer = this.classifier.outermostFolded(file, this.viewSection(view));
-    this.records.open.add(!outer?.parent || isRoot(outer.parent) ? '' : outer.parent.path);
-    this.saveRecordsState();
-    this.sortAll(view);
-  }
-
-  // How many records a section folds away in the whole vault, counted again only after the split changes.
-  recordCount(section) {
+  // The mode in which a section lists an item: the current one when it does, else the first that does.
+  modeFor(item, section) {
     const { classifier } = this;
-    if (this.recordTotals?.generation !== classifier.generation) {
-      const totals = { generation: classifier.generation, [AGENT]: 0, [HUMAN]: 0 };
+    if (classifier.visible(item, section, this.mode)) return this.mode;
+    return [null, ...KINDS].find((mode) => classifier.visible(item, section, mode)) ?? this.mode;
+  }
+
+  // How many files the vault holds of each kind, counted again only after the split changes.
+  kindCounts() {
+    const { classifier } = this;
+    if (this.kindTotals?.generation !== classifier.generation) {
+      const totals = { generation: classifier.generation, record: 0, audit: 0 };
       for (const file of this.app.vault.getFiles()) {
-        if (classifier.isDisplayable(file) && classifier.isRecord(file)) totals[classifier.sectionOf(file)] += 1;
+        const kind = classifier.isDisplayable(file) ? classifier.kindOf(file) : null;
+        if (kind) totals[kind] += 1;
       }
-      this.recordTotals = totals;
+      this.kindTotals = totals;
     }
-    return this.recordTotals[section];
+    return this.kindTotals;
   }
 
-  // The header button of a list that shows every folder's records in place, or folds them away again. Lists without
-  // records have none.
-  paintRecordsButton(view) {
-    const section = this.viewSection(view);
-    const count = section ? this.recordCount(section) : 0;
-    let button = this.recordButtons.get(view);
-    if (!count) {
-      button?.remove();
-      this.recordButtons.delete(view);
-      return;
-    }
-    if (!button || !button.isConnected) {
-      if (typeof view.headerDom?.addNavButton !== 'function') return;
-      button = view.headerDom.addNavButton(RECORDS_ICON, '', () => this.showAllRecords(!this.records.all), 'split-explorer-records-button');
-      this.recordButtons.set(view, button);
-    }
-    button.toggleClass('is-active', this.records.all);
-    const tip = this.records.all ? T.recordsAllShown(count) : T.recordsAll(count);
-    if (button.dataset.tip !== tip) {
-      button.dataset.tip = tip;
-      button.setAttribute('aria-label', tip);
-      setTooltip?.(button, tip);
-    }
-  }
-
-  // For the other plugins: whether a path is a record, or null for a value that is not a vault path. A path not in
-  // the vault yet is one when its record line or its nearest existing folder makes it one.
-  apiRecord(path) {
+  // For the other plugins: { kind } for a vault path ('record', 'audit' or null), or null for a value that is not a
+  // vault path. A path not in the vault yet takes its own line's kind, else its nearest existing folder's.
+  apiKind(path) {
     if (typeof path !== 'string') return null;
     const clean = normalizePath(path.replace(/\/+$/, ''));
     if (!safeVaultPath(clean)) return null;
     const item = this.vaultItem(clean);
-    if (item) return this.classifier.isRecord(item);
-    const rule = ruleMatch(this.classifier.records, { path: clean, name: clean.split('/').pop(), folder: false });
-    if (rule) return rule.record;
+    if (item) return { kind: this.classifier.kindOf(item) };
+    const own = ruleKind(this.classifier.kinds, { path: clean, name: clean.split('/').pop(), folder: false });
+    if (own !== undefined) return { kind: own };
     for (let folder = parentOf(clean); folder; folder = parentOf(folder)) {
       const existing = this.vaultItem(folder);
-      if (existing) return this.classifier.isRecord(existing);
+      if (existing) return { kind: this.classifier.kindOf(existing) };
+      const rule = ruleKind(this.classifier.kinds, { path: folder, name: folder.split('/').pop(), folder: true });
+      if (rule !== undefined) return { kind: rule };
     }
-    return false;
+    return { kind: null };
   }
 
-  // Folds items away as records (`record` true) or keeps them unfolded, with a record line each where moves are
-  // saved. The change is recorded in the history.
-  async foldItems(items, record) {
+  // Marks items as `kind` (`set` true) or as ordinary items again, with a record or audit line each where moves are
+  // saved. The change is recorded in the history as a `fold` entry; `as: 'audit'` marks audits.
+  async markItems(items, kind, set) {
     const change = this.beginChange();
     const rules = { vault: false, device: false };
     const target = this.settings.moves === 'device' ? 'device' : 'vault';
     for (const item of items) {
-      const next = recordRulesForFold(this.vaultText, this.settings.rules, describe(item), record,
-        this.classifier.isRecord(item.parent), target);
+      const next = kindRulesFor(this.vaultText, this.settings.rules, describe(item), kind, set,
+        this.classifier.kindOf(item.parent), target);
       if (next.text !== this.vaultText) {
         this.vaultText = next.text;
         rules.vault = true;
@@ -2946,9 +3143,55 @@ class SplitExplorerPlugin extends Plugin {
       this.classifier.setRules(this.allRules());
     }
     this.saveRuleChanges(change, rules);
-    const entry = await this.endChange(change, { type: 'fold', record, items: items.map((item) => ({ path: item.path, kind: kindOf(item) })) });
-    this.sortAll();
-    return entry;
+    return this.endChange(change, {
+      type: 'fold', record: set, ...(kind === 'audit' ? { as: 'audit' } : {}),
+      items: items.map((item) => ({ path: item.path, kind: kindOf(item) })),
+    });
+  }
+
+  /* ----- The member's own folders ----- */
+
+  // In the member root's view (团队 by default), opens the folders of the member that Orbit Identity names and closes the
+  // other members', once each time the view is chosen. Folders are found by Orbit Collab's bindings
+  // (`orbit-member-folder.json` with the member's login) and by the folder name's ` (@login)` ending.
+  async showMemberFolders() {
+    const root = this.scopeFolder();
+    if (this.memberShown || !root || !this.settings.memberRoot || root.path !== this.settings.memberRoot) return;
+    const login = this.identityActor()?.toLowerCase();
+    if (!login) return;
+    this.memberShown = true;
+    const own = new Set(), others = new Set();
+    const walk = async (folder) => {
+      for (const child of folder.children) {
+        if (child instanceof TFolder) {
+          const named = /\(@([A-Za-z0-9-]+)\)$/.exec(child.name);
+          if (named) (named[1].toLowerCase() === login ? own : others).add(child);
+          await walk(child);
+        } else if (child instanceof TFile && child.name === MEMBER_MARKER) {
+          try {
+            const data = JSON.parse(await this.app.vault.cachedRead(child));
+            if (typeof data?.login === 'string') (data.login.toLowerCase() === login ? own : others).add(folder);
+          } catch {
+            // An unreadable binding names nobody.
+          }
+        }
+      }
+    };
+    await walk(root);
+    for (const folder of own) others.delete(folder);
+    const views = this.explorerViews().filter((view) => this.scopeFolder(view) === root);
+    for (const view of views) {
+      const items = view.fileItems ?? {};
+      for (const folder of others) await items[folder.path]?.setCollapsed?.(true);
+      let first = null;
+      for (const folder of [...own].sort((a, b) => a.path.localeCompare(b.path))) {
+        for (let level = folder; level && level !== root && !isRoot(level); level = level.parent) {
+          await items[level.path]?.setCollapsed?.(false);
+        }
+        first = first ?? items[folder.path];
+      }
+      if (first) this.app.nextFrame?.(() => view.tree?.infinityScroll?.scrollIntoView?.(first, 4));
+    }
   }
 
   /* ----- Hidden files and folders ----- */
@@ -3012,7 +3255,7 @@ class SplitExplorerPlugin extends Plugin {
     this.watchWindow();
     this.hiddenSync = this.hiddenSync
       .then(() => this.reconcileHidden())
-      .catch((error) => console.error('Split Explorer: could not update hidden folders', error));
+      .catch((error) => console.error('Orbit Split View: could not update hidden folders', error));
     return this.hiddenSync;
   }
 
@@ -3063,7 +3306,7 @@ class SplitExplorerPlugin extends Plugin {
       .filter((item) => isHiddenPath(item.path) && !isHiddenPath(parentOf(item.path)));
     for (const item of hidden) {
       adapter.queue(() => original.call(adapter, adapter.getRealPath(item.path), item.path, true))
-        .catch((error) => console.error('Split Explorer: could not hide', item.path, error));
+        .catch((error) => console.error('Orbit Split View: could not hide', item.path, error));
     }
   }
 
@@ -3155,25 +3398,24 @@ class SplitExplorerPlugin extends Plugin {
         .setIcon(ICONS[section])
         .onClick(() => this.moveItems(movable, section)));
     }
-    // Records keep their section: they are folded away, or kept unfolded, by a record line.
-    for (const record of [true, false]) {
-      const foldable = items.filter((item) => this.classifier.isRecord(item) !== record);
-      if (foldable.length === 0) continue;
-      menu.addItem((menuItem) => menuItem
-        .setSection('action')
-        .setTitle(items.length === 1 ? T.foldMenu[record] : T.foldManyMenu[record](foldable.length))
-        .setIcon(record ? RECORDS_ICON : 'list-restart')
-        .onClick(() => this.foldItems(foldable, record)));
-    }
-    const folder = items.length === 1 && items[0] instanceof TFolder ? items[0] : null;
-    const count = folder && !this.records.all ? this.recordsIn(folder) : 0;
-    if (count) {
-      const open = this.records.open.has(folder.path);
-      menu.addItem((menuItem) => menuItem
-        .setSection('action')
-        .setTitle(open ? T.hideRecordsMenu : T.showRecordsMenu(count))
-        .setIcon(RECORDS_ICON)
-        .onClick(() => this.toggleRecords(null, folder, !open)));
+    // Records and audits keep their section: a record or audit line marks them, or makes them ordinary items again.
+    for (const kind of KINDS) {
+      const settable = items.filter((item) => this.classifier.kindOf(item) !== kind);
+      if (settable.length) {
+        menu.addItem((menuItem) => menuItem
+          .setSection('action')
+          .setTitle(items.length === 1 ? T.markMenu[kind] : T.markManyMenu[kind](settable.length))
+          .setIcon(KIND_ICONS[kind])
+          .onClick(() => this.markItems(settable, kind, true)));
+      }
+      const clearable = items.filter((item) => this.classifier.kindOf(item) === kind);
+      if (clearable.length) {
+        menu.addItem((menuItem) => menuItem
+          .setSection('action')
+          .setTitle(items.length === 1 ? T.unmarkMenu[kind] : T.unmarkManyMenu[kind](clearable.length))
+          .setIcon('list-restart')
+          .onClick(() => this.markItems(clearable, kind, false)));
+      }
     }
   }
 
@@ -3264,7 +3506,7 @@ class SplitExplorerPlugin extends Plugin {
         return true;
       })
       .catch((error) => {
-        console.error('Split Explorer: could not update properties', error);
+        console.error('Orbit Split View: could not update properties', error);
         new Notice(T.writeFailed(file.path));
         if (this.classifier.pending.get(file) === pending) this.clearPending(file);
         if (change) change.failed = true;
@@ -3338,7 +3580,11 @@ class SplitExplorerPlugin extends Plugin {
   // so that older entries in the history find their items; a folder's contents go with it.
   // A move this plugin makes itself is recorded with its change, which also moves the rule lines.
   onRename(file, oldPath) {
-    if (file instanceof TFolder) this.renameOpenRecords(oldPath, file.path);
+    // The switcher keeps showing a top-level folder that is renamed.
+    if (file instanceof TFolder && this.scope && !this.scope.agent && this.scope.path === oldPath && oldPath) {
+      this.scope = { agent: false, path: file.path.includes('/') ? '' : file.path };
+      this.saveScope();
+    }
     const own = [...(this.ownMoves ?? [])].some(({ from, to }) => inside(oldPath, from) && renamedPath(oldPath, from, to) === file.path);
     const next = own ? null : renameInRules(this.settings.rules, oldPath, file.path);
     const hidden = renameInRules(this.settings.hidden, oldPath, file.path);
@@ -3380,7 +3626,7 @@ class SplitExplorerPlugin extends Plugin {
       return await adapter.read(VAULT_RULES_FILE);
     } catch (error) {
       if (strict) throw error;
-      console.error('Split Explorer: could not read .split-explorer', error);
+      console.error('Orbit Split View: could not read .split-explorer', error);
       return this.persistedVaultText ?? null;
     }
   }
@@ -3422,7 +3668,7 @@ class SplitExplorerPlugin extends Plugin {
         this.notifyGit();
         return true;
       } catch (error) {
-        console.error('Split Explorer: could not write .split-explorer', error);
+        console.error('Orbit Split View: could not write .split-explorer', error);
         new Notice(T.vaultWriteFailed);
         if (this.vaultText === text) {
           this.vaultText = await this.readVaultRules();
@@ -3506,7 +3752,7 @@ class SplitExplorerPlugin extends Plugin {
         this.savedSettings = saved;
         return true;
       } catch (error) {
-        console.error('Split Explorer: could not save settings', error);
+        console.error('Orbit Split View: could not save settings', error);
         new Notice(T.settingsWriteFailed);
         if (sameValue(this.settings, saved)) {
           this.settings = sanitizeSettings(this.savedSettings);
@@ -3525,7 +3771,7 @@ class SplitExplorerPlugin extends Plugin {
   }
 
   async updateSettings(change) {
-    const { hidden, showHidden } = this.settings;
+    const { hidden, showHidden, layout } = this.settings;
     Object.assign(this.settings, change);
     this.settings = sanitizeSettings(this.settings);
     this.showRules = parseShowList(this.settings.hidden);   // the default section of hidden items reads it
@@ -3535,7 +3781,16 @@ class SplitExplorerPlugin extends Plugin {
     this.applyLanguage();
     this.refresh();
     if (!sameLines(hidden, this.settings.hidden) || showHidden !== this.settings.showHidden) await this.syncHidden();
+    if (layout !== this.settings.layout) await this.applyLayout();
     return saved;
+  }
+
+  async saveSwitcherEdit(value, expected) {
+    if (this.settings.switcher !== expected) {
+      new Notice(T.staleDraft);
+      return false;
+    }
+    return this.updateSettings({ switcher: value });
   }
 
   async saveHiddenEdit(value, expected) {
@@ -3677,7 +3932,7 @@ class SplitExplorerPlugin extends Plugin {
         return true;
       })
       .catch((error) => {
-        console.error('Split Explorer: could not write the history', error);
+        console.error('Orbit Split View: could not write the history', error);
         new Notice(T.historyWriteFailed);
         return false;
       });
@@ -3704,7 +3959,7 @@ class SplitExplorerPlugin extends Plugin {
         }
       }
     } catch (error) {
-      console.error('Split Explorer: could not read the history', error);
+      console.error('Orbit Split View: could not read the history', error);
       this.historyReadFailed = true;
     }
     const sorted = sortEntries(entries);
@@ -3974,7 +4229,7 @@ class SplitExplorerPlugin extends Plugin {
           change.paths.push({ kind: 'path', from: op.from, to: op.to, folder: op.folder });
         }
       } catch (error) {
-        console.error('Split Explorer: could not move', op, error);
+        console.error('Orbit Split View: could not move', op, error);
         new Notice(T.moveFailed(op.from ?? op.path), 10e3);
         change.failed = true;
         return { kept, ok: false };
@@ -4024,7 +4279,7 @@ class SplitExplorerPlugin extends Plugin {
       } else await this.app.vault.delete(folder, true);
       return true;
     } catch (error) {
-      if (error?.code !== 'ENOTEMPTY' && error?.code !== 'EEXIST') console.error('Split Explorer: could not remove', path, error);
+      if (error?.code !== 'ENOTEMPTY' && error?.code !== 'EEXIST') console.error('Orbit Split View: could not remove', path, error);
       return false;
     }
   }
@@ -4056,7 +4311,7 @@ class SplitExplorerPlugin extends Plugin {
       try {
         await this.app.vault.process(file, (text) => relinkMoved(text, before, path, { exists, moved: forward }));
       } catch (error) {
-        console.error('Split Explorer: could not update the links of', path, error);
+        console.error('Orbit Split View: could not update the links of', path, error);
       }
     }
   }
@@ -4195,7 +4450,7 @@ class SplitExplorerPlugin extends Plugin {
     try {
       data = await this.loadData();
     } catch (error) {
-      console.error('Split Explorer: could not read the settings', error);
+      console.error('Orbit Split View: could not read the settings', error);
       return;
     }
     const next = sanitizeSettings(data);
@@ -4209,7 +4464,8 @@ class SplitExplorerPlugin extends Plugin {
     this.applyLanguage();
     this.refresh();
     if (!sameLines(before.hidden, next.hidden) || before.showHidden !== next.showHidden) this.syncHidden();
-    if (before.position !== next.position) await this.placeAgentSection();
+    if (before.layout !== next.layout) await this.applyLayout();
+    else if (before.position !== next.position) await this.placeAgentSection();
     this.redrawSettings();
   }
 
@@ -4260,7 +4516,7 @@ class SplitExplorerPlugin extends Plugin {
   /* ----- Git ----- */
 
   // The Git plugin starts its "commit after file edits stop" timer on vault events, which
-  // dotfiles never cause; this starts it the same way after Split Explorer writes its files.
+  // dotfiles never cause; this starts it the same way after Orbit Split View writes its files.
   // Obsidian's debounce keeps its timer in the window that was active when it started, and
   // Obsidian 1.14 shows the settings in a window of their own: a timer started there dies
   // when they close, and the Git plugin never commits again until it restarts. So the timer
@@ -4277,7 +4533,7 @@ class SplitExplorerPlugin extends Plugin {
         debouncer.cancel?.();
         debouncer.call(git);
       } catch (error) {
-        console.error('Split Explorer: could not notify the Git plugin', error);
+        console.error('Orbit Split View: could not notify the Git plugin', error);
       } finally {
         if (previous) window.activeWindow = previous;
       }
@@ -4319,11 +4575,11 @@ class SplitExplorerPlugin extends Plugin {
       if (await this.hasUnionLine()) return;
       const text = (await adapter.exists(GIT_ATTRIBUTES)) ? await adapter.read(GIT_ATTRIBUTES) : '';
       const lines = splitText(text);
-      lines.push('# Split Explorer: keep the rule lines from both sides when two devices change them.', UNION_LINE);
+      lines.push('# Orbit Split View: keep the rule lines from both sides when two devices change them.', UNION_LINE);
       await adapter.write(GIT_ATTRIBUTES, joinText(lines, text));
       this.notifyGit();
     } catch (error) {
-      console.error('Split Explorer: could not update .gitattributes', error);
+      console.error('Orbit Split View: could not update .gitattributes', error);
       new Notice(T.unionFailed);
     }
   }
@@ -4362,7 +4618,7 @@ class SplitExplorerPlugin extends Plugin {
       const rows = Array.from(root.children).filter((el) => el.classList.contains('tree-item'));
       iconic.manager.refreshChildIcons(iconic.plugin.getFileItems(unloading), rows, unloading);
     } catch (error) {
-      console.error('Split Explorer: could not draw Iconic icons', error);
+      console.error('Orbit Split View: could not draw Iconic icons', error);
     }
   }
 
@@ -4455,6 +4711,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     this.team = this.plugin.teamSettings?.() ?? null;
     this.renderStatus(containerEl);
     this.renderCore(containerEl);
+    if (this.plugin.isSwitch()) this.renderSwitch(containerEl);
     this.renderClassification(containerEl);
     this.renderHidden(containerEl);
     this.renderHistory(containerEl);
@@ -4490,7 +4747,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     const card = containerEl.createDiv({ cls: 'split-explorer-status' });
     const head = card.createDiv({ cls: 'split-explorer-status-head' });
     head.createSpan({ cls: plugin.splitActive ? 'split-explorer-status-dot is-on' : 'split-explorer-status-dot' });
-    head.createSpan({ text: plugin.splitActive ? T.statusOn(T.place[plugin.settings.position]) : T.statusOff });
+    head.createSpan({ text: !plugin.splitActive ? T.statusOff : plugin.isSwitch() ? T.statusSwitch : T.statusOn(T.place[plugin.settings.position]) });
     const counts = plugin.sectionCounts();
     const stats = card.createDiv({ cls: 'split-explorer-stats' });
     const stat = (value, label) => {
@@ -4501,8 +4758,9 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     if (plugin.splitActive) {
       stat(counts[AGENT], T.statAgent);
       stat(counts[HUMAN], T.statHuman);
-      const records = plugin.recordCount(AGENT) + plugin.recordCount(HUMAN);
-      if (records) stat(records, T.statRecords);
+      const kinds = plugin.kindCounts();
+      if (kinds.record) stat(kinds.record, T.statRecords);
+      if (kinds.audit) stat(kinds.audit, T.statAudits);
     }
     if (plugin.hiddenSupported) stat(counts.hidden, T.statHidden);
     if (!stats.hasChildNodes()) stats.remove();
@@ -4521,10 +4779,21 @@ class SplitExplorerSettingTab extends PluginSettingTab {
       .setName(T.split)
       .setDesc(T.splitDesc)
       .addToggle((toggle) => toggle.setValue(plugin.splitActive).onChange(async (value) => {
-        if (value) await plugin.showAgentSection(true);
+        if (plugin.isSwitch()) plugin.setSplitOff(!value);
+        else if (value) await plugin.showAgentSection(true);
         else plugin.hideAgentSection();
         this.display();
       })));
+    add((setting) => this.teamMark(setting
+      .setName(T.layout)
+      .setDesc(T.layoutDesc)
+      .addDropdown((dropdown) => dropdown
+        .addOptions(T.layoutChoice)
+        .setValue(plugin.settings.layout)
+        .onChange(async (value) => {
+          await plugin.updateSettings({ layout: value });
+          this.display();
+        })), 'layout'));
     add((setting) => {
       setting.setName(T.showHidden).setDesc(plugin.hiddenSupported ? T.showHiddenDesc : T.hiddenUnsupported);
       if (!plugin.hiddenSupported) return;
@@ -4549,6 +4818,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
         await plugin.updateSettings({ history: value });
         this.display();
       })));
+    if (plugin.isSwitch()) return;
     add((setting) => this.teamMark(setting
       .setName(T.labels)
       .setDesc(T.labelsDesc)
@@ -4564,6 +4834,25 @@ class SplitExplorerSettingTab extends PluginSettingTab {
           await plugin.placeAgentSection();
           this.display();
         })), 'position'));
+  }
+
+  // The folders of the switcher and the member root, in the Switch views layout.
+  renderSwitch(containerEl) {
+    const { plugin } = this;
+    const add = settingGroup(containerEl, T.groupSwitch);
+    add((setting) => {
+      setting.setName(T.switcher).setDesc(T.switcherDesc).setClass('split-explorer-rules');
+      addHelp(setting.descEl, { value: T.defaultEmpty, examples: [...T.switcherExamples, ...SWITCHER_EXAMPLES] });
+      this.draftArea(setting, 'switcher', plugin.settings.switcher, 8);
+      this.teamMark(setting, 'switcher');
+    });
+    add((setting) => {
+      setting.setName(T.memberRoot).setDesc(T.memberRootDesc);
+      addHelp(setting.descEl, { codes: [DEFAULTS.memberRoot] });
+      const save = this.deferSave((value) => plugin.updateSettings({ memberRoot: value }), 500);
+      setting.addText((text) => text.setPlaceholder(DEFAULTS.memberRoot).setValue(plugin.settings.memberRoot).onChange(save));
+      this.teamMark(setting, 'memberRoot');
+    });
   }
 
   // The property and the rules that decide where items are listed, and a check for any path.
@@ -4671,7 +4960,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     const reason = plugin.classifier.explain(item);
     const section = T.section[reason.section];
     const where = (rule) => T.where[rule.source] ?? T.where.device;
-    const record = this.explainRecord(item, where);
+    const record = this.explainKind(item, where);
     const join = (text) => (record ? `${text}${T === STRINGS.zh ? '' : ' '}${record}` : text);
     switch (reason.by) {
       case 'pending': return join(T.explain.pending(section));
@@ -4687,14 +4976,14 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     }
   }
 
-  // Whether an item is a record, and the record line that decides it, or null when no record line is involved.
-  explainRecord(item, where) {
-    const reason = this.plugin.classifier.explainRecord(item);
-    if (reason.only) return T.explain.recordsOnly;
+  // Whether an item is a record or an audit, and the line that decides it, or null when no such line is involved.
+  explainKind(item, where) {
+    const reason = this.plugin.classifier.explainKind(item);
+    if (reason.only) return T.explain.kindOnly;
     if (!reason.rule) return null;
     const { text, line } = reason.rule;
-    if (reason.record) return reason.folder ? T.explain.recordFolder(reason.folder, text, where(reason.rule), line) : T.explain.record(text, where(reason.rule), line);
-    return reason.folder ? T.explain.notRecordFolder(reason.folder, text, where(reason.rule), line) : T.explain.notRecord(text, where(reason.rule), line);
+    if (reason.kind) return reason.folder ? T.explain.kindFolder(reason.kind, reason.folder, text, where(reason.rule), line) : T.explain.kind(reason.kind, text, where(reason.rule), line);
+    return reason.folder ? T.explain.ordinaryFolder(reason.folder, text, where(reason.rule), line) : T.explain.ordinary(text, where(reason.rule), line);
   }
 
   // This device's exceptions to Show hidden items: a choice per hidden folder at the vault
@@ -4879,6 +5168,8 @@ class SplitExplorerSettingTab extends PluginSettingTab {
         let saved;
         if (scope === 'hidden') {
           saved = await this.plugin.saveHiddenEdit(draft.value, draft.before);
+        } else if (scope === 'switcher') {
+          saved = await this.plugin.saveSwitcherEdit(draft.value, draft.before);
         } else saved = await this.plugin.saveRulesEdit(scope, draft.value, draft.before);
         if (saved && this.drafts[scope] === draft) delete this.drafts[scope];
         this.display();

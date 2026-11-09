@@ -367,7 +367,7 @@ test("entries are described in the reader's language", () => {
   assert.equal(describeEntry(redo, byId), "Redid: Moved to Agent: A, B, C and 1 more");
   assert.equal(describeEntry(restore, byId), "Restored the saved split “Before”");
   assert.equal(describeEntry(first, byId), "The split before the first recorded change");
-  assert.equal(describeEntry(future, byId), "A change from a newer version of Split Explorer");
+  assert.equal(describeEntry(future, byId), "A change from a newer version of Orbit Split View");
 
   const chinese = loadPlugin(["describeEntry"], { locale: "zh" });
   assert.equal(chinese.describeEntry(move, byId), "移到 智能体 区：A、B、C 等 4 项");
