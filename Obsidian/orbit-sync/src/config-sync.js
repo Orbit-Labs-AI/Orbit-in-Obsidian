@@ -274,10 +274,16 @@ class ConfigSync {
   // ---- Shared description and role ----
 
   async readSync() {
-    const path = this.teamPath("sync.json");
+    // Git commands need HEAD's spelling of the tools folder: read it first, so a renamed folder never reads as "missing"
+    // (which would share every Obsidian file).
+    if (!this.headTops) await this.refreshHeadTops();
+    let path = this.teamPath("sync.json");
     this.problems.delete("sync");
     let text = null;
-    try { text = await this.trustedText(path); }
+    try {
+      text = await this.trustedText(path);
+      if (text == null && this.git) { await this.refreshHeadTops(); const again = this.teamPath("sync.json"); if (again !== path) { path = again; text = await this.trustedText(path); } }
+    }
     catch (error) {
       // Fail closed: keep the last description read this session, else treat it as unreadable (never as missing).
       this.problems.set("sync", t("Could not read {path}: {error}", { path, error: messageOf(error) }));
@@ -370,6 +376,7 @@ class ConfigSync {
   }
   async protectionFile() {
     if (this.protectionCache !== undefined) return this.protectionCache;
+    if (!this.headTops) await this.refreshHeadTops();
     const path = this.teamPath("protection.json");
     let text;
     try { text = await this.trustedText(path); }
