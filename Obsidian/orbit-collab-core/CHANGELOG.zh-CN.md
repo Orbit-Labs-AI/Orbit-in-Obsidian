@@ -5,6 +5,7 @@
 ## Unreleased
 面向 Orbit Collab 0.1.0（尚未发布；以开发版安装在 TeamHub）。管理员无需等待成员更新即可使用全部管理权限；Orbit Identity 增加正文宽度滑块。
 
+- **仓库结构（TeamHub 重组）。** 成员文件夹无论在哪里都按绑定找到，缺少时由 Identity 的 `memberRoot` 和 `weeklyFolder` 决定位置；任何 `<别名> (@<账号>)` 文件夹中的成员任务列表和个人看板都能识别；看板的 `projectRoot` 取代固定的 `项目`（[member folder layout](CONTRACT.md#identity-and-member-controls)，英文）。
 - **新的在前与任务时间（Feature 8）。** 成员任务元数据新增 `createdAt`、`createdBy`、`updatedAt` 和 `updatedBy`（旧版本保留但不读取）；新任务块和状态变更放在所在分组的最上方；桥接接口的默认顺序值为 `−Date.now()`；`workspace.query` 新的在前；看板“任务”页的排序 `created`（最新在前）成为默认值，决策列表和备用提醒也是新的在前（[Member task documents](CONTRACT.md#member-task-documents)，英文）。
 - **所有版本都能读取的管理员写入。** `Journal.mutate()` 不再写入 0.0.9 的 `admin: true` 标记。管理员修改他人的决策、评论（`text` 以外的任何字段）或任务的 `permission`/`editors` 时，写成以记录所有者名义的普通事件，0.0.3 起的所有版本都接受这种形式；所有检查仍以管理员本人为操作者。管理员等待限制（`adminReady`、`assertAdminReady`、“需等所有成员升级到 0.0.9”）已移除。0.0.9 的标记事件仍可读取。
 - **管理员回执。** 写入此类事件之前，日志先写 `log/admin/<YYYY-MM>/<事件 ID>.json`（布局 1：`admin/<事件 ID>.json`），只含 `schema`、`event`、`entity`、`entityId`、`admin`、`owner`、`at`。回执只有与已加载的事件和记录所有者一致时才算数；`Journal.authorOf(eventId)` 给出管理员，`get`/`list` 返回的副本在历史中带 `by: "<管理员>"`，日志自己的事件保持原样，打包和回写不受影响。回执不打包、不随删除清除；无法读取的回执只产生提示，不会成为诊断错误。旧版本不读取该文件夹，显示所有者为作者。
