@@ -88,6 +88,7 @@ const DERIVED = (path, base = undefined) => {
 const LAZY = /^(?:collaboration\/(?:state\/(?:accounts|devices|anchors|index)|log\/(?:history|diagnostics))|Agent\/collaboration\/(?:accounts|devices|anchors|index|history))\//;
 const lazyPath = path => LAZY.test(storeCanon(path));
 const LAZY_MS = 60000;
+const HELD_MAX = 500;
 const HELD_DELETE = "deleted together with a move the maintainers manage; stays until the move is settled";
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 // Executable binaries (and macOS .app bundles) are never committed when new: they are tool output, not team content.
@@ -605,7 +606,7 @@ class SyncEngine {
     // Cleared before Git looks, so an event during the status marks the next cycle again.
     this.dirty = false; this.lastFull = this.clock.now();
     const entries = parseStatus(await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"]));
-    if (!entries.length) { if (this.state.skipped.length) this.set({ skipped: [] }); this.lazySince = 0; return 0; }
+    if (!entries.length) { if (this.state.skipped.length) this.set({ skipped: [] }); this.lazySince = 0; await this.pruneHeld(new Set()); return 0; }
     // Tracked means in HEAD: anything only staged (agents' `git add`, Obsidian Git's views) passes the same checks.
     const tracked = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD"], { ok: [0, 128] })), lower = new Map();
     const dotFolders = new Set();
@@ -656,7 +657,11 @@ class SyncEngine {
     }
     // Protected paths on a member's device (protection.js): kept aside and restored, or held in place.
     let guard = null;
-    try { guard = this.hooks.protection ? await this.hooks.protection() : null; } catch { guard = null; }
+    let guardFailed = false;
+    try { guard = this.hooks.protection ? await this.hooks.protection() : null; } catch { guard = null; guardFailed = true; }
+    if (!guard?.rules && !guardFailed) await this.dropHeldDeletes();
+    else this.heldDropped = false;
+    if (guard?.rules && !candidates.size) await this.pruneHeld(new Set());
     if (guard?.rules && candidates.size) {
       const held = await this.step("protect", () => this.protect(candidates, tracked, guard));
       skipped.push(...held);
@@ -724,7 +729,9 @@ class SyncEngine {
     const gone = new Map();
     const topGone = async top => { const key = lower(top); if (!gone.has(key)) gone.set(key, !(await this.exists(this.workFile(top)))); return gone.get(key); };
     const deletedOf = item => item.y === "D" || (item.x === "D" && item.y === " ");
-    this.loopHeld ||= new Map(); this.holdDeletes ||= new Set();
+    this.loopHeld ||= new Map();
+    await this.loadHeldDeletes();
+    const heldBefore = JSON.stringify([...this.holdDeletes]);
     // A looping path stays held until HEAD's version of it changes (or the session ends).
     const loopPaths = [...candidates.keys()].filter(path => this.loopHeld.has(path));
     if (loopPaths.length) {
@@ -735,7 +742,8 @@ class SyncEngine {
         else if (stored !== now) { this.loopHeld.delete(path); this.restores?.delete(path); }
       }
     }
-    for (const path of [...this.holdDeletes]) { const item = candidates.get(path); if (!item || !deletedOf(item)) this.holdDeletes.delete(path); }
+    // A held deletion ends when its path is back on disk or HEAD no longer has it (no deleted candidate any more).
+    for (const path of [...this.holdDeletes.keys()]) { const item = candidates.get(path); if (!item || !deletedOf(item) || !tracked.has(path)) this.holdDeletes.delete(path); }
     for (const item of candidates.values()) {
       const path = item.path, inHead = tracked.has(path), deleted = deletedOf(item);
       if (isProtected(path, rules)) {
@@ -764,6 +772,7 @@ class SyncEngine {
     }
     // A refused destination is a refused move: the deleted source with the same content comes back from HEAD. Without a
     // match the deletions of this cycle are held, so a moved note is never deleted for everyone.
+    const newlyHeld = [];
     const refused = [...aside, ...held.filter(item => item.top).map(item => item.path)].filter(path => { const item = candidates.get(path); return item && !deletedOf(item); });
     const settled = new Set([...restore.map(item => item.path), ...held.map(item => item.path), ...aside]);
     const sources = [...candidates.values()].filter(item => tracked.has(item.path) && deletedOf(item) && !settled.has(item.path)).map(item => item.path);
@@ -776,10 +785,13 @@ class SyncEngine {
         if (list?.length) { const source = list.shift(); restore.push({ path: source, deleted: true }); settled.add(source); }
         else unmatched = true;
       }
-      if (unmatched) for (const path of sources) if (!settled.has(path)) { this.holdDeletes.add(path); held.push({ path, reason: HELD_DELETE }); settled.add(path); }
+      if (unmatched) for (const path of sources) if (!settled.has(path)) { newlyHeld.push(path); held.push({ path, reason: HELD_DELETE }); settled.add(path); }
     }
+    const now = this.clock.now(), folder = keptFolder(now);
+    for (const path of newlyHeld) this.holdDeletes.set(path, { folder: `.git/${folder}`, at: new Date(now).toISOString() });
+    if (JSON.stringify([...this.holdDeletes]) !== heldBefore) await this.saveHeldDeletes();
     if (!restore.length && !aside.length && !held.length) return [];
-    const now = this.clock.now(), folder = keptFolder(now), keptRoot = this.gitFile(folder.split("/").join(nodePath.sep));
+    const keptRoot = this.gitFile(folder.split("/").join(nodePath.sep));
     const target = path => nodePath.join(keptRoot, ...path.split("/"));
     const kept = [], moved = [], failed = new Map(), copied = new Map();
     // A kept copy identical to the previous kept copy of that path is not written again.
@@ -851,6 +863,49 @@ class SyncEngine {
     let out = [];
     for (const part of parts) { const known = folders.get([...out, part].join("/").toLowerCase()); out = known ? known.split("/") : [...out, part]; }
     return [...out, name].join("/");
+  }
+  // Held deletions survive a restart: .git/orbit-sync/held-deletes.json, {schema: 1, entries: [{path, folder, at}]} with the
+  // kept-aside folder of the refused move each belongs to; read once per engine, written when the set changes, at most
+  // HELD_MAX entries (newest kept). Kept copies are never deleted.
+  heldFile() { return this.gitFile(nodePath.join("orbit-sync", "held-deletes.json")); }
+  async loadHeldDeletes() {
+    if (this.holdDeletes) return;
+    this.holdDeletes = new Map();
+    try {
+      await this.locate();
+      const value = JSON.parse(await this.fs.readFile(this.heldFile(), "utf8"));
+      for (const entry of Array.isArray(value?.entries) ? value.entries : []) {
+        if (typeof entry?.path === "string" && entry.path) this.holdDeletes.set(entry.path, { folder: String(entry.folder || ""), at: String(entry.at || "") });
+      }
+    } catch { /* No file yet. */ }
+  }
+  async saveHeldDeletes() {
+    try {
+      await this.locate();
+      const entries = [...this.holdDeletes].map(([path, value]) => ({ path, ...value })).slice(-HELD_MAX);
+      if (entries.length < this.holdDeletes.size) this.holdDeletes = new Map(entries.map(({ path, folder, at }) => [path, { folder, at }]));
+      if (!entries.length) { await this.fs.unlink(this.heldFile()).catch(() => {}); return; }
+      await this.fs.mkdir(nodePath.dirname(this.heldFile()), { recursive: true });
+      await this.fs.writeFile(this.heldFile(), JSON.stringify({ schema: 1, entries }, null, 2) + "\n");
+    } catch (error) { try { this.log?.warn?.("protect.held-write-failed", { error: scrubText(error?.message || error, [[this.root, "<vault>"], [homeDir(), "~"]]).slice(0, 200) }); } catch { /* Diagnostics only. */ } }
+  }
+  // Held deletions whose path is no longer deleted (back on disk, or gone from HEAD) end; `deleted` holds the paths that
+  // still are.
+  async pruneHeld(deleted) {
+    if (!this.holdDeletes?.size) { if (this.holdDeletes) return; await this.loadHeldDeletes(); if (!this.holdDeletes.size) return; }
+    let changed = false;
+    for (const path of [...this.holdDeletes.keys()]) if (!deleted.has(path)) { this.holdDeletes.delete(path); changed = true; }
+    if (changed) await this.saveHeldDeletes();
+  }
+  // A device that runs without member protection (a maintainer's, or no protection.json) settles nothing by holding: its
+  // held deletions are dropped once.
+  async dropHeldDeletes() {
+    if (this.heldDropped) return;
+    this.heldDropped = true;
+    await this.loadHeldDeletes();
+    if (!this.holdDeletes.size) return;
+    this.holdDeletes.clear();
+    await this.saveHeldDeletes();
   }
   // HEAD's blob of each path: Map path → sha (absent when HEAD has none).
   async headBlobs(paths) {
