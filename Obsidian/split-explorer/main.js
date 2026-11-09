@@ -2412,6 +2412,8 @@ class PathSuggest extends AbstractInputSuggest {
 
 class SplitExplorerPlugin extends Plugin {
   async onload() {
+    // Turned on after Obsidian finished loading: an update through Orbit Sync, or the plugin turned off and on.
+    this.reloaded = Boolean(this.app.workspace?.layoutReady);
     this.settings = sanitizeSettings(await this.loadData());
     this.applyLanguage();
     this.savedSettings = sanitizeSettings(this.settings);
@@ -2589,7 +2591,14 @@ class SplitExplorerPlugin extends Plugin {
     this.watchVaultEvents();
     this.registerEvents();
     if (this.isPanes()) {
-      if (!this.splitOff) await this.ensurePanes();
+      if (!this.splitOff) {
+        if (this.reloaded) {
+          await this.waitForPanes();
+          // Whatever Obsidian reopens after this check still meets the repair in updateSplit.
+          this.later(() => this.updateSplit(), 2000);
+        }
+        await this.ensurePanes();
+      }
     } else if (!this.app.loadLocalStorage(SET_UP_KEY)) {
       this.app.saveLocalStorage(SET_UP_KEY, '1');
       if (this.agentLeaves().length === 0) await this.showAgentSection(false);
@@ -2921,6 +2930,16 @@ class SplitExplorerPlugin extends Plugin {
       if (!this.splitOff && this.agentLeaves().length === 0) await this.showAgentSection(false);
     }
     this.updateSplit(true);
+  }
+
+  // After a reload Obsidian opens the panes' leaves again a moment after their views are registered; until then they
+  // are empty tabs. Waits for them (at most 1.5 s) instead of creating a second copy of each pane.
+  async waitForPanes() {
+    const wantMiddle = this.paneFolders('middle').length > 0;
+    for (let waited = 0; waited < 1500 && !this.unloading; waited += 50) {
+      if (this.agentLeaves().length && (!wantMiddle || this.middleLeaves().length)) return;
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
   }
 
   // The Panes layout: Files, then the middle pane (while it has folders), then the Agent pane, each in its own tab
