@@ -408,3 +408,17 @@
 .split-explorer-pane > .nav-header {
   padding: 0;
 }
+
+/* Records and AI audits listed in place are quieter than the folder's other items, with a small mark after the name; hover
+   and the open file keep Obsidian's colours. Nothing changes a row's height. */
+.split-explorer-record,
+.split-explorer-audit {
+  --nav-item-color: var(--text-faint);
+}
+
+.split-explorer-record > .tree-item-self .tree-item-inner::after,
+.split-explorer-audit > .tree-item-self .tree-item-inner::after {
+  content: "·";
+  margin-inline-start: var(--size-2-2);
+  color: var(--text-faint);
+}

@@ -17,6 +17,23 @@ How Orbit Split View (named Split Explorer before 0.1.0) came about and how it c
 | 0.0.2 | 2026-10-17 | [#41](https://github.com/Orbit-Labs-AI/orbit-tools/pull/41) | `split-explorer-v0.0.2` | Agent rules for the whole vault in `.split-explorer` |
 | 0.0.1 | 2026-10-17 | [#40](https://github.com/Orbit-Labs-AI/orbit-tools/pull/40) | `split-explorer-v0.0.1` | First version: Human and Agent sections, sorted by property or rule, with items dragged between them |
 
+## Unreleased — 2026-11-09: records and audits in place
+
+### Request
+
+`yhyfhgs` found the records and audit views too jarring: switching should keep the earlier per-folder way as well as a global toggle, should not expand everything, should update incrementally instead of refreshing the list, and should keep the reader's place, so that the switch can be followed.
+
+### Decisions
+
+- **In place, not a view of its own.** A pane's button now adds its kind to the ordinary items (`modes[pane] = {record, audit}`, independent); 29c6039's "only this kind, open the path" and its fold restoring are gone.
+- **Per folder.** The folder an item is folded into is the parent of the outermost item on its path that is not an ordinary item (`homeOf`, Feature 6's rule). A folder's menu toggles `<kind>:<folder>` in `split-explorer-reveals` (local storage), which follows folder renames. The buttons apply on top of it.
+- **Incremental.** `refreshFolders` re-lists only the root and the folders that hold the kind (`vc.sort()`, or the root's `vChildren.setChildren`), invalidates them in `infinityScroll` and calls `compute()` once, then scrolls so the first visible row keeps its offset. No folder's collapsed state changes, and no full sort runs. Hiding by CSS alone would break the virtual list's heights.
+- **Quieter rows.** `markKind` adds `split-explorer-record` / `split-explorer-audit` to rows listed in place: faint text and a dot after the name, no height change.
+
+### Open
+
+- Not checked in Obsidian: the scroll anchoring and the virtual tree after a partial re-list.
+
 ## Unreleased — 2026-11-09: three panes and newest first
 
 ### Request

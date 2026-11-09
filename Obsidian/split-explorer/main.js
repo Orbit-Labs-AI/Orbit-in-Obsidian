@@ -99,6 +99,7 @@ const KIND_LINE = /^(record|audit):\s*(.*)$/i; // a line that marks what its pat
 const KINDS = Object.freeze(['record', 'audit']);
 const KIND_ICONS = Object.freeze({ record: 'history', audit: 'scan-search' });
 const LEGACY_RECORDS_KEY = 'split-explorer-records'; // the folders that listed their records in 0.1.0 development builds
+const REVEALS_KEY = 'split-explorer-reveals';  // per device and vault: folders that show their records or audits
 const SCOPE_KEY = 'split-explorer-scopes';     // per device and vault: the folder each pane shows
 const SPLIT_OFF_KEY = 'split-explorer-split-off'; // per device and vault: the split was turned off in Panes
 const LAYOUTS = ['panes', 'lists'];
@@ -202,6 +203,8 @@ const STRINGS = {
     saveSplit: 'Save the current split',
     modeCommand: { record: 'Show records', audit: 'Show AI audits and research' },
     modeButton: { record: 'Records', audit: 'AI audits and research' },
+    showHere: { record: 'Show the records here', audit: 'Show the AI audits and research here' },
+    hideHere: { record: 'Fold the records here away', audit: 'Fold the AI audits and research here away' },
     markMenu: { record: 'Set as record', audit: 'Set as AI audit and research' },
     markManyMenu: {
       record: (n) => `Set ${n} ${n === 1 ? 'item' : 'items'} as records`,
@@ -297,7 +300,7 @@ const STRINGS = {
     labels: 'Section labels',
     labelsDesc: 'Two lists only. On: “Human” and “Agent” labels sit above the two lists, and items dropped on a label move to that section without moving on disk; off: the lists have no labels.',
     groupClassify: 'Classification',
-    classifyIntro: 'Where an item is listed, in this order: a note’s property; the Agent rules, where the last matching line wins and a line starting with ! sends a match to Human; for a hidden item shown by default, the section chosen under Show hidden items; then its folder. Everything else is Human. Records, such as iteration records and change logs, and AI audits and research keep their section and folder: lines record: <pattern> and audit: <pattern> name them, the lists leave them out, and the Records and AI audits and research buttons above the list show only them. When both kinds of line match an item, the later line wins.',
+    classifyIntro: 'Where an item is listed, in this order: a note’s property; the Agent rules, where the last matching line wins and a line starting with ! sends a match to Human; for a hidden item shown by default, the section chosen under Show hidden items; then its folder. Everything else is Human. Records, such as iteration records and change logs, and AI audits and research keep their section and folder: lines record: <pattern> and audit: <pattern> name them, the lists leave them out, the Records and AI audits and research buttons above the list show them in place, and a folder’s menu shows just its own. When both kinds of line match an item, the later line wins.',
     defaultIs: 'Default: ',
     defaultEmpty: 'empty',
     defaultNoFile: 'empty, and no .split-explorer file',
@@ -485,6 +488,8 @@ const STRINGS = {
     saveSplit: '保存当前分区',
     modeCommand: { record: '显示记录', audit: '显示 AI 审计与调研' },
     modeButton: { record: '记录', audit: 'AI 审计与调研' },
+    showHere: { record: '显示此处的记录', audit: '显示此处的 AI 审计与调研' },
+    hideHere: { record: '收起此处的记录', audit: '收起此处的 AI 审计与调研' },
     markMenu: { record: '设为记录', audit: '设为 AI 审计与调研' },
     markManyMenu: { record: (n) => `把 ${n} 项设为记录`, audit: (n) => `把 ${n} 项设为 AI 审计与调研` },
     unmarkMenu: { record: '不再设为记录', audit: '不再设为 AI 审计与调研' },
@@ -574,7 +579,7 @@ const STRINGS = {
     labels: '分区标签',
     labelsDesc: '仅用于两个列表。开启：两个列表上方显示“人工”和“智能体”标签，拖到标签上的项目只改到该区，不在磁盘上移动；关闭：列表上方不显示标签。',
     groupClassify: '分区规则',
-    classifyIntro: '一项列在哪个区，依次由以下几点决定：笔记的属性；智能体规则，多行匹配时以最后一行为准，以 ! 开头的行把匹配项送回人工区；对默认显示的隐藏项，看“显示隐藏项”中选择的分区；最后跟随所在文件夹。其余都在人工区。迭代记录、更新日志等记录以及 AI 审计与调研仍属于原来的区和文件夹：record: <模式> 和 audit: <模式> 这样的行标出它们，列表不显示它们，列表上方的“记录”和“AI 审计与调研”按钮只显示它们。两种行都匹配同一项时，以后面的一行为准。',
+    classifyIntro: '一项列在哪个区，依次由以下几点决定：笔记的属性；智能体规则，多行匹配时以最后一行为准，以 ! 开头的行把匹配项送回人工区；对默认显示的隐藏项，看“显示隐藏项”中选择的分区；最后跟随所在文件夹。其余都在人工区。迭代记录、更新日志等记录以及 AI 审计与调研仍属于原来的区和文件夹：record: <模式> 和 audit: <模式> 这样的行标出它们，列表不显示它们；列表上方的“记录”和“AI 审计与调研”按钮把它们显示在原处，文件夹的右键菜单只显示该文件夹中的。两种行都匹配同一项时，以后面的一行为准。',
     defaultIs: '默认值：',
     defaultEmpty: '空',
     defaultNoFile: '空，不创建 .split-explorer 文件',
@@ -2300,7 +2305,8 @@ class SplitExplorerPlugin extends Plugin {
     this.app.saveLocalStorage(LEGACY_RECORDS_KEY, null);   // 0.1.0 development builds kept unfolded folders here
     this.scopes = this.loadScopes();     // { upper, middle }: the folder each pane shows, '' for all of its folders
     this.splitOff = this.app.loadLocalStorage(SPLIT_OFF_KEY) === '1';   // the split is off in Panes
-    this.modes = { upper: null, middle: null, agent: null };   // per pane: null, 'record' or 'audit'
+    this.modes = { upper: {}, middle: {}, agent: {} };   // per pane: { record, audit }, which kinds it shows in place
+    this.reveals = this.loadReveals();   // 'record:<folder>' and 'audit:<folder>': folders that show their own records or audits
     this.lastPane = 'upper';             // the pane focused last, for the commands
     this.rows = new Map();               // explorer view => its pane row: folder icons and actions
     this.modeButtons = new Map();        // explorer view => { record, audit }: its header buttons in Two lists
@@ -2359,7 +2365,7 @@ class SplitExplorerPlugin extends Plugin {
           if (!this.splitActive) return false;
           if (!checking) {
             const view = this.paneView(this.lastPane) ?? this.paneView('upper');
-            if (view) this.setMode(view, this.modeOf(view) === kind ? null : kind);
+            if (view) this.setMode(view, kind, !this.modeOf(view)[kind]);
           }
           return true;
         },
@@ -2382,7 +2388,6 @@ class SplitExplorerPlugin extends Plugin {
     this.unwrapIconic?.();
     for (const { timer } of this.classifier.pending.values()) window.clearTimeout(timer);
     for (const view of this.explorerViews()) {
-      this.restoreFolds(view);
       this.undecorate(view);
       view.requestSort();
     }
@@ -2947,8 +2952,10 @@ class SplitExplorerPlugin extends Plugin {
       const root = isRoot(folder);
       const items = original.call(this, scope && root ? scope : folder);
       const shown = items.filter((item) => !plugin.hidesExtension(item.file) && plugin.listed(this, item.file, section));
+      // Records and audits listed in place are quieter, so they are easy to tell apart from the folder's other items.
+      for (const item of shown) plugin.markKind(item, section);
       if (section === AGENT && root) {
-        plugin.containerOf(this)?.toggleClass('split-explorer-is-empty', shown.length === 0 && !plugin.modeOf(this) && !this.tree?.filter);
+        plugin.containerOf(this)?.toggleClass('split-explorer-is-empty', shown.length === 0 && !this.tree?.filter);
       }
       // Top-level folders come and go with sorting: the pane's row follows.
       if (root && plugin.rows.has(this)) plugin.paintRow(this);
@@ -2974,8 +2981,7 @@ class SplitExplorerPlugin extends Plugin {
       const section = plugin.viewSection(this);
       if (section && file) {
         plugin.assignCreated(file, section);
-        const mode = plugin.modeFor(this, file, section);
-        if (mode !== plugin.modeOf(this)) plugin.setMode(this, mode);
+        plugin.uncover(this, file, section);
       }
       return original.call(this, file, newLeaf);
     }));
@@ -3046,9 +3052,8 @@ class SplitExplorerPlugin extends Plugin {
         const pane = section === AGENT ? 'agent' : plugin.isPanes() ? plugin.paneOfPath(file.path) : 'upper';
         const view = plugin.paneView(pane);
         if (view) {
-          const mode = plugin.modeFor(view, file, section);
-          if (mode !== plugin.modeOf(view)) plugin.setMode(view, mode);
           if (plugin.isPanes() && pane !== 'agent') plugin.scopeTo(view, file);
+          plugin.uncover(view, file, section);
           if (pane !== 'upper') {
             await plugin.app.workspace.revealLeaf(view.leaf);
             plugin.app.workspace.setActiveLeaf(view.leaf, { focus: true });
@@ -3131,9 +3136,13 @@ class SplitExplorerPlugin extends Plugin {
     return folder instanceof TFolder && folder.parent && isRoot(folder.parent) ? folder : null;
   }
 
-  // The mode of a view's pane: null for ordinary items, 'record' or 'audit'.
+  // The kinds a view's pane shows in place: { record, audit }, each true or false.
   modeOf(view) {
-    return this.modes[this.isPanes() ? this.paneOf(view) : this.agentViews.has(view) ? 'agent' : 'upper'] ?? null;
+    return this.modes[this.modePane(view)] ?? {};
+  }
+
+  modePane(view) {
+    return this.isPanes() ? this.paneOf(view) : this.agentViews.has(view) ? 'agent' : 'upper';
   }
 
   // Whether a view lists an item: in its section; in Panes inside the pane's chosen folder, or while the pane shows
@@ -3153,7 +3162,11 @@ class SplitExplorerPlugin extends Plugin {
       }
     }
     if (view.tree?.filter || (this.isPanes() && pane === 'agent')) return this.classifier.shows(item, section);
-    return this.classifier.visible(item, section, this.modeOf(view));
+    if (this.classifier.visible(item, section)) return true;
+    // A record or audit item is listed in place while its pane shows that kind, or while the folder it is folded into
+    // shows its own (per device).
+    const home = this.homeOf(item, section), shown = this.modeOf(view);
+    return KINDS.some((kind) => (shown[kind] || this.reveals.has(`${kind}:${home}`)) && this.classifier.visible(item, section, kind));
   }
 
   // Shows another folder in a view's pane; choosing the shown folder again shows all of the pane's folders. Other panes
@@ -3167,7 +3180,6 @@ class SplitExplorerPlugin extends Plugin {
     this.memberShown.delete(view);
     this.decorate(view);
     view.sort?.();
-    if (this.modeOf(view)) this.openModeFolders(view);
     view.onFileOpen?.(this.app.workspace.getActiveFile());
     this.showMemberFolders();
   }
@@ -3244,7 +3256,7 @@ class SplitExplorerPlugin extends Plugin {
       });
       if (pane !== 'agent') {
         for (const kind of KINDS) {
-          const el = action(KIND_ICONS[kind], T.modeButton[kind], () => this.setMode(view, this.modeOf(view) === kind ? null : kind), 'split-explorer-mode-button');
+          const el = action(KIND_ICONS[kind], T.modeButton[kind], () => this.setMode(view, kind, !this.modeOf(view)[kind]), 'split-explorer-mode-button');
           el.dataset.kind = kind;
           if (!el.querySelector('svg')) setIcon(el, kind === 'audit' ? 'file-search' : 'history');
         }
@@ -3258,7 +3270,7 @@ class SplitExplorerPlugin extends Plugin {
       el.setAttribute('aria-pressed', String(active));
     }
     for (const el of row.querySelectorAll('.split-explorer-mode-button')) {
-      const active = this.modeOf(view) === el.dataset.kind;
+      const active = Boolean(this.modeOf(view)[el.dataset.kind]);
       el.toggleClass('is-active', active);
       el.setAttribute('aria-pressed', String(active));
     }
@@ -3335,6 +3347,16 @@ class SplitExplorerPlugin extends Plugin {
     return Boolean(list?.length) && file instanceof TFile && list.includes(String(file.extension).toLowerCase());
   }
 
+  // Marks a listed row that is a record or an audit item (or a folder of them), and unmarks an ordinary one.
+  markKind(item, section) {
+    const el = item?.el;
+    if (!el?.toggleClass) return;
+    const ordinary = this.classifier.visible(item.file, section);
+    const kind = ordinary ? null : KINDS.find((each) => this.classifier.visible(item.file, section, each)) ?? null;
+    el.toggleClass('split-explorer-record', kind === 'record');
+    el.toggleClass('split-explorer-audit', kind === 'audit');
+  }
+
   // Newest first among siblings whose names begin with a date (setting newestFirst).
   newestFirst(items) {
     return newestFirst(items, (item) => item?.file instanceof TFolder, (item) => (item?.file instanceof TFile ? item.file.basename : item?.file?.name));
@@ -3351,7 +3373,7 @@ class SplitExplorerPlugin extends Plugin {
       buttons?.audit?.remove();
       buttons = {};
       for (const kind of KINDS) {
-        const el = view.headerDom.addNavButton(KIND_ICONS[kind], '', () => this.setMode(view, this.modeOf(view) === kind ? null : kind), 'split-explorer-mode-button');
+        const el = view.headerDom.addNavButton(KIND_ICONS[kind], '', () => this.setMode(view, kind, !this.modeOf(view)[kind]), 'split-explorer-mode-button');
         if (!el.querySelector('svg')) setIcon(el, kind === 'audit' ? 'file-search' : 'history');
         buttons[kind] = el;
       }
@@ -3359,7 +3381,7 @@ class SplitExplorerPlugin extends Plugin {
     }
     for (const kind of KINDS) {
       const el = buttons[kind];
-      const active = this.modeOf(view) === kind;
+      const active = Boolean(this.modeOf(view)[kind]);
       el.toggleClass('is-active', active);
       el.setAttribute('aria-pressed', String(active));
       const tip = T.modeButton[kind];
@@ -3378,62 +3400,131 @@ class SplitExplorerPlugin extends Plugin {
     this.modeButtons.delete(view);
   }
 
-  // Lists ordinary items (null), only records or only audits in a view's pane; other panes keep their mode. A records
-  // or audit view opens every folder on the way to its items; leaving it closes them again, so its openings never reach
-  // the usual list.
-  setMode(view, mode) {
-    const next = KINDS.includes(mode) ? mode : null;
-    const pane = this.isPanes() ? this.paneOf(view) : this.agentViews.has(view) ? 'agent' : 'upper';
-    if (this.isPanes() && pane === 'agent') return;
-    if (next !== this.modes[pane]) this.restoreFolds(view);
-    this.modes[pane] = next;
+  // Shows a kind (records or audits) in place in a view's pane, or folds it away again; other panes keep theirs. Only the
+  // folders that hold such items are listed again, folders keep their open or closed state and the row at the top of
+  // the list stays where it is.
+  setMode(view, kind, on) {
+    const pane = this.modePane(view);
+    if (!KINDS.includes(kind) || (this.isPanes() && pane === 'agent')) return;
+    this.modes[pane] = { ...this.modes[pane], [kind]: Boolean(on) };
     this.decorate(view);
-    view.sort?.();
-    if (next) this.openModeFolders(view);
-  }
-
-  // Opens the folders a view lists in its records or audit view, inside the pane's folder: only folders that lead to
-  // such items are visited. Each folder's earlier state is kept once, for restoreFolds.
-  openModeFolders(view) {
     const section = this.viewSection(view);
-    const items = view.fileItems;
-    const mode = this.modeOf(view);
-    if (!mode || !section || !items) return;
-    this.modeFolds = this.modeFolds ?? new Map();
-    const saved = this.modeFolds.get(view) ?? new Map();
-    this.modeFolds.set(view, saved);
-    const walk = (folder) => {
-      for (const child of folder.children) {
-        if (!(child instanceof TFolder) || !this.listed(view, child, section)) continue;
-        const item = items[child.path];
-        if (item && typeof item.setCollapsed === 'function') {
-          if (!saved.has(child.path)) saved.set(child.path, Boolean(item.collapsed));
-          if (item.collapsed) item.setCollapsed(false, false);
-        }
-        walk(child);
-      }
-    };
-    walk(this.scopeFolder(view) ?? this.app.vault.getRoot());
+    if (!section) return;
+    this.refreshFolders(view, this.foldersWith(view, section, kind));
   }
 
-  // Puts the folders a records or audit view opened back as they were before it.
-  restoreFolds(view) {
-    const saved = this.modeFolds?.get(view);
-    if (!saved) return;
-    this.modeFolds.delete(view);
-    const items = view.fileItems ?? {};
-    for (const [path, collapsed] of saved) {
-      const item = items[path];
-      if (item && typeof item.setCollapsed === 'function' && Boolean(item.collapsed) !== collapsed) item.setCollapsed(collapsed, false);
+  // The outermost folder or file on an item's path that its section does not list as an ordinary item: the folder it is
+  // in is where it is folded away ('' at the vault root). The item's own folder when the item itself is the first.
+  homeOf(item, section) {
+    const path = [];
+    for (let level = item; level && !isRoot(level); level = level.parent) path.unshift(level);
+    const outer = path.find((level) => !this.classifier.visible(level, section)) ?? item;
+    return outer.parent && !isRoot(outer.parent) ? outer.parent.path : '';
+  }
+
+  // The folders of a view whose lists change when `kind` is shown or hidden below `under` (all of them by default): the
+  // view's root and every folder that holds such an item in the section.
+  foldersWith(view, section, kind, under = null) {
+    const folders = [];
+    const root = this.scopeFolder(view) ?? this.app.vault.getRoot();
+    const start = under ?? root;
+    const walk = (folder) => {
+      if (!(this.classifier.masksOf(folder)[kind] & BIT[section])) return;
+      folders.push(folder);
+      for (const child of folder.children) if (child instanceof TFolder) walk(child);
+    };
+    walk(start);
+    if (!folders.includes(root) && !under) folders.unshift(root);
+    return folders;
+  }
+
+  // Lists the given folders of a view again, and only them (their children in Obsidian's virtual tree), then keeps the
+  // first visible row where it was. A full sort would rebuild the list and lose the reader's place.
+  refreshFolders(view, folders) {
+    const scroll = view.tree?.infinityScroll, container = view.navFileContainerEl;
+    if (!scroll || !container || typeof view.getSortedFolderItems !== 'function') {
+      view.requestSort?.();
+      return;
+    }
+    const anchor = this.anchorRow(container);
+    const root = this.scopeFolder(view) ?? this.app.vault.getRoot();
+    for (const folder of folders) {
+      if (folder === root || isRoot(folder)) {
+        if (scroll.rootEl?.vChildren) {
+          scroll.rootEl.vChildren.setChildren(view.getSortedFolderItems(this.app.vault.getRoot()));
+          scroll.invalidate(scroll.rootEl, true);
+        }
+        continue;
+      }
+      const item = view.fileItems?.[folder.path];
+      if (!item || typeof item.sort !== 'function') continue;
+      item.sort();
+      scroll.invalidate(item, true);
+    }
+    if (view.tree?.filter) view.tree.applySearchFilter?.();
+    scroll.compute();
+    if (anchor) {
+      const row = container.querySelector(`.tree-item-self[data-path="${CSS.escape(anchor.path)}"]`);
+      if (row) container.scrollTop += row.getBoundingClientRect().top - container.getBoundingClientRect().top - anchor.offset;
     }
   }
 
-  // The mode in which a view lists an item: its current one when it does, else the first that does.
-  modeFor(view, item, section) {
-    const { classifier } = this;
-    const current = this.modeOf(view);
-    if (classifier.visible(item, section, current)) return current;
-    return [null, ...KINDS].find((mode) => classifier.visible(item, section, mode)) ?? current;
+  // The first row the reader sees: its path and its distance from the top of the list.
+  anchorRow(container) {
+    const top = container.getBoundingClientRect().top;
+    for (const row of container.querySelectorAll('.tree-item-self[data-path]')) {
+      const rect = row.getBoundingClientRect();
+      if (rect.height && rect.bottom > top) return { path: row.dataset.path, offset: rect.top - top };
+    }
+    return null;
+  }
+
+  // The folders that show their own records or audits on this device, as 'record:<path>' or 'audit:<path>'.
+  loadReveals() {
+    const saved = this.app.loadLocalStorage(REVEALS_KEY);
+    return new Set(Array.isArray(saved) ? saved.filter((key) => typeof key === 'string' && /^(?:record|audit):/.test(key)) : []);
+  }
+
+  saveReveals() {
+    this.app.saveLocalStorage(REVEALS_KEY, this.reveals.size ? [...this.reveals].sort() : null);
+  }
+
+  // Shows or folds away the records (or audits) folded into one folder, in every list that shows the folder.
+  revealIn(folder, kind, on) {
+    const key = `${kind}:${folder && !isRoot(folder) ? folder.path : ''}`;
+    if (on) this.reveals.add(key);
+    else this.reveals.delete(key);
+    this.saveReveals();
+    for (const view of this.explorerViews()) {
+      const section = this.viewSection(view);
+      if (!section) continue;
+      const folders = this.foldersWith(view, section, kind, folder);
+      if (folders.length) this.refreshFolders(view, folders);
+    }
+  }
+
+  // Before an item is revealed or created: lists it in place when it is a record or audit its view does not show yet, by
+  // showing that kind in the folder it is folded into.
+  uncover(view, item, section) {
+    if (!section || this.listed(view, item, section)) return;
+    const kind = KINDS.find((each) => this.classifier.visible(item, section, each));
+    if (!kind) return;
+    const home = this.homeOf(item, section);
+    const folder = home ? this.vaultItem(home) : this.app.vault.getRoot();
+    if (folder instanceof TFolder) this.revealIn(folder, kind, true);
+  }
+
+  // Folder renames carry their records and audits state along.
+  renameReveals(oldPath, newPath) {
+    let changed = false;
+    for (const key of [...this.reveals]) {
+      const at = key.indexOf(':'), path = key.slice(at + 1);
+      if (!path || !inside(path, oldPath)) continue;
+      this.reveals.delete(key);
+      this.reveals.add(`${key.slice(0, at)}:${renamedPath(path, oldPath, newPath)}`);
+      changed = true;
+    }
+    if (changed) this.saveReveals();
   }
 
   // How many files the vault holds of each kind, counted again only after the split changes.
@@ -3747,6 +3838,20 @@ class SplitExplorerPlugin extends Plugin {
         .setIcon(ICONS[section])
         .onClick(() => this.moveItems(movable, section)));
     }
+    // A folder that holds records or audits folded away shows or hides just its own, on this device.
+    const folder = items.length === 1 && items[0] instanceof TFolder ? items[0] : null;
+    const section = folder ? this.classifier.revealSection(folder) : null;
+    if (folder && this.classifier.visible(folder, section)) {
+      for (const kind of KINDS) {
+        if (!(this.classifier.masksOf(folder)[kind] & BIT[section])) continue;
+        const on = this.reveals.has(`${kind}:${folder.path}`);
+        menu.addItem((menuItem) => menuItem
+          .setSection('action')
+          .setTitle(on ? T.hideHere[kind] : T.showHere[kind])
+          .setIcon(KIND_ICONS[kind])
+          .onClick(() => this.revealIn(folder, kind, !on)));
+      }
+    }
     // Records and audits keep their section: a record or audit line marks them, or makes them ordinary items again.
     for (const kind of KINDS) {
       const settable = items.filter((item) => this.classifier.kindOf(item) !== kind);
@@ -3929,6 +4034,7 @@ class SplitExplorerPlugin extends Plugin {
   // so that older entries in the history find their items; a folder's contents go with it.
   // A move this plugin makes itself is recorded with its change, which also moves the rule lines.
   onRename(file, oldPath) {
+    if (file instanceof TFolder && this.reveals) this.renameReveals(oldPath, file.path);
     // A pane keeps showing a top-level folder that is renamed.
     if (file instanceof TFolder && this.scopes && oldPath && !oldPath.includes('/')) {
       let changed = false;
