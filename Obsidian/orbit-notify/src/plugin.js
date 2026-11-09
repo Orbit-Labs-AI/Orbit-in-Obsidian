@@ -2586,7 +2586,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.active = false; clearTimeout(this.timer); clearTimeout(this.moreTimer); clearTimeout(this.countTimer); this.countEl = null; this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null;
     // Pending account marks are written before the plugin goes.
     void this.account?.store?.dispose?.(); this.account = null;
-    this.app.workspace.detachLeavesOfType(VIEW);
+    // The inbox's leaves stay where they are: Obsidian opens them again when the plugin loads again (an update through
+    // Orbit Sync), so an update no longer closes the panel or takes it out of the team layout.
     // Identity shows its fallback reminder count again (api is gone now).
     this.app.workspace.trigger("orbit-notify:changed");
   }
