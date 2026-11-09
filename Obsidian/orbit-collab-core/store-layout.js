@@ -19,7 +19,31 @@
 // own time (`at`), so every device files a record in the same folder.
 // Pure path helpers with no Obsidian imports: Orbit Sync's engine, the agent bridge and Node tests use them as well.
 
-const LEGACY_ROOT = "Agent/collaboration", ROOT = "collaboration", MARKER = `${ROOT}/store.json`, LAYOUTS = Object.freeze([1, 2]);
+const LEGACY_ROOT = "Agent/collaboration", ROOT = "collaboration", LAYOUTS = Object.freeze([1, 2]);
+// The store root's spelling in this vault (Orbit Collab 0.1.0). Stage 2 of TeamHub's restructure renames collaboration/ to
+// Collaboration/ (a case-only rename by the maintainer's agent), and a device may keep the old spelling on disk for a while,
+// so code never assumes one: the root is the vault root's child whose name is "collaboration" without regard to case
+// (resolveStoreRoot), else "collaboration", which every build before 0.1.0 reads. Paths are compared with the first
+// segment case-insensitive (within below); exact lookups (Obsidian's index, writes) use the resolved spelling.
+// Nothing in code renames the folder, and store.json keeps its schema.
+let rootName = ROOT;
+const lowerRoot = ROOT.toLowerCase();
+// The root spelling for a vault root's child names (plugins: vault-paths.rootNames(app); Node: fs.readdirSync(vaultRoot)).
+function resolveStoreRoot(names) {
+  for (const name of names || []) if (typeof name === "string" && name.toLowerCase() === lowerRoot) return name;
+  return ROOT;
+}
+// Sets this copy's root spelling; returns whether it changed. Only case variants of "collaboration" are accepted.
+function setStoreRoot(name) {
+  if (typeof name !== "string" || name.toLowerCase() !== lowerRoot) throw new Error(`Invalid Orbit store root ${name}.`);
+  const changed = name !== rootName; rootName = name; return changed;
+}
+const storeRootName = () => rootName;
+// The names of an Obsidian vault root's children, without touching the disk.
+const childNames = app => { try { const children = app?.vault?.getRoot?.()?.children; return Array.isArray(children) ? children.map(child => child?.name) : []; } catch { return []; } };
+// Follows the vault's spelling from Obsidian's index; returns whether it changed.
+function followRoot(app) { const names = childNames(app); return names.length ? setStoreRoot(resolveStoreRoot(names)) : false; }
+const markerPath = () => `${rootName}/store.json`;
 // Every place in the store by key: [layout 1, layout 2], relative to the layout's root. Folders have no trailing slash.
 const PLACES = Object.freeze({
   readme: ["README.md", "README.md"],
@@ -55,10 +79,30 @@ const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
 const MONTHLY = Object.freeze(["events", "history", "admin", "documents"]);
 const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
-const within = (path, folder) => typeof path === "string" && (path === folder || path.startsWith(`${folder}/`));
+// Whether `path` is `folder` or inside it. A layout 2 store path compares its first segment without regard to case, so
+// collaboration/x and Collaboration/x are the same place; everything else compares exactly.
+function within(path, folder) {
+  if (typeof path !== "string" || typeof folder !== "string") return false;
+  if (path === folder || path.startsWith(`${folder}/`)) return true;
+  const cut = folder.indexOf("/"), top = cut < 0 ? folder : folder.slice(0, cut);
+  if (top.toLowerCase() !== lowerRoot || path.slice(0, top.length).toLowerCase() !== lowerRoot) return false;
+  const rest = path.slice(top.length), wanted = folder.slice(top.length);
+  return rest === wanted || rest.startsWith(`${wanted}/`);
+}
+// The same path with a layout 2 store root spelled the canonical way ("collaboration"), for comparisons with fixed patterns.
+function canonicalPath(path) {
+  if (typeof path !== "string" || path.slice(0, lowerRoot.length).toLowerCase() !== lowerRoot || (path.length > lowerRoot.length && path[lowerRoot.length] !== "/")) return path;
+  return `${ROOT}${path.slice(lowerRoot.length)}`;
+}
+// `built` (a store path) with the root segment spelled like `path`'s, so a path read from Git compares with one built here.
+function spelledLike(path, built) {
+  if (typeof path !== "string" || typeof built !== "string") return built;
+  const top = path.split("/")[0];
+  return top.toLowerCase() === lowerRoot && built.slice(0, lowerRoot.length).toLowerCase() === lowerRoot ? `${top}${built.slice(lowerRoot.length)}` : built;
+}
 function rootOf(layout) {
   if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
-  return layout === 2 ? ROOT : LEGACY_ROOT;
+  return layout === 2 ? rootName : LEGACY_ROOT;
 }
 // The full vault path of a place in a layout.
 function storePath(layout, key) {
@@ -87,13 +131,20 @@ const monthFolder = name => MONTH.test(String(name || ""));
 // The layout a vault uses, from Obsidian's vault index (synchronous; plugins call it after the vault loaded).
 function layoutOf(app) {
   try {
-    const file = app?.vault?.getAbstractFileByPath?.(MARKER);
+    followRoot(app);
+    const file = app?.vault?.getAbstractFileByPath?.(markerPath());
     return file && file.extension === "json" ? 2 : 1;
   } catch { return 1; }
 }
 // The same from the adapter (asynchronous; for code that runs before the vault index, and for Node adapters).
-async function layoutAt(adapter) {
-  try { return (await adapter.exists(MARKER)) ? 2 : 1; } catch { return 1; }
+// `names` (the vault root's children) sets the root spelling first; without them the adapter lists the vault root.
+async function layoutAt(adapter, names = null) {
+  try {
+    let list = names;
+    if (!list && typeof adapter?.list === "function") { try { const listing = await adapter.list(""); list = [...(listing?.folders || []), ...(listing?.files || [])].map(path => String(path).split("/").filter(Boolean).at(-1)); } catch { list = null; } }
+    if (list && list.length) setStoreRoot(resolveStoreRoot(list));
+    return (await adapter.exists(markerPath())) ? 2 : 1;
+  } catch { return 1; }
 }
 // Whether a path lies inside the store, in either layout (both may exist while a vault moves).
 function inStore(path) { return within(path, LEGACY_ROOT) || within(path, ROOT); }
@@ -124,7 +175,7 @@ function placeOf(path) {
 function migratedPath(legacyPath, at = "") {
   const place = placeOf(legacyPath);
   if (!place || place.layout !== 1) return "";
-  if (!place.key) return `${ROOT}/${place.rest}`;
+  if (!place.key) return `${rootOf(2)}/${place.rest}`;
   const base = storePath(2, place.key);
   if (!place.rest) return base;
   if (MONTHLY.includes(place.key) && /^[^/]+\.json$/.test(place.rest) && place.rest !== "README.json") {
@@ -149,7 +200,7 @@ const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, ext
 // folder of a monthly place. Returns the file name (`<id>.<extension>`) or "".
 function recordName(key, path) {
   const base = place(key);
-  if (typeof path !== "string" || !path.startsWith(`${base}/`)) return "";
+  if (typeof path !== "string" || path === base || !within(path, base)) return "";
   const rest = path.slice(base.length + 1), parts = rest.split("/");
   if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
   return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
@@ -175,19 +226,24 @@ function recordFile(app, key, id, extension = "json") {
 async function initLayout(app) {
   // Obsidian's index answers at once when it already lists the marker; the adapter confirms it.
   setLayout(layoutOf(app));
-  setLayout(await layoutAt(app?.vault?.adapter));
+  const names = childNames(app);
+  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
   return active;
 }
 function watchLayout(plugin, onSwitch = null) {
   const app = plugin.app;
   let checking = Promise.resolve();
   const check = () => (checking = checking.then(async () => {
-    if (!setLayout(await layoutAt(app?.vault?.adapter))) return;
+    const before = rootName, names = childNames(app);
+    const layoutChanged = setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
+    if (!layoutChanged && before === rootName) return;
     try { await onSwitch?.(active); } catch (error) { console.error("Orbit: switching the store layout", error); }
   }));
   plugin.layoutCheck = check;
+  // The marker appearing or going, or the store root itself renamed (a case-only rename in stage 2), checks again.
+  const relevant = path => typeof path === "string" && (path.toLowerCase() === `${lowerRoot}/store.json` || path.toLowerCase() === lowerRoot);
   if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") for (const name of ["create", "delete", "rename"]) {
-    plugin.registerEvent(app.vault.on(name, (file, old) => { if (file?.path === MARKER || old === MARKER) void check(); }));
+    plugin.registerEvent(app.vault.on(name, (file, old) => { if (relevant(file?.path) || relevant(old)) void check(); }));
   }
   return check;
 }
@@ -196,5 +252,8 @@ async function followLayout(plugin, onSwitch = null) {
   return initLayout(plugin.app);
 }
 
-module.exports = { LEGACY_ROOT, ROOT, MARKER, LAYOUTS, PLACES, GROUPS, MONTHLY, rootOf, storePath, storePaths, monthOf, recordPath, monthFolder,
+module.exports = { LEGACY_ROOT, ROOT, LAYOUTS, resolveStoreRoot, setStoreRoot, storeRootName, followRoot, markerPath, canonicalPath, spelledLike, within, PLACES, GROUPS, MONTHLY, rootOf, storePath, storePaths, monthOf, recordPath, monthFolder,
   layoutOf, layoutAt, inStore, inLayout, placeOf, migratedPath, currentLayout, setLayout, storeRoot, place, recordAt, recordName, recordFile, initLayout, watchLayout, followLayout };
+// The marker as this vault spells the root, read at access time (`const { MARKER } = require(...)` keeps the spelling
+// it read; call markerPath() instead).
+Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: true });

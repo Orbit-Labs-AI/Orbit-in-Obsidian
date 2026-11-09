@@ -9,7 +9,7 @@
 // follow them; other files through the adapter. A name clash with a different file keeps both and is reported. Afterwards
 // the relative links of the moved notes that no longer resolve point where their targets went (relink). Both are
 // idempotent: run again, they continue where they stopped.
-const { LEGACY_ROOT, ROOT, MARKER, storePath, placeOf, migratedPath, monthOf, MONTHLY, inLayout } = require("./store-layout");
+const { LEGACY_ROOT, rootOf, markerPath, storePath, placeOf, migratedPath, monthOf, MONTHLY, inLayout } = require("./store-layout");
 const { generatedPage, prose } = require("./store-pages");
 const { assertPhysicalPath } = require("./markdown");
 const fs = require("node:fs");
@@ -263,7 +263,7 @@ async function relink(app, moves, planned) {
 // What the move would do now: files to move, legacy files that could not be filed, and whether layout 2 is in use.
 async function plan(app) {
   const adapter = app.vault.adapter, { files } = await walk(adapter, LEGACY_ROOT);
-  return { layout: await adapter.exists(MARKER) ? 2 : 1, files: files.filter(path => !IGNORED.has(nameOf(path))) };
+  return { layout: await adapter.exists(markerPath()) ? 2 : 1, files: files.filter(path => !IGNORED.has(nameOf(path))) };
 }
 
 // The move. `progress({ done, total, path })` reports each file. Returns { moved, removed, kept: [{ path, target,
@@ -309,8 +309,8 @@ async function moveStore(app, { actor, at = new Date().toISOString(), progress =
   // Before the marker, so every build that switches finds the moved notes' links in place.
   Object.assign(result, await relink(app, moves, new Map([...places].map(([path, place]) => [path, place.target]))));
   if (!result.failed.length) {
-    await ensureFolder(adapter, ROOT);
-    await adapter.write(MARKER, `${JSON.stringify({ schema: 1, layout: 2, from: LEGACY_ROOT, movedBy: actor, movedAt: at }, null, 2)}\n`);
+    await ensureFolder(adapter, rootOf(2));
+    await adapter.write(markerPath(), `${JSON.stringify({ schema: 1, layout: 2, from: LEGACY_ROOT, movedBy: actor, movedAt: at }, null, 2)}\n`);
     result.marker = true;
     await removeEmpty(app, folders);
   }
@@ -322,7 +322,7 @@ async function moveStore(app, { actor, at = new Date().toISOString(), progress =
 // or one that cannot be filed.
 async function tidyLegacy(app) {
   const adapter = app.vault.adapter, result = { moved: 0, removed: 0, kept: [], relinked: 0, unresolved: [] };
-  if (!await adapter.exists(MARKER)) return result;
+  if (!await adapter.exists(markerPath())) return result;
   const { files, folders } = await walk(adapter, LEGACY_ROOT), moves = [], planned = new Map();
   for (const path of files) {
     if (IGNORED.has(nameOf(path))) continue;

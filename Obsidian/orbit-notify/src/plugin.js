@@ -11,6 +11,7 @@ const { configurePermissions } = require("../../orbit-collab-core/permissions");
 const { validLogin, decisionState } = require("../../orbit-collab-core/core");
 const { digest } = require("../../orbit-collab-core/markdown");
 const { place, inStore, recordFile, followLayout } = require("../../orbit-collab-core/store-layout");
+const { teamConfigPath, rootNames } = require("../../orbit-collab-core/vault-paths");
 const { AccountState, deviceIdOf, reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { revealInNote } = require("../../orbit-collab-core/reveal");
 const { isPersonalTaskPath, parsePersonalTasks } = require("../../orbit-collab-core/personal-tasks");
@@ -1256,7 +1257,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const adapter = this.app?.vault?.adapter, folder = place("releases"), cache = (this.releaseCache ||= new Map());
     try { if (!adapter?.getBasePath?.() || !await adapter.exists(folder)) return []; } catch { return []; }
     let maintainers = [];
-    try { const config = JSON.parse(await adapter.read("tools/obsidian/sync.json")); maintainers = Array.isArray(config?.maintainers) ? config.maintainers.filter(validLogin) : []; } catch { maintainers = []; }
+    try { const config = JSON.parse(await adapter.read(teamConfigPath(rootNames(this.app), "sync.json"))); maintainers = Array.isArray(config?.maintainers) ? config.maintainers.filter(validLogin) : []; } catch { maintainers = []; }
     if (!maintainers.length) return [];
     let files = [];
     try { files = ((await adapter.list(folder)).files || []).filter(path => RELEASE_FILE.test(path.slice(folder.length + 1))).sort().slice(-50); } catch { files = []; }
@@ -1977,7 +1978,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   // The team's maintainers (tools/obsidian/sync.json), who may always send a page's mentions again; [] without the file.
   async maintainerLogins() {
-    try { const config = JSON.parse(await this.app.vault.adapter.read("tools/obsidian/sync.json")); return Array.isArray(config?.maintainers) ? config.maintainers.filter(validLogin) : []; }
+    try { const config = JSON.parse(await this.app.vault.adapter.read(teamConfigPath(rootNames(this.app), "sync.json"))); return Array.isArray(config?.maintainers) ? config.maintainers.filter(validLogin) : []; }
     catch { return []; }
   }
   // Sends a page's mentions again by raising its orbit_notify_round: once Orbit Sync shares the change, every member the

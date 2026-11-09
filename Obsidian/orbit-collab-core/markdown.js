@@ -8,11 +8,12 @@ const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const STATES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
 const { LEGACY_ROOT, inStore, place, currentLayout } = require("./store-layout");
+const { agentFolderOf, within: withinFolder } = require("./vault-paths");
 // The layout 1 store root, kept for callers that predate layouts. Resolve places through store-layout.js (place, inStore).
 const STORE = LEGACY_ROOT;
 // Applies only while no settings.json exists; a configured scope is never changed automatically.
 const DEFAULT_SCOPE = Object.freeze({ version: 1, rosterSource: "", watchedFolders: [""],
-  excludedFolders: ["templates", "attachments", "tools", "memory", "guides", "materials", "collaboration", "Agent/templates", "Agent/attachments"], maxFiles: 5000, maxFileBytes: 1048576 });
+  excludedFolders: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration", "templates", "attachments", "tools", "memory", "guides", "materials", "collaboration", "Agent/templates", "Agent/attachments"], maxFiles: 5000, maxFileBytes: 1048576 });
 const ARCHIVE_SEGMENT = /^(?:archive|archives|archived|归档)$/i, PROTECTED_SEGMENT = /^(?:private|archive|archives|archived|私有|私人|归档)$/i;
 // Archived content is absent for every Orbit plugin: any Archive path segment, or Obsidian's Excluded files
 // (metadataCache.isUserIgnored, e.g. TeamHub's "Archive/"). Only the path is inspected, never the file.
@@ -48,15 +49,19 @@ function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
     || (resolved && !safePath(`${visible}/probe.md`))) throw new Error("Source resolves outside the vault or into a protected path.");
 }
 function within(path, folder) { return folder === "" || path === folder || path.startsWith(`${folder}/`); }
+// A scope folder that names an agent folder (vault-paths.js: Tools, Guides, Collaboration …) matches either spelling of its
+// first segment, so a scope written before TeamHub's 2026-11-09 restructure ("tools") still excludes Tools/; Human folders
+// compare exactly.
+function scopeWithin(path, folder) { return within(path, folder) || (agentFolderOf(folder) !== null && withinFolder(path, folder)); }
 function inScope(path, scope, managed = true) {
   if (!safePath(path)) return false;
   const storeTask = managed && within(path, place("tasks")) && !path.endsWith("/README.md");
   // Layout 2's root, collaboration/, is a default exclusion; the store's task folder is scanned whatever the scope says.
   if (storeTask && currentLayout() === 2) return true;
-  if ((scope.excludedFolders || []).some(folder => within(path, folder))) return false;
+  if ((scope.excludedFolders || []).some(folder => scopeWithin(path, folder))) return false;
   if (managed && (storeTask || isPersonalTaskPath(path))) return true;
   if (inStore(path)) return false;
-  return (scope.watchedFolders || []).some(folder => within(path, folder));
+  return (scope.watchedFolders || []).some(folder => scopeWithin(path, folder));
 }
 function validateScope(value) {
   if (!value || value.version !== 1) throw new Error("Unsupported collaboration scope version.");

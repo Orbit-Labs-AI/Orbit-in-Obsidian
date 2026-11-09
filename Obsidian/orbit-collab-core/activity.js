@@ -3,7 +3,7 @@
 // Activity rows for Orbit Notify (Orbit-Tools/docs/orbit-notifications-design.md, sections 3 and 4): the net change from
 // base to head made by other members, classified for one reader. Rows hold kinds, logins, paths, lines, IDs and times, never text.
 const { validLogin, validateFields, adminReceiptEnvelope, LEGACY_ROOT, RECHECK_FIELDS } = require("./core");
-const { storePath, recordPath, recordAt, inStore } = require("./store-layout");
+const { storePath, recordPath, recordAt, inStore, ROOT, PLACES, canonicalPath, spelledLike } = require("./store-layout");
 const { digest, safePath, protectedPath, within, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
 const { documentAuthors, documentOwner } = require("./document-metadata");
 const { resolveAnchor, commentTopic, normalized } = require("./comment-anchor");
@@ -18,13 +18,17 @@ const { diffKeys } = require("./diff");
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Journal event files in either store layout: events/<id>.json (layout 1) or log/events/<YYYY-MM>/<id>.json (layout 2).
+// Paths come from Git as committed, so a layout 2 root may be spelled collaboration/ or Collaboration/ (0.1.0): the root
+// is compared without regard to case, and paths built here take the spelling of the path they belong to.
+const LAYOUT2_EVENTS = () => `${ROOT}/${PLACES.events[1]}`;
 const EVENT = { test: path => typeof path === "string" && (new RegExp(`^${storePath(1, "events")}/[0-9a-f-]{36}\\.json$`).test(path)
-  || new RegExp(`^${storePath(2, "events")}/\\d{4}-(?:0[1-9]|1[0-2])/[0-9a-f-]{36}\\.json$`).test(path)) };
+  || new RegExp(`^${LAYOUT2_EVENTS()}/\\d{4}-(?:0[1-9]|1[0-2])/[0-9a-f-]{36}\\.json$`).test(canonicalPath(path))) };
+const layout2Event = path => canonicalPath(path).startsWith(`${LAYOUT2_EVENTS()}/`);
 // Where an event's file belongs in the layout of `path`.
-const eventHome = (path, event) => path.startsWith(`${storePath(2, "events")}/`) ? recordPath(2, "events", event.id, event.at) : `${storePath(1, "events")}/${event.id}.json`;
+const eventHome = (path, event) => layout2Event(path) ? spelledLike(path, recordPath(2, "events", event.id, event.at)) : `${storePath(1, "events")}/${event.id}.json`;
 // Where the admin receipt of an event at `path` lives, in the same layout (core.js: the admin behind an event written in
 // the record owner's name).
-const receiptHome = (path, event) => path.startsWith(`${storePath(2, "events")}/`) ? recordPath(2, "admin", event.id, event.at) : `${storePath(1, "admin")}/${event.id}.json`;
+const receiptHome = (path, event) => layout2Event(path) ? spelledLike(path, recordPath(2, "admin", event.id, event.at)) : `${storePath(1, "admin")}/${event.id}.json`;
 const BOARD = MEMBER_FILE("个人看板\\.md");
 const MANAGED = new Set(["personal-tasks", "personal-board"]);
 // The scanner's decision tags (markdown.js); a tag inside inline code never marks a request.
@@ -279,7 +283,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     // A mirror of a legacy event that the repository already held at base is not new, nor is an event that the store
     // move (or a later tidy) carried from Agent/collaboration/events/ into layout 2. Existence only: nothing is read.
     const name = change => change.path.slice(change.path.lastIndexOf("/") + 1);
-    const specs = change => [`${base}:${LEGACY_ROOT}/${name(change)}`, ...(change.path.startsWith(`${storePath(2, "events")}/`) ? [`${base}:${storePath(1, "events")}/${name(change)}`] : [])];
+    const specs = change => [`${base}:${LEGACY_ROOT}/${name(change)}`, ...(layout2Event(change.path) ? [`${base}:${storePath(1, "events")}/${name(change)}`] : [])];
     const mirrors = await git.blobs(eventFiles.flatMap(({ change }) => specs(change)), { check: true });
     const fresh = eventFiles.filter(({ change }) => specs(change).every(spec => { const found = mirrors.get(spec); return !found || found.missing; }));
     const bodies = fresh.length ? await git.blobs(fresh.map(({ change }) => `${head}:${change.path}`)) : new Map();

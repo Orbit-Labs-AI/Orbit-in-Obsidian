@@ -2,7 +2,7 @@
 
 const { Plugin, PluginSettingTab, Setting, Modal, Notice, TFolder, AbstractInputSuggest, setIcon, parseYaml } = require("obsidian");
 const { Journal, readIdentity, validLogin, safeNotePath, newId, validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT } = require("./core");
-const { LEGACY_ROOT, ROOT: STORE_ROOT, MARKER, place, currentLayout, setLayout, layoutOf, watchLayout, inLayout } = require("../../orbit-collab-core/store-layout");
+const { LEGACY_ROOT, rootOf, markerPath, place, currentLayout, setLayout, layoutOf, watchLayout, inLayout } = require("../../orbit-collab-core/store-layout");
 const { moveStore, tidyLegacy, walk } = require("../../orbit-collab-core/store-move");
 const { reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { WorkspaceService, localDate } = require("../../orbit-collab-core/workspace");
@@ -19,6 +19,7 @@ const { PathMoves } = require("../../orbit-collab-core/path-moves");
 const { DocumentLifecycle } = require("../../orbit-collab-core/document-lifecycle");
 const properties = require("../../orbit-collab-core/properties");
 const textWidth = require("../../orbit-collab-core/text-width");
+const vaultPaths = require("../../orbit-collab-core/vault-paths");
 const PRIORITY_LABELS = Object.freeze({ none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" });
 const PERMISSION_LABELS = Object.freeze({ team: "Team can edit", participants: "Participants only", owner: "Only the owner" });
 
@@ -34,7 +35,7 @@ const CAPACITY_WARNINGS = Object.freeze({
 // This device's readiness record names its build: the manifest version plus this constant. Bump it with every release,
 // so each device announces a new build once. A development build installed between releases ends in "-dev", so device
 // records tell it apart from the release whose versions it still carries.
-const BUILD = "2026.11.09-dev";
+const BUILD = "2026.11.09-dev.4";
 // The random ID of this device, per vault, in Obsidian's local storage: never in data.json (written only by Save in the
 // settings), Git or sync, so two devices never share it.
 const DEVICE_KEY = "orbit-identity-device";
@@ -60,7 +61,12 @@ function buildAtLeast(build, minimum) {
 const readsLayout2 = build => buildAtLeast(build, STORE_BUILD);
 // The team's admins are its maintainers: Orbit Sync's verified list where it manages Identity's settings, else the
 // `maintainers` of Orbit Sync's team file.
-const SYNC_FILE = "tools/obsidian/sync.json", SYNC_BYTES = 262144;
+// Orbit Sync's team file, <tools>/obsidian/sync.json as this vault spells the tools folder (Tools/ from TeamHub's
+// 2026-11-09 restructure, tools/ before).
+const SYNC_BYTES = 262144;
+const syncFileOf = app => vaultPaths.teamConfigPath(vaultPaths.rootNames(app), "sync.json");
+// Whether a vault path is the team file, in either spelling of the tools folder.
+const isSyncFile = path => typeof path === "string" && vaultPaths.agentFolderOf(path) === "tools" && path.slice(path.indexOf("/") + 1) === `${vaultPaths.TEAM_CONFIG}/sync.json`;
 const adminLogins = list => Array.isArray(list) ? [...new Set(list.filter(item => typeof item === "string").map(item => item.trim().toLowerCase()).filter(validLogin))].sort() : [];
 // Orbit Sync's view of a plugin's team settings ({managed, editable, maintainers, local}), or null without Orbit Sync.
 function teamSettings(app, id) {
@@ -889,15 +895,16 @@ class OrbitIdentityPlugin extends Plugin {
   async readSyncFileAdmins() {
     try {
       const adapter = this.app.vault.adapter;
-      if (!await adapter.exists(SYNC_FILE)) return [];
-      const text = await adapter.read(SYNC_FILE);
+      const file = syncFileOf(this.app);
+      if (!await adapter.exists(file)) return [];
+      const text = await adapter.read(file);
       if (text.length > SYNC_BYTES) return [];
       return adminLogins(JSON.parse(text)?.maintainers);
     } catch { return []; }
   }
   watchAdmins() {
     const changed = (file, oldPath) => {
-      if (file?.path !== SYNC_FILE && oldPath !== SYNC_FILE) return;
+      if (!isSyncFile(file?.path) && !isSyncFile(oldPath)) return;
       this.syncFileAdmins = null;
       window.clearTimeout(this.adminTimer);
       this.adminTimer = window.setTimeout(() => { void this.refreshAdmins(); }, 300);
@@ -916,11 +923,11 @@ class OrbitIdentityPlugin extends Plugin {
     // While moving, the progress counts instead of listing the folder again.
     if (this.storeMoving) legacy = Math.max(0, this.storeState.total - this.storeState.done);
     else { try { legacy = (await walk(adapter, LEGACY_ROOT)).files.filter(path => !/(?:^|\/)(?:\.DS_Store|Thumbs\.db)$/.test(path)).length; } catch { legacy = 0; } }
-    if (layout === 2) { try { marker = JSON.parse(await adapter.read(MARKER)); } catch { marker = null; } }
+    if (layout === 2) { try { marker = JSON.parse(await adapter.read(markerPath())); } catch { marker = null; } }
     const state = this.storeState;
     // Layout 1 with store files already in collaboration/: a move that stopped half way (Orbit Sync stays paused).
     let unfinished = false;
-    if (layout === 1 && !this.storeMoving) { try { unfinished = (await walk(adapter, STORE_ROOT)).files.length > 0; } catch { unfinished = false; } }
+    if (layout === 1 && !this.storeMoving) { try { unfinished = (await walk(adapter, rootOf(2))).files.length > 0; } catch { unfinished = false; } }
     return { layout, ready, waiting, waitingDevices: devices, legacy, members, unfinished, tieBreaker: this.team().tieBreaker, moving: this.storeMoving,
       progress: this.storeMoving ? { done: state.done, total: state.total } : null, movedBy: marker?.movedBy || "", movedAt: marker?.movedAt || "",
       last: state.result ? { ...state.result, kept: state.result.kept.slice(0, 50), failed: (state.result.failed || []).slice(0, 50), unresolved: (state.result.unresolved || []).slice(0, 50) } : null, error: state.error };
@@ -942,11 +949,11 @@ class OrbitIdentityPlugin extends Plugin {
       throw new Error(t("store.migrate takes only force (true or false)."));
     }
     if (this.storeMoving) throw new Error(t("The store is already moving. Please wait."));
-    if (currentLayout() === 2) throw new Error(t("The shared records are already in {path}.", { path: `${STORE_ROOT}/` }));
+    if (currentLayout() === 2) throw new Error(t("The shared records are already in {path}.", { path: `${rootOf(2)}/` }));
     // A move that stopped half way leaves records whose first events already moved, so the journal reports them: finishing
     // skips the diagnostics and readiness checks (the journal is read again after the switch).
     let unfinished = false;
-    try { unfinished = (await walk(this.app.vault.adapter, STORE_ROOT)).files.length > 0; } catch { unfinished = false; }
+    try { unfinished = (await walk(this.app.vault.adapter, rootOf(2))).files.length > 0; } catch { unfinished = false; }
     if (unfinished) { try { await this.refresh(); } catch { /* Diagnostics are expected half way through a move. */ } }
     else await this.refresh();
     this.assertActive();
@@ -972,7 +979,7 @@ class OrbitIdentityPlugin extends Plugin {
         await new Promise(resolve => window.setTimeout(resolve, 500));
       }
       this.storeState.phase = "moving"; this.storeChanged();
-      const notice = new Notice(t("Moving Orbit's shared records to {path}…", { path: `${STORE_ROOT}/` }), 0);
+      const notice = new Notice(t("Moving Orbit's shared records to {path}…", { path: `${rootOf(2)}/` }), 0);
       let last = 0;
       started = true;
       // The layout switches inside the same journal operation, right after the marker: a journal write queued during the
@@ -995,9 +1002,9 @@ class OrbitIdentityPlugin extends Plugin {
       // This device's layout already switched with the marker; refresh what the services cached.
       await this.layoutSwitched(2);
       new Notice(result.kept.length
-        ? t("Orbit moved its shared records to {path}. {count} file(s) kept both copies because of a name clash; see Identity's settings.", { path: `${STORE_ROOT}/`, count: result.kept.length })
-        : result.unresolved?.length ? t("Orbit moved its shared records to {path}. {count} link(s) in moved notes point to no file; see Identity's settings.", { path: `${STORE_ROOT}/`, count: result.unresolved.length })
-          : t("Orbit moved its shared records to {path}.", { path: `${STORE_ROOT}/` }), 10000);
+        ? t("Orbit moved its shared records to {path}. {count} file(s) kept both copies because of a name clash; see Identity's settings.", { path: `${rootOf(2)}/`, count: result.kept.length })
+        : result.unresolved?.length ? t("Orbit moved its shared records to {path}. {count} link(s) in moved notes point to no file; see Identity's settings.", { path: `${rootOf(2)}/`, count: result.unresolved.length })
+          : t("Orbit moved its shared records to {path}.", { path: `${rootOf(2)}/` }), 10000);
       return this.storeStatus();
     } catch (error) {
       this.storeState.error = messageOf(error);
@@ -1056,7 +1063,7 @@ class OrbitIdentityPlugin extends Plugin {
       const result = await this.withJournal(() => tidyLegacy(this.app));
       const kept = result.kept.filter(item => item.reason === "clash" || item.reason === "time");
       this.setIssue("store", kept.length ? new Error(t("{count} file(s) in {legacy} differ from their copy in {path} and stay where they are for review: {files}", {
-        count: kept.length, legacy: `${LEGACY_ROOT}/`, path: `${STORE_ROOT}/`, files: kept.slice(0, 3).map(item => item.path).join(", ") })) : null);
+        count: kept.length, legacy: `${LEGACY_ROOT}/`, path: `${rootOf(2)}/`, files: kept.slice(0, 3).map(item => item.path).join(", ") })) : null);
       if (result.moved || result.removed) { try { await this.refresh(); } catch { /* Shown in the status bar. */ } this.storeChanged(); }
     } catch (error) {
       this.setIssue("store", new Error(t("Orbit could not tidy the old store folder: {error}", { error: messageOf(error) })));
@@ -1161,7 +1168,7 @@ class OrbitIdentityPlugin extends Plugin {
         if (!this.disposed && !plugins.plugins?.["orbit-sync"]) this.reportSyncNotLoaded();
         return;
       }
-      if (plugins.enabledPlugins?.has?.("orbit-sync") || plugins.plugins?.["orbit-sync"] || !(await adapter.exists(manifest)) || !(await adapter.exists("tools/obsidian/sync.json"))) return;
+      if (plugins.enabledPlugins?.has?.("orbit-sync") || plugins.plugins?.["orbit-sync"] || !(await adapter.exists(manifest)) || !(await adapter.exists(syncFileOf(this.app)))) return;
       await plugins.loadManifests();
       if (this.disposed || !plugins.manifests?.["orbit-sync"]) return;
       if (!(await plugins.enablePluginAndSave("orbit-sync"))) throw new Error(t("Obsidian did not load it."));
@@ -2604,13 +2611,13 @@ class IdentitySettingsTab extends PluginSettingTab {
       const label = login => members.find(member => member.id === login)?.label || login;
       const current = new Setting(box).setName(t("Store layout"));
       if (status.layout === 2) {
-        current.setDesc(status.movedBy ? t("The shared records are in {path} at the vault root, grouped into team, records, log, state and reports. Moved by {name} on {date}.", { path: `${STORE_ROOT}/`, name: label(status.movedBy), date: when(status.movedAt) })
-          : t("The shared records are in {path} at the vault root, grouped into team, records, log, state and reports.", { path: `${STORE_ROOT}/` }));
+        current.setDesc(status.movedBy ? t("The shared records are in {path} at the vault root, grouped into team, records, log, state and reports. Moved by {name} on {date}.", { path: `${rootOf(2)}/`, name: label(status.movedBy), date: when(status.movedAt) })
+          : t("The shared records are in {path} at the vault root, grouped into team, records, log, state and reports.", { path: `${rootOf(2)}/` }));
         chip(current.controlEl, t("Layout 2"), "green", "check");
         if (status.legacy) banner(box, "info", t("{count} file(s) that older Orbit builds wrote are still in {path}.", { count: status.legacy, path: `${LEGACY_ROOT}/` }),
           t("Orbit moves them into place on its own; a file that differs from its copy stays for review."));
       } else {
-        current.setDesc(t("The shared records are in {path}. Orbit Collab 0.0.6 can move them to {target} at the vault root, grouped by kind, once every member runs 0.0.6 or later. Older builds read only {path}.", { path: `${LEGACY_ROOT}/`, target: `${STORE_ROOT}/` }));
+        current.setDesc(t("The shared records are in {path}. Orbit Collab 0.0.6 can move them to {target} at the vault root, grouped by kind, once every member runs 0.0.6 or later. Older builds read only {path}.", { path: `${LEGACY_ROOT}/`, target: `${rootOf(2)}/` }));
         chip(current.controlEl, t("Layout 1"), "gray");
       }
       if (status.moving) banner(box, "info", status.progress?.total ? t("Moving Orbit's shared records: {done} of {total} files…", status.progress) : t("Pausing Orbit Sync before the move…"));
@@ -2638,7 +2645,7 @@ class IdentitySettingsTab extends PluginSettingTab {
         if (!status.members.length) list.createDiv({ cls: "orbit-identity-readiness-meta", text: t("No members yet. Teammates appear here after they join and sync.") });
         const breaker = status.tieBreaker, allowed = actor && breaker && actor === breaker;
         const move = new Setting(box).setName(t("Move the store")).setDesc(!breaker ? t("Choose the team's tie-breaker first: only the tie-breaker moves the store.")
-          : allowed ? t("Pauses Orbit Sync, moves every file into {target} as one commit, then resumes the sync. Every member's Orbit switches after their next sync.", { target: `${STORE_ROOT}/` })
+          : allowed ? t("Pauses Orbit Sync, moves every file into {target} as one commit, then resumes the sync. Every member's Orbit switches after their next sync.", { target: `${rootOf(2)}/` })
             : t("Only the tie-breaker @{login} can move the store.", { login: breaker }));
         const run = force => { this.storeBusy = true; this.storeConfirm = false; this.renderStore();
           void plugin.migrateStore(force ? { force: true } : {}).catch(() => {}).finally(() => { this.storeBusy = false; this.storeRevision = null; this.renderStore(); }); };
