@@ -4,7 +4,10 @@
 // what it holds, so an agent can find and read the records it needs without reading the code. The maintainers' devices
 // write it to <store>/catalog.json when its text differs (catalogText is deterministic: no times), and Identity's
 // `store.catalog` request returns it. Builds before 0.1.0 never read the file. Pure helpers with no Obsidian imports.
-const { PLACES, rootOf, storePath } = require("./store-layout");
+const { PLACES, LEGACY_ROOT, ROOT } = require("./store-layout");
+// The catalog names the store with its canonical root (layout 2: "collaboration"), never this device's disk spelling, so
+// every maintainer device writes the same text; readers compare the root without regard to case (store-layout.js within).
+const canonicalRoot = layout => layout === 2 ? ROOT : LEGACY_ROOT;
 
 const CATALOG_SCHEMA = 1;
 // key: [format, schema, writer, retention, holds]. format: json | jsonl | md | canvas | base | folder. schema: the record
@@ -48,9 +51,9 @@ const LOCAL = Object.freeze([
 function catalogOf(layout) {
   const places = Object.keys(PLACES).map(key => {
     const [format, schema, writer, retention, holds] = PLACE_INFO[key] || ["json", 0, "", "", ""];
-    return { key, path: storePath(layout, key), format, schema, writer, retention, shared: true, holds };
+    return { key, path: `${canonicalRoot(layout)}/${PLACES[key][layout - 1]}`, format, schema, writer, retention, shared: true, holds };
   });
-  return { schema: CATALOG_SCHEMA, layout, root: rootOf(layout), places, local: LOCAL.map(entry => ({ ...entry, shared: false })) };
+  return { schema: CATALOG_SCHEMA, layout, root: canonicalRoot(layout), places, local: LOCAL.map(entry => ({ ...entry, shared: false })) };
 }
 const catalogText = layout => `${JSON.stringify(catalogOf(layout), null, 2)}\n`;
 
