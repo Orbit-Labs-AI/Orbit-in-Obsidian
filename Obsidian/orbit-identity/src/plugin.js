@@ -14,7 +14,7 @@ const { t, configureI18n } = require("../../orbit-collab-core/i18n");
 const { assertPhysicalPath, splitFrontmatter, digest } = require("../../orbit-collab-core/markdown");
 const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
 const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy, configurePermissions } = require("../../orbit-collab-core/permissions");
-const { folderPaths } = require("../../orbit-collab-core/member-folders");
+const { folderPaths, layoutOf: memberLayoutOf, DEFAULT_LAYOUT } = require("../../orbit-collab-core/member-folders");
 const { PathMoves } = require("../../orbit-collab-core/path-moves");
 const { DocumentLifecycle } = require("../../orbit-collab-core/document-lifecycle");
 const properties = require("../../orbit-collab-core/properties");
@@ -74,6 +74,10 @@ const DEFAULT_SETTINGS = Object.freeze({
   defaultFolder: "",
   excludedFolders: [],
   language: "zh-CN",
+  // Where new member folders are created (0.1.0, team settings): the member root, and the weekly folder's pattern with
+  // {member} (the member folder) or {name} ("<alias> (@<login>)"). Existing folders are found by their bindings.
+  memberRoot: DEFAULT_LAYOUT.memberRoot,
+  weeklyFolder: DEFAULT_LAYOUT.weeklyFolder,
   // Text width (orbit-collab-core/text-width.js): the status-bar slider, the team default and the slider's length.
   ...textWidth.DEFAULTS,
 });
@@ -135,6 +139,8 @@ function settingsFrom(data) {
     textWidthSlider: settings.textWidthSlider,
     textWidthDefault: settings.textWidthDefault,
     textWidthSliderLength: settings.textWidthSliderLength,
+    // An invalid layout falls back to the default rather than refusing the settings.
+    ...memberLayoutOf(settings),
   };
 }
 
@@ -1573,7 +1579,19 @@ class OrbitIdentityPlugin extends Plugin {
     }
   }
 
-  // The suite's preferences that other plugins follow (Split Explorer's language).
+  // A member's task list (任务与待办.md) wherever their folder now sits: the note Orbit manages for them (orbit_kind
+  // personal-tasks, orbit_member), else null.
+  memberTaskFile(login) {
+    if (!validLogin(login)) return null;
+    for (const file of this.app.vault.getMarkdownFiles?.() || []) {
+      if (file.name !== "任务与待办.md") continue;
+      const fm = this.app.metadataCache?.getFileCache?.(file)?.frontmatter;
+      if (fm?.orbit_kind === "personal-tasks" && fm.orbit_member === login) return file;
+    }
+    return null;
+  }
+
+  // The suite's preferences that other plugins follow (Orbit Split View's language).
   preferences() { return { language: this.settings?.language === "en" ? "en" : "zh-CN" }; }
 
   // Makes settings current: a save here, or a team change that Orbit Sync wrote into data.json.
@@ -2150,7 +2168,7 @@ class MemberProfileModal extends IdentityModal {
       }
     }
     const board = this.app.plugins?.plugins?.["orbit-board"]?.api;
-    const tasks = this.app.vault.getAbstractFileByPath(folderPaths(this.login, label).tasksPath);
+    const tasks = this.plugin.memberTaskFile?.(this.login) ?? this.app.vault.getAbstractFileByPath(folderPaths(this.login, label, this.plugin.settings).tasksPath);
     if (this.changedSince("actions", [typeof board?.openForMember, tasks?.path || "", actor])) {
       this.footerEl.empty();
       this.footerEl.createDiv({ cls: "orbit-ui-spacer" });
@@ -2376,6 +2394,14 @@ class IdentitySettingsTab extends PluginSettingTab {
         .onChange(value => { draft.textWidthSliderLength = value; edited(); })));
     container.createEl("p", { cls: "orbit-identity-settings-note", text: t("The width applies only while Obsidian's “Readable line length” is on (Settings → Editor). A note can set its own width with the property editor-width (0–100).") });
 
+    heading(t("Member folders"));
+    new Setting(container).setName(t("Member root"))
+      .setDesc(t("Where a member's folder is created: <member root>/<alias> (@<login>). Folders that already exist are found by their bindings wherever they are moved. Default: 团队/成员与分工."))
+      .addText(text => lock("memberRoot", text.setValue(draft.memberRoot).setPlaceholder(DEFAULT_LAYOUT.memberRoot).onChange(value => { draft.memberRoot = value.trim(); edited(); })));
+    new Setting(container).setName(t("Weekly folder"))
+      .setDesc(t("Where a member's weekly folder is created: {member} is the member folder, {name} is “<alias> (@<login>)”. Default: 团队/进展汇报/周报/{name}; for a weekly folder inside the member folder: {member}/周报."))
+      .addText(text => lock("weeklyFolder", text.setValue(draft.weeklyFolder).setPlaceholder(DEFAULT_LAYOUT.weeklyFolder).onChange(value => { draft.weeklyFolder = value.trim(); edited(); })));
+
     heading(t("Privacy"));
     new Setting(container).setName(t("Additional excluded folders"))
       .setDesc(t("One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too."))
@@ -2387,7 +2413,7 @@ class IdentitySettingsTab extends PluginSettingTab {
 
     const save = new Setting(container).setName(t("Save settings"))
       .setDesc(t("Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own."));
-    const allLocked = ["language", "autoAttributeNewNotes", "enableFolderAttribution", "defaultFolder", "remindersEnabled", "excludedFolders", ...textWidth.KEYS].every(lockedKey);
+    const allLocked = ["language", "autoAttributeNewNotes", "enableFolderAttribution", "defaultFolder", "remindersEnabled", "excludedFolders", "memberRoot", "weeklyFolder", ...textWidth.KEYS].every(lockedKey);
     save.addButton((control) => control.setButtonText(t("Save")).setCta().setDisabled(allLocked).onClick(async () => {
       control.setDisabled(true);
       statusEl.setText(""); delete statusEl.dataset.state;

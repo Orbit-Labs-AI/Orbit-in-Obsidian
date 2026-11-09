@@ -5252,6 +5252,12 @@ module.exports = {
   "Slider length": "滑块长度",
   "Length of the status-bar slider in pixels (60–240).": "状态栏滑块的长度，单位为像素（60–240）。",
   "The width applies only while Obsidian's “Readable line length” is on (Settings → Editor). A note can set its own width with the property editor-width (0–100).": "只有在 Obsidian 的“缩减栏宽”（设置 → 编辑器）开启时，宽度才会生效。笔记可以用属性 editor-width（0–100）设置自己的宽度。",
+  "Member folders": "成员文件夹",
+  "Member root": "成员根目录",
+  "Where a member's folder is created: <member root>/<alias> (@<login>). Folders that already exist are found by their bindings wherever they are moved. Default: 团队/成员与分工.": "新建成员文件夹的位置：<成员根目录>/<别名> (@<账号>)。已有的文件夹无论移到哪里，都按其绑定文件找到。默认：团队/成员与分工。",
+  "Weekly folder": "周报文件夹",
+  "Where a member's weekly folder is created: {member} is the member folder, {name} is “<alias> (@<login>)”. Default: 团队/进展汇报/周报/{name}; for a weekly folder inside the member folder: {member}/周报.": "新建成员周报文件夹的位置：{member} 表示成员文件夹，{name} 表示“<别名> (@<账号>)”。默认：团队/进展汇报/周报/{name}；周报文件夹放在成员文件夹内时：{member}/周报。",
+  "Two folders carry the same member-folder binding. Preserve both and resolve ownership before retrying.": "两个文件夹带有同一个成员文件夹绑定。请保留两者，确认归属后再重试。",
 };
 
 },
@@ -5670,7 +5676,7 @@ const { storePath, recordPath, recordAt, inStore } = __orbitUse("orbit-collab-co
 const { digest, safePath, protectedPath, within, mentionSpans, resolveAssignments, splitFrontmatter } = __orbitUse("orbit-collab-core/markdown.js");
 const { documentAuthors, documentOwner } = __orbitUse("orbit-collab-core/document-metadata.js");
 const { resolveAnchor, commentTopic, normalized } = __orbitUse("orbit-collab-core/comment-anchor.js");
-const { isPersonalTaskPath, parsePersonalTasks } = __orbitUse("orbit-collab-core/personal-tasks.js");
+const { isPersonalTaskPath, parsePersonalTasks, MEMBER_FILE } = __orbitUse("orbit-collab-core/personal-tasks.js");
 const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-collab-core/review-state.js");
 // Content keys (short digests, never text) let navigation and excerpts find a row's lines again after later edits.
 const { contentKeys } = __orbitUse("orbit-collab-core/reveal.js");
@@ -5688,7 +5694,7 @@ const eventHome = (path, event) => path.startsWith(`${storePath(2, "events")}/`)
 // Where the admin receipt of an event at `path` lives, in the same layout (core.js: the admin behind an event written in
 // the record owner's name).
 const receiptHome = (path, event) => path.startsWith(`${storePath(2, "events")}/`) ? recordPath(2, "admin", event.id, event.at) : `${storePath(1, "admin")}/${event.id}.json`;
-const BOARD = /^团队\/成员与分工\/[^/]+\/个人看板\.md$/;
+const BOARD = MEMBER_FILE("个人看板\\.md");
 const MANAGED = new Set(["personal-tasks", "personal-board"]);
 // The scanner's decision tags (markdown.js); a tag inside inline code never marks a request.
 const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![\w/-])/;
@@ -8102,7 +8108,11 @@ function stableJson(value) {
     ? Object.fromEntries(Object.keys(item).sort().map(key => [key, sorted(item[key])])) : item;
   return JSON.stringify(sorted(value)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
 }
-function isPersonalTaskPath(path) { return /^团队\/成员与分工\/[^/]+\/任务与待办\.md$/.test(path); }
+// A member's task list: 任务与待办.md directly in a folder named "<alias> (@<login>)", wherever the member root puts it
+// (0.1.0; builds before 0.1.0 knew only 团队/成员与分工/<member>/).
+const MEMBER_FILE = name => new RegExp(`^(?:[^/]+/)*[^/]+ \\(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\\)/${name}$`, "i");
+const TASK_FILE = MEMBER_FILE("任务与待办\\.md");
+function isPersonalTaskPath(path) { return typeof path === "string" && TASK_FILE.test(path); }
 function validateMetadata(data) {
   if (!data || data.version !== 1 || !ID.test(data.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
   if (!STATUSES.includes(data.status)) throw new Error("Personal task has an unsupported orbit_status.");
@@ -8305,7 +8315,7 @@ function syncComments(raw, id, comments) {
   const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
   return raw.slice(0, start) + next + raw.slice(end);
 }
-module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
+module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonalTaskPath, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
 
 },
 "orbit-collab-core/core.js": (module, exports) => {

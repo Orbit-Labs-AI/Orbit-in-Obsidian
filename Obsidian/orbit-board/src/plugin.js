@@ -65,7 +65,13 @@ function prefsFrom(data) {
     // The Discussions kind filter; the Posts panel validates the value against its own kinds.
     postsKind: typeof value.postsKind === "string" && /^[a-z-]{1,24}$/.test(value.postsKind) ? value.postsKind : "all",
     // The Discussions state filter (unresolved, resolved, all); unresolved first, like the former comments sidebar.
-    postsStatus: ["unresolved", "resolved", "all"].includes(value.postsStatus) ? value.postsStatus : "unresolved" };
+    postsStatus: ["unresolved", "resolved", "all"].includes(value.postsStatus) ? value.postsStatus : "unresolved",
+    // The folder whose subfolders the project picker suggests (0.1.0, a team setting in data.json); "项目" by default.
+    projectRoot: projectRootOf(value.projectRoot) };
+}
+function projectRootOf(value) {
+  const path = typeof value === "string" ? value.trim().replace(/^\/+|\/+$/g, "") : "";
+  return path && path.length <= 512 && !/[\\:*?"<>|\u0000-\u001f]/.test(path) && path.split("/").every(part => part && part !== "." && part !== ".." && !part.startsWith(".")) ? path : "项目";
 }
 
 class OrbitBoardView extends ItemView {
@@ -310,7 +316,7 @@ class OrbitBoardView extends ItemView {
   savePrefs() {
     this.plugin.savePrefs?.({ layout: this.taskLayout && !this.taskLayout.auto ? this.layout : "", groupBy: this.state.groupBy,
       sorts: { ...this.sorts, tasks: this.state.sortBy }, showSecondary: this.showSecondary, compactMentions: this.compactMentions, postsKind: this.postsKind, postsStatus: this.postsStatus,
-      archivedOpen: this.archivedOpen === true });
+      archivedOpen: this.archivedOpen === true, projectRoot: this.plugin.prefs?.projectRoot });
   }
 
   applySavedView(id) {

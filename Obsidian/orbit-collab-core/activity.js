@@ -7,7 +7,7 @@ const { storePath, recordPath, recordAt, inStore } = require("./store-layout");
 const { digest, safePath, protectedPath, within, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
 const { documentAuthors, documentOwner } = require("./document-metadata");
 const { resolveAnchor, commentTopic, normalized } = require("./comment-anchor");
-const { isPersonalTaskPath, parsePersonalTasks } = require("./personal-tasks");
+const { isPersonalTaskPath, parsePersonalTasks, MEMBER_FILE } = require("./personal-tasks");
 const { OPTIONS: REVIEW_OPTIONS } = require("./review-state");
 // Content keys (short digests, never text) let navigation and excerpts find a row's lines again after later edits.
 const { contentKeys } = require("./reveal");
@@ -25,7 +25,7 @@ const eventHome = (path, event) => path.startsWith(`${storePath(2, "events")}/`)
 // Where the admin receipt of an event at `path` lives, in the same layout (core.js: the admin behind an event written in
 // the record owner's name).
 const receiptHome = (path, event) => path.startsWith(`${storePath(2, "events")}/`) ? recordPath(2, "admin", event.id, event.at) : `${storePath(1, "admin")}/${event.id}.json`;
-const BOARD = /^团队\/成员与分工\/[^/]+\/个人看板\.md$/;
+const BOARD = MEMBER_FILE("个人看板\\.md");
 const MANAGED = new Set(["personal-tasks", "personal-board"]);
 // The scanner's decision tags (markdown.js); a tag inside inline code never marks a request.
 const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![\w/-])/;

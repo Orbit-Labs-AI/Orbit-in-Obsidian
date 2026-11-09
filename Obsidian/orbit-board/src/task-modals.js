@@ -26,7 +26,7 @@ const { deletedDocument, documentEvents, documentLifecycle } = require("../../or
 const { coldRecord, retryCold, linkedDecisions, decisionState } = require("./decisions-panel");
 
 // Data-format default from Identity's member folders; shown only as the save destination hint.
-const MEMBER_ROOT = "团队/成员与分工";
+const MEMBER_ROOT = "团队/成员与分工";   // Identity's default member root (its setting memberRoot)
 // Pickers list "no priority" first, then the most urgent.
 const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
 const STATUS_TONES = { backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "purple", done: "green", canceled: "gray", archived: "gray" };
@@ -139,7 +139,7 @@ const CONVERT_FIELDS = new Set(["title", "description", "status", "assignee", "p
 const INLINE_FIELDS = new Set(["title", "status", "assignee"]);
 const MAX_LINKS = 20;
 const NOT_TASKS = ["mention", "request"];
-const PROJECT_ROOT = "项目";
+const PROJECT_ROOT = "项目";   // the default of Board's setting projectRoot
 let panelSerial = 0;
 
 // New tasks are due one week from today unless the caller sets a date.
@@ -192,10 +192,11 @@ function dependents(id, tasks) {
   }
   return found;
 }
-// Labels and projects already in use, so pickers suggest them; projects also list the top-level folders of 项目/.
+// Labels and projects already in use, so pickers suggest them; projects also list the subfolders of the project root
+// (Board's setting projectRoot, 项目 by default).
 function usedLabels(snapshot) { return [...new Set(snapshot.tasks.filter(task => !conflicted(task)).flatMap(task => task.values.labels || []))].sort(); }
 function usedProjects(plugin, snapshot) {
-  const folders = (plugin.app.vault?.getAbstractFileByPath?.(PROJECT_ROOT)?.children || []).filter(child => Array.isArray(child.children)).map(child => child.name);
+  const folders = (plugin.app.vault?.getAbstractFileByPath?.(plugin.prefs?.projectRoot || PROJECT_ROOT)?.children || []).filter(child => Array.isArray(child.children)).map(child => child.name);
   return [...new Set([...snapshot.tasks.filter(task => !conflicted(task)).map(task => task.values.project), ...folders].filter(Boolean))].sort(collator().compare);
 }
 // A field whose control is not one form element (chips, pickers): a muted label above it, named for assistive technology.
@@ -698,6 +699,16 @@ class TaskEditorModal extends BoardModal {
     }, control);
   }
 
+  // Where a member's task list is: the member document Board already lists for them, wherever their folder was moved,
+  // else the place Identity creates it (its setting memberRoot, 团队/成员与分工 by default).
+  memberTaskPath(snapshot, login, label) {
+    const suffix = ` (@${login})/任务与待办.md`.toLowerCase();
+    const known = snapshot.tasks.find(task => task.source?.personal && String(task.source.path || "").toLowerCase().endsWith(suffix));
+    if (known) return friendly(known.source.path);
+    const root = this.plugin.app?.plugins?.plugins?.["orbit-identity"]?.settings?.memberRoot;
+    return `${typeof root === "string" && root ? root : MEMBER_ROOT}/${label} (@${login})/任务与待办.md`;
+  }
+
   // New tasks go to the first assignee's member task document, under the heading of the chosen status.
   updateDestination() {
     if (!this.destination) return;
@@ -712,7 +723,7 @@ class TaskEditorModal extends BoardModal {
       // Identity keeps an unassigned subtask in its parent's member document.
       const parentId = this.parentValue, parent = !this.selectedAssignees.length && parentId ? snapshot.tasks.find(task => task.id === parentId) : null;
       if (parent?.source?.personal && parent.source.path) text = t("Saved to {path} under “{status}”.", { path: friendly(parent.source.path), status });
-      else if (login) text = t("Saved to {path} under “{status}”.", { path: `${MEMBER_ROOT}/${label} (@${login})/任务与待办.md`, status });
+      else if (login) text = t("Saved to {path} under “{status}”.", { path: this.memberTaskPath(snapshot, login, label), status });
     }
     this.destination.textContent = text;
     this.destination.hidden = !text;

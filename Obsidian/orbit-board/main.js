@@ -92,7 +92,13 @@ function prefsFrom(data) {
     // The Discussions kind filter; the Posts panel validates the value against its own kinds.
     postsKind: typeof value.postsKind === "string" && /^[a-z-]{1,24}$/.test(value.postsKind) ? value.postsKind : "all",
     // The Discussions state filter (unresolved, resolved, all); unresolved first, like the former comments sidebar.
-    postsStatus: ["unresolved", "resolved", "all"].includes(value.postsStatus) ? value.postsStatus : "unresolved" };
+    postsStatus: ["unresolved", "resolved", "all"].includes(value.postsStatus) ? value.postsStatus : "unresolved",
+    // The folder whose subfolders the project picker suggests (0.1.0, a team setting in data.json); "项目" by default.
+    projectRoot: projectRootOf(value.projectRoot) };
+}
+function projectRootOf(value) {
+  const path = typeof value === "string" ? value.trim().replace(/^\/+|\/+$/g, "") : "";
+  return path && path.length <= 512 && !/[\\:*?"<>|\u0000-\u001f]/.test(path) && path.split("/").every(part => part && part !== "." && part !== ".." && !part.startsWith(".")) ? path : "项目";
 }
 
 class OrbitBoardView extends ItemView {
@@ -337,7 +343,7 @@ class OrbitBoardView extends ItemView {
   savePrefs() {
     this.plugin.savePrefs?.({ layout: this.taskLayout && !this.taskLayout.auto ? this.layout : "", groupBy: this.state.groupBy,
       sorts: { ...this.sorts, tasks: this.state.sortBy }, showSecondary: this.showSecondary, compactMentions: this.compactMentions, postsKind: this.postsKind, postsStatus: this.postsStatus,
-      archivedOpen: this.archivedOpen === true });
+      archivedOpen: this.archivedOpen === true, projectRoot: this.plugin.prefs?.projectRoot });
   }
 
   applySavedView(id) {
@@ -4141,6 +4147,12 @@ module.exports = {
   "Slider length": "滑块长度",
   "Length of the status-bar slider in pixels (60–240).": "状态栏滑块的长度，单位为像素（60–240）。",
   "The width applies only while Obsidian's “Readable line length” is on (Settings → Editor). A note can set its own width with the property editor-width (0–100).": "只有在 Obsidian 的“缩减栏宽”（设置 → 编辑器）开启时，宽度才会生效。笔记可以用属性 editor-width（0–100）设置自己的宽度。",
+  "Member folders": "成员文件夹",
+  "Member root": "成员根目录",
+  "Where a member's folder is created: <member root>/<alias> (@<login>). Folders that already exist are found by their bindings wherever they are moved. Default: 团队/成员与分工.": "新建成员文件夹的位置：<成员根目录>/<别名> (@<账号>)。已有的文件夹无论移到哪里，都按其绑定文件找到。默认：团队/成员与分工。",
+  "Weekly folder": "周报文件夹",
+  "Where a member's weekly folder is created: {member} is the member folder, {name} is “<alias> (@<login>)”. Default: 团队/进展汇报/周报/{name}; for a weekly folder inside the member folder: {member}/周报.": "新建成员周报文件夹的位置：{member} 表示成员文件夹，{name} 表示“<别名> (@<账号>)”。默认：团队/进展汇报/周报/{name}；周报文件夹放在成员文件夹内时：{member}/周报。",
+  "Two folders carry the same member-folder binding. Preserve both and resolve ownership before retrying.": "两个文件夹带有同一个成员文件夹绑定。请保留两者，确认归属后再重试。",
 };
 
 },
@@ -5373,7 +5385,11 @@ function stableJson(value) {
     ? Object.fromEntries(Object.keys(item).sort().map(key => [key, sorted(item[key])])) : item;
   return JSON.stringify(sorted(value)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
 }
-function isPersonalTaskPath(path) { return /^团队\/成员与分工\/[^/]+\/任务与待办\.md$/.test(path); }
+// A member's task list: 任务与待办.md directly in a folder named "<alias> (@<login>)", wherever the member root puts it
+// (0.1.0; builds before 0.1.0 knew only 团队/成员与分工/<member>/).
+const MEMBER_FILE = name => new RegExp(`^(?:[^/]+/)*[^/]+ \\(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\\)/${name}$`, "i");
+const TASK_FILE = MEMBER_FILE("任务与待办\\.md");
+function isPersonalTaskPath(path) { return typeof path === "string" && TASK_FILE.test(path); }
 function validateMetadata(data) {
   if (!data || data.version !== 1 || !ID.test(data.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
   if (!STATUSES.includes(data.status)) throw new Error("Personal task has an unsupported orbit_status.");
@@ -5576,7 +5592,7 @@ function syncComments(raw, id, comments) {
   const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
   return raw.slice(0, start) + next + raw.slice(end);
 }
-module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
+module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonalTaskPath, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
 
 },
 "orbit-collab-core/core.js": (module, exports) => {
@@ -13777,7 +13793,7 @@ const { deletedDocument, documentEvents, documentLifecycle } = __orbitUse("orbit
 const { coldRecord, retryCold, linkedDecisions, decisionState } = __orbitUse("orbit-board/src/decisions-panel.js");
 
 // Data-format default from Identity's member folders; shown only as the save destination hint.
-const MEMBER_ROOT = "团队/成员与分工";
+const MEMBER_ROOT = "团队/成员与分工";   // Identity's default member root (its setting memberRoot)
 // Pickers list "no priority" first, then the most urgent.
 const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
 const STATUS_TONES = { backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "purple", done: "green", canceled: "gray", archived: "gray" };
@@ -13890,7 +13906,7 @@ const CONVERT_FIELDS = new Set(["title", "description", "status", "assignee", "p
 const INLINE_FIELDS = new Set(["title", "status", "assignee"]);
 const MAX_LINKS = 20;
 const NOT_TASKS = ["mention", "request"];
-const PROJECT_ROOT = "项目";
+const PROJECT_ROOT = "项目";   // the default of Board's setting projectRoot
 let panelSerial = 0;
 
 // New tasks are due one week from today unless the caller sets a date.
@@ -13943,10 +13959,11 @@ function dependents(id, tasks) {
   }
   return found;
 }
-// Labels and projects already in use, so pickers suggest them; projects also list the top-level folders of 项目/.
+// Labels and projects already in use, so pickers suggest them; projects also list the subfolders of the project root
+// (Board's setting projectRoot, 项目 by default).
 function usedLabels(snapshot) { return [...new Set(snapshot.tasks.filter(task => !conflicted(task)).flatMap(task => task.values.labels || []))].sort(); }
 function usedProjects(plugin, snapshot) {
-  const folders = (plugin.app.vault?.getAbstractFileByPath?.(PROJECT_ROOT)?.children || []).filter(child => Array.isArray(child.children)).map(child => child.name);
+  const folders = (plugin.app.vault?.getAbstractFileByPath?.(plugin.prefs?.projectRoot || PROJECT_ROOT)?.children || []).filter(child => Array.isArray(child.children)).map(child => child.name);
   return [...new Set([...snapshot.tasks.filter(task => !conflicted(task)).map(task => task.values.project), ...folders].filter(Boolean))].sort(collator().compare);
 }
 // A field whose control is not one form element (chips, pickers): a muted label above it, named for assistive technology.
@@ -14449,6 +14466,16 @@ class TaskEditorModal extends BoardModal {
     }, control);
   }
 
+  // Where a member's task list is: the member document Board already lists for them, wherever their folder was moved,
+  // else the place Identity creates it (its setting memberRoot, 团队/成员与分工 by default).
+  memberTaskPath(snapshot, login, label) {
+    const suffix = ` (@${login})/任务与待办.md`.toLowerCase();
+    const known = snapshot.tasks.find(task => task.source?.personal && String(task.source.path || "").toLowerCase().endsWith(suffix));
+    if (known) return friendly(known.source.path);
+    const root = this.plugin.app?.plugins?.plugins?.["orbit-identity"]?.settings?.memberRoot;
+    return `${typeof root === "string" && root ? root : MEMBER_ROOT}/${label} (@${login})/任务与待办.md`;
+  }
+
   // New tasks go to the first assignee's member task document, under the heading of the chosen status.
   updateDestination() {
     if (!this.destination) return;
@@ -14463,7 +14490,7 @@ class TaskEditorModal extends BoardModal {
       // Identity keeps an unassigned subtask in its parent's member document.
       const parentId = this.parentValue, parent = !this.selectedAssignees.length && parentId ? snapshot.tasks.find(task => task.id === parentId) : null;
       if (parent?.source?.personal && parent.source.path) text = t("Saved to {path} under “{status}”.", { path: friendly(parent.source.path), status });
-      else if (login) text = t("Saved to {path} under “{status}”.", { path: `${MEMBER_ROOT}/${label} (@${login})/任务与待办.md`, status });
+      else if (login) text = t("Saved to {path} under “{status}”.", { path: this.memberTaskPath(snapshot, login, label), status });
     }
     this.destination.textContent = text;
     this.destination.hidden = !text;
