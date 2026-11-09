@@ -7470,7 +7470,23 @@ function safePath(path, extension = "md") {
     && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
       && !/^(private|archive|archives|archived|私有|私人|归档)$/i.test(part));
 }
+// Every check walks the path with synchronous lstat/realpath calls, and one scan, refresh or comment pass asks for the
+// same paths thousands of times. A result (pass, or the outside-the-vault error) is reused for PHYSICAL_TTL ms per
+// base, path and hidden roots; Identity forgets all of them on every vault create, delete and rename, so a link that
+// Obsidian sees appear is checked again at once. Unexpected filesystem errors are never cached.
+const PHYSICAL_TTL = 2000, PHYSICAL_MAX = 20000, physicalChecks = new Map();
+function forgetPhysicalPaths() { physicalChecks.clear(); }
 function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
+  const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`, now = Date.now(), cached = physicalChecks.get(key);
+  if (cached && now - cached.at < PHYSICAL_TTL) { if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path."); return; }
+  let outside = false;
+  try { checkPhysicalPath(base, relative, allowHiddenRoots); }
+  catch (error) { if (error?.physical !== true) throw error; outside = true; }
+  if (physicalChecks.size >= PHYSICAL_MAX) physicalChecks.clear();
+  physicalChecks.set(key, { at: now, outside });
+  if (outside) throw new Error("Source resolves outside the vault or into a protected path.");
+}
+function checkPhysicalPath(base, relative, allowHiddenRoots) {
   if (!base || !fs.existsSync(base)) return; // Synthetic adapters have no filesystem root.
   const root = fs.realpathSync(base);
   let candidate = paths.join(base, relative);
@@ -7482,7 +7498,7 @@ function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
   let visible = resolved.split(paths.sep).join("/");
   for (const prefix of allowHiddenRoots) if (within(visible, prefix)) { visible = `Legacy${visible.slice(prefix.length)}`; break; }
   if (resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
-    || (resolved && !safePath(`${visible}/probe.md`))) throw new Error("Source resolves outside the vault or into a protected path.");
+    || (resolved && !safePath(`${visible}/probe.md`))) throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
 }
 function within(path, folder) { return folder === "" || path === folder || path.startsWith(`${folder}/`); }
 // A scope folder that names an agent folder (vault-paths.js: Tools, Guides, Collaboration …) matches either spelling of its
@@ -7889,7 +7905,7 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
   lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
   return lines.join(eol);
 }
-module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
+module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
 
 },
 "orbit-collab-core/vault-paths.js": (module, exports) => {
@@ -7949,11 +7965,13 @@ function attachmentInbox(rootNamesList) {
   return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
 }
 // Which agent folder a path is in (its key), or null. Compares the first segment without regard to case.
+// Scope checks ask this for every excluded folder of every path, so the names are looked up in one map.
+const AGENT_KEYS = new Map();
+for (const [key, names] of Object.entries(AGENT_FOLDERS)) for (const name of names) if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
 function agentFolderOf(path) {
   const top = lower(firstSegment(path));
   if (!top) return null;
-  for (const [key, names] of Object.entries(AGENT_FOLDERS)) if (names.some(name => lower(name) === top)) return key;
-  return null;
+  return AGENT_KEYS.get(top) ?? null;
 }
 // Whether `path` is `folder` or inside it, with the first segment compared without regard to case and the rest exactly.
 function within(path, folder) {
@@ -9329,6 +9347,14 @@ class Journal {
       || receipt.owner !== event.actor) return "";
     const key = `${event.entity}/${event.entityId}`, record = this.records.get(key) || this.hiddenRecords.get(key);
     return record && record.values.owner === receipt.owner && this.isAdmin(receipt.admin) ? receipt.admin : "";
+  }
+  // A number that changes whenever list() or get() could return something else. A load replaces the projected records
+  // and the admin receipts that annotate copies; neither changes in place, so their identities are the version.
+  revision() {
+    if (this.revisionOf?.records !== this.records || this.revisionOf.admin !== this.adminReceipts) {
+      this.revisionOf = { records: this.records, admin: this.adminReceipts, value: (this.revisionOf?.value || 0) + 1 };
+    }
+    return this.revisionOf.value;
   }
   // A copy of a record for callers: history entries that an admin wrote in the owner's name gain `by: <admin>` (the
   // `actor` stays the owner). Only copies are annotated; the journal's own events, which packing and write-back compare
@@ -14245,7 +14271,7 @@ class ActivityFeed {
       if (!root) throw new Error("Git activity needs a desktop vault folder.");
       const modules = this.modules(), { GitHistory, gitBinary, planBatch } = modules;
       const gitPath = await gitBinary(this.app), checked = `${root}\0${gitPath}`;
-      git = new GitHistory({ root, gitPath });
+      git = this.remembering(new GitHistory({ root, gitPath }), checked);
       // The repository check runs once per root and Git binary; any failure repeats it.
       if (this.checked !== checked) { if (!(await git.available())) throw new Error("The vault is not a Git repository with commits."); this.checked = checked; }
       // A reader whose rows predate feed 2 starts again from an empty inbox (its receipts stay, so unchanged IDs stay silent).
@@ -14290,6 +14316,26 @@ class ActivityFeed {
     finally { try { git?.dispose(); } catch { /* Already closed. */ } }
     return result;
   }
+  // Whether one commit is an ancestor of another, and their merge base, never change for the same two commits. Every
+  // refresh plans its batch again and reads the same few, so the answers are kept per vault and Git binary (at most 512);
+  // anything else, a missing commit included, always asks Git.
+  remembering(git, checked) {
+    if (this.facts?.checked !== checked) this.facts = { checked, answers: new Map() };
+    const answers = this.facts.answers, full = value => typeof value === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(value);
+    for (const name of ["isAncestor", "mergeBase"]) {
+      const ask = git[name].bind(git);
+      git[name] = async (a, b) => {
+        if (!full(a) || !full(b)) return ask(a, b);
+        const key = `${name}\0${a}\0${b}`;
+        if (answers.has(key)) return answers.get(key);
+        const answer = await ask(a, b);
+        if (answers.size >= 512) answers.clear();
+        answers.set(key, answer);
+        return answer;
+      };
+    }
+    return git;
+  }
   // One window base..head: journal events first, then every finished change that is not analyzed yet, then the cursor.
   async window(actor, api, git, { analyzeBatch, groupChanges, sameText }, { base, head, quiet }) {
     const memory = this.memory, started = this.clock();
@@ -14297,10 +14343,13 @@ class ActivityFeed {
     const commits = memory.window.commits, index = new Map(commits.map((commit, at) => [commit.sha, at])), now = this.clock();
     for (const commit of commits) if (!memory.arrived.has(commit.sha)) memory.arrived.set(commit.sha, now);
     if (memory.arrived.size > ARRIVALS) for (const sha of [...memory.arrived.keys()].slice(0, memory.arrived.size - ARRIVALS)) memory.arrived.delete(sha);
-    const pages = commit => (commit.paths || []).filter(entry => /\.md$/i.test(entry.path) && this.relevant(entry.path, api)).length;
+    // Every commit of the window is grouped again on each run, and the same paths recur across commits: one answer per
+    // path for this run.
+    const relevance = new Map(), relevant = path => { if (!relevance.has(path)) relevance.set(path, this.relevant(path, api)); return relevance.get(path); };
+    const pages = commit => (commit.paths || []).filter(entry => /\.md$/i.test(entry.path) && relevant(entry.path)).length;
     const recent = (this.delivery.state.actors[actor]?.recent || []).filter(entry => now - entry.at < RECENT_MS);
     const { units } = groupChanges(commits, { now, arrived: sha => memory.arrived.get(sha) || now, bulk: commit => pages(commit) > BULK, seeds: recent,
-      relevant: (path, previous) => this.relevant(path, api) || Boolean(previous && this.relevant(previous, api)) });
+      relevant: (path, previous) => relevant(path) || Boolean(previous && relevant(previous)) });
     // The memory after this window: every change analyzed here replaces its entry. One commit without a trailer that
     // touches several notes makes one change per note under the same key, so entries are told apart by author and note.
     const identity = entry => `${entry.key}\0${entry.sender}\0${entry.paths[0]}`;

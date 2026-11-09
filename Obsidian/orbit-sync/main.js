@@ -4382,11 +4382,13 @@ function attachmentInbox(rootNamesList) {
   return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
 }
 // Which agent folder a path is in (its key), or null. Compares the first segment without regard to case.
+// Scope checks ask this for every excluded folder of every path, so the names are looked up in one map.
+const AGENT_KEYS = new Map();
+for (const [key, names] of Object.entries(AGENT_FOLDERS)) for (const name of names) if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
 function agentFolderOf(path) {
   const top = lower(firstSegment(path));
   if (!top) return null;
-  for (const [key, names] of Object.entries(AGENT_FOLDERS)) if (names.some(name => lower(name) === top)) return key;
-  return null;
+  return AGENT_KEYS.get(top) ?? null;
 }
 // Whether `path` is `folder` or inside it, with the first segment compared without regard to case and the rest exactly.
 function within(path, folder) {
@@ -5025,7 +5027,23 @@ function safePath(path, extension = "md") {
     && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
       && !/^(private|archive|archives|archived|私有|私人|归档)$/i.test(part));
 }
+// Every check walks the path with synchronous lstat/realpath calls, and one scan, refresh or comment pass asks for the
+// same paths thousands of times. A result (pass, or the outside-the-vault error) is reused for PHYSICAL_TTL ms per
+// base, path and hidden roots; Identity forgets all of them on every vault create, delete and rename, so a link that
+// Obsidian sees appear is checked again at once. Unexpected filesystem errors are never cached.
+const PHYSICAL_TTL = 2000, PHYSICAL_MAX = 20000, physicalChecks = new Map();
+function forgetPhysicalPaths() { physicalChecks.clear(); }
 function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
+  const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`, now = Date.now(), cached = physicalChecks.get(key);
+  if (cached && now - cached.at < PHYSICAL_TTL) { if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path."); return; }
+  let outside = false;
+  try { checkPhysicalPath(base, relative, allowHiddenRoots); }
+  catch (error) { if (error?.physical !== true) throw error; outside = true; }
+  if (physicalChecks.size >= PHYSICAL_MAX) physicalChecks.clear();
+  physicalChecks.set(key, { at: now, outside });
+  if (outside) throw new Error("Source resolves outside the vault or into a protected path.");
+}
+function checkPhysicalPath(base, relative, allowHiddenRoots) {
   if (!base || !fs.existsSync(base)) return; // Synthetic adapters have no filesystem root.
   const root = fs.realpathSync(base);
   let candidate = paths.join(base, relative);
@@ -5037,7 +5055,7 @@ function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
   let visible = resolved.split(paths.sep).join("/");
   for (const prefix of allowHiddenRoots) if (within(visible, prefix)) { visible = `Legacy${visible.slice(prefix.length)}`; break; }
   if (resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
-    || (resolved && !safePath(`${visible}/probe.md`))) throw new Error("Source resolves outside the vault or into a protected path.");
+    || (resolved && !safePath(`${visible}/probe.md`))) throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
 }
 function within(path, folder) { return folder === "" || path === folder || path.startsWith(`${folder}/`); }
 // A scope folder that names an agent folder (vault-paths.js: Tools, Guides, Collaboration …) matches either spelling of its
@@ -5444,7 +5462,7 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
   lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
   return lines.join(eol);
 }
-module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
+module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
 
 },
 "orbit-collab-core/document-metadata.js": (module, exports) => {
@@ -6618,6 +6636,14 @@ class Journal {
       || receipt.owner !== event.actor) return "";
     const key = `${event.entity}/${event.entityId}`, record = this.records.get(key) || this.hiddenRecords.get(key);
     return record && record.values.owner === receipt.owner && this.isAdmin(receipt.admin) ? receipt.admin : "";
+  }
+  // A number that changes whenever list() or get() could return something else. A load replaces the projected records
+  // and the admin receipts that annotate copies; neither changes in place, so their identities are the version.
+  revision() {
+    if (this.revisionOf?.records !== this.records || this.revisionOf.admin !== this.adminReceipts) {
+      this.revisionOf = { records: this.records, admin: this.adminReceipts, value: (this.revisionOf?.value || 0) + 1 };
+    }
+    return this.revisionOf.value;
   }
   // A copy of a record for callers: history entries that an admin wrote in the owner's name gain `by: <admin>` (the
   // `actor` stays the owner). Only copies are annotated; the journal's own events, which packing and write-back compare
