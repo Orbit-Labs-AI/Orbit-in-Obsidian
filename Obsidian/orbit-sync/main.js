@@ -10175,6 +10175,17 @@ class SyncEngine {
     // Of those, the ones whose name comes back in another letter case in this commit: removed by force at staging.
     const caseVariant = new Set(), lowerNew = new Set(entries.filter(entry => entry.x !== "D").map(entry => entry.path.toLowerCase()));
     for (const path of leaving) if (lowerNew.has(path.toLowerCase()) && !entries.some(entry => entry.path === path && entry.x !== "D")) caseVariant.add(path);
+    // A case-only folder rename staged on purpose (git mv: every tracked file under the old spelling leaves the index in
+    // this commit) sets the folder's spelling for every added path of this cycle, untracked ones included.
+    for (const entry of entries) {
+      if (!"ARC".includes(entry.x) || tracked.has(entry.path) || !entry.path.includes("/")) continue;
+      const spelled = this.spellFolders(entry.path, folderMap());
+      if (spelled === entry.path) continue;
+      const a = entry.path.split("/"), b = spelled.split("/");
+      let index = 0; while (index < a.length - 1 && a[index] === b[index]) index++;
+      const old = `${b.slice(0, index + 1).join("/")}/`, under = [...tracked].filter(file => file.startsWith(old));
+      if (under.length && under.every(file => leaving.has(file))) folders.set(a.slice(0, index + 1).join("/").toLowerCase(), a.slice(0, index + 1).join("/"));
+    }
     const candidates = new Map(), skipped = [];
     for (const entry of entries) {
       if (UNMERGED.has(entry.x + entry.y)) continue;
@@ -10188,16 +10199,7 @@ class SyncEngine {
         const added = !tracked.has(path) && item.x !== "D", deleted = item.y === "D" || (item.x === "D" && item.y === " ");
         let reason = added ? invalidName(path) || unsharedName(path, dotFolders) : "";
         if (!reason && added && path.includes("/")) {
-          let spelled = this.spellFolders(path, folderMap());
-          // A case-only folder rename staged on purpose (git mv: every tracked file under the old spelling leaves the index
-          // in this commit) keeps its new spelling.
-          if (spelled !== path && item.x !== "?") {
-            const a = path.split("/"), b = spelled.split("/");
-            let index = 0; while (index < a.length - 1 && a[index] === b[index]) index++;
-            const old = `${b.slice(0, index + 1).join("/")}/`;
-            const under = [...tracked].filter(file => file.startsWith(old));
-            if (under.length && under.every(file => leaving.has(file))) spelled = path;
-          }
+          const spelled = this.spellFolders(path, folderMap());
           if (spelled !== path) {
             // Only when both spellings name the same file (a case-insensitive disk); otherwise it is a second folder.
             let same = false;
@@ -10207,7 +10209,8 @@ class SyncEngine {
               // both spellings never reach a commit.
               let unstaged = true;
               if (item.x !== "?") { try { await this.git.run(["rm", "--cached", "-q", "--ignore-unmatch", "--", path]); } catch { unstaged = false; } }
-              if (unstaged) path = spelled; else reason = "could not be staged under the folder's spelling; tried again at the next sync";
+              // The staged destination was spelled back to its source: it is no longer a deletion to force.
+              if (unstaged) { path = spelled; caseVariant.delete(spelled); } else reason = "could not be staged under the folder's spelling; tried again at the next sync";
             } else reason = "folder name differs from an existing folder only in letter case";
           }
           if (!reason) { const parts = path.split("/"); for (let index = 1; index < parts.length; index++) { const prefix = parts.slice(0, index).join("/"); if (!folders.has(prefix.toLowerCase())) folders.set(prefix.toLowerCase(), prefix); } }
@@ -10353,8 +10356,13 @@ class SyncEngine {
       const take = list => { while (list?.length) { const path = list.shift(); if (!settled.has(path)) return path; } return ""; };
       const pairs = [];
       for (const path of fresh) { const source = take(bySha.get(hashes.get(path) || "")); if (source) { settled.add(source); pairs.push(source); } else pairs.push(null); }
-      fresh.forEach((path, index) => { if (pairs[index]) return; const source = take(byName.get(nameOf(path))); if (source) { settled.add(source); pairs[index] = source; } });
       for (const source of pairs) if (source) restore.push({ path: source, deleted: true });
+      // Without a content match every deleted source with that file name comes back: restoring one too many is harmless,
+      // committing the wrong one loses a note.
+      fresh.forEach((path, index) => {
+        if (pairs[index]) return;
+        for (const source of byName.get(nameOf(path)) || []) if (!settled.has(source)) { settled.add(source); restore.push({ path: source, deleted: true }); }
+      });
     }
     const now = this.clock.now(), folder = keptFolder(now);
     if (!restore.length && !aside.length && !held.length) return [];
@@ -10364,8 +10372,13 @@ class SyncEngine {
     // A kept copy identical to the previous kept copy of that path is not written again; the report names the folder that
     // holds it. Each file is looked at (time and size) before it is hashed and again right before its own checkout.
     this.keptHash ||= new Map();
-    const changedPaths = restore.filter(item => !item.deleted).map(item => item.path);
-    for (const path of changedPaths) { try { const stat = await this.fs.stat(this.workFile(path)); copied.set(path, { mtimeMs: stat.mtimeMs, size: stat.size }); } catch { /* Gone: the checkout brings it back. */ } }
+    // Every path about to be restored, deleted ones too: on a case-insensitive disk a "deleted" path can still find the
+    // member's file under another spelling (a staged case-only rename), and the checkout would overwrite it.
+    const changedPaths = restore.map(item => item.path), restoredInodes = new Set();
+    for (const path of changedPaths) {
+      try { const stat = await this.fs.stat(this.workFile(path)); if (!stat.isFile()) continue; copied.set(path, { mtimeMs: stat.mtimeMs, size: stat.size }); if (stat.ino) restoredInodes.add(`${stat.dev}:${stat.ino}`); }
+      catch { /* Gone: the checkout brings it back. */ }
+    }
     const hashes = copied.size ? await this.hashFiles([...copied.keys()]) : new Map();
     for (const path of [...copied.keys()]) {
       try {
@@ -10379,6 +10392,9 @@ class SyncEngine {
         kept.push(path);
       } catch (error) { copied.delete(path); if (error?.code !== "ENOENT") failed.set(path, "managed by the maintainers; could not be kept aside"); }
     }
+    // File systems without inode numbers (ino 0) never match, so nothing is mistaken for a restored file.
+    const sameAsRestored = new Set();
+    for (const path of aside) { const stat = await this.fs.stat(this.workFile(path)).catch(() => null); if (stat?.ino && restoredInodes.has(`${stat.dev}:${stat.ino}`)) sameAsRestored.add(path); }
     const wanted = restore.map(item => item.path).filter(path => !failed.has(path));
     for (const path of [...wanted, ...aside]) this.noteRestore(path, now);
     const restoring = [];
@@ -10395,6 +10411,9 @@ class SyncEngine {
     }
     for (const path of aside) {
       try {
+        // The same file as a restored path (another spelling of it, found before the checkout): its version is kept
+        // already and the checkout put the team's text there; moving it would move the team's file.
+        if (sameAsRestored.has(path)) continue;
         await this.fs.mkdir(nodePath.dirname(target(path)), { recursive: true });
         try { await this.fs.rename(this.workFile(path), target(path)); }
         catch { await this.fs.copyFile(this.workFile(path), target(path)); await this.fs.unlink(this.workFile(path)); }
@@ -10430,7 +10449,7 @@ class SyncEngine {
   spellFolders(path, folders) {
     const parts = path.split("/"), name = parts.pop();
     let out = [];
-    for (const part of parts) { const known = folders.get([...out, part].join("/").toLowerCase()); out = known ? known.split("/") : [...out, part]; }
+    for (const part of parts) { const known = folders.get([...out, part].join("/").toLowerCase()); out = [...out, known ? known.split("/").pop() : part]; }
     return [...out, name].join("/");
   }
   // Builds before this fix held the deletions of a refused move in .git/orbit-sync/held-deletes.json. Once per engine:
