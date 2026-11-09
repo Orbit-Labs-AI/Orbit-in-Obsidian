@@ -117,6 +117,7 @@ const TEXTS_ZH = Object.freeze({
   "managed by the maintainers": "由维护者管理",
   "new top-level entry; only the maintainers add these": "新的一级文件或文件夹，只有维护者可以添加",
   "managed by the maintainers; could not be kept aside": "由维护者管理；无法另存，已留在原处",
+  "managed by the maintainers; it keeps changing on this device, so it stays uncommitted": "由维护者管理；它在这台设备上反复被修改，因此不会提交",
 });
 // t() with the texts above as the fallback for keys the core catalogs do not have yet.
 function protectText(t, language, key, values = {}) {

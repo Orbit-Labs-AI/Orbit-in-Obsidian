@@ -671,7 +671,7 @@ class SyncEngine {
     for (const item of candidates.values()) {
       const path = item.path, inHead = tracked.has(path), deleted = deletedOf(item);
       if (isProtected(path, rules)) {
-        if (guard.hold) held.push({ path, reason: "managed by the maintainers" });
+        if (guard.hold || this.looping(path)) held.push({ path, reason: guard.hold ? "managed by the maintainers" : "managed by the maintainers; it keeps changing on this device, so it stays uncommitted" });
         else if (inHead) restore.push({ path, deleted });
         else aside.push(path);
         continue;
@@ -704,6 +704,7 @@ class SyncEngine {
     }
     const restoring = restore.map(item => item.path).filter(path => !failed.has(path));
     if (restoring.length) await this.git.chunked(["checkout", "HEAD"], restoring);
+    for (const path of [...restoring, ...aside]) this.noteRestore(path, now);
     for (const path of aside) {
       try {
         await this.fs.mkdir(nodePath.dirname(target(path)), { recursive: true });
@@ -732,6 +733,20 @@ class SyncEngine {
       for (const path of top) this.reportedTop.add(path);
     }
     return held.map(({ path, reason }) => ({ path, reason }));
+  }
+  // Convergence guard: a protected file that comes back changed again and again (a plugin or tool rewriting it) is held
+  // from the third time in ten minutes on, instead of being restored and kept aside every few seconds.
+  noteRestore(path, now) {
+    this.restores ||= new Map();
+    const times = (this.restores.get(path) || []).filter(at => now - at < 600000);
+    times.push(now); this.restores.set(path, times);
+  }
+  looping(path) {
+    const times = (this.restores?.get(path) || []).filter(at => this.clock.now() - at < 600000);
+    if (times.length < 3) return false;
+    this.loopReported ||= new Set();
+    if (!this.loopReported.has(path)) { this.loopReported.add(path); try { this.log?.warn?.("protect.loop", { path, count: times.length }); } catch { /* Diagnostics only. */ } }
+    return true;
   }
   // Removes the folders a move emptied, from the deepest up; a folder that still holds anything stops it.
   async removeEmptyParents(path) {
