@@ -658,7 +658,10 @@ class ConfigSync {
   // ---- Applying ----
 
   async applyPaths(paths, options) {
-    const span = this.log?.span?.("sync.config-apply", { paths: Array.isArray(paths) ? paths.length : 0 });
+    // Timed only when a pulled path is team configuration (most pulls carry none).
+    const relevant = Array.isArray(paths) ? paths.filter(path => policy.classify(path, this.configDir)).length : 0;
+    if (!relevant) return;
+    const span = this.log?.span?.("sync.config-apply", { paths: relevant });
     try { return await this.applyPathsTimed(paths, options); } finally { span?.end?.(); }
   }
   async applyPathsTimed(paths, { reverted, revertedPaths = null }) {
