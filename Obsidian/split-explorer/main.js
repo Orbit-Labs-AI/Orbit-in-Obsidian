@@ -99,6 +99,7 @@ const KIND_LINE = /^(record|audit):\s*(.*)$/i; // a line that marks what its pat
 const KINDS = Object.freeze(['record', 'audit']);
 const KIND_ICONS = Object.freeze({ record: 'history', audit: 'scan-search' });
 const LEGACY_RECORDS_KEY = 'split-explorer-records'; // the folders that listed their records in 0.1.0 development builds
+const AGENT_FOLD_KEY = 'split-explorer-agent-folded'; // per device and vault: the Agent pane is folded to its row
 const REVEALS_KEY = 'split-explorer-reveals';  // per device and vault: folders that show their records or audits
 const SCOPE_KEY = 'split-explorer-scopes';     // per device and vault: the folder each pane shows
 const SPLIT_OFF_KEY = 'split-explorer-split-off'; // per device and vault: the split was turned off in Panes
@@ -217,6 +218,7 @@ const STRINGS = {
     },
     dropInto: (folder) => `Move into ${folder}`,
     paneMiddle: 'Folders',
+    agentFold: { fold: 'Fold the Agent pane', unfold: 'Unfold the Agent pane' },
     actionNew: 'New note (right-click: new folder)',
     actionNewNote: 'New note',
     actionNewFolder: 'New folder',
@@ -496,6 +498,7 @@ const STRINGS = {
     unmarkManyMenu: { record: (n) => `${n} 项不再设为记录`, audit: (n) => `${n} 项不再设为 AI 审计与调研` },
     dropInto: (folder) => `移到 ${folder}`,
     paneMiddle: '文件夹',
+    agentFold: { fold: '收起智能体', unfold: '展开智能体' },
     actionNew: '新建笔记（右键：新建文件夹）',
     actionNewNote: '新建笔记',
     actionNewFolder: '新建文件夹',
@@ -2306,7 +2309,8 @@ class SplitExplorerPlugin extends Plugin {
     this.scopes = this.loadScopes();     // { upper, middle }: the folder each pane shows, '' for all of its folders
     this.splitOff = this.app.loadLocalStorage(SPLIT_OFF_KEY) === '1';   // the split is off in Panes
     this.modes = { upper: {}, middle: {}, agent: {} };   // per pane: { record, audit }, which kinds it shows in place
-    this.reveals = this.loadReveals();   // 'record:<folder>' and 'audit:<folder>': folders that show their own records or audits
+    this.reveals = this.loadReveals();
+    this.agentFolded = this.app.loadLocalStorage(AGENT_FOLD_KEY) === '1';   // the Agent pane shows only its row   // 'record:<folder>' and 'audit:<folder>': folders that show their own records or audits
     this.lastPane = 'upper';             // the pane focused last, for the commands
     this.rows = new Map();               // explorer view => its pane row: folder icons and actions
     this.modeButtons = new Map();        // explorer view => { record, audit }: its header buttons in Two lists
@@ -2391,7 +2395,7 @@ class SplitExplorerPlugin extends Plugin {
       this.undecorate(view);
       view.requestSort();
     }
-    for (const leaf of this.paneLeaves()) leaf.parent?.containerEl?.removeClass?.('split-explorer-pane-group');
+    for (const leaf of this.paneLeaves()) leaf.parent?.containerEl?.removeClass?.('split-explorer-pane-group', 'split-explorer-pane-folded');
     this.forgetHidden();
   }
 
@@ -2561,7 +2565,7 @@ class SplitExplorerPlugin extends Plugin {
       if (!this.splitOff) await this.ensurePanes();
     } else {
       for (const leaf of this.middleLeaves()) leaf.detach();
-      for (const leaf of this.paneLeaves()) leaf.parent?.containerEl?.removeClass?.('split-explorer-pane-group');
+      for (const leaf of this.paneLeaves()) leaf.parent?.containerEl?.removeClass?.('split-explorer-pane-group', 'split-explorer-pane-folded');
       if (!this.splitOff && this.agentLeaves().length === 0) await this.showAgentSection(false);
     }
     this.updateSplit(true);
@@ -2693,6 +2697,8 @@ class SplitExplorerPlugin extends Plugin {
     if (this.isPanes() && !this.splitOff && !this.ensuring
       && (this.agentLeaves().length !== 1 || this.middleLeaves().length !== (this.paneFolders('middle').length ? 1 : 0))) this.repairPanes();
     if (!this.isPanes() && this.middleLeaves().length) this.repairLists();
+    // A restored or shared layout rebuilds the tab groups; the Agent pane stays folded on this device.
+    this.applyAgentFold();
     const active = this.isPanes() ? !this.splitOff : this.agentLeaves().length > 0;
     if (active === this.splitActive && !force) {
       for (const view of views) this.decorate(view);
@@ -3218,8 +3224,15 @@ class SplitExplorerPlugin extends Plugin {
       row.empty();
       const left = row.createDiv({ cls: 'split-explorer-switcher', attr: { role: 'toolbar' } });
       if (pane === 'agent') {
-        const mark = left.createDiv({ cls: 'split-explorer-pane-mark', attr: { 'aria-label': T.section[AGENT] } });
+        // The robot folds the Agent pane down to this row, and unfolds it to its earlier height.
+        const mark = left.createDiv({ cls: 'clickable-icon split-explorer-pane-mark', attr: { role: 'button', tabindex: '0' } });
         setIcon(mark, ICONS[AGENT]);
+        mark.addEventListener('click', () => this.setAgentFolded(!this.agentFolded));
+        mark.addEventListener('keydown', (event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          this.setAgentFolded(!this.agentFolded);
+        });
       }
       for (const { folder, icon } of folders) {
         const path = folder.path;
@@ -3263,6 +3276,17 @@ class SplitExplorerPlugin extends Plugin {
       }
       action('more-horizontal', T.actionMore, (event) => this.moreMenu(view, event));
     }
+    const mark = row.querySelector('.split-explorer-pane-mark');
+    if (mark) {
+      const tip = T.agentFold[this.agentFolded ? 'unfold' : 'fold'];
+      mark.toggleClass('is-active', this.agentFolded);
+      mark.setAttribute('aria-pressed', String(this.agentFolded));
+      if (mark.dataset.tip !== tip) {
+        mark.dataset.tip = tip;
+        mark.setAttribute('aria-label', tip);
+        setTooltip?.(mark, tip, { placement: 'bottom' });
+      }
+    }
     const current = this.scopeFolder(view)?.path ?? '';
     for (const el of row.querySelectorAll('.split-explorer-switch')) {
       const active = Boolean(current) && el.dataset.scope === current;
@@ -3273,6 +3297,23 @@ class SplitExplorerPlugin extends Plugin {
       const active = Boolean(this.modeOf(view)[el.dataset.kind]);
       el.toggleClass('is-active', active);
       el.setAttribute('aria-pressed', String(active));
+    }
+  }
+
+  // Folds the Agent pane down to its one row, or unfolds it to its earlier height, on this device. The leaf stays open: its
+  // tab group only stops growing (its saved height is kept for unfolding) and its list is hidden.
+  setAgentFolded(folded) {
+    this.agentFolded = Boolean(folded);
+    this.app.saveLocalStorage(AGENT_FOLD_KEY, this.agentFolded ? '1' : null);
+    this.applyAgentFold();
+    for (const leaf of this.agentLeaves()) if (leaf.view && this.rows.has(leaf.view)) this.paintRow(leaf.view);
+  }
+
+  applyAgentFold() {
+    const fold = this.agentFolded && this.isPanes() && this.splitActive;
+    for (const leaf of this.agentLeaves()) {
+      const group = leaf.parent, el = group?.containerEl;
+      el?.toggleClass?.('split-explorer-pane-folded', fold && (group.children?.length ?? 1) === 1);
     }
   }
 
