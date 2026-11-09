@@ -29,6 +29,8 @@ const __orbitModules = {
 
 const { Plugin, Modal, Component, MarkdownView, MarkdownRenderer, MarkdownRenderChild, Notice, EditorSuggest, TFile, Scope, Menu, setIcon } = require("obsidian");
 const { t, language, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
+const { createLogger } = __orbitUse("orbit-collab-core/diagnostics.js");
+const { frameBatched } = __orbitUse("orbit-collab-core/schedule.js");
 // Admins (Identity 0.0.9) pass the bundle's edit checks; builds of the core before 0.0.9 have no resolver to configure.
 const permissions = __orbitUse("orbit-collab-core/permissions.js");
 const { adminAccess, manages } = __orbitUse("orbit-decisions/src/admin.js");
@@ -688,8 +690,11 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.root?.remove();
     });
     this.buildShell();
+    // One change fires several of these events: the card redraws once per animation frame for all of them (0.1.0).
+    const soon = this.refreshSoon = frameBatched(() => this.refresh(), () => this.root?.ownerDocument?.defaultView);
+    this.register(() => soon.cancel());
     for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-language:changed", "orbit-reviews:changed", "orbit-identity:lifecycle", "layout-change"]) {
-      this.registerEvent(this.plugin.app.workspace.on(event, () => this.refresh()));
+      this.registerEvent(this.plugin.app.workspace.on(event, soon));
     }
     // A review decision shows its page's state, which changes with the page's front matter.
     const cache = this.plugin.app.metadataCache;
@@ -2611,8 +2616,10 @@ class DecisionCardChild extends MarkdownRenderChild {
       for (const node of [this.root, this.missingEl, this.discussionEl]) node?.remove();
     });
     this.buildShell();
+    const soon = this.refreshSoon = frameBatched(() => this.refresh(), () => this.root?.ownerDocument?.defaultView);
+    this.register(() => soon.cancel());
     for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-language:changed", "orbit-identity:lifecycle"]) {
-      this.registerEvent(this.plugin.app.workspace.on(event, () => this.refresh()));
+      this.registerEvent(this.plugin.app.workspace.on(event, soon));
     }
     this.refresh();
   }
@@ -3596,6 +3603,7 @@ class CreatedModal extends Modal {
 
 module.exports = class OrbitDecisionsPlugin extends Plugin {
   onload() {
+    this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-decisions", build: this.manifest?.version });
     if (typeof permissions.configurePermissions === "function") permissions.configurePermissions({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
     this.active = true;
@@ -4396,6 +4404,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
 
   onunload() {
     this.active = false;
+    void this.logger?.dispose().catch(() => {});
     this.api = undefined;
     this.homes?.dispose();
     openQuickVote()?.close();
@@ -5250,6 +5259,7 @@ module.exports = {
   "{members} still run an older Orbit build, which reads only {path}. Until they update, their Orbit shows none of the moved records and writes new ones into the old folder.": "{members} 仍在使用旧版 Orbit，它只读取 {path}。在他们升级之前，他们的 Orbit 看不到已迁移的记录，并会把新记录写入旧文件夹。",
   "Ask them to update Orbit first; each name turns ready once its device runs 0.0.6.": "请先让他们升级 Orbit；设备运行 0.0.6 后，对应成员会显示为已就绪。",
   "store.migrate takes only force (true or false).": "store.migrate 只接受 force（true 或 false）。",
+  "diagnostics.recent takes limit, level, plugin, event and since.": "diagnostics.recent 只接受 limit、level、plugin、event 和 since。",
   "The store is already moving. Please wait.": "存储正在迁移，请稍候。",
   "The shared records are already in {path}.": "共享记录已经位于 {path}。",
   "Fix the collaboration journal's diagnostics before moving the store.": "请先修复协作日志的诊断问题，再迁移存储。",
@@ -7807,11 +7817,12 @@ const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const STATES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
 const { LEGACY_ROOT, inStore, place, currentLayout } = __orbitUse("orbit-collab-core/store-layout.js");
+const { agentFolderOf, within: withinFolder } = __orbitUse("orbit-collab-core/vault-paths.js");
 // The layout 1 store root, kept for callers that predate layouts. Resolve places through store-layout.js (place, inStore).
 const STORE = LEGACY_ROOT;
 // Applies only while no settings.json exists; a configured scope is never changed automatically.
 const DEFAULT_SCOPE = Object.freeze({ version: 1, rosterSource: "", watchedFolders: [""],
-  excludedFolders: ["templates", "attachments", "tools", "memory", "guides", "materials", "collaboration", "Agent/templates", "Agent/attachments"], maxFiles: 5000, maxFileBytes: 1048576 });
+  excludedFolders: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration", "templates", "attachments", "tools", "memory", "guides", "materials", "collaboration", "Agent/templates", "Agent/attachments"], maxFiles: 5000, maxFileBytes: 1048576 });
 const ARCHIVE_SEGMENT = /^(?:archive|archives|archived|归档)$/i, PROTECTED_SEGMENT = /^(?:private|archive|archives|archived|私有|私人|归档)$/i;
 // Archived content is absent for every Orbit plugin: any Archive path segment, or Obsidian's Excluded files
 // (metadataCache.isUserIgnored, e.g. TeamHub's "Archive/"). Only the path is inspected, never the file.
@@ -7847,15 +7858,19 @@ function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
     || (resolved && !safePath(`${visible}/probe.md`))) throw new Error("Source resolves outside the vault or into a protected path.");
 }
 function within(path, folder) { return folder === "" || path === folder || path.startsWith(`${folder}/`); }
+// A scope folder that names an agent folder (vault-paths.js: Tools, Guides, Collaboration …) matches either spelling of its
+// first segment, so a scope written before TeamHub's 2026-11-09 restructure ("tools") still excludes Tools/; Human folders
+// compare exactly.
+function scopeWithin(path, folder) { return within(path, folder) || (agentFolderOf(folder) !== null && withinFolder(path, folder)); }
 function inScope(path, scope, managed = true) {
   if (!safePath(path)) return false;
   const storeTask = managed && within(path, place("tasks")) && !path.endsWith("/README.md");
   // Layout 2's root, collaboration/, is a default exclusion; the store's task folder is scanned whatever the scope says.
   if (storeTask && currentLayout() === 2) return true;
-  if ((scope.excludedFolders || []).some(folder => within(path, folder))) return false;
+  if ((scope.excludedFolders || []).some(folder => scopeWithin(path, folder))) return false;
   if (managed && (storeTask || isPersonalTaskPath(path))) return true;
   if (inStore(path)) return false;
-  return (scope.watchedFolders || []).some(folder => within(path, folder));
+  return (scope.watchedFolders || []).some(folder => scopeWithin(path, folder));
 }
 function validateScope(value) {
   if (!value || value.version !== 1) throw new Error("Unsupported collaboration scope version.");
@@ -8250,6 +8265,92 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
 module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
 
 },
+"orbit-collab-core/vault-paths.js": (module, exports) => {
+"use strict";
+// The agent folders of a team vault and the names they had before (Orbit Collab 0.1.0, TeamHub's restructure of
+// 2026-11-09). TeamHub capitalizes its agent folders like Archive: memory/ became Memory/, guides/ and materials/ became
+// Guides/, tools/ became Tools/, and so on. Members update at different times, and on macOS and Windows a renamed folder
+// can keep its old spelling on a device whose copy still holds an untracked file in it (Git writes the new files into the
+// folder that is already there). So code never assumes one spelling: it asks the vault which folder exists and compares the
+// first segment of a path without regard to case.
+//
+// Pure helpers with no Obsidian imports: plugins pass the names of the vault root's children (`rootNames(app)`), Node tools
+// (Orbit Sync's engine, the agent bridge, tests) pass `fs.readdirSync(vaultRoot)`.
+
+// Every agent folder by key: the current name first, then earlier names that a vault may still use, newest first.
+const AGENT_FOLDERS = Object.freeze({
+  archive: Object.freeze(["Archive"]),
+  attachments: Object.freeze(["Attachments", "attachments"]),
+  store: Object.freeze(["Collaboration", "collaboration"]),
+  guides: Object.freeze(["Guides", "guides", "materials"]),
+  memory: Object.freeze(["Memory", "memory"]),
+  templates: Object.freeze(["Templates", "templates"]),
+  tools: Object.freeze(["Tools", "tools"]),
+});
+// Folders inside an agent folder that code addresses. They keep lowercase technical names in every layout.
+const TEAM_CONFIG = "obsidian"; // <tools>/obsidian: shared plugin settings, team layout, sync.json
+const ATTACHMENT_INBOX = Object.freeze(["Inbox", "inbox"]); // <attachments>/Inbox: files dropped into notes wait here
+
+const lower = value => String(value).toLowerCase();
+const firstSegment = path => String(path || "").split("/")[0];
+
+function namesOf(key) {
+  const names = AGENT_FOLDERS[key];
+  if (!names) throw new Error(`Unknown agent folder ${key}.`);
+  return names;
+}
+// The spelling this vault uses for an agent folder: the child of the vault root whose name matches one of the folder's
+// names without regard to case (the current name wins over an earlier one), else the current name.
+function resolveTop(rootNames, key) {
+  const names = namesOf(key), present = new Map();
+  for (const name of rootNames || []) if (typeof name === "string" && !present.has(lower(name))) present.set(lower(name), name);
+  for (const name of names) if (present.has(lower(name))) return present.get(lower(name));
+  return names[0];
+}
+// The names of the vault root's children in an Obsidian app (folders and files), without touching the disk.
+function rootNames(app) {
+  const children = app?.vault?.getRoot?.()?.children;
+  return Array.isArray(children) ? children.map(child => child?.name).filter(name => typeof name === "string") : [];
+}
+// <tools>/obsidian as this vault spells it.
+function teamConfigFolder(rootNamesList) { return `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}`; }
+// A file in <tools>/obsidian, for example teamConfigPath(names, "sync.json").
+function teamConfigPath(rootNamesList, file) { return `${teamConfigFolder(rootNamesList)}/${file}`; }
+// <attachments>/Inbox as this vault spells it (the inbox keeps the spelling of its parent's generation).
+function attachmentInbox(rootNamesList) {
+  const top = resolveTop(rootNamesList, "attachments");
+  return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
+}
+// Which agent folder a path is in (its key), or null. Compares the first segment without regard to case.
+function agentFolderOf(path) {
+  const top = lower(firstSegment(path));
+  if (!top) return null;
+  for (const [key, names] of Object.entries(AGENT_FOLDERS)) if (names.some(name => lower(name) === top)) return key;
+  return null;
+}
+// Whether `path` is `folder` or inside it, with the first segment compared without regard to case and the rest exactly.
+function within(path, folder) {
+  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
+  const [pathTop, ...pathRest] = path.split("/"), [folderTop, ...folderRest] = folder.split("/");
+  if (lower(pathTop) !== lower(folderTop)) return false;
+  const rest = pathRest.join("/"), wanted = folderRest.join("/");
+  return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
+}
+// The same path with its first segment spelled as the vault spells that agent folder (for vault lookups by exact path).
+function spellAs(path, rootNamesList) {
+  const key = agentFolderOf(path);
+  if (!key) return path;
+  const segments = String(path).split("/");
+  segments[0] = resolveTop(rootNamesList, key);
+  return segments.join("/");
+}
+
+module.exports = {
+  AGENT_FOLDERS, TEAM_CONFIG, ATTACHMENT_INBOX,
+  resolveTop, rootNames, teamConfigFolder, teamConfigPath, attachmentInbox, agentFolderOf, within, spellAs,
+};
+
+},
 "orbit-collab-core/store-layout.js": (module, exports) => {
 "use strict";
 // Where the suite keeps its records (Orbit Collab 0.0.6). Layout 1 keeps every record flat in Agent/collaboration/, as
@@ -8261,7 +8362,9 @@ module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPat
 //     records/          what people open: tasks/ and tasks.base, decisions/, canvases/, releases/
 //     log/              the append-only log: events/<YYYY-MM>/, history/<YYYY-MM>/, packs/events/, packs/history/,
 //                       purged/, flags/, admin/<YYYY-MM>/ (admin receipts; layout 1: admin/), documents/<YYYY-MM>/
-//                       (document lifecycle records, from Orbit Collab 0.1.0; layout 1: documents/)
+//                       (document lifecycle records, from Orbit Collab 0.1.0; layout 1: documents/), diagnostics/<YYYY-MM>/
+//                       (JSONL diagnostics per device, from 0.1.0)
+//     catalog.json      a machine-readable map of the store for agents (from 0.1.0)
 //     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/
 //     reports/          agent run reports
 //
@@ -8272,7 +8375,31 @@ module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPat
 // own time (`at`), so every device files a record in the same folder.
 // Pure path helpers with no Obsidian imports: Orbit Sync's engine, the agent bridge and Node tests use them as well.
 
-const LEGACY_ROOT = "Agent/collaboration", ROOT = "collaboration", MARKER = `${ROOT}/store.json`, LAYOUTS = Object.freeze([1, 2]);
+const LEGACY_ROOT = "Agent/collaboration", ROOT = "collaboration", LAYOUTS = Object.freeze([1, 2]);
+// The store root's spelling in this vault (Orbit Collab 0.1.0). Stage 2 of TeamHub's restructure renames collaboration/ to
+// Collaboration/ (a case-only rename by the maintainer's agent), and a device may keep the old spelling on disk for a while,
+// so code never assumes one: the root is the vault root's child whose name is "collaboration" without regard to case
+// (resolveStoreRoot), else "collaboration", which every build before 0.1.0 reads. Paths are compared with the first
+// segment case-insensitive (within below); exact lookups (Obsidian's index, writes) use the resolved spelling.
+// Nothing in code renames the folder, and store.json keeps its schema.
+let rootName = ROOT;
+const lowerRoot = ROOT.toLowerCase();
+// The root spelling for a vault root's child names (plugins: vault-paths.rootNames(app); Node: fs.readdirSync(vaultRoot)).
+function resolveStoreRoot(names) {
+  for (const name of names || []) if (typeof name === "string" && name.toLowerCase() === lowerRoot) return name;
+  return ROOT;
+}
+// Sets this copy's root spelling; returns whether it changed. Only case variants of "collaboration" are accepted.
+function setStoreRoot(name) {
+  if (typeof name !== "string" || name.toLowerCase() !== lowerRoot) throw new Error(`Invalid Orbit store root ${name}.`);
+  const changed = name !== rootName; rootName = name; return changed;
+}
+const storeRootName = () => rootName;
+// The names of an Obsidian vault root's children, without touching the disk.
+const childNames = app => { try { const children = app?.vault?.getRoot?.()?.children; return Array.isArray(children) ? children.map(child => child?.name) : []; } catch { return []; } };
+// Follows the vault's spelling from Obsidian's index; returns whether it changed.
+function followRoot(app) { const names = childNames(app); return names.length ? setStoreRoot(resolveStoreRoot(names)) : false; }
+const markerPath = () => `${rootName}/store.json`;
 // Every place in the store by key: [layout 1, layout 2], relative to the layout's root. Folders have no trailing slash.
 const PLACES = Object.freeze({
   readme: ["README.md", "README.md"],
@@ -8300,6 +8427,12 @@ const PLACES = Object.freeze({
   index: ["index", "state/index"],
   conflicts: ["conflicts", "state/conflicts"],
   reports: ["reports", "reports"],
+  // Diagnostics (diagnostics.js, from Orbit Collab 0.1.0): <place>/<YYYY-MM>/<login>--<device>.jsonl, one JSONL file per
+  // device and month, appended by that device's Identity. Builds before 0.1.0 never read this folder.
+  diagnostics: ["diagnostics", "log/diagnostics"],
+  // The store catalog (store-catalog.js, from Orbit Collab 0.1.0): a machine-readable map of these places for agents,
+  // written by the maintainers' devices when it differs. Builds before 0.1.0 never read it.
+  catalog: ["catalog.json", "catalog.json"],
 });
 // The group folders of layout 2, each with its README, in the order the store's README lists them.
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
@@ -8308,10 +8441,30 @@ const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
 const MONTHLY = Object.freeze(["events", "history", "admin", "documents"]);
 const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
-const within = (path, folder) => typeof path === "string" && (path === folder || path.startsWith(`${folder}/`));
+// Whether `path` is `folder` or inside it. A layout 2 store path compares its first segment without regard to case, so
+// collaboration/x and Collaboration/x are the same place; everything else compares exactly.
+function within(path, folder) {
+  if (typeof path !== "string" || typeof folder !== "string") return false;
+  if (path === folder || path.startsWith(`${folder}/`)) return true;
+  const cut = folder.indexOf("/"), top = cut < 0 ? folder : folder.slice(0, cut);
+  if (top.toLowerCase() !== lowerRoot || path.slice(0, top.length).toLowerCase() !== lowerRoot) return false;
+  const rest = path.slice(top.length), wanted = folder.slice(top.length);
+  return rest === wanted || rest.startsWith(`${wanted}/`);
+}
+// The same path with a layout 2 store root spelled the canonical way ("collaboration"), for comparisons with fixed patterns.
+function canonicalPath(path) {
+  if (typeof path !== "string" || path.slice(0, lowerRoot.length).toLowerCase() !== lowerRoot || (path.length > lowerRoot.length && path[lowerRoot.length] !== "/")) return path;
+  return `${ROOT}${path.slice(lowerRoot.length)}`;
+}
+// `built` (a store path) with the root segment spelled like `path`'s, so a path read from Git compares with one built here.
+function spelledLike(path, built) {
+  if (typeof path !== "string" || typeof built !== "string") return built;
+  const top = path.split("/")[0];
+  return top.toLowerCase() === lowerRoot && built.slice(0, lowerRoot.length).toLowerCase() === lowerRoot ? `${top}${built.slice(lowerRoot.length)}` : built;
+}
 function rootOf(layout) {
   if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
-  return layout === 2 ? ROOT : LEGACY_ROOT;
+  return layout === 2 ? rootName : LEGACY_ROOT;
 }
 // The full vault path of a place in a layout.
 function storePath(layout, key) {
@@ -8340,13 +8493,20 @@ const monthFolder = name => MONTH.test(String(name || ""));
 // The layout a vault uses, from Obsidian's vault index (synchronous; plugins call it after the vault loaded).
 function layoutOf(app) {
   try {
-    const file = app?.vault?.getAbstractFileByPath?.(MARKER);
+    followRoot(app);
+    const file = app?.vault?.getAbstractFileByPath?.(markerPath());
     return file && file.extension === "json" ? 2 : 1;
   } catch { return 1; }
 }
 // The same from the adapter (asynchronous; for code that runs before the vault index, and for Node adapters).
-async function layoutAt(adapter) {
-  try { return (await adapter.exists(MARKER)) ? 2 : 1; } catch { return 1; }
+// `names` (the vault root's children) sets the root spelling first; without them the adapter lists the vault root.
+async function layoutAt(adapter, names = null) {
+  try {
+    let list = names;
+    if (!list && typeof adapter?.list === "function") { try { const listing = await adapter.list(""); list = [...(listing?.folders || []), ...(listing?.files || [])].map(path => String(path).split("/").filter(Boolean).at(-1)); } catch { list = null; } }
+    if (list && list.length) setStoreRoot(resolveStoreRoot(list));
+    return (await adapter.exists(markerPath())) ? 2 : 1;
+  } catch { return 1; }
 }
 // Whether a path lies inside the store, in either layout (both may exist while a vault moves).
 function inStore(path) { return within(path, LEGACY_ROOT) || within(path, ROOT); }
@@ -8377,7 +8537,7 @@ function placeOf(path) {
 function migratedPath(legacyPath, at = "") {
   const place = placeOf(legacyPath);
   if (!place || place.layout !== 1) return "";
-  if (!place.key) return `${ROOT}/${place.rest}`;
+  if (!place.key) return `${rootOf(2)}/${place.rest}`;
   const base = storePath(2, place.key);
   if (!place.rest) return base;
   if (MONTHLY.includes(place.key) && /^[^/]+\.json$/.test(place.rest) && place.rest !== "README.json") {
@@ -8402,7 +8562,7 @@ const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, ext
 // folder of a monthly place. Returns the file name (`<id>.<extension>`) or "".
 function recordName(key, path) {
   const base = place(key);
-  if (typeof path !== "string" || !path.startsWith(`${base}/`)) return "";
+  if (typeof path !== "string" || path === base || !within(path, base)) return "";
   const rest = path.slice(base.length + 1), parts = rest.split("/");
   if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
   return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
@@ -8428,19 +8588,24 @@ function recordFile(app, key, id, extension = "json") {
 async function initLayout(app) {
   // Obsidian's index answers at once when it already lists the marker; the adapter confirms it.
   setLayout(layoutOf(app));
-  setLayout(await layoutAt(app?.vault?.adapter));
+  const names = childNames(app);
+  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
   return active;
 }
 function watchLayout(plugin, onSwitch = null) {
   const app = plugin.app;
   let checking = Promise.resolve();
   const check = () => (checking = checking.then(async () => {
-    if (!setLayout(await layoutAt(app?.vault?.adapter))) return;
+    const before = rootName, names = childNames(app);
+    const layoutChanged = setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
+    if (!layoutChanged && before === rootName) return;
     try { await onSwitch?.(active); } catch (error) { console.error("Orbit: switching the store layout", error); }
   }));
   plugin.layoutCheck = check;
+  // The marker appearing or going, or the store root itself renamed (a case-only rename in stage 2), checks again.
+  const relevant = path => typeof path === "string" && (path.toLowerCase() === `${lowerRoot}/store.json` || path.toLowerCase() === lowerRoot);
   if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") for (const name of ["create", "delete", "rename"]) {
-    plugin.registerEvent(app.vault.on(name, (file, old) => { if (file?.path === MARKER || old === MARKER) void check(); }));
+    plugin.registerEvent(app.vault.on(name, (file, old) => { if (relevant(file?.path) || relevant(old)) void check(); }));
   }
   return check;
 }
@@ -8449,8 +8614,11 @@ async function followLayout(plugin, onSwitch = null) {
   return initLayout(plugin.app);
 }
 
-module.exports = { LEGACY_ROOT, ROOT, MARKER, LAYOUTS, PLACES, GROUPS, MONTHLY, rootOf, storePath, storePaths, monthOf, recordPath, monthFolder,
+module.exports = { LEGACY_ROOT, ROOT, LAYOUTS, resolveStoreRoot, setStoreRoot, storeRootName, followRoot, markerPath, canonicalPath, spelledLike, within, PLACES, GROUPS, MONTHLY, rootOf, storePath, storePaths, monthOf, recordPath, monthFolder,
   layoutOf, layoutAt, inStore, inLayout, placeOf, migratedPath, currentLayout, setLayout, storeRoot, place, recordAt, recordName, recordFile, initLayout, watchLayout, followLayout };
+// The marker as this vault spells the root, read at access time (`const { MARKER } = require(...)` keeps the spelling
+// it read; call markerPath() instead).
+Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: true });
 
 },
 "orbit-collab-core/document-metadata.js": (module, exports) => {
@@ -9553,7 +9721,9 @@ function gitIgnores(base, paths) {
 }
 
 class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null }) {
+  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null, logger = null }) {
+    // Diagnostics (diagnostics.js): journal loads are timed; a load that fails is recorded once per message.
+    this.logger = logger;
     this.adapter = adapter;
     this.actor = actor;
     // The team's admins (Identity: its maintainers); without them nobody is an admin. `adminReady` (0.0.9) is accepted
@@ -9679,6 +9849,11 @@ class Journal {
     return run;
   }
   async loadOnce() {
+    const span = this.logger?.span?.("journal.load");
+    try { return await this.loadInner(); }
+    finally { span?.end({ events: this.loose?.size ?? 0 }); }
+  }
+  async loadInner() {
     const errors = [], load = ++this.loads;
     const purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), notes = [], adminReceipts = new Map();
     // The team settings decide which tie-break flags count, so a change of them projects the flags again.
@@ -9722,6 +9897,8 @@ class Journal {
       this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature, notes: next.notes };
     }
     if (signature !== this.signature) { this.signature = signature; this.onChange(); }
+    const failure = errors.length ? errors[0].message : "";
+    if (failure !== this.loggedFailure) { this.loggedFailure = failure; if (failure) this.logger?.warn?.("journal.load-failed", { count: errors.length, path: errors[0].path, error: failure }); }
     if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
   }
   // Stat of a file without reading it: Obsidian's index when given, else the adapter's stat, else undefined.
@@ -11654,9 +11831,14 @@ function movesOf(commits) {
   return moves;
 }
 
+// The logger of the plugin whose bundle holds this copy of the module (every plugin bundles its own copy).
+let gitLogger = null;
+function useGitLogger(logger) { gitLogger = logger || null; }
 class GitHistory {
-  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576 } = {}) {
-    this.root = root; this.gitPath = gitPath; this.execFile = execFile; this.spawn = spawn;
+  // `logger` (diagnostics.js; by default the one this bundle set with useGitLogger) times each Git command (perf
+  // "git.<command>") and records failures.
+  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576, logger = gitLogger } = {}) {
+    this.root = root; this.gitPath = gitPath; this.execFile = execFile; this.spawn = spawn; this.logger = logger;
     this.timeout = Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 15000;
     this.maxBlob = Number.isSafeInteger(maxBlob) && maxBlob >= 0 ? maxBlob : 1048576;
     this.children = new Set(); this.disposed = false;
@@ -11671,8 +11853,13 @@ class GitHistory {
     return new Promise((resolve, reject) => {
       try { this.ready(); } catch (error) { reject(error); return; }
       let child = null;
+      const started = Date.now();
       const done = (error, stdout, stderr) => {
         if (child) this.children.delete(child);
+        if (this.logger) {
+          this.logger.perf?.(`git.${args[0]}`, Date.now() - started);
+          if (error && !(Number.isInteger(error.code) && codes.includes(error.code)) && !this.disposed) this.logger.warn?.("git.failed", { command: args[0], code: error.code ?? null, signal: error.signal ?? null });
+        }
         if (this.disposed) return reject(disposedError());
         const output = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? ""));
         if (!error) return resolve({ code: 0, stdout: output });
@@ -11945,9 +12132,26 @@ async function gitBinary(app) {
   } catch { return "git"; }
 }
 
+// Watches the repository's HEAD and current branch ref and calls onChange when either moves. One poller per repository
+// serves every plugin of the app (0.1.0: Identity's moves, Comments and Notify each watched on their own before): it lives
+// on globalThis under a versioned key, and the last unsubscribe stops it. While the window is hidden (document.hidden)
+// it does not poll; it checks at once when the window shows again. Returns the unsubscribe function.
+const HEAD_WATCHERS = "__orbitHeadWatchers1";
 function watchHead({ root, fs: files = fs, interval = 2000, onChange }) {
+  const period = Number.isFinite(interval) && interval >= 100 ? interval : 2000;
+  // A custom fs (tests) gets a watcher of its own.
+  const shared = files === fs ? (globalThis[HEAD_WATCHERS] ||= new Map()) : null;
+  let watcher = shared?.get(root);
+  if (!watcher) {
+    watcher = headPoller({ root, files, interval: period, onStop: () => shared?.delete(root) });
+    shared?.set(root, watcher);
+  }
+  return watcher.subscribe(onChange, period);
+}
+function headPoller({ root, files, interval, onStop }) {
   const io = files.promises || { stat: async file => files.statSync(file), readFile: async (file, encoding) => files.readFileSync(file, encoding) };
-  let stopped = false, busy = false, last = null;
+  let stopped = false, busy = false, last = null, timer = null, period = interval;
+  const subscribers = new Set();
   const read = async file => { try { return await io.readFile(file, "utf8"); } catch { return null; } };
   const stat = async file => { try { const info = await io.stat(file); return `${info.mtimeMs}:${info.size}`; } catch { return "-"; } };
   const gitDir = async () => {
@@ -11961,30 +12165,52 @@ function watchHead({ root, fs: files = fs, interval = 2000, onChange }) {
   const signature = async () => {
     const dir = await gitDir();
     if (!dir) return "none";
-    const common = await read(paths.join(dir, "commondir")), shared = common?.trim() ? paths.resolve(dir, common.trim()) : dir;
+    const common = await read(paths.join(dir, "commondir")), sharedDir = common?.trim() ? paths.resolve(dir, common.trim()) : dir;
     const headFile = paths.join(dir, "HEAD"), head = await read(headFile), ref = /^ref:\s*(\S+)\s*$/.exec(head || "")?.[1];
     const parts = [dir, await stat(headFile), head];
-    if (ref && safeRef(ref)) for (const folder of new Set([dir, shared])) { const file = paths.join(folder, ...ref.split("/")); parts.push(await stat(file), await read(file)); }
-    parts.push(await stat(paths.join(shared, "packed-refs")), await stat(paths.join(shared, "reftable", "tables.list")));
+    if (ref && safeRef(ref)) for (const folder of new Set([dir, sharedDir])) { const file = paths.join(folder, ...ref.split("/")); parts.push(await stat(file), await read(file)); }
+    parts.push(await stat(paths.join(sharedDir, "packed-refs")), await stat(paths.join(sharedDir, "reftable", "tables.list")));
     return JSON.stringify(parts);
   };
+  const hidden = () => { try { return typeof document !== "undefined" && document.hidden === true && last !== null; } catch { return false; } };
   const tick = async () => {
-    if (busy || stopped) return;
+    if (busy || stopped || hidden()) return;
     busy = true;
     try {
       const next = await signature();
       if (stopped) return;
       const changed = last !== null && next !== last; last = next;
-      if (changed) { try { const result = onChange?.(); if (typeof result?.catch === "function") result.catch(() => {}); } catch { /* The watcher never throws. */ } }
+      if (changed) for (const listener of [...subscribers]) {
+        try { const result = listener?.(); if (typeof result?.catch === "function") result.catch(() => {}); } catch { /* The watcher never throws. */ }
+      }
     } catch { /* The watcher never throws. */ } finally { busy = false; }
   };
-  const timer = setInterval(() => { void tick(); }, Number.isFinite(interval) && interval >= 100 ? interval : 2000);
-  timer?.unref?.();
+  const visible = () => { try { if (!document.hidden) void tick(); } catch { /* No document. */ } };
+  const start = () => {
+    if (timer) clearInterval(timer);
+    timer = setInterval(() => { void tick(); }, period);
+    timer?.unref?.();
+  };
+  try { if (typeof document !== "undefined") document.addEventListener("visibilitychange", visible); } catch { /* No document. */ }
+  start();
   void tick();
-  return () => { stopped = true; clearInterval(timer); };
+  return {
+    subscribe(listener, wanted) {
+      subscribers.add(listener);
+      if (wanted < period) { period = wanted; start(); }
+      let done = false;
+      return () => {
+        if (done) return;
+        done = true; subscribers.delete(listener);
+        if (subscribers.size) return;
+        stopped = true; clearInterval(timer); onStop?.();
+        try { if (typeof document !== "undefined") document.removeEventListener("visibilitychange", visible); } catch { /* No document. */ }
+      };
+    },
+  };
 }
 
-module.exports = { GitHistory, gitBinary, watchHead, movesOf, parseRawLog, RENAME_LIMIT };
+module.exports = { GitHistory, gitBinary, useGitLogger, watchHead, movesOf, parseRawLog, RENAME_LIMIT };
 
 },
 "orbit-decisions/src/editing.js": (module, exports) => {
@@ -17761,6 +17987,284 @@ function manages(api, decision, actor) {
   return Boolean(actor) && Boolean(decision) && (decision.values?.owner === actor || adminAccess(api, actor).admin);
 }
 module.exports = { adminAccess, manages };
+
+},
+"orbit-collab-core/schedule.js": (module, exports) => {
+"use strict";
+// Coalescing helpers for views (Orbit Collab 0.1.0). One store change fires several workspace events (orbit-collab,
+// orbit-workspace, orbit-identity …); a view that redraws on each of them redraws several times for one change. A
+// frame-batched callback runs once in the next animation frame however often it is called before then. While the window is
+// hidden, frames do not run, so the call waits on a slow timer instead (views in a pop-out window still follow).
+const HIDDEN_DELAY_MS = 1000, FALLBACK_MS = 16;
+
+function hiddenWindow(win) { try { return win?.document?.hidden === true; } catch { return false; } }
+
+// frameBatched(fn, getWindow?) returns call(); call.cancel() drops a pending run and call.flush() runs it now.
+function frameBatched(fn, getWindow = null) {
+  let frame = null, timer = null, win = null;
+  const clear = () => {
+    if (frame !== null) { try { win?.cancelAnimationFrame?.(frame); } catch { /* Closed window. */ } frame = null; }
+    if (timer !== null) { clearTimeout(timer); timer = null; }
+  };
+  const run = () => { clear(); fn(); };
+  const call = () => {
+    if (frame !== null || timer !== null) return;
+    win = (typeof getWindow === "function" ? getWindow() : null) || (typeof window !== "undefined" ? window : null);
+    if (win && typeof win.requestAnimationFrame === "function" && !hiddenWindow(win)) frame = win.requestAnimationFrame(run);
+    else timer = setTimeout(run, win && hiddenWindow(win) ? HIDDEN_DELAY_MS : FALLBACK_MS);
+  };
+  call.cancel = clear;
+  call.flush = () => { if (frame !== null || timer !== null) run(); };
+  call.pending = () => frame !== null || timer !== null;
+  return call;
+}
+
+module.exports = { frameBatched, hiddenWindow };
+
+},
+"orbit-collab-core/diagnostics.js": (module, exports) => {
+"use strict";
+// Structured diagnostics that agents can read (Orbit Collab 0.1.0). Every suite plugin reports errors, warnings and slow
+// operations as JSON objects, one per line (JSONL), so an agent can find a defect or a slow path across all devices with
+// one filter instead of a member's description.
+//
+// One sink per Obsidian app (`app.orbitDiagnostics`) collects the records of every suite plugin. Each plugin bundles its
+// own copy of this module, so the sink is a plain versioned object that any copy can use. The sink keeps the last records
+// in memory (a ring that `recent()` returns) and hands the records worth keeping to a writer that the store's owner
+// (Orbit Identity) configures; until then they wait in memory. The writer appends them to
+// <store>/log/diagnostics/<YYYY-MM>/<login>--<device>.jsonl: one file per device and month, one writer per file, so Git
+// merges never meet two writers.
+//
+// Record (JSONL, schema v1):
+//   {"v":1,"ts":"2026-11-09T04:00:00.000Z","login":"yhyfhgs","device":"dd0a0f1d","plugin":"orbit-sync",
+//    "build":"0.0.9+2026.11.09-dev.4","level":"perf","event":"sync.cycle","ms":312,"data":{"phase":"merge"}}
+// Levels: error and warn are always kept; perf is kept when it took at least `slowMs` (250 ms by default) and otherwise
+// counted in the `perf.summary` record of the next flush; info stays in memory unless `keep: true`.
+// Privacy: callers MUST NOT pass note text, front matter values, tokens or e-mail addresses. Vault paths, counts, timings,
+// error names, messages and stacks are allowed. Strings are cut to 300 characters (messages 500, stacks 2000).
+
+const SINK_VERSION = 1;
+const LEVELS = Object.freeze(["error", "warn", "perf", "info"]);
+const DEFAULTS = Object.freeze({
+  slowMs: 250, // a perf record at or above this many milliseconds is kept on its own
+  ringSize: 500, // records kept in memory for recent()
+  flushMs: 30 * 60 * 1000, // regular flush while records wait
+  urgentMs: 60 * 1000, // flush this soon after an error or a warning
+  maxPerFlush: 200, // records written per flush; the rest is counted in one "diagnostics.dropped" record
+  maxPending: 1000, // records waiting for a writer; older ones are dropped first
+});
+const MAX_STRING = 300, MAX_MESSAGE = 500, MAX_STACK = 2000, MAX_DEPTH = 3, MAX_ITEMS = 20, MAX_KEYS = 30;
+
+const now = () => Date.now();
+const iso = time => new Date(time).toISOString();
+const monthOf = time => iso(time).slice(0, 7);
+const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}…` : value);
+
+// A JSON-safe copy of `value` within the size limits above.
+function clean(value, depth = 0) {
+  if (value === null || value === undefined) return value === null ? null : undefined;
+  if (typeof value === "string") return cut(value, MAX_STRING);
+  if (typeof value === "number") return Number.isFinite(value) ? value : String(value);
+  if (typeof value === "boolean") return value;
+  if (value instanceof Error) return errorFields(value);
+  if (depth >= MAX_DEPTH) return Array.isArray(value) ? `[${value.length} items]` : "{…}";
+  if (Array.isArray(value)) {
+    const items = value.slice(0, MAX_ITEMS).map(item => clean(item, depth + 1));
+    if (value.length > MAX_ITEMS) items.push(`… ${value.length - MAX_ITEMS} more`);
+    return items;
+  }
+  if (typeof value === "object") {
+    const result = {};
+    for (const [key, item] of Object.entries(value).slice(0, MAX_KEYS)) {
+      const copy = clean(item, depth + 1);
+      if (copy !== undefined) result[cut(key, 60)] = copy;
+    }
+    return result;
+  }
+  return cut(String(value), MAX_STRING);
+}
+function errorFields(error) {
+  if (!error || typeof error !== "object") return { message: cut(String(error), MAX_MESSAGE) };
+  const fields = { name: cut(String(error.name || "Error"), 60), message: cut(String(error.message || ""), MAX_MESSAGE) };
+  if (error.code !== undefined) fields.code = cut(String(error.code), 60);
+  if (typeof error.stack === "string") fields.stack = cut(error.stack, MAX_STACK);
+  return fields;
+}
+
+// The shared sink of an app, created by the first plugin that asks for it.
+function sinkOf(app) {
+  const holder = app && typeof app === "object" ? app : null;
+  const existing = holder?.orbitDiagnostics;
+  if (existing && existing.version === SINK_VERSION) return existing;
+  const sink = createSink();
+  if (holder && !existing) {
+    try { Object.defineProperty(holder, "orbitDiagnostics", { value: sink, configurable: true, writable: true }); }
+    catch { holder.orbitDiagnostics = sink; }
+  }
+  return sink;
+}
+
+function createSink(options = {}) {
+  const settings = { ...DEFAULTS, ...options };
+  const ring = [], pending = [], summary = new Map(), plugins = new Set();
+  let writer = null, identity = { login: "", device: "" }, timer = null, timerAt = 0, flushing = null, dropped = 0;
+  let counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, dropped: 0 };
+
+  function schedule(delay) {
+    if (!writer || !pending.length && !summary.size) return;
+    const at = now() + delay;
+    if (timer && timerAt <= at) return;
+    if (timer) clearTimeout(timer);
+    timerAt = at;
+    timer = setTimeout(() => { timer = null; timerAt = 0; void sink.flush(); }, delay);
+    timer?.unref?.();
+  }
+  function remember(record) {
+    ring.push(record);
+    if (ring.length > settings.ringSize) ring.splice(0, ring.length - settings.ringSize);
+  }
+  function keep(record) {
+    pending.push(record);
+    if (pending.length > settings.maxPending) { dropped += pending.length - settings.maxPending; pending.splice(0, pending.length - settings.maxPending); }
+  }
+  function count(event, ms) {
+    const entry = summary.get(event) || { n: 0, total: 0, max: 0 };
+    entry.n += 1; entry.total += ms; entry.max = Math.max(entry.max, ms);
+    summary.set(event, entry);
+  }
+
+  const sink = {
+    version: SINK_VERSION,
+    settings,
+    // Adds one record. `record` holds plugin, build, level, event and optionally ms, data and keep.
+    push(record) {
+      const level = LEVELS.includes(record?.level) ? record.level : "info";
+      const time = now();
+      const entry = { v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
+        plugin: cut(String(record?.plugin || "orbit"), 40), build: record?.build ? cut(String(record.build), 64) : undefined,
+        level, event: cut(String(record?.event || "event"), 80) };
+      if (Number.isFinite(record?.ms)) entry.ms = Math.round(record.ms);
+      if (record?.data !== undefined) entry.data = clean(record.data);
+      counts[level] += 1;
+      remember(entry);
+      if (level === "error" || level === "warn") { keep(entry); schedule(settings.urgentMs); }
+      else if (level === "perf") {
+        if (entry.ms >= settings.slowMs) { keep(entry); schedule(settings.flushMs); }
+        else count(entry.event, entry.ms || 0);
+      } else if (record?.keep) { keep(entry); schedule(settings.flushMs); }
+      return entry;
+    },
+    // The store's owner tells the sink who this device is and how to append lines for a month:
+    // write(month, text) appends `text` (JSONL lines, each ending in "\n") to that month's file of this device.
+    configure({ login, device, write } = {}) {
+      identity = { login: typeof login === "string" ? login : "", device: typeof device === "string" ? device.slice(0, 8) : "" };
+      writer = typeof write === "function" ? write : null;
+      for (const entry of pending) { entry.login ??= identity.login || undefined; entry.device ??= identity.device || undefined; }
+      schedule(settings.urgentMs);
+    },
+    configured() { return !!writer; },
+    attach(plugin) { plugins.add(String(plugin)); },
+    // The last plugin that detaches flushes what waits; the sink stays for the next one.
+    async detach(plugin) {
+      plugins.delete(String(plugin));
+      if (!plugins.size) { if (timer) clearTimeout(timer); timer = null; timerAt = 0; await sink.flush(); }
+    },
+    // Writes the waiting records (and the perf summary) through the writer. Never throws.
+    async flush() {
+      if (flushing) return flushing;
+      if (!writer || !pending.length && !summary.size && !dropped) return 0;
+      flushing = (async () => {
+        const batch = pending.splice(0, settings.maxPerFlush);
+        if (pending.length) { dropped += pending.length; pending.length = 0; }
+        const time = now();
+        if (summary.size) {
+          const data = {};
+          for (const [event, entry] of summary) data[event] = { n: entry.n, total: Math.round(entry.total), max: Math.round(entry.max) };
+          summary.clear();
+          batch.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
+            plugin: "orbit", level: "perf", event: "perf.summary", data: clean(data) });
+        }
+        if (dropped) {
+          batch.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
+            plugin: "orbit", level: "warn", event: "diagnostics.dropped", data: { count: dropped } });
+          counts.dropped += dropped; dropped = 0;
+        }
+        const byMonth = new Map();
+        for (const entry of batch) {
+          const month = monthOf(Date.parse(entry.ts) || time);
+          byMonth.set(month, `${byMonth.get(month) || ""}${JSON.stringify(entry)}\n`);
+        }
+        let written = 0;
+        for (const [month, text] of byMonth) {
+          try { await writer(month, text); written += text.split("\n").length - 1; }
+          catch (error) { remember({ v: 1, ts: iso(now()), plugin: "orbit", level: "warn", event: "diagnostics.write-failed", data: errorFields(error) }); }
+        }
+        counts.written += written;
+        return written;
+      })();
+      try { return await flushing; } finally { flushing = null; }
+    },
+    // The newest records in memory, newest last. filter: { level, plugin, event (prefix), since (ISO) }.
+    recent(limit = 100, filter = {}) {
+      const since = filter.since ? Date.parse(filter.since) : NaN;
+      const rows = ring.filter(entry => (!filter.level || entry.level === filter.level)
+        && (!filter.plugin || entry.plugin === filter.plugin)
+        && (!filter.event || entry.event.startsWith(filter.event))
+        && (!Number.isFinite(since) || Date.parse(entry.ts) >= since));
+      return rows.slice(-Math.max(1, Math.min(Number(limit) || 100, settings.ringSize)));
+    },
+    stats() { return { ...counts, pending: pending.length, summarized: summary.size, plugins: [...plugins], configured: !!writer }; },
+  };
+  return sink;
+}
+
+// A plugin's logger. `build` is the suite build this plugin reports (Identity's `<version>+<BUILD>`, else the manifest version).
+function createLogger(app, { plugin, build } = {}) {
+  const sink = sinkOf(app), name = String(plugin || "orbit");
+  sink.attach(name);
+  const push = (level, event, extra = {}) => sink.push({ plugin: name, build, level, event, ...extra });
+  const logger = {
+    sink,
+    info(event, data, { keep = false } = {}) { return push("info", event, { data, keep }); },
+    warn(event, data) { return push("warn", event, { data }); },
+    error(event, error, data) { return push("error", event, { data: data === undefined ? { error: errorFields(error) } : { ...clean(data), error: errorFields(error) } }); },
+    perf(event, ms, data) { return push("perf", event, { ms, data }); },
+    // Measures from now until end(); returns the elapsed milliseconds.
+    span(event, data) {
+      const start = typeof performance !== "undefined" && performance.now ? performance.now() : now();
+      let ended = false;
+      return {
+        end(extra) {
+          if (ended) return 0;
+          ended = true;
+          const stop = typeof performance !== "undefined" && performance.now ? performance.now() : now();
+          const ms = stop - start;
+          push("perf", event, { ms, data: extra === undefined ? data : { ...(data || {}), ...extra } });
+          return ms;
+        },
+      };
+    },
+    // Runs `work` and records how long it took; an error is recorded and thrown again.
+    async time(event, work, data) {
+      const span = logger.span(event, data);
+      try { return await work(); }
+      catch (error) { logger.error(`${event}.failed`, error, data); throw error; }
+      finally { span.end(); }
+    },
+    async dispose() { await sink.detach(name); },
+  };
+  return logger;
+}
+
+// The path of a device's diagnostics file for a month, relative to the store's log folder: diagnostics/<YYYY-MM>/<login>--<device>.jsonl.
+function diagnosticsFile(month, login, device) {
+  if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
+  const who = String(login || "unknown").toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 39) || "unknown";
+  const id = String(device || "device").replace(/[^A-Za-z0-9-]/g, "").slice(0, 36) || "device";
+  return `diagnostics/${month}/${who}--${id}.jsonl`;
+}
+
+module.exports = { SINK_VERSION, LEVELS, DEFAULTS, sinkOf, createSink, createLogger, diagnosticsFile, errorFields, clean };
 
 }
 };
