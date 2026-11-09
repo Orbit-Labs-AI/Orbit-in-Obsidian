@@ -2,7 +2,7 @@
 
 const { Plugin, PluginSettingTab, Setting, Modal, Notice, TFolder, AbstractInputSuggest, setIcon, parseYaml } = require("obsidian");
 const { Journal, readIdentity, validLogin, safeNotePath, newId, validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT } = require("./core");
-const { LEGACY_ROOT, rootOf, markerPath, place, currentLayout, setLayout, layoutOf, watchLayout, inLayout } = require("../../orbit-collab-core/store-layout");
+const { LEGACY_ROOT, rootOf, markerPath, inStore, place, currentLayout, setLayout, layoutOf, watchLayout, inLayout } = require("../../orbit-collab-core/store-layout");
 const { moveStore, tidyLegacy, walk } = require("../../orbit-collab-core/store-move");
 const { reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { WorkspaceService, localDate } = require("../../orbit-collab-core/workspace");
@@ -20,10 +20,17 @@ const { DocumentLifecycle } = require("../../orbit-collab-core/document-lifecycl
 const properties = require("../../orbit-collab-core/properties");
 const textWidth = require("../../orbit-collab-core/text-width");
 const vaultPaths = require("../../orbit-collab-core/vault-paths");
+const { createLogger, sinkOf, diagnosticsFile } = require("../../orbit-collab-core/diagnostics");
+const { catalogOf, catalogText } = require("../../orbit-collab-core/store-catalog");
+// A device's diagnostics file stops growing at this size for the month; later records are counted, not written.
+const DIAGNOSTICS_MAX_BYTES = 4 * 1048576;
 const PRIORITY_LABELS = Object.freeze({ none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" });
 const PERMISSION_LABELS = Object.freeze({ team: "Team can edit", participants: "Participants only", owner: "Only the owner" });
 
-const POLL_MS = 5000;
+// Store changes (a pull, another plugin's write) refresh at once through vault events (0.1.0); the poll is a fallback for
+// what Obsidian does not index (the legacy .orbit-collab folder) and stops while the window is hidden. Before 0.1.0 the
+// journal, team and device files were listed every 5 s whether anything changed or not.
+const POLL_MS = 60000, STORE_EVENT_DELAY_MS = 400;
 // Settled history moves into packs once per session, about two minutes after the first refresh without diagnostics;
 // again under pressure (80 % of the active limit) or after a failed pass, at most hourly.
 const COMPACT_DELAY_MS = 120000, COMPACT_RETRY_MS = 3600000;
@@ -215,6 +222,9 @@ function diagnosticText(diagnostic) {
 class OrbitIdentityPlugin extends Plugin {
   async onload() {
     this.disposed = false;
+    // Structured diagnostics (diagnostics.js): one sink per app for every suite plugin; Identity gives it the writer.
+    this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-identity", build: this.suiteBuild() });
+    const loadSpan = this.logger.span("plugin.load");
     this.layoutStarted = false;
     this.actor = null;
     this.identityError = "";
@@ -259,6 +269,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.devices = new Map();
     this.journal = new Journal({
       adapter: this.app.vault.adapter,
+      logger: this.logger,
       team: () => this.team(),
       // Obsidian's file index tells whether a journal file changed, so a refresh reads only new or changed files.
       fileStat: path => this.app.vault.getAbstractFileByPath(path)?.stat,
@@ -406,9 +417,12 @@ class OrbitIdentityPlugin extends Plugin {
       menu.addItem((item) => item.setTitle(t("New attributed Markdown note"))
         .setIcon("file-plus-2").onClick(() => this.openNewNote(file.path)));
     }));
-    this.pollInterval = window.setInterval(() => { void this.backgroundRefresh(false); }, POLL_MS);
+    const hidden = () => { try { return window.document?.hidden === true; } catch { return false; } };
+    this.pollInterval = window.setInterval(() => { if (!hidden()) void this.backgroundRefresh(false); }, POLL_MS);
     this.registerInterval(this.pollInterval);
     this.registerDomEvent(window, "focus", () => { void this.backgroundRefresh(true); });
+    // Back from hidden: catch up once (the poll and the head watchers paused meanwhile).
+    if (window.document) this.registerDomEvent(window.document, "visibilitychange", () => { if (!hidden()) this.storeChanged(); });
     this.changed(true);
     this.app.workspace.onLayoutReady(() => {
       if (this.disposed || this.layoutStarted) return;
@@ -416,6 +430,7 @@ class OrbitIdentityPlugin extends Plugin {
       // Orbit Sync's role or policy changed: an open settings tab shows whether the team manages these settings.
       this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => { this.settingTab?.settingsChanged?.(); void this.refreshAdmins(); }));
       this.watchAdmins();
+      this.watchStore();
       this.startDocumentUi();
       this.textWidth?.start();
       this.watchTeamFiles();
@@ -439,9 +454,22 @@ class OrbitIdentityPlugin extends Plugin {
     void this.backgroundRefresh(true);
     // Orbit Comments (re)registers its provider on this event, also when it loaded before Identity.
     this.app.workspace.trigger("orbit-identity:loaded");
+    loadSpan.end();
   }
 
   suiteBuild() { return `${this.manifest?.version || "0.0.0"}+${BUILD}`; }
+
+  // A file of the store (either layout) created, changed, removed or renamed: one refresh shortly after, for all of them.
+  watchStore() {
+    const relevant = path => typeof path === "string" && inStore(path) && !path.endsWith(".md");
+    const changed = (file, oldPath) => { if (relevant(file?.path) || relevant(oldPath)) this.storeChanged(); };
+    for (const name of ["create", "modify", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, changed));
+  }
+  storeChanged() {
+    if (this.disposed) return;
+    window.clearTimeout(this.storeTimer);
+    this.storeTimer = window.setTimeout(() => { if (!this.disposed) void this.backgroundRefresh(false); }, STORE_EVENT_DELAY_MS);
+  }
 
   registerIdentityCommands() {
     this.addCommand({ id: "open-identity", name: t("Open identity and collaboration status"), callback: () => this.openOverview() });
@@ -638,8 +666,10 @@ class OrbitIdentityPlugin extends Plugin {
       this.backgroundError = "";
     } catch (error) {
       if (this.disposed) return;
-      // Periodic synchronization reports persistent state instead of toast floods.
-      this.backgroundError = messageOf(error);
+      // Periodic synchronization reports persistent state instead of toast floods; diagnostics record each new problem once.
+      const message = messageOf(error);
+      if (message !== this.backgroundError) this.logger?.warn("identity.refresh-failed", { error: message });
+      this.backgroundError = message;
     } finally {
       this.backgroundDepth -= 1;
       if (!this.disposed) this.changed();
@@ -1109,7 +1139,7 @@ class OrbitIdentityPlugin extends Plugin {
 
   // Records this device's build in devices/<login>--<device>.json when that file is missing or names another build: at
   // most once per session, login and build. The maintainer reads these records before switching on decision format 2.
-  async announceDevice() {
+  async recordDevice() {
     const actor = this.getActor();
     if (this.disposed || !actor || !this.layoutStarted) return;
     const device = this.deviceId(), build = this.suiteBuild();
@@ -1131,7 +1161,53 @@ class OrbitIdentityPlugin extends Plugin {
       this.setIssue("device", null);
     } catch (error) {
       this.setIssue("device", new Error(t("Orbit could not record which build this device runs: {error}", { error: messageOf(error) })));
+      this.logger?.error("device.record-failed", error);
     }
+  }
+  announceDevice() {
+    const run = this.recordDevice();
+    void run.then(() => this.configureDiagnostics()).catch(() => {});
+    return run;
+  }
+
+  // Once the store and this device are known: diagnostics go to <store>/log/diagnostics/<YYYY-MM>/<login>--<device>.jsonl
+  // (appended; one writer per file), and the maintainers' devices keep the store catalog current.
+  configureDiagnostics() {
+    const actor = this.getActor(), device = this.deviceId();
+    if (this.disposed || !actor || !device || !this.layoutStarted) return;
+    const key = `${actor}:${device}:${currentLayout()}:${rootOf(2)}`;
+    if (this.diagnosticsKey === key) return;
+    this.diagnosticsKey = key;
+    const sink = sinkOf(this.app), adapter = this.app.vault.adapter;
+    const write = async (month, text) => {
+      if (this.storeMoving) throw new Error("The store is moving; diagnostics wait for the next flush.");
+      const path = `${place("diagnostics")}/${diagnosticsFile(month, actor, device).slice("diagnostics/".length)}`;
+      assertPhysicalPath(adapter.getBasePath?.(), path);
+      const exists = await adapter.exists(path);
+      if (exists) {
+        const stat = typeof adapter.stat === "function" ? await adapter.stat(path) : null;
+        if (stat?.size > DIAGNOSTICS_MAX_BYTES) throw new Error("This month's diagnostics file is full.");
+        await adapter.append(path, text);
+      } else {
+        await this.ensureFolders(parentFolders(path));
+        await adapter.write(path, text);
+      }
+    };
+    sink.configure({ login: actor, device, write });
+    sink.orbitOwner = this;
+    void this.writeCatalog().catch(error => this.logger?.warn("catalog.write-failed", { error: messageOf(error) }));
+  }
+
+  // The store catalog (store-catalog.js) on the maintainers' devices, written only when its text differs.
+  async writeCatalog() {
+    const actor = this.getActor();
+    if (!actor || !this.isAdmin(actor) || this.storeMoving || this.disposed) return false;
+    const adapter = this.app.vault.adapter, path = place("catalog"), text = catalogText(currentLayout());
+    assertPhysicalPath(adapter.getBasePath?.(), path);
+    if (await adapter.exists(path) && await adapter.read(path) === text) return false;
+    await this.ensureFolders(parentFolders(path));
+    await adapter.write(path, text);
+    return true;
   }
 
   // Team settings and readiness records that Git or another device changed are read at once, not only at the next poll.
@@ -1406,6 +1482,25 @@ class OrbitIdentityPlugin extends Plugin {
       // The store layout ({ layout, ready, waiting, legacy, … }); store.migrate moves the store to layout 2 (the
       // tie-breaker only; waits for every member's 0.0.6 build unless force: true).
       case "store.status": return this.storeStatus();
+      // Diagnostics (diagnostics.js) of every suite plugin on this device: the newest records in memory, newest last,
+      // filtered by level, plugin, event prefix and ISO time; counts; and an immediate write of what waits.
+      case "diagnostics.recent": {
+        const filter = {};
+        for (const key of ["level", "plugin", "event", "since"]) if (args[key] !== undefined) {
+          if (typeof args[key] !== "string" || args[key].length > 200) throw new Error(t("diagnostics.recent takes limit, level, plugin, event and since."));
+          filter[key] = args[key];
+        }
+        if (args.limit !== undefined && !(Number.isInteger(args.limit) && args.limit >= 1 && args.limit <= 500)) throw new Error(t("diagnostics.recent takes limit, level, plugin, event and since."));
+        return sinkOf(this.app).recent(args.limit ?? 100, filter);
+      }
+      case "diagnostics.stats": {
+        const stats = sinkOf(this.app).stats(), month = new Date().toISOString().slice(0, 7);
+        // `file`: this device's diagnostics file of the current month (null until the writer is configured).
+        return { ...stats, file: stats.configured && this.diagnosticsKey ? `${place("diagnostics")}/${diagnosticsFile(month, this.getActor(), this.deviceId()).slice("diagnostics/".length)}` : null };
+      }
+      case "diagnostics.flush": return { written: await sinkOf(this.app).flush() };
+      // The store catalog: every place of the store with its path, format, schema, writer, retention and contents.
+      case "store.catalog": return catalogOf(currentLayout());
       case "store.migrate": return this.migrateStore(args);
       case "reminders.ack": return this.reminderService.acknowledge(args.id);
       case "reminders.open": {
@@ -1643,6 +1738,10 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   onunload() {
+    // Diagnostics that wait are written now through this plugin's writer, which is then taken off the shared sink.
+    const logger = this.logger, sink = logger?.sink;
+    if (sink) void sink.flush().catch(() => {}).finally(() => { if (sink.orbitOwner === this) { sink.orbitOwner = null; sink.configure({}); } });
+    void logger?.dispose().catch(() => {});
     this.disposed = true;
     this.reminderService?.dispose();
     // The registered provider dies with its host; a later unregister() from Orbit Comments is a no-op.
@@ -1655,6 +1754,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.api = undefined;
     this.identityRequested = false;
     if (this.pollInterval !== undefined) window.clearInterval(this.pollInterval);
+    if (this.storeTimer !== undefined) window.clearTimeout(this.storeTimer);
     if (this.teamTimer !== undefined) window.clearTimeout(this.teamTimer);
     if (this.adminTimer !== undefined) window.clearTimeout(this.adminTimer);
     if (this.tidyTimer !== undefined) window.clearTimeout(this.tidyTimer);

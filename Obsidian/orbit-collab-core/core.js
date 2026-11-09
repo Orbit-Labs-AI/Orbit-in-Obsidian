@@ -720,7 +720,9 @@ function gitIgnores(base, paths) {
 }
 
 class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null }) {
+  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null, logger = null }) {
+    // Diagnostics (diagnostics.js): journal loads are timed; a load that fails is recorded once per message.
+    this.logger = logger;
     this.adapter = adapter;
     this.actor = actor;
     // The team's admins (Identity: its maintainers); without them nobody is an admin. `adminReady` (0.0.9) is accepted
@@ -846,6 +848,11 @@ class Journal {
     return run;
   }
   async loadOnce() {
+    const span = this.logger?.span?.("journal.load");
+    try { return await this.loadInner(); }
+    finally { span?.end({ events: this.loose?.size ?? 0 }); }
+  }
+  async loadInner() {
     const errors = [], load = ++this.loads;
     const purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), notes = [], adminReceipts = new Map();
     // The team settings decide which tie-break flags count, so a change of them projects the flags again.
@@ -889,6 +896,8 @@ class Journal {
       this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature, notes: next.notes };
     }
     if (signature !== this.signature) { this.signature = signature; this.onChange(); }
+    const failure = errors.length ? errors[0].message : "";
+    if (failure !== this.loggedFailure) { this.loggedFailure = failure; if (failure) this.logger?.warn?.("journal.load-failed", { count: errors.length, path: errors[0].path, error: failure }); }
     if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
   }
   // Stat of a file without reading it: Obsidian's index when given, else the adapter's stat, else undefined.

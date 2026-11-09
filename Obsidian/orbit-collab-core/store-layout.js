@@ -8,7 +8,9 @@
 //     records/          what people open: tasks/ and tasks.base, decisions/, canvases/, releases/
 //     log/              the append-only log: events/<YYYY-MM>/, history/<YYYY-MM>/, packs/events/, packs/history/,
 //                       purged/, flags/, admin/<YYYY-MM>/ (admin receipts; layout 1: admin/), documents/<YYYY-MM>/
-//                       (document lifecycle records, from Orbit Collab 0.1.0; layout 1: documents/)
+//                       (document lifecycle records, from Orbit Collab 0.1.0; layout 1: documents/), diagnostics/<YYYY-MM>/
+//                       (JSONL diagnostics per device, from 0.1.0)
+//     catalog.json      a machine-readable map of the store for agents (from 0.1.0)
 //     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/
 //     reports/          agent run reports
 //
@@ -71,6 +73,12 @@ const PLACES = Object.freeze({
   index: ["index", "state/index"],
   conflicts: ["conflicts", "state/conflicts"],
   reports: ["reports", "reports"],
+  // Diagnostics (diagnostics.js, from Orbit Collab 0.1.0): <place>/<YYYY-MM>/<login>--<device>.jsonl, one JSONL file per
+  // device and month, appended by that device's Identity. Builds before 0.1.0 never read this folder.
+  diagnostics: ["diagnostics", "log/diagnostics"],
+  // The store catalog (store-catalog.js, from Orbit Collab 0.1.0): a machine-readable map of these places for agents,
+  // written by the maintainers' devices when it differs. Builds before 0.1.0 never read it.
+  catalog: ["catalog.json", "catalog.json"],
 });
 // The group folders of layout 2, each with its README, in the order the store's README lists them.
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);

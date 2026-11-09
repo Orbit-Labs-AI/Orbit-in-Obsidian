@@ -402,6 +402,12 @@ class WorkspaceService {
     }
   }
   async scanOnce() {
+    const span = this.plugin.logger?.span?.("workspace.scan");
+    try { return await this.scanSources(); }
+    catch (error) { this.plugin.logger?.warn?.("workspace.scan-failed", { error: error?.message }); throw error; }
+    finally { span?.end({ files: this.files.size, items: this.records.size }); }
+  }
+  async scanSources() {
     if (this.scopeError) throw new Error(this.scopeError);
     if (this.plugin.settingsTrusted === false) throw new Error("Local exclusions are unavailable; scanning is stopped.");
     const generation = this.scopeLoad || 0;

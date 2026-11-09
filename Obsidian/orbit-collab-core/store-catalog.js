@@ -1,0 +1,57 @@
+"use strict";
+// The store catalog (Orbit Collab 0.1.0): a machine-readable map of the collaboration store for agents. It names every
+// place of store-layout.js PLACES with its path, file format, schema version, writer, retention, whether Git shares it, and
+// what it holds, so an agent can find and read the records it needs without reading the code. The maintainers' devices
+// write it to <store>/catalog.json when its text differs (catalogText is deterministic: no times), and Identity's
+// `store.catalog` request returns it. Builds before 0.1.0 never read the file. Pure helpers with no Obsidian imports.
+const { PLACES, rootOf, storePath } = require("./store-layout");
+
+const CATALOG_SCHEMA = 1;
+// key: [format, schema, writer, retention, holds]. format: json | jsonl | md | canvas | base | folder. schema: the record
+// schema version a reader checks (0: not versioned). Every place is shared through Git; device-local files are listed
+// under `local`.
+const PLACE_INFO = Object.freeze({
+  readme: ["md", 0, "Identity (ensureStore), when missing", "kept", "The store's index page for people."],
+  scope: ["json", 1, "Board settings (workspace.configure)", "kept", "Watched and excluded folders and the optional roster source: {version, rosterSource, watchedFolders, excludedFolders, maxFiles, maxFileBytes}."],
+  team: ["json", 0, "Identity setTeam (team.set)", "kept", "Team settings: tie-breaker and decision format."],
+  members: ["json", 1, "Identity (roster scan), derived", "rewritten when the roster changes", "Login-only roster projection: {schema, source, sourceHash, members}."],
+  memberFolders: ["json", 1, "Identity (member folders), one file per login", "kept", "Member folder ownership maps and pending folder operations: <login>.json."],
+  tasks: ["md", 0, "Board and agents (task.*)", "kept", "Earlier single-task notes <uuid>.md (front matter orbit_kind: task)."],
+  tasksBase: ["base", 0, "Identity (ensureStore), when missing", "kept", "The Bases view of the task notes."],
+  decisions: ["md", 0, "Decisions", "kept", "Reference notes of decisions <uuid>.md; the definition lives in the journal."],
+  canvases: ["canvas", 0, "Board (Canvas export)", "kept", "Canvas snapshots <uuid>.canvas, one per export."],
+  releases: ["json", 1, "a maintainer, by hand, when a release is installed", "kept", "Release records <tool>-v<version>.json that give every member an update to-do."],
+  events: ["json", 1, "every plugin through Identity's journal", "packed after they settle", "Immutable journal events <uuid>.json in month folders <YYYY-MM>/ (layout 2): comments, decisions, ballots, members, views."],
+  history: ["json", 1, "Identity (index observations, action records)", "packed by the observing device after 30 days", "Append-only history records <uuid>.json in month folders: {schema, id, observedBy, at, action, actor, before, after, ids?, changes?, note}; changes: \"fields\" means before/after hold only the changed fields (0.1.0)."],
+  packs: ["json", 1, "Identity (journal packing)", "kept", "Immutable packs of settled journal topics: <uuid>.json (body) and <uuid>.index.json."],
+  historyPacks: ["json", 1, "Identity (history packing)", "kept", "Immutable packs of one device's settled history records: <uuid>.json (body) and <uuid>.index.json."],
+  purged: ["json", 1, "Identity (purge), removed by restore", "kept while the deletion holds", "Content-free deletion receipts <uuid>.json."],
+  flags: ["json", 1, "Identity (archive, tiebreak)", "kept while the flag holds", "Content-free record flags <uuid>.json."],
+  admin: ["json", 1, "Identity, when an admin writes in an owner's name", "kept", "Admin receipts <event-id>.json in month folders."],
+  documents: ["json", 1, "Identity (document lifecycle)", "kept", "Content-free document lifecycle records <id>.json in month folders: deletions, restorations, inferred moves."],
+  accounts: ["json", 1, "each device of the account, its own file", "entries expire by namespace (30-180 days)", "Account state <login>/<namespace>--<device>.json: read marks, archive, snoozes, receipts, open tabs."],
+  devices: ["json", 1, "Identity, one file per device", "rewritten when the device's build changes", "Device readiness records <login>--<device>.json: login, device, build, decision format, time."],
+  anchors: ["json", 1, "Comments, one file per device and topic", "removed by the device that owns it", "Anchor hints <topic>--<login>--<device>.json: where a comment's passage moved."],
+  index: ["json", 1, "Identity of builds before 0.1.0 only", "no longer written from 0.1.0 (the snapshot is device-local)", "Observed source snapshots <login>.json of builds before 0.1.0: {schema, observer, observedAt, scope, items, archived?}."],
+  conflicts: ["json", 1, "Orbit Sync (merge), removed by resolving", "kept until resolved", "Sync conflict records <uuid>.json: the other side of a passage both members changed."],
+  reports: ["md", 0, "agents", "kept", "Agent run reports."],
+  diagnostics: ["jsonl", 1, "Identity on each device, appended (diagnostics.js)", "one file per device and month; never rewritten", "Diagnostics <YYYY-MM>/<login>--<device>.jsonl: one JSON object per line {v, ts, login, device, plugin, build, level (error|warn|perf|info), event, ms?, data?}; no note text, tokens or e-mail addresses."],
+  catalog: ["json", CATALOG_SCHEMA, "Identity on the maintainers' devices, when it differs", "rewritten when the catalog changes", "This map of the store."],
+});
+// Device-local files that agents may meet on a member's machine (never in Git): <config>/plugins/<id>/...
+const LOCAL = Object.freeze([
+  { path: "<config>/plugins/orbit-identity/index/<login>.json", format: "json", schema: 1, holds: "This device's index snapshot (history baseline) of an observer, from 0.1.0: {schema, observer, observedAt, scope, items, archived?}." },
+  { path: "<config>/plugins/orbit-identity/history-entries.json", format: "json", schema: 1, holds: "This device's cache of history record entries, from 0.1.0: {schema, entries: {<file>: [id, at, action, items, taskId, observedBy]}}; rebuilt from the files when missing." },
+]);
+
+// The catalog for a layout: { schema, layout, root, places: [...], local: [...] }.
+function catalogOf(layout) {
+  const places = Object.keys(PLACES).map(key => {
+    const [format, schema, writer, retention, holds] = PLACE_INFO[key] || ["json", 0, "", "", ""];
+    return { key, path: storePath(layout, key), format, schema, writer, retention, shared: true, holds };
+  });
+  return { schema: CATALOG_SCHEMA, layout, root: rootOf(layout), places, local: LOCAL.map(entry => ({ ...entry, shared: false })) };
+}
+const catalogText = layout => `${JSON.stringify(catalogOf(layout), null, 2)}\n`;
+
+module.exports = { CATALOG_SCHEMA, PLACE_INFO, catalogOf, catalogText };
