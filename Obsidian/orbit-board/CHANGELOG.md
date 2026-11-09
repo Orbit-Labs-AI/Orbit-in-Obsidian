@@ -5,6 +5,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 ## Unreleased
 Toward Orbit Collab 0.1.0 (not released).
 
+- **Newest first.** The Tasks sort **Newest first** (`created`, the new default) lists tasks by when they were created (`createdAt`, else a timestamp rank, else the higher rank). New tasks also come first in **Manual order** (rank before every other), ties in every sort go newest first, **Recently updated** uses a member task's `updatedAt`, and Mentions sorted by **Title** put pages whose names begin with a date first, newest first. Builds before 0.1.0 read the `created` sort as unknown and show **Manual order**.
 - **Admins without the wait.** Admin actions on others' tasks, permissions and discussions no longer wait for members' updates; task History shows the admin, with the Admin chip, for changes written in the owner's name.
 
 ## 0.0.9 — 2026-10-29
