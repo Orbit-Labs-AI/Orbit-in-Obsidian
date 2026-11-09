@@ -393,7 +393,7 @@
   color: var(--text-on-accent);
 }
 
-/* The Records and AI audits and research buttons look pressed while their view is on. */
+/* The Logs and Agent docs buttons look pressed while their view is on. */
 .split-explorer-mode-button.is-active {
   background-color: var(--background-modifier-active-hover);
   color: var(--icon-color-active, var(--text-accent));
@@ -409,7 +409,7 @@
   padding: 0;
 }
 
-/* Records and AI audits listed in place are quieter than the folder's other items, with a small mark after the name; hover
+/* Logs and agent docs listed in place are quieter than the folder's other items, with a small mark after the name; hover
    and the open file keep Obsidian's colours. Nothing changes a row's height. */
 .split-explorer-record,
 .split-explorer-audit {
@@ -449,5 +449,27 @@
 
 .split-explorer-pane-mark.is-active {
   background-color: var(--background-modifier-active-hover);
+  color: var(--icon-color-active, var(--text-accent));
+}
+
+/* The unified view (per device): the tab groups that hold only the middle or the Agent pane are hidden, so Files, which
+   lists every top-level folder, fills the sidebar's height. Nothing is resized, collapsed or closed: the stored heights
+   and the shared layout stay as they are. The dividers between the sidebar's tab groups are hidden too, since dragging
+   one would measure the hidden panes as zero and store that; the sidebar's own width handle stays. */
+body.split-explorer-unified .mod-left-split .split-explorer-unified-hidden {
+  display: none !important;
+}
+
+body.split-explorer-unified .mod-left-split .workspace-tabs > .workspace-leaf-resize-handle {
+  display: none;
+}
+
+/* The switch between the split and the unified view sits in the sidebar's top tab row, after Files, Search and
+   Bookmarks, and looks like their icons; while the unified view is on, its icon has the accent colour. */
+.split-explorer-view-switch {
+  flex: 0 0 auto;
+}
+
+.split-explorer-view-switch.is-on .workspace-tab-header-inner-icon {
   color: var(--icon-color-active, var(--text-accent));
 }

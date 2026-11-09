@@ -55,6 +55,7 @@ function fixture({ paths = ["a.md", "X/"], frontmatter = {}, rules = [], history
     historyChanged() { this.historyCache = null; },
     saveData: async (settings) => { files.set("data.json", JSON.stringify(settings)); },
     refresh() { this.classifier.invalidate(); },
+    relist() { this.classifier.invalidate(); },
     setPending(file, section, expect, value) { this.classifier.pending.set(file, { section, expect, value }); this.classifier.invalidate(); },
     clearPending(file) { this.classifier.pending.delete(file); },
   });
