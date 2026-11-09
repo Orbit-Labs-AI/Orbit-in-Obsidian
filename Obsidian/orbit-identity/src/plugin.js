@@ -465,10 +465,16 @@ class OrbitIdentityPlugin extends Plugin {
     const changed = (file, oldPath) => { if (relevant(file?.path) || relevant(oldPath)) this.storeChanged(); };
     for (const name of ["create", "modify", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, changed));
   }
+  // The first event of a burst starts the timer and later ones join it (a steady trickle of writes must not hold the
+  // refresh back); events that arrive while a refresh runs start the next one after it.
   storeChanged() {
-    if (this.disposed) return;
-    window.clearTimeout(this.storeTimer);
-    this.storeTimer = window.setTimeout(() => { if (!this.disposed) void this.backgroundRefresh(false); }, STORE_EVENT_DELAY_MS);
+    if (this.disposed || this.storeTimer) return;
+    this.storeTimer = window.setTimeout(async () => {
+      this.storeTimer = null;
+      // A refresh in flight may have listed the folder before these files arrived: the next one starts after it.
+      if (this.refreshPromise) await this.refreshPromise.catch(() => {});
+      if (!this.disposed) void this.backgroundRefresh(false);
+    }, STORE_EVENT_DELAY_MS);
   }
 
   registerIdentityCommands() {
