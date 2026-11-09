@@ -12,7 +12,7 @@ const { mergeFile, copyPath, extension } = require("./merge");
 const layoutModule = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, currentLayout } = layoutModule;
 const { AGENT_FOLDERS, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
-const { isProtected, topOf, keptFolder } = require("./protection");
+const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 const markerPath = () => (typeof layoutModule.markerPath === "function" ? layoutModule.markerPath() : layoutModule.MARKER);
 // The store root is collaboration/ in store layout 2 and becomes Collaboration/ in TeamHub (a case-only rename after every
 // device runs Orbit Collab 0.1.0); a device may keep either spelling on disk while Git has the other. Store rules compare
@@ -88,8 +88,6 @@ const DERIVED = (path, base = undefined) => {
 const LAZY = /^(?:collaboration\/(?:state\/(?:accounts|devices|anchors|index)|log\/(?:history|diagnostics))|Agent\/collaboration\/(?:accounts|devices|anchors|index|history))\//;
 const lazyPath = path => LAZY.test(storeCanon(path));
 const LAZY_MS = 60000;
-const HELD_MAX = 500;
-const HELD_DELETE = "deleted together with a move the maintainers manage; stays until the move is settled";
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 // Executable binaries (and macOS .app bundles) are never committed when new: they are tool output, not team content.
 const EXECUTABLE = /\.(exe|dll|msi|dmg|pkg|so|dylib)$/i, APP_BUNDLE = /(^|\/)[^/]+\.app\/Contents\//i;
@@ -605,8 +603,9 @@ class SyncEngine {
   async commitLocal(repo = null, { flush = false } = {}) {
     // Cleared before Git looks, so an event during the status marks the next cycle again.
     this.dirty = false; this.lastFull = this.clock.now();
+    await this.settleHeldDeletes();
     const entries = parseStatus(await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"]));
-    if (!entries.length) { if (this.state.skipped.length) this.set({ skipped: [] }); this.lazySince = 0; await this.pruneHeld(new Set()); return 0; }
+    if (!entries.length) { if (this.state.skipped.length) this.set({ skipped: [] }); this.lazySince = 0; return 0; }
     // Tracked means in HEAD: anything only staged (agents' `git add`, Obsidian Git's views) passes the same checks.
     const tracked = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD"], { ok: [0, 128] })), lower = new Map();
     const dotFolders = new Set();
@@ -620,6 +619,12 @@ class SyncEngine {
       for (const path of tracked) { const parts = path.split("/"); for (let index = 1; index < parts.length; index++) { const prefix = parts.slice(0, index).join("/"), key = prefix.toLowerCase(); if (!folders.has(key)) folders.set(key, prefix); } }
       return folders;
     };
+    // Tracked paths that leave the index in this commit (staged deletions and the sources of staged renames).
+    const leaving = new Set();
+    for (const entry of entries) { if (entry.from) leaving.add(entry.from); if (entry.x === "D") leaving.add(entry.path); }
+    // Of those, the ones whose name comes back in another letter case in this commit: removed by force at staging.
+    const caseVariant = new Set(), lowerNew = new Set(entries.filter(entry => entry.x !== "D").map(entry => entry.path.toLowerCase()));
+    for (const path of leaving) if (lowerNew.has(path.toLowerCase()) && !entries.some(entry => entry.path === path && entry.x !== "D")) caseVariant.add(path);
     const candidates = new Map(), skipped = [];
     for (const entry of entries) {
       if (UNMERGED.has(entry.x + entry.y)) continue;
@@ -633,19 +638,34 @@ class SyncEngine {
         const added = !tracked.has(path) && item.x !== "D", deleted = item.y === "D" || (item.x === "D" && item.y === " ");
         let reason = added ? invalidName(path) || unsharedName(path, dotFolders) : "";
         if (!reason && added && path.includes("/")) {
-          const spelled = this.spellFolders(path, folderMap());
+          let spelled = this.spellFolders(path, folderMap());
+          // A case-only folder rename staged on purpose (git mv: every tracked file under the old spelling leaves the index
+          // in this commit) keeps its new spelling.
+          if (spelled !== path && item.x !== "?") {
+            const a = path.split("/"), b = spelled.split("/");
+            let index = 0; while (index < a.length - 1 && a[index] === b[index]) index++;
+            const old = `${b.slice(0, index + 1).join("/")}/`;
+            const under = [...tracked].filter(file => file.startsWith(old));
+            if (under.length && under.every(file => leaving.has(file))) spelled = path;
+          }
           if (spelled !== path) {
             // Only when both spellings name the same file (a case-insensitive disk); otherwise it is a second folder.
             let same = false;
             try { const [a, b] = [await this.fs.stat(this.workFile(path)), await this.fs.stat(this.workFile(spelled))]; same = a.ino === b.ino && a.dev === b.dev; } catch { same = false; }
-            if (same && !candidates.has(spelled)) { if (item.x !== "?") await this.git.run(["rm", "--cached", "-q", "--ignore-unmatch", "--", path]).catch(() => {}); path = spelled; }
-            else reason = "folder name differs from an existing folder only in letter case";
+            if (same && !candidates.has(spelled)) {
+              // An entry staged under the other spelling leaves the index first; if it cannot, the path waits a cycle so
+              // both spellings never reach a commit.
+              let unstaged = true;
+              if (item.x !== "?") { try { await this.git.run(["rm", "--cached", "-q", "--ignore-unmatch", "--", path]); } catch { unstaged = false; } }
+              if (unstaged) path = spelled; else reason = "could not be staged under the folder's spelling; tried again at the next sync";
+            } else reason = "folder name differs from an existing folder only in letter case";
           }
           if (!reason) { const parts = path.split("/"); for (let index = 1; index < parts.length; index++) { const prefix = parts.slice(0, index).join("/"); if (!folders.has(prefix.toLowerCase())) folders.set(prefix.toLowerCase(), prefix); } }
         }
         if (!reason && added) {
           const other = lower.get(path.toLowerCase());
-          if (other && other !== path) reason = "name differs from another file only in letter case";
+          // The other spelling leaving the index in the same commit is a deliberate case-only rename.
+          if (other && other !== path && !leaving.has(other)) reason = "name differs from another file only in letter case";
           else lower.set(path.toLowerCase(), path);
         }
         if (!reason && !deleted) {
@@ -657,11 +677,7 @@ class SyncEngine {
     }
     // Protected paths on a member's device (protection.js): kept aside and restored, or held in place.
     let guard = null;
-    let guardFailed = false;
-    try { guard = this.hooks.protection ? await this.hooks.protection() : null; } catch { guard = null; guardFailed = true; }
-    if (!guard?.rules && !guardFailed) await this.dropHeldDeletes();
-    else this.heldDropped = false;
-    if (guard?.rules && !candidates.size) await this.pruneHeld(new Set());
+    try { guard = this.hooks.protection ? await this.hooks.protection() : null; } catch { guard = null; }
     if (guard?.rules && candidates.size) {
       const held = await this.step("protect", () => this.protect(candidates, tracked, guard));
       skipped.push(...held);
@@ -694,7 +710,11 @@ class SyncEngine {
     if (this.held.size) await this.git.chunked(["reset", "-q"], [...this.held]);
     // update-index adds what exists and removes what is gone (deleted, renamed away, vanished since status) without the
     // pathspec errors `git add` gives for paths that exist nowhere.
-    if (stage.length) await this.git.run(["update-index", "--add", "--remove", "-z", "--stdin"], { input: Buffer.from(stage.map(path => `${path}\0`).join(""), "utf8") });
+    // Deletions staged in the index (git rm, the source of git mv) are removed even when a case variant of the name still
+    // exists on a case-insensitive disk; update-index --remove would add that file back under the old spelling.
+    const forced = stage.filter(path => caseVariant.has(path)), plain = stage.filter(path => !caseVariant.has(path));
+    if (forced.length) await this.git.run(["update-index", "--force-remove", "-z", "--stdin"], { input: Buffer.from(forced.map(path => `${path}\0`).join(""), "utf8") });
+    if (plain.length) await this.git.run(["update-index", "--add", "--remove", "-z", "--stdin"], { input: Buffer.from(plain.map(path => `${path}\0`).join(""), "utf8") });
     const staged = await this.git.fields(["diff", "--cached", "--name-only", "-z"]);
     if (!staged.length) return 0;
     // Editing-session trailers (orbit-collab-core/editing.js) go in a second paragraph; the title keeps its format. A
@@ -729,9 +749,8 @@ class SyncEngine {
     const gone = new Map();
     const topGone = async top => { const key = lower(top); if (!gone.has(key)) gone.set(key, !(await this.exists(this.workFile(top)))); return gone.get(key); };
     const deletedOf = item => item.y === "D" || (item.x === "D" && item.y === " ");
-    this.loopHeld ||= new Map();
-    await this.loadHeldDeletes();
-    const heldBefore = JSON.stringify([...this.holdDeletes]);
+    this.loopHeld ||= new Map(); this.reportedTop ||= new Set();
+    const holdReason = guard.reason || "managed by the maintainers";
     // A looping path stays held until HEAD's version of it changes (or the session ends).
     const loopPaths = [...candidates.keys()].filter(path => this.loopHeld.has(path));
     if (loopPaths.length) {
@@ -742,22 +761,19 @@ class SyncEngine {
         else if (stored !== now) { this.loopHeld.delete(path); this.restores?.delete(path); }
       }
     }
-    // A held deletion ends when its path is back on disk or HEAD no longer has it (no deleted candidate any more).
-    for (const path of [...this.holdDeletes.keys()]) { const item = candidates.get(path); if (!item || !deletedOf(item) || !tracked.has(path)) this.holdDeletes.delete(path); }
     for (const item of candidates.values()) {
       const path = item.path, inHead = tracked.has(path), deleted = deletedOf(item);
       if (isProtected(path, rules)) {
-        if (guard.hold || this.loopHeld.has(path)) held.push({ path, reason: guard.hold ? "managed by the maintainers" : "managed by the maintainers; it keeps changing on this device, so it stays uncommitted" });
+        if (guard.hold || this.loopHeld.has(path)) held.push({ path, reason: guard.hold ? holdReason : "managed by the maintainers; it keeps changing on this device, so it stays uncommitted" });
         else if (inHead) restore.push({ path, deleted });
         else aside.push(path);
         continue;
       }
-      if (this.holdDeletes.has(path)) { held.push({ path, reason: HELD_DELETE }); continue; }
       if (!rules.topLevel) continue;
       const top = topOf(path);
       if (!inHead && !headTops.has(lower(top))) held.push({ path, reason: "new top-level entry; only the maintainers add these", top: true });
       else if (inHead && deleted && path.includes("/") && await topGone(top)) {
-        if (guard.hold) held.push({ path, reason: "managed by the maintainers" }); else restore.push({ path, deleted: true, folder: top });
+        if (guard.hold) held.push({ path, reason: holdReason }); else restore.push({ path, deleted: true, folder: top });
       }
     }
     // A folder renamed into another folder leaves a copy whose path ends with a restored path: it moves aside too.
@@ -770,68 +786,69 @@ class SyncEngine {
         if (restoredDeleted.some(old => path.endsWith(`/${old}`))) aside.push(item.path);
       }
     }
-    // A refused destination is a refused move: the deleted source with the same content comes back from HEAD. Without a
-    // match the deletions of this cycle are held, so a moved note is never deleted for everyone.
-    const newlyHeld = [];
-    const refused = [...aside, ...held.filter(item => item.top).map(item => item.path)].filter(path => { const item = candidates.get(path); return item && !deletedOf(item); });
+    // A refused destination is a refused move: its source comes back from HEAD, so the team never loses the note. Only
+    // destinations refused for the first time in this cycle pair (a top-level entry reported in an earlier cycle never
+    // does); each pairs with a deleted tracked path of the same cycle by content, else by file name. Every other deletion
+    // is committed as usual; nothing is held for later.
+    const fresh = [...aside, ...held.filter(item => item.top && !this.reportedTop.has(item.path)).map(item => item.path)].filter(path => { const item = candidates.get(path); return item && !deletedOf(item); });
     const settled = new Set([...restore.map(item => item.path), ...held.map(item => item.path), ...aside]);
     const sources = [...candidates.values()].filter(item => tracked.has(item.path) && deletedOf(item) && !settled.has(item.path)).map(item => item.path);
-    if (refused.length && sources.length && !guard.hold) {
-      const hashes = await this.hashFiles(refused), blobs = await this.headBlobs(sources), bySha = new Map();
-      for (const path of sources) { const sha = blobs.get(path); if (sha) bySha.set(sha, [...(bySha.get(sha) || []), path]); }
-      let unmatched = false;
-      for (const path of refused) {
-        const list = bySha.get(hashes.get(path) || "");
-        if (list?.length) { const source = list.shift(); restore.push({ path: source, deleted: true }); settled.add(source); }
-        else unmatched = true;
+    if (fresh.length && sources.length && !guard.hold) {
+      const hashes = await this.hashFiles(fresh), blobs = await this.headBlobs(sources), bySha = new Map(), byName = new Map();
+      const nameOf = path => path.split("/").pop();
+      for (const path of sources) {
+        const sha = blobs.get(path); if (sha) bySha.set(sha, [...(bySha.get(sha) || []), path]);
+        byName.set(nameOf(path), [...(byName.get(nameOf(path)) || []), path]);
       }
-      if (unmatched) for (const path of sources) if (!settled.has(path)) { newlyHeld.push(path); held.push({ path, reason: HELD_DELETE }); settled.add(path); }
+      const take = list => { while (list?.length) { const path = list.shift(); if (!settled.has(path)) return path; } return ""; };
+      const pairs = [];
+      for (const path of fresh) { const source = take(bySha.get(hashes.get(path) || "")); if (source) { settled.add(source); pairs.push(source); } else pairs.push(null); }
+      fresh.forEach((path, index) => { if (pairs[index]) return; const source = take(byName.get(nameOf(path))); if (source) { settled.add(source); pairs[index] = source; } });
+      for (const source of pairs) if (source) restore.push({ path: source, deleted: true });
     }
     const now = this.clock.now(), folder = keptFolder(now);
-    for (const path of newlyHeld) this.holdDeletes.set(path, { folder: `.git/${folder}`, at: new Date(now).toISOString() });
-    if (JSON.stringify([...this.holdDeletes]) !== heldBefore) await this.saveHeldDeletes();
     if (!restore.length && !aside.length && !held.length) return [];
     const keptRoot = this.gitFile(folder.split("/").join(nodePath.sep));
     const target = path => nodePath.join(keptRoot, ...path.split("/"));
-    const kept = [], moved = [], failed = new Map(), copied = new Map();
-    // A kept copy identical to the previous kept copy of that path is not written again.
+    const kept = [], moved = [], failed = new Map(), copied = new Map(), keptIn = new Map();
+    // A kept copy identical to the previous kept copy of that path is not written again; the report names the folder that
+    // holds it. Each file is looked at (time and size) before it is hashed and again right before its own checkout.
     this.keptHash ||= new Map();
     const changedPaths = restore.filter(item => !item.deleted).map(item => item.path);
-    const hashes = changedPaths.length ? await this.hashFiles(changedPaths) : new Map();
-    for (const path of changedPaths) {
+    for (const path of changedPaths) { try { const stat = await this.fs.stat(this.workFile(path)); copied.set(path, { mtimeMs: stat.mtimeMs, size: stat.size }); } catch { /* Gone: the checkout brings it back. */ } }
+    const hashes = copied.size ? await this.hashFiles([...copied.keys()]) : new Map();
+    for (const path of [...copied.keys()]) {
       try {
-        const stat = await this.fs.stat(this.workFile(path)), sha = hashes.get(path) || "";
-        if (!sha || this.keptHash.get(path) !== sha) {
+        const sha = hashes.get(path) || "", previous = this.keptHash.get(path);
+        if (sha && previous?.sha === sha) keptIn.set(path, previous.folder);
+        else {
           await this.fs.mkdir(nodePath.dirname(target(path)), { recursive: true }); await this.fs.copyFile(this.workFile(path), target(path));
-          if (sha) this.keptHash.set(path, sha);
+          keptIn.set(path, `.git/${folder}`);
+          if (sha) this.keptHash.set(path, { sha, folder: `.git/${folder}` });
         }
-        copied.set(path, { mtimeMs: stat.mtimeMs, size: stat.size }); kept.push(path);
-      } catch (error) { if (error?.code !== "ENOENT") failed.set(path, "managed by the maintainers; could not be kept aside"); }
-    }
-    // Changed again since the copy: nothing unkept is overwritten; the path waits for the next cycle.
-    for (const [path, before] of copied) {
-      try { const stat = await this.fs.stat(this.workFile(path)); if (stat.mtimeMs !== before.mtimeMs || stat.size !== before.size) failed.set(path, "managed by the maintainers; changed while it was kept aside"); }
-      catch { /* Deleted meanwhile: the checkout brings it back. */ }
+        kept.push(path);
+      } catch (error) { copied.delete(path); if (error?.code !== "ENOENT") failed.set(path, "managed by the maintainers; could not be kept aside"); }
     }
     const wanted = restore.map(item => item.path).filter(path => !failed.has(path));
     for (const path of [...wanted, ...aside]) this.noteRestore(path, now);
     const restoring = [];
-    for (let index = 0; index < wanted.length; index += 200) {
-      const chunk = wanted.slice(index, index + 200);
-      try { await this.git.chunked(["checkout", "HEAD"], chunk); restoring.push(...chunk); }
-      catch {
-        for (const path of chunk) {
-          try { await this.git.run(["checkout", "HEAD", "--", path]); restoring.push(path); }
-          catch { failed.set(path, "managed by the maintainers; could not be restored (locked or read-only)"); }
-        }
+    for (const path of wanted) {
+      // Changed since it was looked at: nothing unkept is overwritten; the path waits for the next cycle.
+      const before = copied.get(path);
+      if (before) {
+        let changed = false;
+        try { const stat = await this.fs.stat(this.workFile(path)); changed = stat.mtimeMs !== before.mtimeMs || stat.size !== before.size; } catch { changed = false; }
+        if (changed) { failed.set(path, "managed by the maintainers; changed while it was kept aside"); continue; }
       }
+      try { await this.git.run(["checkout", "HEAD", "--", path]); restoring.push(path); }
+      catch { failed.set(path, "managed by the maintainers; could not be restored (locked or read-only)"); }
     }
     for (const path of aside) {
       try {
         await this.fs.mkdir(nodePath.dirname(target(path)), { recursive: true });
         try { await this.fs.rename(this.workFile(path), target(path)); }
         catch { await this.fs.copyFile(this.workFile(path), target(path)); await this.fs.unlink(this.workFile(path)); }
-        moved.push(path);
+        moved.push(path); keptIn.set(path, `.git/${folder}`);
         await this.removeEmptyParents(path);
       } catch (error) { if (error?.code !== "ENOENT") failed.set(path, "managed by the maintainers; could not be kept aside"); }
     }
@@ -840,11 +857,13 @@ class SyncEngine {
     for (const [path, reason] of failed) if (!held.some(item => item.path === path)) held.push({ path, reason });
     for (const path of [...restore.map(item => item.path), ...aside, ...held.map(item => item.path)]) candidates.delete(path);
     // New top-level entries stay and come up again every cycle: each is reported once per session.
-    this.reportedTop ||= new Set();
     const top = held.filter(item => item.top).map(item => item.path), refusedCount = restoring.length + moved.length;
     const newTop = top.filter(path => !this.reportedTop.has(path));
     if (refusedCount || newTop.length) {
-      const report = { at: now, folder: `.git/${folder}`, restored: restoring, kept, moved, topLevel: top, count: refusedCount + top.length };
+      // The folder that holds this batch's copies (an earlier one when every copy was identical to its last one).
+      const folders = new Set([...restoring, ...moved].map(path => keptIn.get(path)).filter(Boolean));
+      const reportFolder = folders.size === 1 ? [...folders][0] : folders.size ? `.git/${KEPT_DIR}` : `.git/${folder}`;
+      const report = { at: now, folder: reportFolder, restored: restoring, kept, moved, topLevel: top, count: refusedCount + top.length };
       this.stats.kept += refusedCount;
       this.set({ kept: { at: now, folder: report.folder, count: report.count, paths: [...restoring, ...moved, ...top].slice(0, 20) } });
       try {
@@ -864,49 +883,22 @@ class SyncEngine {
     for (const part of parts) { const known = folders.get([...out, part].join("/").toLowerCase()); out = known ? known.split("/") : [...out, part]; }
     return [...out, name].join("/");
   }
-  // Held deletions survive a restart: .git/orbit-sync/held-deletes.json, {schema: 1, entries: [{path, folder, at}]} with the
-  // kept-aside folder of the refused move each belongs to; read once per engine, written when the set changes, at most
-  // HELD_MAX entries (newest kept). Kept copies are never deleted.
+  // Builds before this fix held the deletions of a refused move in .git/orbit-sync/held-deletes.json. Once per engine:
+  // every source HEAD still has and the disk lacks comes back from HEAD (nothing is ever deleted), then the file goes.
+  async settleHeldDeletes() {
+    if (this.heldSettled) return;
+    this.heldSettled = true;
+    let entries = [];
+    try { await this.locate(); entries = JSON.parse(await this.fs.readFile(this.heldFile(), "utf8"))?.entries || []; } catch { return; }
+    const paths = (Array.isArray(entries) ? entries : []).map(entry => entry?.path).filter(path => typeof path === "string" && path);
+    const blobs = paths.length ? await this.headBlobs(paths).catch(() => new Map()) : new Map();
+    for (const path of paths) {
+      if (!blobs.has(path) || await this.exists(this.workFile(path))) continue;
+      try { await this.git.run(["checkout", "HEAD", "--", path]); } catch { /* Stays as it is; the file goes anyway. */ }
+    }
+    await this.fs.unlink(this.heldFile()).catch(() => {});
+  }
   heldFile() { return this.gitFile(nodePath.join("orbit-sync", "held-deletes.json")); }
-  async loadHeldDeletes() {
-    if (this.holdDeletes) return;
-    this.holdDeletes = new Map();
-    try {
-      await this.locate();
-      const value = JSON.parse(await this.fs.readFile(this.heldFile(), "utf8"));
-      for (const entry of Array.isArray(value?.entries) ? value.entries : []) {
-        if (typeof entry?.path === "string" && entry.path) this.holdDeletes.set(entry.path, { folder: String(entry.folder || ""), at: String(entry.at || "") });
-      }
-    } catch { /* No file yet. */ }
-  }
-  async saveHeldDeletes() {
-    try {
-      await this.locate();
-      const entries = [...this.holdDeletes].map(([path, value]) => ({ path, ...value })).slice(-HELD_MAX);
-      if (entries.length < this.holdDeletes.size) this.holdDeletes = new Map(entries.map(({ path, folder, at }) => [path, { folder, at }]));
-      if (!entries.length) { await this.fs.unlink(this.heldFile()).catch(() => {}); return; }
-      await this.fs.mkdir(nodePath.dirname(this.heldFile()), { recursive: true });
-      await this.fs.writeFile(this.heldFile(), JSON.stringify({ schema: 1, entries }, null, 2) + "\n");
-    } catch (error) { try { this.log?.warn?.("protect.held-write-failed", { error: scrubText(error?.message || error, [[this.root, "<vault>"], [homeDir(), "~"]]).slice(0, 200) }); } catch { /* Diagnostics only. */ } }
-  }
-  // Held deletions whose path is no longer deleted (back on disk, or gone from HEAD) end; `deleted` holds the paths that
-  // still are.
-  async pruneHeld(deleted) {
-    if (!this.holdDeletes?.size) { if (this.holdDeletes) return; await this.loadHeldDeletes(); if (!this.holdDeletes.size) return; }
-    let changed = false;
-    for (const path of [...this.holdDeletes.keys()]) if (!deleted.has(path)) { this.holdDeletes.delete(path); changed = true; }
-    if (changed) await this.saveHeldDeletes();
-  }
-  // A device that runs without member protection (a maintainer's, or no protection.json) settles nothing by holding: its
-  // held deletions are dropped once.
-  async dropHeldDeletes() {
-    if (this.heldDropped) return;
-    this.heldDropped = true;
-    await this.loadHeldDeletes();
-    if (!this.holdDeletes.size) return;
-    this.holdDeletes.clear();
-    await this.saveHeldDeletes();
-  }
   // HEAD's blob of each path: Map path → sha (absent when HEAD has none).
   async headBlobs(paths) {
     const out = new Map();
