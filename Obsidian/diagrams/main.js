@@ -59,6 +59,25 @@ const PELE_CONFIG = Object.freeze({ sequence: Object.freeze({ mirrorActors: fals
 const ZOOM_STYLES = ['width', 'height', 'max-width', 'margin', 'display', 'cursor', 'user-select', 'touch-action', 'outline', 'opacity'];
 const BODY_CLASSES = ['orbit-diagrams', 'orbit-diagrams-theme', 'orbit-diagrams-fit', 'orbit-diagrams-pele', 'orbit-diagrams-full'];
 const SVG_NS = 'http://www.w3.org/2000/svg';
+// Performance (Orbit Collab 0.1.0).
+const THEME_DELAY = 120;           // ms; theme changes are gathered this long before diagrams follow
+const RESIZE_SETTLE = 250;         // ms; a width-driven chart is drawn again once its width stayed this long
+const LAZY_MARGIN = '300px 0px';   // Pele: a diagram is drawn when it comes this close to the visible part of a note
+const CACHE_CHARS = 4e6;           // Mermaid: drawings kept for notes drawn again (characters of svg text, about 8 MB)
+const CACHE_ITEM = 4e5;            // Mermaid: larger drawings are not kept
+const ID_TOKEN = '\u0000orbit-id\u0000';
+const SLOW_MS = 100;               // a render at least this slow is reported to the suite's diagnostics
+
+// The suite's diagnostics sink (Orbit Collab 0.1.0), when a suite plugin created it: errors and slow renders, never
+// note text. Without the sink nothing is recorded.
+function diagnose(plugin, level, event, ms, data) {
+  const sink = plugin?.app?.orbitDiagnostics;
+  if (!sink || sink.version !== 1 || typeof sink.push !== 'function') return;
+  try {
+    if (!plugin.diagnosticsAttached) { sink.attach?.(plugin.manifest?.id || 'orbit-diagrams'); plugin.diagnosticsAttached = sink; }
+    sink.push({ plugin: plugin.manifest?.id || 'orbit-diagrams', build: plugin.manifest?.version, level, event, ms, data });
+  } catch { /* diagnostics never break drawing */ }
+}
 
 /* ---------- Settings ---------- */
 
@@ -901,14 +920,30 @@ class HeatmapMount {
     if (fonts?.status === 'loading') fonts.ready.then(() => this.refresh(true));
   }
 
-  // Watched from the window the element is in now: a popout window reports only its own resizes.
+  // Watched from the window the element is in now: a popout window reports only its own resizes. A heatmap whose
+  // element left the page (a closed note, a section Reading view set aside) is parked: no observer, and the plugin
+  // no longer holds it, so a closed note's drawing can be freed. Obsidian calls refresh() when the element is shown
+  // again, which watches it again.
   observe() {
+    if (this.plugin.unloaded) return;
     const win = this.element.ownerDocument?.defaultView || window;
+    if (this.parked) { this.parked = false; this.plugin.heatmaps.add(this); }
     if (win === this.win || !win.ResizeObserver) return;
     this.observer?.disconnect();
     this.win = win;
-    this.observer = new win.ResizeObserver(() => this.refresh());
+    this.observer = new win.ResizeObserver(() => {
+      if (this.element.isConnected) this.refresh();
+      else this.park();
+    });
     this.observer.observe(this.element);
+  }
+
+  park() {
+    this.observer?.disconnect();
+    this.observer = null;
+    this.win = null;
+    this.parked = true;
+    this.plugin.heatmaps.delete(this);
   }
 
   draw() {
@@ -917,7 +952,8 @@ class HeatmapMount {
     // A hidden block is drawn once it is shown.
     if (!width) { this.drawn = null; return; }
     const doc = this.element.ownerDocument;
-    const palette = buildPalette(readTheme(doc));
+    const started = performance.now();
+    const { palette, key } = this.plugin.paletteFor(doc);
     let model;
     try {
       model = parseHeatmapSource(this.source);
@@ -936,13 +972,19 @@ class HeatmapMount {
     svg.style.height = 'auto';
     this.element.replaceChildren(svg);
     this.error = undefined;
-    this.drawn = { width, palette: JSON.stringify(palette) };
-    this.result = { svg: svg.outerHTML, width: Number(svg.getAttribute('width')), height: Number(svg.getAttribute('height')), type: 'heatmap', mermaidType: 'heatmap', links: [] };
+    this.drawn = { width, palette: key };
+    // Pele's result holds the drawing as text; it is made only when someone reads it.
+    const result = { width: Number(svg.getAttribute('width')), height: Number(svg.getAttribute('height')), type: 'heatmap', mermaidType: 'heatmap', links: [] };
+    Object.defineProperty(result, 'svg', { enumerable: true, configurable: true, get: () => svg.outerHTML });
+    this.result = result;
     this.options.onRender?.(this.result);
+    const ms = performance.now() - started;
+    if (ms >= SLOW_MS) diagnose(this.plugin, 'perf', 'diagrams.heatmap', ms, { rows: model.rows?.length, columns: model.columns?.length });
   }
 
   // The error in place of the drawing, as Pele shows one.
   fail(error) {
+    diagnose(this.plugin, 'warn', 'diagrams.heatmap-error', undefined, { engine: 'pele' });
     this.error = error;
     this.drawn = null;
     const box = this.element.ownerDocument.createElement('div');
@@ -954,19 +996,22 @@ class HeatmapMount {
   }
 
   refresh(force = false) {
-    if (this.destroyed) return;
+    if (this.destroyed || this.plugin.unloaded) return;
+    if (!this.element.isConnected) { this.park(); return; }
     this.observe();
     const width = roomOf(this.element);
     if (!width) return;
     if (force || (!this.drawn && this.error === undefined)) { this.draw(); return; }
     if (!this.drawn) return;
-    const palette = JSON.stringify(buildPalette(readTheme(this.element.ownerDocument)));
-    if (Math.abs(width - this.drawn.width) / this.drawn.width > REDRAW_SHIFT || palette !== this.drawn.palette) this.draw();
+    const { key } = this.plugin.paletteFor(this.element.ownerDocument);
+    if (Math.abs(width - this.drawn.width) / this.drawn.width > REDRAW_SHIFT || key !== this.drawn.palette) this.draw();
   }
 
   update(text, options) {
-    this.source = text;
     if (options) this.options = options;
+    // The same text with the same options draws the same heatmap.
+    if (text === this.source && this.drawn && !options) return;
+    this.source = text;
     this.draw();
   }
 
@@ -980,33 +1025,56 @@ class HeatmapMount {
 // What Obsidian keeps for each diagram it mounts while the plugin runs: Pele's own mount, or a
 // heatmap. Obsidian reuses a shown diagram for other text when it renders a note again, so an
 // update that turns one kind into the other starts the other kind in the same element.
+//
+// A diagram in a note pane is drawn only when it comes near the visible part of the note (LAZY_MARGIN): Reading view
+// renders sections around the visible ones, and a long note holds many diagrams nobody scrolled to. Until then the
+// handle keeps the text and options; result and error are undefined, as while Pele draws. Diagrams elsewhere (hover
+// previews, canvases, an export to PDF) are drawn at once.
 class DiagramHandle {
   constructor(plugin, element, text, options) {
     this.plugin = plugin;
     this.element = element;
     this.options = options || {};
-    this.begin(text);
+    this.inner = null;
+    if (plugin.deferrable(element)) {
+      this.pending = text;
+      plugin.defer(this);
+    } else {
+      this.begin(text);
+    }
   }
 
   begin(text) {
+    this.pending = undefined;
+    const started = performance.now();
     this.heatmap = Boolean(heatmapSource(text));
     this.inner = this.heatmap
       ? new HeatmapMount(this.plugin, this.element, text, this.options)
       : this.plugin.peleOriginal.mount(this.element, text, this.plugin.mountOptions(this.options));
+    const ms = performance.now() - started;
+    if (ms >= SLOW_MS) diagnose(this.plugin, 'perf', 'diagrams.mount', ms, { engine: 'pele', heatmap: this.heatmap, lines: text.split('\n').length });
   }
 
-  get result() { return this.inner.result; }
-  get source() { return this.inner.source; }
-  get error() { return this.inner.error; }
-  get zoom() { return this.inner.zoom; }
+  // Draws a deferred diagram now (it came into view, or the plugin needs the drawing).
+  start() {
+    if (this.pending === undefined || this.destroyed) return;
+    this.plugin.undefer(this);
+    this.begin(this.pending);
+  }
+
+  get result() { return this.inner?.result; }
+  get source() { return this.inner ? this.inner.source : this.pending; }
+  get error() { return this.inner?.error; }
+  get zoom() { return this.inner?.zoom; }
 
   update(text, options) {
     if (options) this.options = options;
+    if (!this.inner) { this.pending = text; return; }
     if (Boolean(heatmapSource(text)) !== this.heatmap) {
       this.inner.destroy();
       this.begin(text);
     } else if (this.heatmap) {
-      this.inner.update(text, this.options);
+      this.inner.update(text, options ? this.options : undefined);
     } else {
       this.inner.update(text, this.plugin.mountOptions(this.options));
     }
@@ -1014,14 +1082,20 @@ class DiagramHandle {
 
   // The same text again, with the options of now: after a setting changed.
   restyle() {
-    this.update(this.source);
+    if (!this.inner) return;
+    if (this.heatmap) this.inner.update(this.source, this.options);
+    else this.update(this.source);
   }
 
+  // Obsidian calls this after a theme change and whenever the element is put back on the page.
   refresh() {
+    if (!this.inner) { this.plugin.defer(this); return; }
     this.inner.refresh();
   }
 
   destroy() {
+    this.destroyed = true;
+    if (!this.inner) { this.plugin.undefer(this); return; }
     this.inner.destroy();
   }
 }
@@ -1253,6 +1327,18 @@ function mappable(folder) {
   return !folder.path.split('/').some((part) => part.startsWith('.'));
 }
 
+// A folder by its path, comparing names without regard to case: a vault may still spell an agent folder the old way
+// (memory/ for Memory/) while Orbit Split View names the other spelling.
+function folderByName(root, path) {
+  let folder = root;
+  for (const part of String(path || '').split('/').filter(Boolean)) {
+    const name = part.toLowerCase();
+    folder = (folder?.children || []).find((child) => Array.isArray(child.children) && child.name.toLowerCase() === name);
+    if (!folder) return null;
+  }
+  return folder === root ? null : folder;
+}
+
 // The Mermaid flowchart text of a folder map. `vault` is { root, name, get(path) }; `split` is Orbit Split View's API or
 // null; `labels` names the pane groups.
 function folderMapText(vault, options, split, labels) {
@@ -1316,8 +1402,11 @@ function folderMapText(vault, options, split, labels) {
   return lines.join('\n');
 }
 
-// One ```orbit-folders block on screen. It draws through Obsidian's own Markdown renderer as a ```mermaid block, and draws
-// again in place: the new drawing is laid out next to the old one and replaces it once rendered, so nothing flashes.
+// One ```orbit-folders block on screen. It draws through Obsidian's own Markdown renderer as a ```mermaid block. When
+// folders change it is drawn again only if its text changed, and only while it is on screen (an IntersectionObserver
+// tells; a map in a background tab or scrolled far away is drawn when it comes back). With Pele the drawing is updated
+// in place; with Mermaid the new drawing is laid out next to the old one and replaces it once rendered, so nothing
+// flashes.
 class FolderMap extends MarkdownRenderChild {
   constructor(plugin, containerEl, source, sourcePath) {
     super(containerEl);
@@ -1326,26 +1415,58 @@ class FolderMap extends MarkdownRenderChild {
     this.sourcePath = sourcePath;
     this.text = null;
     this.version = 0;
+    this.visible = undefined; // unknown until the observer reports
+    this.stale = false;
   }
 
   onload() {
     this.containerEl.addClass('orbit-folder-map');
     this.plugin.folderMaps.add(this);
+    const win = this.containerEl.ownerDocument?.defaultView || window;
+    if (win.IntersectionObserver) {
+      this.observer = new win.IntersectionObserver((entries) => {
+        this.visible = entries[entries.length - 1].isIntersecting;
+        if (this.visible && this.stale) this.draw();
+      }, { rootMargin: LAZY_MARGIN });
+      this.observer.observe(this.containerEl);
+    }
     this.draw();
   }
 
   onunload() {
+    this.observer?.disconnect();
     this.plugin.folderMaps.delete(this);
     this.drawn?.unload();
   }
 
+  // The folders changed: draw now when on screen, else when the map comes back.
+  changed() {
+    this.stale = true;
+    if (this.containerEl.isConnected && this.visible !== false) this.draw();
+  }
+
   // Draws the map again when its text changed.
   async draw() {
+    this.stale = false;
+    const started = performance.now();
     const text = this.plugin.folderMapText(this.source);
     if (text === this.text) return;
     this.text = text;
     const version = ++this.version;
     const host = this.containerEl, old = host.firstElementChild;
+    // Pele: the shown drawing takes the new text; no second drawing, no new render of the block.
+    const shown = this.drawn && this.plugin.pele && old?.querySelector('.mermaid');
+    const handle = shown && this.plugin.handles.get(shown);
+    if (handle) {
+      try {
+        handle.update(text);
+      } catch (error) {
+        diagnose(this.plugin, 'warn', 'diagrams.folder-map-error', undefined, { name: error?.name });
+        console.error('[Diagrams] could not draw the folder map', error);
+      }
+      this.report(started, text);
+      return;
+    }
     const next = host.createDiv({ cls: 'orbit-folder-map-body' });
     if (old) next.addClass('is-pending');
     const component = new Component();
@@ -1353,16 +1474,23 @@ class FolderMap extends MarkdownRenderChild {
     try {
       await MarkdownRenderer.render(this.plugin.app, `\`\`\`mermaid\n${text}\n\`\`\``, next, this.sourcePath, component);
     } catch (error) {
+      diagnose(this.plugin, 'warn', 'diagrams.folder-map-error', undefined, { name: error?.name });
       console.error('[Diagrams] could not draw the folder map', error);
     }
     if (version !== this.version || !host.isConnected) { component.unload(); next.remove(); return; }
     // One more frame lets Pele or Mermaid finish laying out the drawing before it takes the old one's place.
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (old) await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     if (version !== this.version) { component.unload(); next.remove(); return; }
     for (const child of [...host.children]) if (child !== next) child.remove();
     next.removeClass('is-pending');
     this.drawn?.unload();
     this.drawn = component;
+    this.report(started, text);
+  }
+
+  report(started, text) {
+    const ms = performance.now() - started;
+    if (ms >= SLOW_MS) diagnose(this.plugin, 'perf', 'diagrams.folder-map', ms, { folders: (text.match(/\["/g) || []).length });
   }
 }
 
@@ -1379,6 +1507,12 @@ class DiagramsPlugin extends Plugin {
     this.heatmaps = new Set();        // Pele: heatmaps the plugin draws
     this.mountCache = new WeakMap();  // Pele: Obsidian's mount options → the plugin's
     this.styleVersion = 0;            // Pele: raised when the options for drawing change
+    this.deferred = new Map();        // Pele: element → DiagramHandle waiting to come into view
+    this.lazyObservers = new Map();   // Pele: window → IntersectionObserver of deferred diagrams
+    this.palettes = new WeakMap();    // document → { epoch, palette, key }
+    this.themeEpoch = 0;              // raised on every theme change
+    this.renderCache = new Map();     // Mermaid: render key → drawing with its id taken out
+    this.renderCacheChars = 0;
     this.api = { check: (pathOrText) => this.check(pathOrText) };
     this.unturnable = new Set();     // flowchart sources that are no narrower top-down
     this.queued = new Set();
@@ -1408,10 +1542,17 @@ class DiagramsPlugin extends Plugin {
     this.watch(document);
     this.registerEvent(this.app.workspace.on('window-open', (win) => this.watch(win.doc)));
     this.registerEvent(this.app.workspace.on('window-close', (win) => this.unwatch(win.doc, win.win)));
-    this.registerEvent(this.app.workspace.on('css-change', () => requestAnimationFrame(() => this.refreshTheme())));
-    // A pane split or a sidebar changes a diagram's height or margins without changing its line.
-    this.registerDomEvent(window, 'resize', () => this.queueAll());
-    this.registerEvent(this.app.workspace.on('resize', () => this.queueAll()));
+    // A theme change often comes as several css-change events (mode, theme, snippets); the palette is read again
+    // once they stop, and only for diagrams that are drawn with it.
+    const themeChanged = debounce(() => requestAnimationFrame(() => this.refreshTheme()), THEME_DELAY, true);
+    this.register(() => themeChanged.cancel?.());
+    this.registerEvent(this.app.workspace.on('css-change', () => { this.themeEpoch++; themeChanged(); }));
+    // A pane split or a sidebar changes a diagram's height or margins without changing its line. Pele fits its
+    // drawings itself, so nothing needs to be laid out again there.
+    if (!this.pele) {
+      this.registerDomEvent(window, 'resize', () => this.queueAll());
+      this.registerEvent(this.app.workspace.on('resize', () => this.queueAll()));
+    }
     this.addCommand({ id: 'redraw', name: this.t().redraw, callback: () => this.redrawAll(true) });
     this.addSettingTab(this.settingTab = new DiagramsSettingTab(this.app, this));
     // The suite: Orbit Identity's language and Orbit Sync's team settings, when they run.
@@ -1446,6 +1587,9 @@ class DiagramsPlugin extends Plugin {
       this.mermaid?.initialize(obsidianConfig());
     }
     this.resizeObserver?.disconnect();
+    for (const observer of this.lazyObservers?.values() || []) observer.disconnect();
+    this.deferred?.clear();
+    this.renderCache?.clear();
     for (const observer of this.waiters?.values() || []) observer.disconnect();
     for (const observer of this.watchers?.values() || []) observer.disconnect();
     for (const doc of this.documents()) for (const cls of BODY_CLASSES) doc.body.removeClass(cls);
@@ -1459,8 +1603,9 @@ class DiagramsPlugin extends Plugin {
   setUpFolderMaps() {
     this.folderMaps = new Set();
     this.registerMarkdownCodeBlockProcessor(FOLDER_MAP, (source, el, ctx) => ctx.addChild(new FolderMap(this, el, source, ctx.sourcePath)));
-    const redraw = debounce(() => { for (const map of [...this.folderMaps]) if (map.containerEl.isConnected) map.draw(); }, MAP_DELAY, true);
+    const redraw = debounce(() => { for (const map of [...this.folderMaps]) map.changed(); }, MAP_DELAY, true);
     this.register(() => redraw.cancel?.());
+    // Only folders shape a map: events for files are ignored.
     const folderEvent = (file) => { if (Array.isArray(file?.children)) redraw(); };
     this.registerEvent(this.app.vault.on('create', folderEvent));
     this.registerEvent(this.app.vault.on('delete', folderEvent));
@@ -1473,7 +1618,7 @@ class DiagramsPlugin extends Plugin {
     const vault = this.app.vault, words = this.t();
     let split = null;
     try { split = this.app.plugins?.plugins?.[SPLIT_PLUGIN]?.api ?? null; } catch { split = null; }
-    return folderMapText({ root: vault.getRoot(), name: vault.getName(), get: (path) => vault.getAbstractFileByPath(path) },
+    return folderMapText({ root: vault.getRoot(), name: vault.getName(), get: (path) => vault.getAbstractFileByPath(path) ?? folderByName(vault.getRoot(), path) },
       parseFolderMap(source), split, { upper: words.mapUpper, middle: words.mapMiddle, agent: words.mapAgent });
   }
 
@@ -1556,8 +1701,10 @@ class DiagramsPlugin extends Plugin {
       if (redraw) this.redrawAll(true);
       return;
     }
-    this.palette = buildPalette(readTheme(document));
+    this.palette = this.paletteFor(document).palette;
     this.signature = this.signatureOf(this.palette);
+    this.renderCache.clear();
+    this.renderCacheChars = 0;
     this.mermaid.initialize(s.theme ? mermaidConfig(this.palette) : obsidianConfig());
     if (redraw) this.redrawAll(true);
   }
@@ -1605,6 +1752,57 @@ class DiagramsPlugin extends Plugin {
     return value;
   }
 
+  // Pele: whether a diagram can wait until it comes into view. Only diagrams in a note pane wait (Reading view or Live
+  // Preview); hover previews, canvases, folder maps being drawn again and printed notes are drawn at once.
+  deferrable(element) {
+    if (!element?.isConnected) return false;
+    const win = element.ownerDocument?.defaultView;
+    if (!win?.IntersectionObserver) return false;
+    if (!element.closest('.workspace-leaf-content .markdown-preview-view, .workspace-leaf-content .cm-editor')) return false;
+    return !element.closest('.hover-popover, .canvas-node, .print, .orbit-folder-map-body.is-pending, .orbit-diagrams-temp');
+  }
+
+  // Watches a deferred diagram until it comes near the visible part of its note. One observer per window: an observer
+  // of the main window never sees an element of a popout window intersect.
+  defer(handle) {
+    const element = handle.element;
+    if (!element.isConnected) return; // refresh() watches it again when Obsidian puts it back
+    const win = element.ownerDocument.defaultView || window;
+    let observer = this.lazyObservers.get(win);
+    if (!observer) {
+      observer = new win.IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const waiting = this.deferred.get(entry.target);
+          if (waiting) waiting.start();
+          else observer.unobserve(entry.target);
+        }
+      }, { rootMargin: LAZY_MARGIN });
+      this.lazyObservers.set(win, observer);
+    }
+    // Elements that left the page stop being watched, so closed notes are not held.
+    for (const [el, other] of this.deferred) if (!el.isConnected) this.undefer(other);
+    this.deferred.set(element, handle);
+    observer.observe(element);
+  }
+
+  undefer(handle) {
+    const element = handle.element;
+    if (this.deferred.get(element) !== handle) return;
+    this.deferred.delete(element);
+    this.lazyObservers.get(element.ownerDocument?.defaultView || window)?.unobserve(element);
+  }
+
+  // The palette of a window's theme, read once per theme change (themeEpoch) instead of once per heatmap.
+  paletteFor(doc) {
+    const kept = this.palettes.get(doc);
+    if (kept && kept.epoch === this.themeEpoch) return kept;
+    const palette = buildPalette(readTheme(doc));
+    const entry = { epoch: this.themeEpoch, palette, key: JSON.stringify(palette) };
+    this.palettes.set(doc, entry);
+    return entry;
+  }
+
   // What a drawing was made with: a recycled drawing with another signature is drawn again.
   signatureOf(palette) {
     return JSON.stringify({ palette, theme: this.settings.theme, fit: this.settings.fit });
@@ -1633,8 +1831,19 @@ class DiagramsPlugin extends Plugin {
         source = withSize(text, type, width);
         plugin.widths.set(id, width);
       }
+      // The same source drawn with the same palette and settings gives the same drawing: a note opened again, a
+      // switch between Reading view and Live Preview, a chart back at an earlier width. The kept drawing gets the
+      // new id. Diagrams with click handlers need Mermaid's bindFunctions and are always drawn.
+      const key = plugin.cacheable(id, source) ? `${signature}\u0000${source}` : null;
+      const kept = key && plugin.renderCache.get(key);
       try {
+        if (kept) {
+          plugin.renderCache.delete(key);
+          plugin.renderCache.set(key, kept);
+          return { svg: kept.svg.split(ID_TOKEN).join(id), diagramType: kept.diagramType, bindFunctions: () => {} };
+        }
         if (document.fonts?.status === 'loading') await document.fonts.ready;
+        const started = performance.now();
         const result = await original.call(this, id, source, container);
         if (type === 'sankey' && plugin.settings.theme && plugin.palette && result?.svg) {
           const p = plugin.palette;
@@ -1642,7 +1851,13 @@ class DiagramsPlugin extends Plugin {
           // Only colour values (attributes and style declarations), never label text.
           result.svg = TABLEAU.reduce((svg, hex, i) => svg.replace(new RegExp(`(="|:\\s*)${hex}(?![0-9a-f])`, 'gi'), `$1${colors[i]}`), result.svg);
         }
+        const ms = performance.now() - started;
+        if (ms >= SLOW_MS) diagnose(plugin, 'perf', 'diagrams.render', ms, { engine: 'mermaid', type, cached: false });
+        if (key && typeof result?.svg === 'string' && signature === plugin.signature && document.fonts?.status !== 'loading') plugin.keepRender(key, id, result);
         return result;
+      } catch (error) {
+        if (!id.startsWith(CHECK_ID)) diagnose(plugin, 'warn', 'diagrams.render-error', undefined, { engine: 'mermaid', type });
+        throw error;
       } finally {
         plugin.widths.delete(id);
         // Checks render notes only to report errors; their drawings are never shown.
@@ -1653,6 +1868,29 @@ class DiagramsPlugin extends Plugin {
 
   widthFor(id) {
     return this.widths.get(id);
+  }
+
+  // Mermaid: whether a drawing may be kept for the next render of the same source. Check renders are not shown; a
+  // diagram with click handlers needs Mermaid's bindFunctions; an id too short to find safely in the svg text is
+  // never replaced.
+  cacheable(id, source) {
+    return typeof id === 'string' && id.length >= 8 && !id.startsWith(CHECK_ID) && !/^\s*click\s/m.test(source);
+  }
+
+  keepRender(key, id, result) {
+    const svg = result.svg;
+    if (svg.length > CACHE_ITEM || !svg.includes(id)) return;
+    const entry = { svg: svg.split(id).join(ID_TOKEN), diagramType: result.diagramType };
+    const old = this.renderCache.get(key);
+    if (old) this.renderCacheChars -= old.svg.length;
+    this.renderCache.delete(key);
+    this.renderCache.set(key, entry);
+    this.renderCacheChars += entry.svg.length;
+    for (const [oldest, value] of this.renderCache) {
+      if (this.renderCacheChars <= CACHE_CHARS) break;
+      this.renderCache.delete(oldest);
+      this.renderCacheChars -= value.svg.length;
+    }
   }
 
   remember(id, entry) {
@@ -1697,6 +1935,9 @@ class DiagramsPlugin extends Plugin {
     this.watchers.delete(doc);
     this.waiters.get(win)?.disconnect();
     this.waiters.delete(win);
+    this.lazyObservers.get(win)?.disconnect();
+    this.lazyObservers.delete(win);
+    for (const el of [...this.deferred.keys()]) if (el.ownerDocument === doc) this.deferred.delete(el);
   }
 
   // Waits until a diagram that cannot be measured yet becomes visible, with an observer of its own
@@ -1833,10 +2074,23 @@ class DiagramsPlugin extends Plugin {
     svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     div.toggleClass('orbit-diagrams-sparse', type === 'gantt' && w < 560);
 
-    // Width-driven charts draw again when their space changes noticeably, at exactly that width.
+    // Width-driven charts draw again when their space changes noticeably, at exactly that width, once the width has
+    // stayed for RESIZE_SETTLE: dragging a sidebar would otherwise draw them again in every frame. Until then the
+    // drawing is scaled to the new width. The first correction after Obsidian's own render happens at once.
     const target = Math.max(MIN_CHART, Math.round(line));
-    if (info && WIDTH_DRIVEN.has(type) && info.width && !div.__orbitRedrawing && Math.abs(target - info.width) / info.width > REDRAW_SHIFT && this.mayResize(div, target)) {
-      this.redraw(div, svg, info, {}, target);
+    if (info && WIDTH_DRIVEN.has(type) && info.width && !div.__orbitRedrawing && Math.abs(target - info.width) / info.width > REDRAW_SHIFT) {
+      if (div.__orbitSettled === target || !div.__orbitWidths) {
+        div.__orbitSettled = null;
+        if (this.mayResize(div, target)) this.redraw(div, svg, info, {}, target);
+      } else {
+        window.clearTimeout(div.__orbitSettle);
+        div.__orbitSettle = window.setTimeout(() => {
+          div.__orbitSettle = null;
+          if (this.unloaded || !div.isConnected) return;
+          div.__orbitSettled = target;
+          this.queue(div);
+        }, RESIZE_SETTLE);
+      }
     }
   }
 
@@ -2060,7 +2314,7 @@ class DiagramsPlugin extends Plugin {
       for (const heatmap of [...this.heatmaps]) heatmap.refresh();
       return;
     }
-    if (this.signatureOf(buildPalette(readTheme(document))) === this.signature) return;
+    if (this.signatureOf(this.paletteFor(document).palette) === this.signature) return;
     this.applySettings({ redraw: true });
   }
 
