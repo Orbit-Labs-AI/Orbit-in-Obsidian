@@ -252,6 +252,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (config && !globalThis[RELOADING]) window.setTimeout(() => {
       if (globalThis[RELOADING] || app.plugins?.plugins?.[id] || (!plugin._userDisabled && app.plugins?.enabledPlugins?.has(id))) return;
       void Promise.resolve(config.suspendAppearance?.()).catch(() => {});
+      // Its managed pre-commit hook must not outlive it.
+      void Promise.resolve(config.removeHook?.()).catch(() => {});
     }, 1000);
     if (saved && !globalThis[RELOADING]) window.setTimeout(() => {
       if (globalThis[RELOADING] || app.plugins?.plugins?.[id] || (!plugin._userDisabled && app.plugins?.enabledPlugins?.has(id))) return;
@@ -501,7 +503,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   // Obsidian Git takes this device back: it would commit a member's own appearance as the team's, so the team's file
   // returns first (the overrides stay stored for when Orbit Sync syncs again).
-  async releaseObsidianGit() { try { await this.configSync?.suspendAppearance?.(); } catch { /* The file stays as it is. */ } this.claimed = false; this.markActive(); await restoreObsidianGit(this.app, this.localStore()); }
+  async releaseObsidianGit() { try { await this.configSync?.suspendAppearance?.(); } catch { /* The file stays as it is. */ } try { await this.configSync?.removeHook?.(); } catch { /* Best effort. */ } this.claimed = false; this.markActive(); await restoreObsidianGit(this.app, this.localStore()); }
   // Whether Orbit Sync has Obsidian Git's role on this device: its engine runs and the takeover holds (claimed in this
   // session, or Obsidian Git's earlier timers are kept in device.json).
   syncsDevice() {
@@ -3974,18 +3976,24 @@ function hookScript(rules, maintainers) {
   return `#!/bin/sh
 ${HOOK_MARK} (protection.json). Orbit Sync rewrites this file; turn gitHook off in protection.json to remove it.
 [ -n "$ORBIT_SYNC_COMMIT" ] && exit 0
+# Merges, cherry-picks and reverts carry other people's changes: never refused here.
+gitdir=$(git rev-parse --git-dir 2>/dev/null)
+for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do [ -n "$gitdir" ] && [ -e "$gitdir/$state" ] && exit 0; done
 email=$(git var GIT_COMMITTER_IDENT 2>/dev/null | sed -n 's/.*<\\(.*\\)>.*/\\1/p' | tr '[:upper:]' '[:lower:]')
 login=$(printf '%s' "$email" | sed -n 's/^\\([0-9]*+\\)\\{0,1\\}\\([^@]*\\)@users\\.noreply\\.github\\.com$/\\2/p')
 for maintainer in ${list.join(" ") || "''"}; do [ -n "$login" ] && [ "$login" = "$maintainer" ] && exit 0; done
 bad=""
 nl='
 '
-tops=$(git ls-tree --name-only HEAD 2>/dev/null | tr '[:upper:]' '[:lower:]')
+tops=$(git ls-tree --name-only -z HEAD 2>/dev/null | tr '\\000' '\\n' | tr '[:upper:]' '[:lower:]')
+# NUL-separated pairs (status, path), so no name is quoted; no globbing of names with * or ?.
+set -f
 IFS='
 '
-for line in $(git -c core.quotepath=false diff --cached --name-status --no-renames); do
-  status=$(printf '%s' "$line" | cut -c1)
-  path=$(printf '%s' "$line" | cut -f2-)
+next=""
+for field in $(git diff --cached --name-status --no-renames -z | tr '\\000' '\\n'); do
+  if [ -z "$next" ]; then next=$(printf '%s' "$field" | cut -c1); continue; fi
+  status=$next; next=""; path=$field
   lower=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')
 ${allow}${deny}${rules.topLevel ? `  if [ "$status" = "A" ]; then
     top=$(printf '%s' "$lower" | cut -d/ -f1)
@@ -4013,6 +4021,10 @@ const TEXTS_ZH = Object.freeze({
   "new top-level entry; only the maintainers add these": "新的一级文件或文件夹，只有维护者可以添加",
   "managed by the maintainers; could not be kept aside": "由维护者管理；无法另存，已留在原处",
   "managed by the maintainers; it keeps changing on this device, so it stays uncommitted": "由维护者管理；它在这台设备上反复被修改，因此不会提交",
+  "managed by the maintainers; changed while it was kept aside": "由维护者管理；另存时又被修改，下次同步再处理",
+  "managed by the maintainers; could not be restored (locked or read-only)": "由维护者管理；无法还原（文件被锁定或只读），不会提交",
+  "deleted together with a move the maintainers manage; stays until the move is settled": "与一次由维护者管理的移动一起删除；在移动处理前不会提交删除",
+  "folder name differs from an existing folder only in letter case": "文件夹名与已有文件夹只差大小写",
 });
 // t() with the texts above as the fallback for keys the core catalogs do not have yet.
 function protectText(t, language, key, values = {}) {
@@ -4043,6 +4055,8 @@ module.exports.protectText = protectText;
 // counted in the `perf.summary` record of the next flush; info stays in memory unless `keep: true`.
 // Privacy: callers MUST NOT pass note text, front matter values, tokens or e-mail addresses. Vault paths, counts, timings,
 // error names, messages and stacks are allowed. Strings are cut to 300 characters (messages 500, stacks 2000).
+// Before a record is kept, the sink redacts local details that error messages and stacks carry: the vault's absolute path
+// becomes `<vault>` (configure's `base`), the home directory `~`, and anything shaped like an e-mail address `<email>`.
 
 const SINK_VERSION = 1;
 const LEVELS = Object.freeze(["error", "warn", "perf", "info"]);
@@ -4057,6 +4071,34 @@ const DEFAULTS = Object.freeze({
 const MAX_STRING = 300, MAX_MESSAGE = 500, MAX_STACK = 2000, MAX_DEPTH = 3, MAX_ITEMS = 20, MAX_KEYS = 30;
 
 const now = () => Date.now();
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+function homeDirectory() {
+  try { const home = require("os").homedir(); if (typeof home === "string" && home.length > 1) return home; } catch { /* No os module. */ }
+  try { const home = typeof process !== "undefined" ? process.env?.HOME || process.env?.USERPROFILE : ""; if (typeof home === "string" && home.length > 1) return home; } catch { /* No process. */ }
+  return "";
+}
+// A redactor for strings: each local path (and its forward-slash form) by its placeholder, longest first, then e-mails.
+function redactor(base, home) {
+  const pairs = [];
+  for (const [path, mark] of [[base, "<vault>"], [home, "~"]]) {
+    if (typeof path !== "string" || path.length < 2) continue;
+    const trimmed = path.replace(/[\\/]+$/, "");
+    for (const form of new Set([trimmed, trimmed.replace(/\\/g, "/")])) if (form.length > 1) pairs.push([form, mark]);
+  }
+  pairs.sort((a, b) => b[0].length - a[0].length);
+  return text => {
+    let out = text;
+    for (const [path, mark] of pairs) if (out.includes(path)) out = out.split(path).join(mark);
+    return out.includes("@") ? out.replace(EMAIL, "<email>") : out;
+  };
+}
+// Applies `scrub` to every string of a cleaned value (clean() output: plain JSON within the size limits).
+function scrubDeep(value, scrub) {
+  if (typeof value === "string") return scrub(value);
+  if (Array.isArray(value)) return value.map(item => scrubDeep(item, scrub));
+  if (value && typeof value === "object") { const out = {}; for (const [key, item] of Object.entries(value)) out[key] = scrubDeep(item, scrub); return out; }
+  return value;
+}
 const iso = time => new Date(time).toISOString();
 const monthOf = time => iso(time).slice(0, 7);
 const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}…` : value);
@@ -4109,6 +4151,8 @@ function createSink(options = {}) {
   const settings = { ...DEFAULTS, ...options };
   const ring = [], pending = [], summary = new Map(), plugins = new Set();
   let writer = null, identity = { login: "", device: "" }, timer = null, timerAt = 0, flushing = null, dropped = 0;
+  const home = homeDirectory();
+  let scrub = redactor("", home);
   let counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, dropped: 0 };
 
   function schedule(delay) {
@@ -4145,7 +4189,7 @@ function createSink(options = {}) {
         plugin: cut(String(record?.plugin || "orbit"), 40), build: record?.build ? cut(String(record.build), 64) : undefined,
         level, event: cut(String(record?.event || "event"), 80) };
       if (Number.isFinite(record?.ms)) entry.ms = Math.round(record.ms);
-      if (record?.data !== undefined) entry.data = clean(record.data);
+      if (record?.data !== undefined) entry.data = scrubDeep(clean(record.data), scrub);
       counts[level] += 1;
       remember(entry);
       if (level === "error" || level === "warn") { keep(entry); schedule(settings.urgentMs); }
@@ -4157,9 +4201,15 @@ function createSink(options = {}) {
     },
     // The store's owner tells the sink who this device is and how to append lines for a month:
     // write(month, text) appends `text` (JSONL lines, each ending in "\n") to that month's file of this device.
-    configure({ login, device, write } = {}) {
+    // `base` (optional) is the vault's absolute path (adapter.getBasePath()), redacted from records as `<vault>`.
+    configure({ login, device, write, base } = {}) {
       identity = { login: typeof login === "string" ? login : "", device: typeof device === "string" ? device.slice(0, 8) : "" };
       writer = typeof write === "function" ? write : null;
+      if (typeof base === "string" && base) {
+        scrub = redactor(base, home);
+        // Records kept before the vault was known are redacted again.
+        for (const entry of [...pending, ...ring]) if (entry.data !== undefined) entry.data = scrubDeep(entry.data, scrub);
+      }
       for (const entry of pending) { entry.login ??= identity.login || undefined; entry.device ??= identity.device || undefined; }
       schedule(settings.urgentMs);
     },
@@ -4198,7 +4248,7 @@ function createSink(options = {}) {
         let written = 0;
         for (const [month, text] of byMonth) {
           try { await writer(month, text); written += text.split("\n").length - 1; }
-          catch (error) { remember({ v: 1, ts: iso(now()), plugin: "orbit", level: "warn", event: "diagnostics.write-failed", data: errorFields(error) }); }
+          catch (error) { remember({ v: 1, ts: iso(now()), plugin: "orbit", level: "warn", event: "diagnostics.write-failed", data: scrubDeep(errorFields(error), scrub) }); }
         }
         counts.written += written;
         return written;
@@ -8300,6 +8350,9 @@ const policy = __orbitUse("orbit-sync/src/config-policy.js");
 const { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup } = __orbitUse("orbit-sync/src/config-apply.js");
 const { resolveTop, rootNames, agentFolderOf, TEAM_CONFIG } = __orbitUse("orbit-collab-core/vault-paths.js");
 const { parseProtection, rulesFor, hookScript, HOOK_MARK } = __orbitUse("orbit-sync/src/protection.js");
+const { scrubText } = __orbitUse("orbit-sync/src/engine.js");
+// protectionFile() when Git could not read protection.json (not the same as a missing file).
+const READ_FAILED = Symbol("protection read failed");
 
 const STATE_FILE = "config-state.json";
 const IDLE_MS = 5000, RETRY_MS = 3000, CAPTURE_MS = 2000, ROLE_POLL_MS = 2000, ROLE_WAIT_MS = 120000, GITIGNORE_EVERY_MS = 30000;
@@ -8650,6 +8703,12 @@ class ConfigSync {
     this.resolveRole();
     if (this.role === "maintainer") { void this.syncHook(null); return null; }
     const parsed = await this.protectionFile();
+    // The file could not be read (a Git failure): fail closed. The last rules read this session hold their paths; with
+    // none read yet, every change waits for the next cycle.
+    if (parsed === READ_FAILED) {
+      const last = this.lastProtection;
+      return { rules: last ? rulesFor(last, this.login) : { paths: [{ text: "", folder: true }], allow: [], topLevel: false, gitHook: false, login: "" }, hold: true };
+    }
     const rules = parsed ? rulesFor(parsed, this.login) : null;
     if (this.role === "member") void this.syncHook(rules);
     return rules ? { rules, hold: this.role !== "member" } : null;
@@ -8660,7 +8719,7 @@ class ConfigSync {
     const path = this.teamPath("protection.json");
     let text;
     try { text = await this.trustedText(path); }
-    catch (error) { this.warnOnce("protect.unreadable", { path, error: messageOf(error).slice(0, 200) }); return null; }
+    catch (error) { this.warnOnce("protect.unreadable", { path, error: scrubText(messageOf(error), [[this.adapter?.getBasePath?.(), "<vault>"]]).slice(0, 200) }); return READ_FAILED; }
     if (text == null) { this.protectionCache = null; this.warnOnce("protect.missing", { path }); return null; }
     const parsed = parseProtection(text);
     if (parsed.error) {
@@ -8668,7 +8727,7 @@ class ConfigSync {
       this.warnOnce(`protect.${parsed.error}`, { path, detail: parsed.detail || "", schema: parsed.schema || undefined });
       return null;
     }
-    this.protectionCache = parsed;
+    this.protectionCache = parsed; this.lastProtection = parsed;
     return parsed;
   }
   // The managed pre-commit hook (protection.json gitHook, members' devices only): installed, rewritten or removed so that
@@ -8700,8 +8759,25 @@ class ConfigSync {
       }
       this.hookKey = want;
     } catch (error) {
-      this.warnOnce("protect.hook-failed", { error: messageOf(error).slice(0, 200) });
+      this.warnOnce("protect.hook-failed", { error: scrubText(messageOf(error), [[this.adapter?.getBasePath?.(), "<vault>"]]).slice(0, 200) });
     } finally { this.hookBusy = false; }
+  }
+
+  // Removes Orbit Sync's managed pre-commit hook (only ours, by its mark): Obsidian Git takes the device back, or Orbit
+  // Sync is turned off for good. Works after stop(), with the engine's Git folder.
+  async removeHook() {
+    const engine = this.plugin.engine;
+    if (typeof engine?.configFile !== "function") return false;
+    try {
+      const fs = require("node:fs").promises, nodePath = require("node:path");
+      await engine.locate();
+      const file = nodePath.join(nodePath.dirname(await engine.configFile()), "hooks", "pre-commit");
+      const current = await fs.readFile(file, "utf8").catch(() => null);
+      if (current === null || !current.includes(HOOK_MARK)) return false;
+      await fs.unlink(file);
+      this.hookKey = undefined;
+      return true;
+    } catch { return false; }
   }
 
   // ---- Engine hooks ----
@@ -9452,6 +9528,1756 @@ async function restoreValues(app, values) { return values ? applyValues(app, val
 module.exports = { takeOver, restoreObsidianGit, restoreValues, fileStore, TAKEOVER };
 
 },
+"orbit-sync/src/engine.js": (module, exports) => {
+"use strict";
+
+// The Orbit Sync cycle: commit local changes, fetch, integrate (fast-forward, or a merge built in Git's object database
+// with every conflict resolved in JavaScript), push, and retry push races. No Obsidian imports: the plugin injects Git, the
+// file system, the clock and the editor hooks, so a Node script can drive the same engine against scratch repositories.
+const nodePath = require("node:path");
+const { randomUUID } = require("node:crypto");
+const { classify } = __orbitUse("orbit-sync/src/git.js");
+const { mergeFile, copyPath, extension } = __orbitUse("orbit-sync/src/merge.js");
+// The store layout module is used through its object: from Orbit Collab 0.1.0 its marker and root follow the vault's
+// spelling (MARKER is a live getter, markerPath() the call), so nothing is copied out of it at load time.
+const layoutModule = __orbitUse("orbit-collab-core/store-layout.js");
+const { storePath, place, inLayout, currentLayout } = layoutModule;
+const { AGENT_FOLDERS, agentFolderOf } = __orbitUse("orbit-collab-core/vault-paths.js");
+const { isProtected, topOf, keptFolder } = __orbitUse("orbit-sync/src/protection.js");
+const markerPath = () => (typeof layoutModule.markerPath === "function" ? layoutModule.markerPath() : layoutModule.MARKER);
+// The store root is collaboration/ in store layout 2 and becomes Collaboration/ in TeamHub (a case-only rename after every
+// device runs Orbit Collab 0.1.0); a device may keep either spelling on disk while Git has the other. Store rules compare
+// the canonical lowercase form (store-layout canonicalPath) or with the case-aware within; whatever the engine writes into
+// a tree takes that tree's spelling. The local fallbacks keep this file working with a core that lacks those helpers.
+const STORE_TOP = /^collaboration(?=\/|$)/i;
+const storeCanon = typeof layoutModule.canonicalPath === "function" ? layoutModule.canonicalPath
+  : path => (typeof path === "string" && STORE_TOP.test(path) ? `collaboration${path.slice("collaboration".length)}` : path);
+// Whether `path` is `folder` or inside it, with a store root compared without regard to case.
+const within = typeof layoutModule.within === "function" && typeof layoutModule.canonicalPath === "function" ? (path, folder) => layoutModule.within(path, folder)
+  : (path, folder) => typeof path === "string" && typeof folder === "string" && (storeCanon(path) === storeCanon(folder) || storeCanon(path).startsWith(`${storeCanon(folder)}/`));
+
+const PAUSE = "orbit-sync.pause", INDEX = "orbit-sync-index-", STALE_LOCK = 10 * 60000, MIN_GIT = [2, 38];
+// One cycle per vault at a time, across engine instances and plugin reloads in this window.
+const LOCKS = Symbol.for("orbit-sync.locks");
+const BACKOFF = [10000, 30000, 60000, 300000], AUTH_RETRY = 300000, ERROR_RETRY = 60000, PUSH_TRIES = 6;
+const DEBOUNCE = 3000, MAX_WAIT = 15000, MAX_BYTES = 50 * 1048576, CAP = 20480;
+// Adaptive fetch: fetchMs (10 s) while the window is focused and the person was active in the last ACTIVE_MS; IDLE_FETCH_MS
+// when idle or hidden. A full `git status` runs only after a vault event, at most every FULL_CHECK_MS as a safety net
+// (changes Obsidian does not report, such as files under hidden folders written by other tools), and on request.
+const IDLE_FETCH_MS = 60000, FULL_CHECK_MS = 120000, PAUSE_POLL_MS = 60000;
+// Phases slower than this are recorded on their own in the diagnostics; faster ones only count in the summary.
+const SLOW = { fetch: 5000, push: 5000, merge: 2000, commit: 2000, integrate: 3000, protect: 1000, cycle: 15000 };
+const SUMMARY_MS = 30 * 60000;
+// Reasons that always run a full status; MANUAL ones also commit waiting store-state changes at once.
+const FORCED = new Set(["startup", "manual", "resume", "lock removed"]), MANUAL = new Set(["manual", "resume"]);
+// Text for diagnostics without credentials: a remote URL with a user or token loses it.
+// Text for diagnostics without local details: URL credentials, the vault's and the home folder's absolute paths (as
+// <vault> and ~) and e-mail addresses go.
+function scrubText(text, roots = []) {
+  let value = String(text || "").replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, "$1***@");
+  for (const [root, label] of roots) {
+    if (!root || root.length < 2) continue;
+    for (const form of new Set([root, root.replace(/\\/g, "/")])) value = value.split(form).join(label);
+  }
+  return value.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<email>").slice(0, 2000);
+}
+const homeDir = () => { try { return require("node:os").homedir(); } catch { return ""; } };
+const scrubSecrets = text => scrubText(text);
+// While the note in front is "hot" (another member changed it in the last minutes or is editing it), the fetch timer runs
+// this often instead of every fetchMs. Only the delay after a successful cycle is shortened; backoffs stay as they are.
+const HOT_MS = 3000;
+// Derived files that a later scan rewrites anyway: a merge that would conflict keeps the newer side whole, silently.
+// Index snapshots and the members file always; the store's seed files (its README pages and tasks.base, written by
+// every device at startup) only when both sides created them independently (no common version), so a later edit by a
+// person still gets a record. `base` is the merge base's content, or null.
+// Layout 2 (collaboration/) nests its README pages one level deeper and keeps tasks.base in records/. Once the store moved
+// (the marker on either side of a merge, or in the active layout), paths under the legacy root merge like derived files
+// too: older builds may still write there, and the tidy pass moves or drops what they wrote (store-move.js).
+const SEED = [/^Agent\/collaboration\/(?:(?:[^/]+\/)?README\.md|tasks\.base)$/, /^collaboration\/(?:(?:[^/]+\/){0,2}README\.md|records\/tasks\.base)$/];
+// Diagnostics files (diagnostics.js): <store>/log/diagnostics/<YYYY-MM>/<login>--<device>.jsonl, appended by the one device
+// in the name. Never a conflict record, a copy or a to-do; a merge keeps both sides' lines (union).
+const DIAGNOSTICS = /^(?:collaboration\/log|Agent\/collaboration)\/diagnostics\/\d{4}-\d{2}\/[^/]+\.jsonl$/;
+const diagnosticsPath = path => DIAGNOSTICS.test(storeCanon(path));
+// Ours' lines, then theirs' lines that ours lacks, in their order (each file has one appender, so nothing reorders).
+function unionLines(mine, other) {
+  const text = buffer => (buffer ? buffer.toString("utf8") : "");
+  const ours = text(mine).split("\n").filter(Boolean), seen = new Set(ours), out = [...ours];
+  for (const line of text(other).split("\n").filter(Boolean)) if (!seen.has(line)) { seen.add(line); out.push(line); }
+  return Buffer.from(out.length ? `${out.join("\n")}\n` : "", "utf8");
+}
+// The store catalog (store-catalog.js), rewritten by the maintainers' devices whenever it differs.
+const CATALOG = /^(?:collaboration|Agent\/collaboration)\/catalog\.json$/;
+const DERIVED = (path, base = undefined) => {
+  const canon = storeCanon(path);
+  return diagnosticsPath(path) || [1, 2].some(layout => within(path, storePath(layout, "index")) && canon.endsWith(".json") || storeCanon(storePath(layout, "members")) === canon)
+    || CATALOG.test(canon) || (base === null && SEED.some(pattern => pattern.test(canon))) || (currentLayout() === 2 && inLayout(canon, 1));
+};
+// Store files that only say what a device or an account knows (read marks, open tabs, device records, anchors, index
+// snapshots, observation history, diagnostics). Plugins rewrite them after every pull, which made a third of TeamHub's
+// commits (2,933 in two days, 815 of them only such files). A change to nothing but these waits up to LAZY_MS and then
+// goes into one commit, or rides along with the next change of a note. Nothing else waits.
+const LAZY = /^(?:collaboration\/(?:state\/(?:accounts|devices|anchors|index)|log\/(?:history|diagnostics))|Agent\/collaboration\/(?:accounts|devices|anchors|index|history))\//;
+const lazyPath = path => LAZY.test(storeCanon(path));
+const LAZY_MS = 60000;
+const HELD_MAX = 500;
+const HELD_DELETE = "deleted together with a move the maintainers manage; stays until the move is settled";
+const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+// Executable binaries (and macOS .app bundles) are never committed when new: they are tool output, not team content.
+const EXECUTABLE = /\.(exe|dll|msi|dmg|pkg|so|dylib)$/i, APP_BUNDLE = /(^|\/)[^/]+\.app\/Contents\//i;
+// A new file the vault should not share by accident: inside a new hidden top-level folder (an agent's scratch folder,
+// a tool's cache) or an executable. Tracked hidden folders (.obsidian/, .github/, .agents/) keep working; sharing a new
+// one takes a commit by hand or a .gitignore exception. Such files are only left uncommitted, never deleted.
+function unsharedName(path, trackedDotFolders) {
+  const parts = path.split("/");
+  if (parts.length > 1 && parts[0].startsWith(".") && !trackedDotFolders.has(parts[0])) return "inside a new hidden folder";
+  if (EXECUTABLE.test(path) || APP_BUNDLE.test(path)) return "executable program";
+  return "";
+}
+const STOPS = [["rebase-merge", "A rebase is in progress. Finish or abort it, then sync again."],
+  ["rebase-apply", "A rebase is in progress. Finish or abort it, then sync again."],
+  ["CHERRY_PICK_HEAD", "A cherry-pick is in progress. Finish or abort it, then sync again."],
+  ["REVERT_HEAD", "A revert is in progress. Finish or abort it, then sync again."],
+  ["BISECT_LOG", "A bisect is in progress. Run git bisect reset, then sync again."]];
+const pad = value => String(value).padStart(2, "0");
+// The title Obsidian Git used: `docs(sync): YYYY-MM-DD HH:mm:ss Z · n files`, Z like +08:00.
+function commitTitle(date, count) {
+  const offset = -date.getTimezoneOffset(), sign = offset >= 0 ? "+" : "-", size = Math.abs(offset);
+  const stamp = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())} ${sign}${pad(Math.floor(size / 60))}:${pad(size % 60)}`;
+  return `docs(sync): ${stamp} · ${count} files`;
+}
+// A path segment Windows cannot create stops the whole pull on Windows devices, so such files never get committed.
+function invalidName(path) {
+  for (const part of path.split("/")) {
+    if (/[<>:"\\|?*\u0000-\u001f]/.test(part)) return "name has characters Windows does not allow";
+    if (/[. ]$/.test(part)) return "name ends with a dot or space";
+    if (RESERVED.test(part)) return "name is reserved on Windows";
+  }
+  return "";
+}
+function parseStatus(raw) {
+  const fields = raw.split("\0"), entries = [];
+  for (let index = 0; index < fields.length; index++) {
+    const field = fields[index];
+    if (field.length < 4) continue;
+    const entry = { x: field[0], y: field[1], path: field.slice(3) };
+    // A rename or copy, staged (X) or in the working tree (Y, intent-to-add), is followed by its source path.
+    if ("RC".includes(entry.x) || "RC".includes(entry.y)) entry.from = fields[++index];
+    entries.push(entry);
+  }
+  return entries;
+}
+const UNMERGED = new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
+// The paths Git lists under "would be overwritten by merge" (tab-indented; C-quoted when they hold quotes or controls).
+function overwrittenPaths(text) {
+  const unquote = value => (!value.startsWith('"') ? value : Buffer.from(value.slice(1, -1).replace(/\\([0-7]{3})|\\(.)/g, (all, octal, char) =>
+    octal ? String.fromCharCode(parseInt(octal, 8)) : ({ n: "\n", t: "\t", '"': '"', "\\": "\\" }[char] ?? char)), "latin1").toString("utf8"));
+  return String(text || "").split(/\r?\n/).filter(line => line.startsWith("\t")).map(line => unquote(line.slice(1).trimEnd())).filter(Boolean);
+}
+// GitHub noreply addresses carry the login; the members file maps names for everything else.
+// Logins keep the members file's spelling (sample-reviewer); matching is case-insensitive.
+function loginOf(email, name, members = []) {
+  const match = /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i.exec(String(email || "").trim());
+  const keys = match ? [match[1]] : [String(name || "").trim(), String(email || "").split("@")[0]];
+  const member = members.find(item => [item.id, item.label].some(value => value && keys.some(key => key && String(value).toLowerCase() === key.toLowerCase())));
+  return member ? String(member.id) : keys.find(Boolean) || "unknown";
+}
+// A cycle that stops on purpose: paused between steps, the branch changed, a hook refused the commit.
+class SyncStop extends Error {
+  constructor(state, message, detail = "") { super(message); this.state = state; this.detail = detail; }
+}
+function versionAtLeast(text, [major, minor]) {
+  const match = /(\d+)\.(\d+)/.exec(String(text || ""));
+  return Boolean(match) && (Number(match[1]) > major || (Number(match[1]) === major && Number(match[2]) >= minor));
+}
+const fileMode = mode => (/^100(644|755)$/.test(mode) ? mode : "100644");
+const SPECIAL = new Set(["120000", "160000"]);
+const capText = value => (Buffer.byteLength(value || "", "utf8") > CAP ? null : value || "");
+
+class SyncEngine {
+  // options: { git, fs (fs.promises), root, clock: { now, setTimeout, clearTimeout, random }, hooks, settings }
+  constructor({ git, fs, root, clock = {}, hooks = {}, settings = {} }) {
+    this.git = git; this.fs = fs; this.root = root; this.hooks = hooks;
+    this.clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id), random: Math.random, ...clock };
+    // conflictFolder may be a function: the folder of the store layout active when a record is written.
+    this.settings = { fetchMs: 10000, conflictFolder: () => place("conflicts"), maxBytes: MAX_BYTES, derived: DERIVED, ...settings };
+    this.state = { state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], kept: null, paused: null, next: 0, branch: "", upstream: "", staleLock: false };
+    this.held = new Set();
+    this.failures = 0; this.running = null; this.again = false; this.stopped = true; this.timer = null; this.touchTimer = null; this.firstTouch = 0;
+    // Work avoided while nothing happened: `dirty` is set by every vault event (touch, markDirty) and cleared by a status
+    // that found nothing left to commit; the counts are reused while HEAD and the remote branch stay the same.
+    this.dirty = true; this.lastFull = 0; this.lazySince = 0; this.lazyTimer = null; this.changedDuring = false;
+    this.countsKey = ""; this.countsValue = null; this.upstreamCache = null;
+    // Diagnostics (orbit-collab-core/diagnostics.js logger, optional) and the counters of the periodic summary.
+    this.log = this.settings.log || null; this.phase = ""; this.lastFailure = "";
+    this.resetStats();
+  }
+  resetStats() {
+    this.stats = { since: this.clock.now(), cycles: 0, git: 0, commits: 0, files: 0, lazyDeferred: 0, statusSkipped: 0, fetches: 0, pulls: 0, merges: 0, pushes: 0, conflicts: 0, kept: 0, errors: 0, phases: {} };
+  }
+  // Counts one Git process (the plugin's execFile wrapper calls it).
+  countGit() { this.stats.git += 1; }
+  status() { return { ...this.state, skipped: [...this.state.skipped], setAside: [...this.state.setAside], running: Boolean(this.running) }; }
+  set(patch) { Object.assign(this.state, patch); this.hooks.onStatus?.(this.status()); }
+  sleep(ms) { return new Promise(resolve => this.clock.setTimeout(resolve, ms)); }
+
+  // Scheduling: one cycle at a time, a fetch timer, and debounced vault changes (3 s, at most 15 s while edits continue).
+  start() { this.stopped = false; return this.sync("startup"); }
+  stop() {
+    this.stopped = true; this.clock.clearTimeout(this.timer); this.clock.clearTimeout(this.touchTimer); this.clock.clearTimeout(this.lazyTimer);
+    this.timer = this.touchTimer = this.lazyTimer = null;
+    this.summary(true);
+  }
+  schedule(delay, reason = "timer") {
+    if (this.stopped) return;
+    this.clock.clearTimeout(this.timer);
+    this.set({ next: this.clock.now() + delay });
+    this.timer = this.clock.setTimeout(() => { this.timer = null; void this.sync(reason); }, delay);
+  }
+  // The person is back (focus, input after an idle spell): fetch soon instead of waiting for the slow idle interval.
+  wake(reason = "focus") {
+    if (this.stopped || this.running || ["offline", "auth", "unsupported", "error", "paused"].includes(this.state.state)) return;
+    if (this.state.next && this.state.next - this.clock.now() <= this.settings.fetchMs) return;
+    this.schedule(0, reason);
+  }
+  // A file changed that Obsidian reported only as a raw event (hidden folders, the configuration folder): the next cycle
+  // runs a full status, without starting one now.
+  markDirty() { this.dirty = true; }
+  // The delay after a successful cycle: the fetch interval while the person is active, the idle interval otherwise.
+  idleDelay() {
+    let active = true;
+    try { active = this.hooks.active ? this.hooks.active() !== false : true; } catch { active = true; }
+    return active ? this.settings.fetchMs : Math.max(this.settings.fetchMs, this.settings.idleFetchMs ?? IDLE_FETCH_MS);
+  }
+  touch() {
+    this.dirty = true;
+    // Offline or signed out, edits wait for the backoff timer instead of starting cycles that fail the same way; while a
+    // pause holds, the pause check picks them up.
+    if (this.stopped || ["offline", "auth", "unsupported", "error", "paused"].includes(this.state.state)) return;
+    const now = this.clock.now();
+    if (!this.touchTimer) this.firstTouch = now;
+    this.clock.clearTimeout(this.touchTimer);
+    const delay = Math.max(0, Math.min(DEBOUNCE, this.firstTouch + MAX_WAIT - now));
+    this.touchTimer = this.clock.setTimeout(() => { this.touchTimer = null; void this.sync("change"); }, delay);
+  }
+  // reason "hot": a fast timer cycle while the note in front is busy; it only fetches and integrates (and pushes what is
+  // already committed). Commits keep the edit debounce, so typing in a hot note is not committed every 3 s.
+  // Edits that arrive during a cycle (often the cycle's own pull reaching the files, or a plugin's follow-up write) wait for
+  // the normal debounce after it instead of starting a second cycle at once, so rapid saves become one commit.
+  sync(reason = "manual") {
+    if (this.running) {
+      if (reason === "change") this.changedDuring = true;
+      else { this.again = true; if (reason !== "hot") this.againFull = true; if (FORCED.has(reason)) this.againForced = reason; }
+      return this.running;
+    }
+    this.running = (async () => {
+      let delay = this.settings.fetchMs, next = reason, nextReason = "timer";
+      try {
+        do {
+          this.again = false; this.againFull = false; this.againForced = "";
+          delay = await this.cycle(next);
+          if (this.againFull) next = this.againForced || "change";
+        } while (this.again && !this.stopped);
+      } finally { this.running = null; }
+      if (delay === this.settings.fetchMs && this.state.state === "synced") {
+        delay = this.idleDelay();
+        if (delay === this.settings.fetchMs && delay > HOT_MS) {
+          try { if (this.hooks.hot?.()) { delay = HOT_MS; nextReason = "hot"; } } catch { /* The normal interval stays. */ }
+        }
+      }
+      this.schedule(delay, nextReason);
+      if (this.changedDuring) { this.changedDuring = false; this.touch(); }
+      return this.status();
+    })();
+    return this.running;
+  }
+
+  // The vault lock: a promise chain on globalThis keyed by the vault folder. Every cycle, pause and lock removal runs
+  // inside it, so two engines (a reload, a settings change, a second instance) never touch the repository at once.
+  async exclusive(action) {
+    const locks = globalThis[LOCKS] || (globalThis[LOCKS] = new Map()), previous = locks.get(this.root) || Promise.resolve();
+    let release;
+    const mine = new Promise(resolve => { release = resolve; }), tail = previous.then(() => mine);
+    locks.set(this.root, tail);
+    try { await previous; return await action(); }
+    finally { release(); if (locks.get(this.root) === tail) locks.delete(this.root); }
+  }
+  busy() { return Boolean(globalThis[LOCKS]?.get(this.root)); }
+  idle() { return Promise.resolve(globalThis[LOCKS]?.get(this.root)).then(() => {}, () => {}); }
+
+  // Paths inside .git are OS paths; vault paths are always "/".
+  gitFile(name) { return nodePath.join(this.gitDir, name); }
+  workFile(path) { return nodePath.join(this.root, ...path.split("/")); }
+  async exists(file) { try { await this.fs.stat(file); return true; } catch { return false; } }
+  async pausedUntil() {
+    if (!this.gitDir) return null;
+    let raw;
+    try { raw = await this.fs.readFile(this.gitFile(PAUSE), "utf8"); } catch { return null; }
+    let until = 0, by = "";
+    try { const value = JSON.parse(raw || "{}"); until = Number(value.until) || 0; by = String(value.by || ""); } catch { /* An empty or hand-written file pauses without end. */ }
+    if (until && until <= this.clock.now()) { await this.fs.unlink(this.gitFile(PAUSE)).catch(() => {}); return null; }
+    return { until, by };
+  }
+  // Resolves once no cycle runs any more: a cycle in progress stops at its next step boundary (it never stops halfway
+  // through a merge or push), so an agent that awaited pause() has the repository to itself.
+  async pause(ms = 0, by = "") {
+    await this.locate();
+    const until = ms > 0 ? this.clock.now() + ms : 0;
+    await this.fs.writeFile(this.gitFile(PAUSE), JSON.stringify({ until, by, at: this.clock.now() }) + "\n");
+    if (this.busy()) this.set({ state: "busy", message: "Finishing the current step before pausing" });
+    await this.idle();
+    this.set({ state: "paused", paused: { until, by }, message: "Paused" });
+  }
+  async resume({ sync = true } = {}) {
+    await this.locate();
+    await this.fs.unlink(this.gitFile(PAUSE)).catch(() => {});
+    this.set({ paused: null, state: "idle", message: "" });
+    return sync ? this.sync("resume") : this.status();
+  }
+  async checkPause() {
+    const paused = await this.pausedUntil();
+    if (paused) { this.set({ paused }); throw new SyncStop("paused", "Paused"); }
+  }
+  async locate() {
+    if (!this.gitDir) this.gitDir = (await this.git.trimmed(["rev-parse", "--absolute-git-dir"])).replace(/\//g, nodePath.sep);
+    return this.gitDir;
+  }
+  // Orbit Sync needs `git merge-tree --write-tree` (Git 2.38): merges never touch the working tree before they are done.
+  async checkGit() {
+    if (this.gitVersion === undefined) this.gitVersion = (await this.git.trimmed(["version"])).replace(/^git version\s*/, "");
+    return { version: this.gitVersion, supported: versionAtLeast(this.gitVersion, MIN_GIT) };
+  }
+  // A lock older than ten minutes is left over from a killed Git; it is removed only when a person asks.
+  async removeStaleLock() {
+    return this.exclusive(async () => {
+      await this.locate();
+      const file = this.gitFile("index.lock");
+      let stat;
+      try { stat = await this.fs.stat(file); } catch { this.set({ staleLock: false }); return false; }
+      if (this.clock.now() - stat.mtimeMs < STALE_LOCK) throw new Error("The Git lock is recent; another Git process may still be running.");
+      await this.fs.unlink(file);
+      this.set({ staleLock: false });
+      return true;
+    }).finally(() => { void this.sync("lock removed"); });
+  }
+
+  // One cycle under the vault lock; returns the delay until the next one.
+  cycle(reason) { return this.exclusive(() => this.cycleLocked(reason)); }
+  // Runs one phase of a cycle: its name goes with an error, its time into the summary, a slow one into the diagnostics.
+  async step(name, work) {
+    const before = this.phase, started = this.clock.now();
+    this.phase = name;
+    try { return await work(); }
+    catch (error) { if (error && typeof error === "object" && !error.phase) { try { error.phase = name; } catch { /* Frozen errors keep no phase. */ } } throw error; }
+    finally {
+      const ms = this.clock.now() - started, entry = this.stats.phases[name] || (this.stats.phases[name] = { n: 0, total: 0, max: 0 });
+      entry.n += 1; entry.total += ms; entry.max = Math.max(entry.max, ms);
+      if (ms >= (SLOW[name] ?? Infinity)) { try { this.log?.perf?.(`sync.${name}`, ms); } catch { /* Diagnostics never stop a cycle. */ } }
+      this.phase = before;
+    }
+  }
+  async cycleLocked(reason) {
+    const started = this.clock.now(), gitBefore = this.stats.git;
+    this.stats.cycles += 1;
+    try {
+      const repo = await this.preflight();
+      if (!repo) return this.state.state === "paused" ? this.pauseDelay() : this.state.state === "waiting" ? 2000 : ERROR_RETRY;
+      this.set({ state: "syncing", reason });
+      // A cycle with nothing to commit does not save editors or ask Git for its status: no vault event since the last clean
+      // check, no request, and the safety-net interval not yet over.
+      const full = reason !== "hot" && (this.dirty || FORCED.has(reason) || this.clock.now() - this.lastFull >= FULL_CHECK_MS);
+      if (full) {
+        await this.hooks.saveEditors?.();
+        await this.onBranch(repo);
+        await this.step("commit", () => this.commitLocal(repo, { flush: MANUAL.has(reason) }));
+      } else if (reason !== "hot") this.stats.statusSkipped += 1;
+      let pushes = 0, dirty = 0, counts = null, pushed = false;
+      for (;;) {
+        await this.checkPause();
+        await this.step("fetch", () => this.fetch(repo));
+        counts = await this.counts(repo);
+        let { ahead, behind } = counts;
+        if (behind) {
+          try { await this.step("integrate", () => this.integrate(repo, ahead)); }
+          catch (error) {
+            // Text typed after the commit blocks the fast-forward: commit it too and try again.
+            // Files this device does not commit (held settings, skipped files) are set aside first, so they cannot block
+            // every later pull.
+            if (classify(error.stderr || error.message) === "dirty" && dirty++ < 3) {
+              await this.setAside(error.stderr || error.message);
+              await this.hooks.saveEditors?.(); await this.onBranch(repo); await this.step("commit", () => this.commitLocal(repo, { flush: true })); continue;
+            }
+            throw error;
+          }
+          counts = await this.counts(repo);
+          ({ ahead, behind } = counts);
+        }
+        this.set({ ahead, behind });
+        if (!ahead) break;
+        await this.checkPause();
+        await this.onBranch(repo);
+        await this.checkOutgoing(repo);
+        try {
+          await this.step("push", () => this.git.run(["push", "--porcelain", repo.remote, `refs/heads/${repo.branch}:refs/heads/${repo.remoteBranch}`], { timeout: 120000 }));
+          this.stats.pushes += 1; pushed = true; break;
+        }
+        catch (error) {
+          // Another member pushed first (or GitHub's ref lock raced): fetch, integrate and push again, never force.
+          if (classify(`${error.stderr || error.message}\n${error.stdout || ""}`) === "rejected" && ++pushes < PUSH_TRIES) { await this.sleep(300 + Math.floor(this.clock.random() * 1200)); continue; }
+          throw error;
+        }
+      }
+      if (pushed) counts = await this.counts(repo);
+      this.failures = 0; this.lastFailure = "";
+      this.set({ state: "synced", message: "", detail: "", at: this.clock.now(), ...counts });
+      return this.settings.fetchMs;
+    } catch (error) {
+      return this.fail(error);
+    } finally {
+      const ms = this.clock.now() - started;
+      if (ms >= SLOW.cycle) { try { this.log?.perf?.("sync.cycle", ms, { reason, git: this.stats.git - gitBefore, state: this.state.state }); } catch { /* Diagnostics only. */ } }
+      this.summary(false);
+    }
+  }
+  // While paused: the pause file is checked again at its end, and at least every minute (an agent may remove it).
+  pauseDelay() {
+    const until = Number(this.state.paused?.until) || 0;
+    return until ? Math.max(1000, Math.min(PAUSE_POLL_MS, until - this.clock.now())) : PAUSE_POLL_MS;
+  }
+  // The counters since the last summary go to the diagnostics every SUMMARY_MS (and when the engine stops).
+  summary(final) {
+    if (!this.log || (!final && this.clock.now() - this.stats.since < SUMMARY_MS) || !this.stats.cycles) return;
+    const minutes = Math.max(1, (this.clock.now() - this.stats.since) / 60000), stats = this.stats, phases = {};
+    for (const [name, entry] of Object.entries(stats.phases)) phases[name] = { n: entry.n, avg: Math.round(entry.total / Math.max(1, entry.n)), max: Math.round(entry.max) };
+    try {
+      this.log.info?.("sync.summary", { minutes: Math.round(minutes), cycles: stats.cycles, git: stats.git, gitPerMinute: Math.round(stats.git / minutes * 10) / 10,
+        commits: stats.commits, files: stats.files, lazyDeferred: stats.lazyDeferred, statusSkipped: stats.statusSkipped, fetches: stats.fetches, pulls: stats.pulls,
+        merges: stats.merges, pushes: stats.pushes, conflicts: stats.conflicts, kept: stats.kept, errors: stats.errors, phases }, { keep: true });
+    } catch { /* Diagnostics only. */ }
+    this.resetStats();
+  }
+  async fail(error) {
+    if (error instanceof SyncStop) {
+      this.set({ state: error.state, message: error.message, detail: error.detail });
+      if (error.state !== "paused") this.record("sync.stopped", { state: error.state, message: error.message, phase: this.phase });
+      return error.state === "paused" ? this.pauseDelay() : ERROR_RETRY;
+    }
+    const kind = error?.code === "ENOENT" ? "unavailable" : classify(error?.stderr || error?.message);
+    const detail = String(error?.message || error).slice(0, 2000);
+    this.stats.errors += 1;
+    this.record("sync.error", { kind: kind || "error", phase: error?.phase || this.phase || "cycle", exit: error?.code ?? null, args: Array.isArray(error?.args) ? error.args.slice(0, 3).join(" ") : "" }, error);
+    let ahead = this.state.ahead;
+    try { if (this.repo) ahead = (await this.counts(this.repo)).ahead; } catch { /* Counts are best effort while failing. */ }
+    if (kind === "offline") {
+      const delay = BACKOFF[Math.min(this.failures++, BACKOFF.length - 1)];
+      this.set({ state: "offline", message: "Offline", detail, ahead });
+      return delay;
+    }
+    if (kind === "auth") { this.set({ state: "auth", message: "Sign in to GitHub again", detail, ahead }); return AUTH_RETRY; }
+    if (kind === "unavailable") { this.set({ state: "unavailable", message: "Git unavailable", detail }); return AUTH_RETRY; }
+    if (kind === "locked") { this.set({ state: "waiting", message: "Waiting for another Git process", detail }); return 2000; }
+    this.set({ state: "error", message: "Sync failed", detail, ahead });
+    return ERROR_RETRY;
+  }
+  // One diagnostics record per distinct failure (a device offline for an hour writes one line, not one per retry).
+  record(event, data, error = null) {
+    if (!this.log) return;
+    const key = `${event}:${data?.kind || data?.state || ""}:${data?.phase || ""}:${String(error?.message || data?.message || "").slice(0, 120)}`;
+    if (key === this.lastFailure) return;
+    this.lastFailure = key;
+    try {
+      const roots = [[this.root, "<vault>"], [this.gitDir, "<git>"], [homeDir(), "~"]], scrub = value => scrubText(value, roots);
+      if (error) this.log.error?.(event, { name: String(error?.name || "Error"), message: scrub(error?.message || error), code: error?.code ?? undefined }, { ...data, args: scrub(data?.args || ""), stderr: scrub(error?.stderr || "").slice(0, 300) });
+      else this.log.warn?.(event, { ...data, message: data?.message === undefined ? undefined : scrub(data.message) });
+    } catch { /* Diagnostics only. */ }
+  }
+
+  async preflight() {
+    try { await this.locate(); }
+    catch (error) {
+      if (error?.code === "ENOENT") throw error;
+      this.set({ state: "blocked", message: "This vault is not a Git repository", detail: String(error.message || "") }); return null;
+    }
+    const git = await this.checkGit();
+    if (!git.supported) { this.set({ state: "unsupported", message: "Update Git to 2.38 or newer to use Orbit Sync", detail: `git ${git.version}` }); return null; }
+    const paused = await this.pausedUntil();
+    if (paused) { this.set({ state: "paused", paused, message: "Paused" }); return null; }
+    if (this.state.paused) this.set({ paused: null });
+    for (const [name, message] of STOPS) if (await this.exists(this.gitFile(name))) { this.set({ state: "blocked", message, detail: "" }); return null; }
+    for (let wait = 0; ; wait++) {
+      let stat = null;
+      try { stat = await this.fs.stat(this.gitFile("index.lock")); } catch { break; }
+      if (this.clock.now() - stat.mtimeMs >= STALE_LOCK) { this.set({ state: "blocked", message: "A stale Git lock (index.lock) stops sync", detail: this.gitFile("index.lock"), staleLock: true }); return null; }
+      if (wait >= 5) { this.set({ state: "waiting", message: "Waiting for another Git process", detail: "" }); return null; }
+      await this.sleep(1000);
+    }
+    if (this.state.staleLock) this.set({ staleLock: false });
+    await this.cleanIndexes();
+    if (await this.exists(this.gitFile("MERGE_HEAD"))) { this.set({ state: "blocked", message: "A merge is in progress outside Orbit Sync. Finish or abort it, then sync again.", detail: "" }); return null; }
+    const branch = await this.currentBranch();
+    if (!branch) { this.set({ state: "blocked", message: "No branch is checked out", detail: "" }); return null; }
+    // This device syncs one branch (saved at the first takeover); any other checked-out branch is left alone.
+    if (this.settings.branch && branch !== this.settings.branch) {
+      this.set({ state: "blocked", message: "Another branch is checked out. Orbit Sync syncs only its own branch on this device; switch back to sync.", detail: `${this.settings.branch} → ${branch}`, branch });
+      return null;
+    }
+    const { remote, merge } = await this.upstreamOf(branch);
+    if (!remote || remote === "." || !merge.startsWith("refs/heads/")) { this.set({ state: "blocked", message: "The branch has no upstream branch", detail: branch }); return null; }
+    const remoteBranch = merge.slice("refs/heads/".length), tracking = `refs/remotes/${remote}/${remoteBranch}`;
+    const repo = this.repo = { branch, remote, remoteBranch, tracking };
+    this.set({ branch, upstream: `${remote}/${remoteBranch}` });
+    return repo;
+  }
+  // The checked-out branch from .git/HEAD (no Git process; a symbolic HEAD file holds `ref: refs/heads/<branch>`), with
+  // `git symbolic-ref` when the file cannot be read. "" when HEAD is detached.
+  async currentBranch() {
+    let text = null;
+    try { text = await this.fs.readFile(this.gitFile("HEAD"), "utf8"); } catch { text = null; }
+    if (typeof text === "string") {
+      const match = /^ref: refs\/heads\/(.+?)\s*$/.exec(text);
+      if (match) return match[1];
+      if (/^[0-9a-f]{40,64}\s*$/.test(text)) return "";
+    }
+    return (await this.git.run(["symbolic-ref", "--short", "-q", "HEAD"], { ok: [0, 1] })).stdout.toString("utf8").trim();
+  }
+  // The branch's upstream from Git's configuration, read again only when the configuration file changed (its time and
+  // size) or the branch did.
+  async upstreamOf(branch) {
+    let stamp = "";
+    try { const stat = await this.fs.stat(await this.configFile()); stamp = `${stat.mtimeMs}:${stat.size}`; } catch { stamp = ""; }
+    const cached = this.upstreamCache;
+    if (stamp && cached && cached.branch === branch && cached.stamp === stamp) return cached;
+    const value = async key => (await this.git.run(["config", "--get", key], { ok: [0, 1] })).stdout.toString("utf8").trim();
+    const result = { branch, stamp, remote: await value(`branch.${branch}.remote`), merge: await value(`branch.${branch}.merge`) };
+    this.upstreamCache = stamp ? result : null;
+    return result;
+  }
+  // The repository's config file: <git dir>/config, or the common directory's in a linked worktree.
+  async configFile() {
+    if (this.configPath) return this.configPath;
+    let dir = this.gitDir;
+    try { const common = (await this.fs.readFile(this.gitFile("commondir"), "utf8")).trim(); if (common) dir = nodePath.resolve(this.gitDir, common); } catch { /* Not a linked worktree. */ }
+    this.configPath = nodePath.join(dir, "config");
+    return this.configPath;
+  }
+  // An agent or a person may check out another branch mid-cycle; nothing is committed, merged or pushed on it.
+  async onBranch(repo) {
+    const branch = await this.currentBranch();
+    if (branch !== repo.branch) throw new SyncStop("blocked", "The checked-out branch changed during sync", `${repo.branch} → ${branch || "HEAD"}`);
+  }
+  // Leftover merge indexes from a crash; only old ones, so another window's merge in progress is never touched.
+  async cleanIndexes() {
+    if (this.cleaned) return;
+    this.cleaned = true;
+    let names = [];
+    try { names = (await this.fs.readdir(this.gitDir)).filter(name => name.startsWith(INDEX)); } catch { return; }
+    for (const name of names) {
+      try { const stat = await this.fs.stat(this.gitFile(name)); if (this.clock.now() - stat.mtimeMs > STALE_LOCK) await this.fs.unlink(this.gitFile(name)); } catch { /* Gone already. */ }
+    }
+  }
+  // Commits made outside Orbit Sync (agents, the terminal, Obsidian Git's views) can add names Windows devices cannot
+  // check out; they are never pushed.
+  async checkOutgoing(repo) {
+    if ((await this.git.run(["rev-parse", "--verify", "-q", repo.tracking], { ok: [0, 1] })).code !== 0) return;
+    const added = await this.git.fields(["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", repo.tracking, "HEAD"]);
+    const bad = added.filter(path => invalidName(path));
+    if (bad.length) throw new SyncStop("blocked", "A commit to push has a file name that Windows cannot use. Rename the file, then sync again.", bad.slice(0, 20).join("\n"));
+  }
+  async localLogin() {
+    const value = async key => (await this.git.run(["config", "--get", key], { ok: [0, 1] })).stdout.toString("utf8").trim();
+    return loginOf(await value("user.email"), await value("user.name"), (await this.hooks.members?.()) || []);
+  }
+  // A held or skipped file that the pull changes: the local version is kept as a conflict copy next to it, then the
+  // file returns to the committed version so the pull can proceed. Nothing of the member's is lost.
+  // hooks.keepsLocal(path) === true: the hook's owner already keeps this device's version elsewhere (a member's
+  // appearance overrides) and writes it again after the pull, so a tracked path only returns to HEAD, without a copy.
+  async setAside(message) {
+    const paths = overwrittenPaths(message).filter(path => this.held.has(path));
+    if (!paths.length) return [];
+    const inHead = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...paths], { ok: [0, 128] }));
+    const login = await this.localLogin(), now = new Date(this.clock.now()), moved = [];
+    for (const path of paths) {
+      let kept = false;
+      if (inHead.has(path) && this.hooks.keepsLocal) { try { kept = (await this.hooks.keepsLocal(path)) === true; } catch { kept = false; } }
+      if (kept) { await this.git.run(["checkout", "HEAD", "--", path]); this.held.delete(path); continue; }
+      const copy = copyPath(path, login, now);
+      try { await this.fs.copyFile(this.workFile(path), this.workFile(copy)); } catch { continue; }
+      if (inHead.has(path)) await this.git.run(["checkout", "HEAD", "--", path]);
+      else await this.fs.unlink(this.workFile(path));
+      this.held.delete(path);
+      moved.push({ path, copy });
+    }
+    if (moved.length) {
+      this.set({ setAside: [...this.state.setAside, ...moved].slice(-50) });
+      const restored = moved.map(item => item.path).filter(path => inHead.has(path));
+      if (restored.length) await this.hooks.afterRevert?.(restored);
+    }
+    return moved;
+  }
+  // Ahead and behind: one `for-each-ref` for both tips, and `rev-list` only when either tip moved since the last count.
+  async counts(repo) {
+    const local = `refs/heads/${repo.branch}`;
+    const rows = (await this.git.text(["for-each-ref", "--format=%(objectname) %(refname)", local, repo.tracking])).split("\n").filter(Boolean);
+    const tip = name => rows.map(row => row.split(" ")).find(([, ref]) => ref === name)?.[0] || "";
+    const head = tip(local), remote = tip(repo.tracking), key = `${head}..${remote}`;
+    if (head && key === this.countsKey && this.countsValue) return { ...this.countsValue };
+    let value;
+    if (!remote) value = { ahead: head ? Number(await this.git.trimmed(["rev-list", "--count", "HEAD"])) : 0, behind: 0 };
+    else if (head === remote) value = { ahead: 0, behind: 0 };
+    else { const [ahead, behind] = (await this.git.trimmed(["rev-list", "--left-right", "--count", `HEAD...${repo.tracking}`])).split(/\s+/).map(Number); value = { ahead, behind }; }
+    this.countsKey = head ? key : ""; this.countsValue = value;
+    return { ...value };
+  }
+  async fetch(repo) {
+    this.stats.fetches += 1;
+    await this.git.run(["fetch", "--no-tags", "--quiet", repo.remote, `+refs/heads/${repo.remoteBranch}:${repo.tracking}`], { timeout: 120000 });
+  }
+
+  // flush: commit waiting store-state changes now (a request, or a pull that their files block).
+  async commitLocal(repo = null, { flush = false } = {}) {
+    // Cleared before Git looks, so an event during the status marks the next cycle again.
+    this.dirty = false; this.lastFull = this.clock.now();
+    const entries = parseStatus(await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"]));
+    if (!entries.length) { if (this.state.skipped.length) this.set({ skipped: [] }); this.lazySince = 0; await this.pruneHeld(new Set()); return 0; }
+    // Tracked means in HEAD: anything only staged (agents' `git add`, Obsidian Git's views) passes the same checks.
+    const tracked = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD"], { ok: [0, 128] })), lower = new Map();
+    const dotFolders = new Set();
+    for (const path of tracked) { lower.set(path.toLowerCase(), path); const slash = path.indexOf("/"); if (slash > 0 && path[0] === ".") dotFolders.add(path.slice(0, slash)); }
+    // Folder spellings Git already has (lowercase prefix → spelling): a new file is staged under them, so a folder renamed
+    // only in case (attachments/ → Attachments/) never becomes two folders in Git on a device whose disk kept the old name.
+    let folders = null;
+    const folderMap = () => {
+      if (folders) return folders;
+      folders = new Map();
+      for (const path of tracked) { const parts = path.split("/"); for (let index = 1; index < parts.length; index++) { const prefix = parts.slice(0, index).join("/"), key = prefix.toLowerCase(); if (!folders.has(key)) folders.set(key, prefix); } }
+      return folders;
+    };
+    const candidates = new Map(), skipped = [];
+    for (const entry of entries) {
+      if (UNMERGED.has(entry.x + entry.y)) continue;
+      // A staged rename lists its source too; the source is gone, which update-index --remove records.
+      const items = [{ path: entry.path, x: entry.x, y: entry.y }, ...(entry.from ? [{ path: entry.from, x: "D", y: " ", source: true }] : [])];
+      for (const item of items) {
+        // The source of a rename whose new name is not synced stays as it is in this commit.
+        if (item.source && skipped.some(other => other.path === entry.path)) { skipped.push({ path: item.path, reason: "renamed to a name that is not synced" }); continue; }
+        let path = item.path;
+        if (path.endsWith("/") || candidates.has(path)) continue;
+        const added = !tracked.has(path) && item.x !== "D", deleted = item.y === "D" || (item.x === "D" && item.y === " ");
+        let reason = added ? invalidName(path) || unsharedName(path, dotFolders) : "";
+        if (!reason && added && path.includes("/")) {
+          const spelled = this.spellFolders(path, folderMap());
+          if (spelled !== path) {
+            // Only when both spellings name the same file (a case-insensitive disk); otherwise it is a second folder.
+            let same = false;
+            try { const [a, b] = [await this.fs.stat(this.workFile(path)), await this.fs.stat(this.workFile(spelled))]; same = a.ino === b.ino && a.dev === b.dev; } catch { same = false; }
+            if (same && !candidates.has(spelled)) { if (item.x !== "?") await this.git.run(["rm", "--cached", "-q", "--ignore-unmatch", "--", path]).catch(() => {}); path = spelled; }
+            else reason = "folder name differs from an existing folder only in letter case";
+          }
+          if (!reason) { const parts = path.split("/"); for (let index = 1; index < parts.length; index++) { const prefix = parts.slice(0, index).join("/"); if (!folders.has(prefix.toLowerCase())) folders.set(prefix.toLowerCase(), prefix); } }
+        }
+        if (!reason && added) {
+          const other = lower.get(path.toLowerCase());
+          if (other && other !== path) reason = "name differs from another file only in letter case";
+          else lower.set(path.toLowerCase(), path);
+        }
+        if (!reason && !deleted) {
+          try { if ((await this.fs.stat(this.workFile(path))).size > this.settings.maxBytes) reason = "larger than 50 MB"; } catch { /* Gone since status: recorded as removed. */ }
+        }
+        if (reason) skipped.push({ path, reason });
+        else candidates.set(path, { path, x: item.x, y: item.y, status: item.x + item.y, untracked: item.x === "?" });
+      }
+    }
+    // Protected paths on a member's device (protection.js): kept aside and restored, or held in place.
+    let guard = null;
+    let guardFailed = false;
+    try { guard = this.hooks.protection ? await this.hooks.protection() : null; } catch { guard = null; guardFailed = true; }
+    if (!guard?.rules && !guardFailed) await this.dropHeldDeletes();
+    else this.heldDropped = false;
+    if (guard?.rules && !candidates.size) await this.pruneHeld(new Set());
+    if (guard?.rules && candidates.size) {
+      const held = await this.step("protect", () => this.protect(candidates, tracked, guard));
+      skipped.push(...held);
+    }
+    this.set({ skipped });
+    const list = [...candidates.values()];
+    const filtered = this.hooks.filterCommit ? await this.hooks.filterCommit(list) : { stage: list.map(item => item.path), revert: [] };
+    const named = items => (items || []).map(item => (typeof item === "string" ? item : item?.path)).filter(path => candidates.has(path));
+    const reverting = named(filtered?.revert), revert = reverting.filter(path => tracked.has(path)), unstage = reverting.filter(path => !tracked.has(path));
+    if (revert.length) { await this.git.chunked(["checkout", "HEAD"], revert); await this.hooks.afterRevert?.(revert); }
+    // A reverted path that HEAD does not have leaves the index and stays on disk.
+    if (unstage.length) await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], unstage);
+    let stage = named(filtered?.stage).filter(path => !reverting.includes(path));
+    // Only store-state files changed: they wait (LAZY_MS at most) for a change worth a commit of its own.
+    let deferred = new Set();
+    if (stage.length && stage.every(lazyPath) && !revert.length && !flush) {
+      const now = this.clock.now();
+      if (!this.lazySince) this.lazySince = now;
+      if (now - this.lazySince < LAZY_MS) {
+        deferred = new Set(stage); stage = [];
+        this.stats.lazyDeferred += 1;
+        this.clock.clearTimeout(this.lazyTimer);
+        this.lazyTimer = this.clock.setTimeout(() => { this.lazyTimer = null; this.touch(); }, this.lazySince + LAZY_MS - now + 50);
+      }
+    }
+    if (stage.length) { this.lazySince = 0; this.clock.clearTimeout(this.lazyTimer); this.lazyTimer = null; }
+    // Held and skipped paths that were staged by hand go back to HEAD in the index, so the commit carries only what the
+    // checks allowed.
+    this.held = new Set([...skipped.map(item => item.path), ...list.map(item => item.path).filter(path => !stage.includes(path) && !reverting.includes(path) && !deferred.has(path))]);
+    if (this.held.size) await this.git.chunked(["reset", "-q"], [...this.held]);
+    // update-index adds what exists and removes what is gone (deleted, renamed away, vanished since status) without the
+    // pathspec errors `git add` gives for paths that exist nowhere.
+    if (stage.length) await this.git.run(["update-index", "--add", "--remove", "-z", "--stdin"], { input: Buffer.from(stage.map(path => `${path}\0`).join(""), "utf8") });
+    const staged = await this.git.fields(["diff", "--cached", "--name-only", "-z"]);
+    if (!staged.length) return 0;
+    // Editing-session trailers (orbit-collab-core/editing.js) go in a second paragraph; the title keeps its format. A
+    // failing hook never stops the commit.
+    let trailer = "";
+    try { trailer = String((await this.hooks.commitTrailer?.(staged)) || "").trim(); } catch { trailer = ""; }
+    const message = ["-m", commitTitle(new Date(this.clock.now()), staged.length), ...(trailer ? ["-m", trailer] : [])];
+    // ORBIT_SYNC_COMMIT tells Orbit Sync's own pre-commit hook (protection.json gitHook) that the checks above ran.
+    const result = await this.git.run(["commit", "-q", ...message], { ok: [0, 1], env: { ORBIT_SYNC_COMMIT: "1" } });
+    if (result.code === 1) {
+      const output = `${result.stdout.toString("utf8")}\n${result.stderr}`.trim();
+      if (/nothing to commit|nothing added to commit|no changes added to commit/i.test(output)) return 0;
+      throw new SyncStop("error", "A Git hook stopped the commit", output.slice(0, 2000));
+    }
+    try { this.hooks.afterCommit?.(staged); } catch { /* Bookkeeping only. */ }
+    this.stats.commits += 1; this.stats.files += staged.length;
+    return staged.length;
+  }
+
+  // Applies the protection rules to this commit's candidates on a member's device and removes what it handled from them.
+  // Changed or deleted files inside a protected path: the member's version goes to .git/orbit-sync/kept/<UTC time>/<path>
+  // (never deleted automatically) and the team's version comes back from HEAD. New files there move to the same place. A
+  // top-level folder that is gone (deleted or renamed) comes back from HEAD; a copy that a rename left inside another folder
+  // moves aside as well. New top-level files and folders stay where they are, uncommitted. A move whose destination is
+  // refused is refused as a whole: the source (found by content) comes back from HEAD; when no source matches, every
+  // deletion of the cycle is held. guard.hold (the role is not known yet): protected changes are only held, nothing is
+  // restored. Returns the held paths as skipped entries. Nothing is restored unless its version was kept first, and a
+  // restore that fails holds the path instead of stopping the cycle.
+  async protect(candidates, tracked, guard) {
+    const rules = guard.rules, restore = [], aside = [], held = [];
+    const lower = value => value.toLowerCase(), headTops = new Set([...tracked].map(path => lower(topOf(path))));
+    const gone = new Map();
+    const topGone = async top => { const key = lower(top); if (!gone.has(key)) gone.set(key, !(await this.exists(this.workFile(top)))); return gone.get(key); };
+    const deletedOf = item => item.y === "D" || (item.x === "D" && item.y === " ");
+    this.loopHeld ||= new Map();
+    await this.loadHeldDeletes();
+    const heldBefore = JSON.stringify([...this.holdDeletes]);
+    // A looping path stays held until HEAD's version of it changes (or the session ends).
+    const loopPaths = [...candidates.keys()].filter(path => this.loopHeld.has(path));
+    if (loopPaths.length) {
+      const blobs = await this.headBlobs(loopPaths);
+      for (const path of loopPaths) {
+        const now = blobs.get(path) || "", stored = this.loopHeld.get(path);
+        if (stored === null) this.loopHeld.set(path, now);
+        else if (stored !== now) { this.loopHeld.delete(path); this.restores?.delete(path); }
+      }
+    }
+    // A held deletion ends when its path is back on disk or HEAD no longer has it (no deleted candidate any more).
+    for (const path of [...this.holdDeletes.keys()]) { const item = candidates.get(path); if (!item || !deletedOf(item) || !tracked.has(path)) this.holdDeletes.delete(path); }
+    for (const item of candidates.values()) {
+      const path = item.path, inHead = tracked.has(path), deleted = deletedOf(item);
+      if (isProtected(path, rules)) {
+        if (guard.hold || this.loopHeld.has(path)) held.push({ path, reason: guard.hold ? "managed by the maintainers" : "managed by the maintainers; it keeps changing on this device, so it stays uncommitted" });
+        else if (inHead) restore.push({ path, deleted });
+        else aside.push(path);
+        continue;
+      }
+      if (this.holdDeletes.has(path)) { held.push({ path, reason: HELD_DELETE }); continue; }
+      if (!rules.topLevel) continue;
+      const top = topOf(path);
+      if (!inHead && !headTops.has(lower(top))) held.push({ path, reason: "new top-level entry; only the maintainers add these", top: true });
+      else if (inHead && deleted && path.includes("/") && await topGone(top)) {
+        if (guard.hold) held.push({ path, reason: "managed by the maintainers" }); else restore.push({ path, deleted: true, folder: top });
+      }
+    }
+    // A folder renamed into another folder leaves a copy whose path ends with a restored path: it moves aside too.
+    const restoredDeleted = restore.filter(item => item.deleted).map(item => lower(item.path));
+    if (restoredDeleted.length) {
+      const handled = new Set([...aside, ...held.map(item => item.path)]);
+      for (const item of candidates.values()) {
+        if (handled.has(item.path) || tracked.has(item.path) || !item.path.includes("/")) continue;
+        const path = lower(item.path);
+        if (restoredDeleted.some(old => path.endsWith(`/${old}`))) aside.push(item.path);
+      }
+    }
+    // A refused destination is a refused move: the deleted source with the same content comes back from HEAD. Without a
+    // match the deletions of this cycle are held, so a moved note is never deleted for everyone.
+    const newlyHeld = [];
+    const refused = [...aside, ...held.filter(item => item.top).map(item => item.path)].filter(path => { const item = candidates.get(path); return item && !deletedOf(item); });
+    const settled = new Set([...restore.map(item => item.path), ...held.map(item => item.path), ...aside]);
+    const sources = [...candidates.values()].filter(item => tracked.has(item.path) && deletedOf(item) && !settled.has(item.path)).map(item => item.path);
+    if (refused.length && sources.length && !guard.hold) {
+      const hashes = await this.hashFiles(refused), blobs = await this.headBlobs(sources), bySha = new Map();
+      for (const path of sources) { const sha = blobs.get(path); if (sha) bySha.set(sha, [...(bySha.get(sha) || []), path]); }
+      let unmatched = false;
+      for (const path of refused) {
+        const list = bySha.get(hashes.get(path) || "");
+        if (list?.length) { const source = list.shift(); restore.push({ path: source, deleted: true }); settled.add(source); }
+        else unmatched = true;
+      }
+      if (unmatched) for (const path of sources) if (!settled.has(path)) { newlyHeld.push(path); held.push({ path, reason: HELD_DELETE }); settled.add(path); }
+    }
+    const now = this.clock.now(), folder = keptFolder(now);
+    for (const path of newlyHeld) this.holdDeletes.set(path, { folder: `.git/${folder}`, at: new Date(now).toISOString() });
+    if (JSON.stringify([...this.holdDeletes]) !== heldBefore) await this.saveHeldDeletes();
+    if (!restore.length && !aside.length && !held.length) return [];
+    const keptRoot = this.gitFile(folder.split("/").join(nodePath.sep));
+    const target = path => nodePath.join(keptRoot, ...path.split("/"));
+    const kept = [], moved = [], failed = new Map(), copied = new Map();
+    // A kept copy identical to the previous kept copy of that path is not written again.
+    this.keptHash ||= new Map();
+    const changedPaths = restore.filter(item => !item.deleted).map(item => item.path);
+    const hashes = changedPaths.length ? await this.hashFiles(changedPaths) : new Map();
+    for (const path of changedPaths) {
+      try {
+        const stat = await this.fs.stat(this.workFile(path)), sha = hashes.get(path) || "";
+        if (!sha || this.keptHash.get(path) !== sha) {
+          await this.fs.mkdir(nodePath.dirname(target(path)), { recursive: true }); await this.fs.copyFile(this.workFile(path), target(path));
+          if (sha) this.keptHash.set(path, sha);
+        }
+        copied.set(path, { mtimeMs: stat.mtimeMs, size: stat.size }); kept.push(path);
+      } catch (error) { if (error?.code !== "ENOENT") failed.set(path, "managed by the maintainers; could not be kept aside"); }
+    }
+    // Changed again since the copy: nothing unkept is overwritten; the path waits for the next cycle.
+    for (const [path, before] of copied) {
+      try { const stat = await this.fs.stat(this.workFile(path)); if (stat.mtimeMs !== before.mtimeMs || stat.size !== before.size) failed.set(path, "managed by the maintainers; changed while it was kept aside"); }
+      catch { /* Deleted meanwhile: the checkout brings it back. */ }
+    }
+    const wanted = restore.map(item => item.path).filter(path => !failed.has(path));
+    for (const path of [...wanted, ...aside]) this.noteRestore(path, now);
+    const restoring = [];
+    for (let index = 0; index < wanted.length; index += 200) {
+      const chunk = wanted.slice(index, index + 200);
+      try { await this.git.chunked(["checkout", "HEAD"], chunk); restoring.push(...chunk); }
+      catch {
+        for (const path of chunk) {
+          try { await this.git.run(["checkout", "HEAD", "--", path]); restoring.push(path); }
+          catch { failed.set(path, "managed by the maintainers; could not be restored (locked or read-only)"); }
+        }
+      }
+    }
+    for (const path of aside) {
+      try {
+        await this.fs.mkdir(nodePath.dirname(target(path)), { recursive: true });
+        try { await this.fs.rename(this.workFile(path), target(path)); }
+        catch { await this.fs.copyFile(this.workFile(path), target(path)); await this.fs.unlink(this.workFile(path)); }
+        moved.push(path);
+        await this.removeEmptyParents(path);
+      } catch (error) { if (error?.code !== "ENOENT") failed.set(path, "managed by the maintainers; could not be kept aside"); }
+    }
+    // Every refused new path leaves the index, also one that was staged and then deleted.
+    if (aside.length) { try { await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], aside); } catch { for (const path of aside) failed.set(path, "managed by the maintainers; could not be kept aside"); } }
+    for (const [path, reason] of failed) if (!held.some(item => item.path === path)) held.push({ path, reason });
+    for (const path of [...restore.map(item => item.path), ...aside, ...held.map(item => item.path)]) candidates.delete(path);
+    // New top-level entries stay and come up again every cycle: each is reported once per session.
+    this.reportedTop ||= new Set();
+    const top = held.filter(item => item.top).map(item => item.path), refusedCount = restoring.length + moved.length;
+    const newTop = top.filter(path => !this.reportedTop.has(path));
+    if (refusedCount || newTop.length) {
+      const report = { at: now, folder: `.git/${folder}`, restored: restoring, kept, moved, topLevel: top, count: refusedCount + top.length };
+      this.stats.kept += refusedCount;
+      this.set({ kept: { at: now, folder: report.folder, count: report.count, paths: [...restoring, ...moved, ...top].slice(0, 20) } });
+      try {
+        if (refusedCount) this.log?.info?.("protect.kept", { count: refusedCount, restored: restoring.length, moved: moved.length, folder: report.folder, paths: [...restoring, ...moved].slice(0, 20) }, { keep: true });
+        if (newTop.length) this.log?.info?.("protect.toplevel", { count: top.length, tops: [...new Set(top.map(topOf))].slice(0, 20) }, { keep: true });
+      } catch { /* Diagnostics only. */ }
+      try { this.hooks.onProtected?.(report); } catch { /* The notice is a courtesy; the files are already safe. */ }
+      for (const path of top) this.reportedTop.add(path);
+    }
+    if (failed.size) { try { this.log?.warn?.("protect.failed", { count: failed.size, paths: [...failed.keys()].slice(0, 20) }); } catch { /* Diagnostics only. */ } }
+    return held.map(({ path, reason }) => ({ path, reason }));
+  }
+  // `path` with each folder segment spelled as Git already spells that folder (the file name stays as it is).
+  spellFolders(path, folders) {
+    const parts = path.split("/"), name = parts.pop();
+    let out = [];
+    for (const part of parts) { const known = folders.get([...out, part].join("/").toLowerCase()); out = known ? known.split("/") : [...out, part]; }
+    return [...out, name].join("/");
+  }
+  // Held deletions survive a restart: .git/orbit-sync/held-deletes.json, {schema: 1, entries: [{path, folder, at}]} with the
+  // kept-aside folder of the refused move each belongs to; read once per engine, written when the set changes, at most
+  // HELD_MAX entries (newest kept). Kept copies are never deleted.
+  heldFile() { return this.gitFile(nodePath.join("orbit-sync", "held-deletes.json")); }
+  async loadHeldDeletes() {
+    if (this.holdDeletes) return;
+    this.holdDeletes = new Map();
+    try {
+      await this.locate();
+      const value = JSON.parse(await this.fs.readFile(this.heldFile(), "utf8"));
+      for (const entry of Array.isArray(value?.entries) ? value.entries : []) {
+        if (typeof entry?.path === "string" && entry.path) this.holdDeletes.set(entry.path, { folder: String(entry.folder || ""), at: String(entry.at || "") });
+      }
+    } catch { /* No file yet. */ }
+  }
+  async saveHeldDeletes() {
+    try {
+      await this.locate();
+      const entries = [...this.holdDeletes].map(([path, value]) => ({ path, ...value })).slice(-HELD_MAX);
+      if (entries.length < this.holdDeletes.size) this.holdDeletes = new Map(entries.map(({ path, folder, at }) => [path, { folder, at }]));
+      if (!entries.length) { await this.fs.unlink(this.heldFile()).catch(() => {}); return; }
+      await this.fs.mkdir(nodePath.dirname(this.heldFile()), { recursive: true });
+      await this.fs.writeFile(this.heldFile(), JSON.stringify({ schema: 1, entries }, null, 2) + "\n");
+    } catch (error) { try { this.log?.warn?.("protect.held-write-failed", { error: scrubText(error?.message || error, [[this.root, "<vault>"], [homeDir(), "~"]]).slice(0, 200) }); } catch { /* Diagnostics only. */ } }
+  }
+  // Held deletions whose path is no longer deleted (back on disk, or gone from HEAD) end; `deleted` holds the paths that
+  // still are.
+  async pruneHeld(deleted) {
+    if (!this.holdDeletes?.size) { if (this.holdDeletes) return; await this.loadHeldDeletes(); if (!this.holdDeletes.size) return; }
+    let changed = false;
+    for (const path of [...this.holdDeletes.keys()]) if (!deleted.has(path)) { this.holdDeletes.delete(path); changed = true; }
+    if (changed) await this.saveHeldDeletes();
+  }
+  // A device that runs without member protection (a maintainer's, or no protection.json) settles nothing by holding: its
+  // held deletions are dropped once.
+  async dropHeldDeletes() {
+    if (this.heldDropped) return;
+    this.heldDropped = true;
+    await this.loadHeldDeletes();
+    if (!this.holdDeletes.size) return;
+    this.holdDeletes.clear();
+    await this.saveHeldDeletes();
+  }
+  // HEAD's blob of each path: Map path → sha (absent when HEAD has none).
+  async headBlobs(paths) {
+    const out = new Map();
+    for (let index = 0; index < paths.length; index += 200) {
+      const text = await this.git.text(["ls-tree", "-z", "HEAD", "--", ...paths.slice(index, index + 200)], { ok: [0, 128] });
+      for (const entry of text.split("\0")) { const match = /^\d+ blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry); if (match) out.set(match[2], match[1]); }
+    }
+    return out;
+  }
+  // The blob each working file would become (Git's filters applied): Map path → sha; unreadable files are left out.
+  async hashFiles(paths) {
+    const out = new Map(), list = paths.filter(path => !/[\r\n]/.test(path));
+    if (!list.length) return out;
+    try {
+      const shas = (await this.git.text(["hash-object", "--stdin-paths"], { input: Buffer.from(list.map(path => `${path}\n`).join(""), "utf8") })).split("\n").filter(Boolean);
+      if (shas.length === list.length) { list.forEach((path, index) => out.set(path, shas[index])); return out; }
+    } catch { /* One unreadable file fails the batch: one by one below. */ }
+    for (const path of list) { try { out.set(path, (await this.git.trimmed(["hash-object", "--", path])) || ""); } catch { /* Left out. */ } }
+    return out;
+  }
+  // Convergence guard: a protected file that comes back changed again and again (a plugin or tool rewriting it) is held
+  // from the third time in ten minutes on, until HEAD's version of it changes or the session ends.
+  noteRestore(path, now) {
+    this.restores ||= new Map(); this.loopHeld ||= new Map();
+    const times = (this.restores.get(path) || []).filter(at => now - at < 600000);
+    times.push(now); this.restores.set(path, times);
+    if (times.length >= 3 && !this.loopHeld.has(path)) {
+      this.loopHeld.set(path, null);
+      try { this.log?.warn?.("protect.loop", { path, count: times.length }); } catch { /* Diagnostics only. */ }
+    }
+  }
+  looping(path) { return Boolean(this.loopHeld?.has(path)); }
+  // Removes the folders a move emptied, from the deepest up; a folder that still holds anything stops it.
+  async removeEmptyParents(path) {
+    const parts = path.split("/").slice(0, -1);
+    while (parts.length) {
+      try { await this.fs.rmdir(this.workFile(parts.join("/"))); } catch { return; }
+      parts.pop();
+    }
+  }
+
+  // Fast-forward, or a merge computed in Git's object database (git merge-tree, Git 2.38+): conflicts are resolved in a
+  // private temporary index and only the finished, checked merge commit reaches the working tree, through a fast-forward.
+  // Open notes never see conflict markers, and Obsidian merges the new file into an editor that has unsaved text
+  // (verified on 1.14).
+  async integrate(repo, ahead) {
+    const before = await this.git.trimmed(["rev-parse", "HEAD"]);
+    let target = repo.tracking;
+    if (ahead) { target = await this.step("merge", () => this.mergeInMemory(repo, before)); this.stats.merges += 1; }
+    await this.checkPause();
+    await this.onBranch(repo);
+    await this.git.run(["merge", "--ff-only", "--quiet", target]);
+    this.stats.pulls += 1;
+    const changed = await this.git.fields(["diff", "--name-only", "-z", before, "HEAD"]);
+    if (changed.length) {
+      await this.hooks.afterIntegrate?.({ changed, before, git: this.git });
+      if (changed.some(path => [1, 2].some(layout => within(path, storePath(layout, "conflicts"))))) this.hooks.onConflicts?.();
+    }
+    return changed;
+  }
+  // Returns the merge commit.
+  async mergeInMemory(repo, before) {
+    const theirs = await this.git.trimmed(["rev-parse", repo.tracking]);
+    // No directory-rename detection: when one side moved the Orbit store, a file the other side added to a legacy folder
+    // would follow the folder's majority into whichever month folder got most files. It stays at its legacy path, and
+    // Orbit Identity's tidy pass files it by its own time. File rename detection stays on.
+    const result = await this.git.run(["-c", "merge.directoryRenames=false", "merge-tree", "--write-tree", "-z", "--no-messages", before, theirs], { ok: [0, 1] });
+    const fields = result.stdout.toString("utf8").split("\0"), tree = fields[0];
+    const mergeBase = (await this.git.run(["merge-base", before, theirs], { ok: [0, 1] })).stdout.toString("utf8").trim();
+    if (!mergeBase) throw new Error("The local and remote histories share no commit.");
+    // Each merge has its own index file; another merge's file is never read, reused or deleted.
+    const index = this.gitFile(`${INDEX}${randomUUID()}`), env = { GIT_INDEX_FILE: index }, touched = new Set();
+    try {
+      await this.git.run(["read-tree", tree], { env });
+      const stages = new Map();
+      for (const entry of fields.slice(1)) {
+        if (!entry) break;
+        this.addStage(stages, entry);
+      }
+      await this.resolve({ stages, ours: before, theirs, mergeBase, touched, tree,
+        read: async path => this.blobAt(`${tree}:${path}`),
+        put: async (path, content, mode) => { const sha = await this.hashBlob(path, content); await this.git.run(["update-index", "--add", "--cacheinfo", `${fileMode(mode)},${sha},${path}`], { env }); touched.add(path); },
+        putEntry: async (path, mode, sha) => { await this.git.run(["update-index", "--add", "--cacheinfo", `${mode},${sha},${path}`], { env }); touched.add(path); },
+        drop: async path => { await this.git.run(["update-index", "--force-remove", "--", path], { env }); touched.add(path); } });
+      const merged = await this.git.trimmed(["write-tree"], { env });
+      await this.verifyMerge({ merged, before, theirs, mergeBase, touched });
+      const message = `Merge remote-tracking branch '${repo.remote}/${repo.remoteBranch}' into ${repo.branch}`;
+      return await this.git.trimmed(["commit-tree", merged, "-p", before, "-p", theirs, "-m", message]);
+    } finally { await this.fs.unlink(index).catch(() => {}); }
+  }
+  // The last check before anything reaches the working tree: the merge may differ from either side only at paths that one
+  // of the sides changed or that the resolution wrote. Git's rename detection may carry one side's edit to the other side's
+  // new name, so either side's changes count; a path that neither side touched (a lost file) always fails the check.
+  async verifyMerge({ merged, before, theirs, mergeBase, touched }) {
+    const names = async (a, b) => new Set(await this.git.fields(["diff", "--name-only", "--no-renames", "-z", a, b]));
+    const changed = new Set([...(await names(mergeBase, theirs)), ...(await names(mergeBase, before)), ...touched]);
+    const stray = [...(await names(before, merged)), ...(await names(theirs, merged))].filter(path => !changed.has(path));
+    if (stray.length) throw new Error(`The merge check failed; nothing was changed. Unexpected paths: ${[...new Set(stray)].slice(0, 5).join(", ")}`);
+  }
+  addStage(stages, entry) {
+    const match = /^(\d+) ([0-9a-f]+) (\d)\t([\s\S]+)$/.exec(entry);
+    if (!match) return;
+    const [, mode, sha, stage, path] = match;
+    if (!stages.has(path)) stages.set(path, {});
+    stages.get(path)[stage] = { mode, sha };
+  }
+  async blobAt(spec) { const result = await this.git.run(["cat-file", "blob", spec], { ok: [0, 128] }); return result.code === 0 ? result.stdout : null; }
+  async present(rev, path) { return (await this.git.run(["cat-file", "-e", `${rev}:${path}`], { ok: [0, 1, 128] })).code === 0; }
+  // Whether a commit has the store's layout marker, under either spelling of the store root.
+  async storeMarker(rev) {
+    const marker = markerPath(), rest = marker.slice(marker.indexOf("/"));
+    for (const top of AGENT_FOLDERS.store) if (await this.present(rev, `${top}${rest}`)) return true;
+    return false;
+  }
+  // A folder path spelled as `treeish` spells its first segment (an agent folder whose name changed only in case); kept
+  // as it is when the tree has no such folder.
+  async spellIn(treeish, folder) {
+    if (!agentFolderOf(folder)) return folder;
+    const [top, ...rest] = folder.split("/");
+    const names = await this.git.fields(["ls-tree", "-z", "--name-only", treeish], { ok: [0, 128] });
+    const found = names.find(name => name.toLowerCase() === top.toLowerCase());
+    return found ? [found, ...rest].join("/") : folder;
+  }
+  async hashBlob(path, content) { return (await this.git.text(["hash-object", "-w", "--stdin", `--path=${path}`], { input: content })).trim(); }
+  // Resolves every conflicted path, repairs JSON that Git merged line by line into invalid JSON, treats Excalidraw drawings
+  // changed on both sides as conflicts, and adds the conflict records. `put`, `putEntry`, `drop` and `read` write to and
+  // read from the merge being built.
+  async resolve({ stages, ours, theirs, mergeBase, touched, tree = null, read, put, putEntry, drop }) {
+    const members = (await this.hooks.members?.()) || [], records = [], at = this.clock.now();
+    // The last author of the path on that side; for a path that side deleted or never had, its newest commit's author.
+    const author = async (rev, path) => {
+      let line = (await this.git.text(["log", "-1", "--format=%ae%x00%an", rev, "--", path], { ok: [0, 128] })).trim();
+      if (!line) line = (await this.git.text(["log", "-1", "--format=%ae%x00%an", rev], { ok: [0, 128] })).trim();
+      const [email, name] = line.split("\0");
+      return loginOf(email, name, members);
+    };
+    const record = async (path, conflict) => {
+      const item = { schema: 1, id: randomUUID(), path, kind: conflict.kind, at, line: conflict.line || 0, from: conflict.from || 0, to: conflict.to || 0,
+        quote: conflict.quote || "", prefix: conflict.prefix || "", suffix: conflict.suffix || "", base: conflict.base || "", ours: conflict.ours || "", theirs: conflict.theirs || "",
+        oursLogin: await author(ours, conflict.oursPath || path), theirsLogin: await author(theirs, conflict.theirsPath || path), copyPath: conflict.copyPath || "" };
+      if (conflict.pointer !== undefined) item.pointer = conflict.pointer;
+      if (conflict.deletedBy) item.deletedBy = conflict.deletedBy;
+      records.push(item);
+      return item;
+    };
+    // The newer side of a derived file: the side whose last commit of the path is later (ours on a tie).
+    const newerSide = async path => {
+      const time = async rev => Number((await this.git.text(["log", "-1", "--format=%ct", rev, "--", path], { ok: [0, 128] })).trim()) || 0;
+      return (await time(theirs)) > (await time(ours)) ? "theirs" : "ours";
+    };
+    // A merge where either side has moved the store treats the legacy root as derived, also on a device whose own layout
+    // switches only after this merge.
+    const markerOurs = await this.storeMarker(ours), markerTheirs = await this.storeMarker(theirs), moved = markerOurs || markerTheirs;
+    const derived = (path, base) => { try { return (moved && inLayout(storeCanon(path), 1)) || Boolean(this.settings.derived?.(path, base)); } catch { return false; } };
+    const merge = async (path, base, mine, other, mode) => {
+      // Append-only diagnostics: both sides' lines, nothing recorded.
+      if (diagnosticsPath(path)) { if (mine === null && other === null) await drop(path); else await put(path, unionLines(mine, other), mode); return; }
+      const theirsLogin = await author(theirs, path);
+      const result = mergeFile({ path, base, ours: mine, theirs: other, theirsLogin, now: new Date(at) });
+      if (derived(path, base) && (result.conflicts.length || result.copies.length)) {
+        // No record and no copy: the newer side stays whole, and the next scan rewrites the file anyway.
+        const keep = (await newerSide(path)) === "theirs" ? other : mine;
+        if (keep === null) await drop(path); else await put(path, keep, mode);
+        return;
+      }
+      if (result.content === null) await drop(path); else await put(path, result.content, mode);
+      for (const copy of result.copies) await put(copy.path, copy.content, "100644");
+      for (const conflict of result.conflicts) {
+        const item = await record(path, conflict);
+        // Long passages go to a copy of the other side's file; the record keeps the place, not the text.
+        if (["quote", "base", "ours", "theirs"].some(key => capText(item[key]) === null) && other) {
+          if (!item.copyPath) { item.copyPath = copyPath(path, theirsLogin, new Date(at)); await put(item.copyPath, other, "100644"); }
+          for (const key of ["quote", "base", "ours", "theirs"]) item[key] = capText(item[key]) ?? "";
+        }
+      }
+    };
+    const blob = async entry => (entry ? (await this.git.run(["cat-file", "blob", entry.sha])).stdout : null);
+    for (const [path, entry] of stages) {
+      const [base, mine, other] = [entry[1], entry[2], entry[3]];
+      // Symbolic links and submodules are never rewritten as files: ours stays (theirs when ours is gone).
+      if ([base, mine, other].some(item => item && SPECIAL.has(item.mode))) {
+        const keep = mine || other;
+        if (keep) await putEntry(path, keep.mode, keep.sha); else await drop(path);
+        await record(path, { kind: "special" });
+        continue;
+      }
+      // A file and a folder with the same name: Git stores the file as `name~<commit>`; it becomes a readable copy.
+      const aside = /^(.*[^/])~[^/~]+$/.exec(path);
+      if (aside && !base && !(mine && other) && !(await this.present(ours, path)) && !(await this.present(theirs, path))) {
+        const keep = mine || other, side = mine ? ours : theirs, original = aside[1];
+        const copy = copyPath(original, await author(side, original), new Date(at));
+        await drop(path); await putEntry(copy, fileMode(keep.mode), keep.sha); touched.add(original);
+        await record(original, { kind: "moved", copyPath: copy });
+        continue;
+      }
+      // Deleted on one side and changed or renamed on the other: the file stays as that side has it, and the record says
+      // who deleted it, so the deleter can still delete it on purpose.
+      // One side moved the store and the other deleted the legacy file before it knew of the move (an unarchive, a
+      // restore, a resolved conflict, a removed hint): the deletion wins, without a record.
+      if (base && !mine !== !other && markerOurs !== markerTheirs && inLayout(storeCanon(path), 2) && (mine ? markerOurs : markerTheirs)) {
+        await drop(path);
+        continue;
+      }
+      if (base && !mine !== !other) {
+        const keep = mine || other;
+        await putEntry(path, fileMode(keep.mode), keep.sha);
+        if (!derived(path)) await record(path, { kind: "deleted", deletedBy: mine ? "theirs" : "ours" });
+        continue;
+      }
+      await merge(path, await blob(base), await blob(mine), await blob(other), (mine || other || base).mode);
+    }
+    const changedHere = new Set(await this.git.fields(["diff", "--name-only", "--no-renames", "-z", mergeBase, ours]));
+    for (const path of await this.git.fields(["diff", "--name-only", "--no-renames", "-z", mergeBase, theirs])) {
+      if (!changedHere.has(path) || stages.has(path)) continue;
+      const ext = extension(path);
+      if (!["json", "canvas", "excalidraw.md"].includes(ext)) continue;
+      const merged = await read(path);
+      if (merged === null) continue;
+      if (ext !== "excalidraw.md") { try { JSON.parse(merged.toString("utf8")); continue; } catch { /* Redo it structurally below. */ } }
+      // Drawings that Git merged line by line are a guess at best: ours stays and theirs becomes a copy.
+      await merge(path, await this.blobAt(`${mergeBase}:${path}`), await this.blobAt(`${ours}:${path}`), await this.blobAt(`${theirs}:${path}`), "100644");
+    }
+    let folder = typeof this.settings.conflictFolder === "function" ? this.settings.conflictFolder() : this.settings.conflictFolder;
+    // The merged tree decides the store's spelling, so a record never starts a second folder that differs only in case.
+    if (records.length && tree) folder = await this.spellIn(tree, folder);
+    for (const item of records) await put(`${folder}/${item.id}.json`, Buffer.from(JSON.stringify(item, null, 2) + "\n", "utf8"), "100644");
+    if (records.length) {
+      this.stats.conflicts += records.length;
+      try { this.log?.info?.("sync.conflict", { count: records.length, items: records.slice(0, 20).map(item => ({ path: item.path, kind: item.kind })) }, { keep: true }); } catch { /* Diagnostics only. */ }
+      this.hooks.onConflicts?.(records);
+    }
+    return records;
+  }
+}
+
+module.exports = { scrubText, SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, loginOf, versionAtLeast, PAUSE, HOT_MS, DERIVED, unsharedName };
+
+},
+"orbit-sync/src/merge.js": (module, exports) => {
+"use strict";
+
+// Three-way file merge for Orbit Sync. Pure: no Obsidian, no Git, no file system. Inputs are Buffers (or null for a missing
+// side); the result keeps the local side ("ours") wherever both sides changed the same thing, so nobody who is typing sees
+// their text replaced, and every such place becomes a conflict record carrying the other side's text.
+const MAX_D = 1500, CONTEXT = 64;
+const CODE = new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx", "css", "scss", "less", "py", "sh", "bash", "zsh", "ps1", "bat", "cmd", "rb", "go", "rs",
+  "java", "kt", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "php", "pl", "lua", "r", "sql", "yml", "yaml", "toml", "ini", "cfg", "conf", "html", "htm", "xml", "svg",
+  "vue", "svelte", "lock", "gitignore", "gitattributes", "editorconfig", "env"]);
+const JSON_EXT = new Set(["json", "canvas"]);
+const LFS = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/;
+// Front matter keys merged as sets (contributor lists such as Author, tags) and keys merged to the later date (`updated`):
+// the suite's property model (properties.js SET_KEYS / LATEST_KEYS) plus older spellings. Compared in lowercase.
+const properties = __orbitUse("orbit-collab-core/properties.js");
+const LIST_KEYS = new Set(["tags", "tag", "aliases", "alias", "cssclasses", "cssclass", ...properties.SET_KEYS].map(key => key.toLowerCase()));
+const DATE_KEY = /^(updated|modified|last_?modified|lastmod|date_?modified|date_?updated|updated_?at|modified_?at|mtime)$/i;
+const LATEST = new Set(properties.LATEST_KEYS.map(key => key.toLowerCase()));
+const latestKey = key => DATE_KEY.test(key) || LATEST.has(key.toLowerCase());
+// Tokens for the word-level merge: one token per CJK character, runs of letters and digits, runs of spaces, each newline,
+// and every other character on its own.
+const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uffef";
+const TOKEN = new RegExp(`\\n|[^\\S\\n]+|[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}\\p{M}_])+|[\\s\\S]`, "gu");
+
+const tokens = text => text.match(TOKEN) || [];
+const lines = text => text.match(/[^\n]*\n|[^\n]+$/g) || [];
+const join = parts => parts.join("");
+const same = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
+const extension = path => {
+  const name = String(path).split("/").at(-1).toLowerCase();
+  if (name.endsWith(".excalidraw.md")) return "excalidraw.md";
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1) : dot === 0 ? name.slice(1) : "";
+};
+
+// Myers' O(ND) difference algorithm; returns the matched index pairs in order. Common ends are trimmed first; a middle that
+// needs more than MAX_D edits counts as replaced as a whole, which only makes the merge more cautious, never wrong.
+function matches(a, b) {
+  const pairs = [];
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) { pairs.push([start, start]); start++; }
+  let endA = a.length, endB = b.length;
+  const tail = [];
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; tail.push([endA, endB]); }
+  const middle = myers(a.slice(start, endA), b.slice(start, endB));
+  if (middle) for (const [x, y] of middle) pairs.push([x + start, y + start]);
+  return pairs.concat(tail.reverse());
+}
+function myers(a, b) {
+  const n = a.length, m = b.length, max = n + m;
+  if (!n || !m) return [];
+  const off = max + 1, v = new Int32Array(2 * max + 3), trace = [];
+  for (let d = 0; d <= max; d++) {
+    if (d > MAX_D) return null;
+    trace.push(v.slice(off - d, off + d + 1));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1, y = x - k;
+      while (x < n && y < m && a[x] === b[y]) { x++; y++; }
+      v[off + k] = x;
+      if (x >= n && y >= m) return backtrack(trace, d, n, m);
+    }
+  }
+  return [];
+}
+function backtrack(trace, depth, n, m) {
+  const pairs = [];
+  let x = n, y = m;
+  for (let d = depth; d > 0; d--) {
+    const snapshot = trace[d], get = k => snapshot[k + d], k = x - y;
+    const prevK = k === -d || (k !== d && get(k - 1) < get(k + 1)) ? k + 1 : k - 1, prevX = get(prevK), prevY = prevX - prevK;
+    while (x > prevX && y > prevY) { pairs.push([x - 1, y - 1]); x--; y--; }
+    x = prevX; y = prevY;
+  }
+  while (x > 0 && y > 0) { pairs.push([x - 1, y - 1]); x--; y--; }
+  return pairs.reverse();
+}
+
+// diff3: splits the three sequences into stable runs (equal everywhere) and unstable chunks between them.
+function chunks(base, ours, theirs) {
+  const mo = new Array(base.length), mt = new Array(base.length), result = [];
+  for (const [i, j] of matches(base, ours)) mo[i] = j;
+  for (const [i, k] of matches(base, theirs)) mt[i] = k;
+  let i = 0, j = 0, k = 0;
+  for (;;) {
+    if (i < base.length && mo[i] === j && mt[i] === k) {
+      const last = result.at(-1);
+      if (last?.stable) last.items.push(base[i]); else result.push({ stable: true, items: [base[i]] });
+      i++; j++; k++; continue;
+    }
+    let next = i;
+    while (next < base.length && (mo[next] === undefined || mt[next] === undefined)) next++;
+    const endJ = next < base.length ? mo[next] : ours.length, endK = next < base.length ? mt[next] : theirs.length;
+    if (next > i || endJ > j || endK > k) result.push({ stable: false, base: base.slice(i, next), ours: ours.slice(j, endJ), theirs: theirs.slice(k, endK) });
+    if (next >= base.length) break;
+    i = next; j = endJ; k = endK;
+  }
+  return result;
+}
+// One chunk's outcome: the side that changed, the same change once, or null for a true conflict.
+function settle(chunk) {
+  if (same(chunk.ours, chunk.base) || same(chunk.ours, chunk.theirs)) return chunk.theirs;
+  if (same(chunk.theirs, chunk.base)) return chunk.ours;
+  return null;
+}
+// Word-level merge of one conflicting passage. Places where the same tokens changed differently keep ours.
+function mergeTokens(base, ours, theirs) {
+  let text = "", clean = true;
+  for (const chunk of chunks(tokens(base), tokens(ours), tokens(theirs))) {
+    if (chunk.stable) { text += join(chunk.items); continue; }
+    const settled = settle(chunk);
+    if (settled) text += join(settled); else { clean = false; text += join(chunk.ours); }
+  }
+  return { text, clean };
+}
+// Line-level three-way merge with an optional word-level pass over conflicting hunks. Offsets refer to the merged text.
+function mergeText(base, ours, theirs, { words = true } = {}) {
+  let text = "";
+  const conflicts = [];
+  for (const chunk of chunks(lines(base), lines(ours), lines(theirs))) {
+    if (chunk.stable) { text += join(chunk.items); continue; }
+    const settled = settle(chunk);
+    if (settled) { text += join(settled); continue; }
+    const hunk = { base: join(chunk.base), ours: join(chunk.ours), theirs: join(chunk.theirs) };
+    // Both sides added different lines at the same place (two people appending to a note): keep both, ours first.
+    if (words && !chunk.base.length && hunk.ours.endsWith("\n") && hunk.theirs.endsWith("\n")) { text += hunk.ours + hunk.theirs; continue; }
+    if (words) {
+      const merged = mergeTokens(hunk.base, hunk.ours, hunk.theirs);
+      if (merged.clean) { text += merged.text; continue; }
+      conflicts.push({ from: text.length, to: text.length + merged.text.length, ...hunk });
+      text += merged.text; continue;
+    }
+    conflicts.push({ from: text.length, to: text.length + hunk.ours.length, ...hunk });
+    text += hunk.ours;
+  }
+  return { text, conflicts };
+}
+// Two files added on both sides: their common lines act as the base, so additions on either side are both kept.
+function syntheticBase(ours, theirs) {
+  const a = lines(ours), b = lines(theirs);
+  return join(matches(a, b).map(([i]) => a[i]));
+}
+
+// Front matter: a leading YAML block between --- lines, merged per top-level key.
+function splitFrontMatter(text) {
+  const match = /^---[ \t]*\n([\s\S]*?\n)?---[ \t]*(?:\n|$)/.exec(text);
+  return match ? { yaml: match[1] || "", body: text.slice(match[0].length) } : null;
+}
+const KEY_LINE = /^(?:"([^"]+)"|'([^']+)'|([^\s#:'"\-[{][^:]*?|-[^\s:][^:]*?))[ \t]*:(?=[ \t\r\n]|$)/;
+function yamlBlocks(yaml) {
+  const blocks = [];
+  for (const line of lines(yaml)) {
+    const match = KEY_LINE.exec(line);
+    if (match) blocks.push({ key: (match[1] ?? match[2] ?? match[3]).trim(), text: line });
+    else if (blocks.length) blocks.at(-1).text += line;
+    else blocks.push({ key: "\u0000preamble", text: line });
+  }
+  return blocks;
+}
+const unquote = value => value.trim().replace(/^(["'])([\s\S]*)\1$/, "$2");
+function listItems(block) {
+  const value = lines(block)[0].slice(block.indexOf(":") + 1).trim();
+  if (value.startsWith("[")) {
+    if (!value.endsWith("]")) return null;
+    const inner = value.slice(1, -1).trim();
+    return { flow: true, items: inner ? inner.split(",").map(item => item.trim()).filter(Boolean) : [] };
+  }
+  if (value && !value.startsWith("#")) return { flow: false, items: [value], scalar: true };
+  const items = [];
+  let indent = "  ";
+  for (const line of lines(block).slice(1)) {
+    const match = /^([ \t]*)-[ \t]+(.*?)[ \t]*\n?$/.exec(line);
+    if (match) { indent = match[1]; items.push(match[2]); } else if (line.trim()) return null;
+  }
+  return { flow: false, items, indent };
+}
+function mergeList(key, base, ours, theirs) {
+  const b = base ? listItems(base) : { items: [] }, o = listItems(ours), th = listItems(theirs);
+  if (!b || !o || !th) return null;
+  const known = item => unquote(item), inBase = new Set(b.items.map(known)), inTheirs = new Set(th.items.map(known));
+  // Ours' items without those theirs removed, then theirs' additions in their order.
+  const result = o.items.filter(item => !(inBase.has(known(item)) && !inTheirs.has(known(item))));
+  const present = new Set(result.map(known));
+  for (const item of th.items) if (!inBase.has(known(item)) && !present.has(known(item))) { result.push(item); present.add(known(item)); }
+  const head = ours.slice(0, ours.indexOf(":") + 1), newline = ours.endsWith("\n") ? "\n" : "";
+  if (o.flow || (o.scalar && th.flow)) return `${head} [${result.join(", ")}]${newline}`;
+  if (!result.length) return `${head} []${newline}`;
+  const indent = o.indent ?? th.indent ?? "  ";
+  return `${head}\n${result.map(item => `${indent}- ${item}`).join("\n")}${newline}`;
+}
+function scalar(block) { return block.slice(block.indexOf(":") + 1).trim(); }
+function later(ours, theirs) {
+  const a = unquote(scalar(ours)), b = unquote(scalar(theirs)), x = Date.parse(a), y = Date.parse(b);
+  if (Number.isFinite(x) && Number.isFinite(y)) return y > x ? theirs : ours;
+  return b > a ? theirs : ours;
+}
+// Where a key that leads theirs' front matter goes: after a leading preamble (comments before the first key), if any.
+const firstKey = out => (out[0]?.key === "\u0000preamble" ? 1 : 0);
+function mergeFrontMatter(base, ours, theirs) {
+  const map = blocks => new Map(blocks.map(block => [block.key, block.text]));
+  const b = map(yamlBlocks(base)), o = yamlBlocks(ours), om = map(o), th = yamlBlocks(theirs), tm = map(th);
+  const out = [], conflicts = [];
+  const pick = key => {
+    const bv = b.get(key), ov = om.get(key), tv = tm.get(key);
+    if (ov === tv) return ov;
+    // A date that merges to the later one (`updated`) takes the later side even when the other side kept the base: a
+    // contribution taken back on one device never undoes a change that another device made that day or later.
+    if (latestKey(key) && ov !== undefined && tv !== undefined) return later(ov, tv);
+    if (ov === bv) return tv;
+    if (tv === bv) return ov;
+    // A list that one side deleted and the other changed merges as sets: the deleting side removed every value it had,
+    // so a contributor taken back (the whole Author key, when it came with them) stays gone. Nothing left: the key goes.
+    if (bv !== undefined && (ov === undefined) !== (tv === undefined) && LIST_KEYS.has(key.toLowerCase())) {
+      const empty = `${(ov ?? tv).slice(0, (ov ?? tv).indexOf(":"))}: []\n`, merged = mergeList(key, bv, ov ?? empty, tv ?? empty);
+      if (merged !== null) return listItems(merged)?.items.length ? merged : undefined;
+    }
+    // Deleted on one side and changed on the other: keep the changed value.
+    if (ov === undefined) return tv;
+    if (tv === undefined) return ov;
+    if (latestKey(key)) return later(ov, tv);
+    if (LIST_KEYS.has(key.toLowerCase())) { const merged = mergeList(key, bv, ov, tv); if (merged !== null) return merged; }
+    const trim = text => (text ?? "").replace(/\n$/, "");
+    conflicts.push({ key, base: trim(bv), ours: trim(ov), theirs: trim(tv) });
+    return ov;
+  };
+  const seen = new Set();
+  for (const block of o) { if (seen.has(block.key)) continue; seen.add(block.key); const value = pick(block.key); if (value !== undefined) out.push({ key: block.key, text: value }); }
+  // A key only theirs has goes after the key it follows on their side (not at the end), so the canonical property order
+  // that both sides write survives the merge.
+  let previous = null;
+  for (const block of th) {
+    if (!seen.has(block.key)) {
+      seen.add(block.key);
+      const value = pick(block.key);
+      if (value !== undefined) { const at = previous === null ? -1 : out.findIndex(entry => entry.key === previous); out.splice(at >= 0 ? at + 1 : firstKey(out), 0, { key: block.key, text: value }); }
+    }
+    if (out.some(entry => entry.key === block.key)) previous = block.key;
+  }
+  let yaml = "";
+  for (const block of out) {
+    if (yaml && !yaml.endsWith("\n")) yaml += "\n";
+    const conflict = conflicts.find(item => item.key === block.key);
+    if (conflict) { conflict.from = yaml.length; conflict.to = yaml.length + block.text.replace(/\n$/, "").length; }
+    yaml += block.text;
+  }
+  if (yaml && !yaml.endsWith("\n")) yaml += "\n";
+  return { yaml, conflicts };
+}
+
+// JSON and Canvas: structural three-way merge. Objects by key, arrays of objects with an id by id, everything else whole.
+const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const equal = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+const byId = list => Array.isArray(list) && list.every(item => isObject(item) && (typeof item.id === "string" || typeof item.id === "number"));
+const MISSING = Symbol("missing");
+function mergeValue(base, ours, theirs, pointer, conflicts) {
+  if (equal(ours, theirs)) return ours;
+  if (base !== MISSING && equal(base, ours)) return theirs;
+  if (base !== MISSING && equal(base, theirs)) return ours;
+  if (ours === MISSING) return theirs;
+  if (theirs === MISSING) return ours;
+  if (isObject(ours) && isObject(theirs) && (base === MISSING || isObject(base))) {
+    const b = base === MISSING ? {} : base, result = {};
+    for (const key of [...Object.keys(ours), ...Object.keys(theirs).filter(key => !Object.hasOwn(ours, key))]) {
+      const value = mergeValue(Object.hasOwn(b, key) ? b[key] : MISSING, Object.hasOwn(ours, key) ? ours[key] : MISSING,
+        Object.hasOwn(theirs, key) ? theirs[key] : MISSING, [...pointer, key], conflicts);
+      if (value !== MISSING) result[key] = value;
+    }
+    return result;
+  }
+  if (byId(ours) && byId(theirs) && (base === MISSING || byId(base))) {
+    const index = list => new Map(list.map(item => [String(item.id), item]));
+    const b = base === MISSING ? new Map() : index(base), o = index(ours), th = index(theirs), result = [];
+    const merged = id => mergeValue(b.has(id) ? b.get(id) : MISSING, o.has(id) ? o.get(id) : MISSING, th.has(id) ? th.get(id) : MISSING, [...pointer, { id }], conflicts);
+    for (const item of ours) { const value = merged(String(item.id)); if (value !== MISSING) result.push(value); }
+    // Theirs' new items go after the item they followed on their side, so a group of nodes stays together.
+    let previous = null;
+    for (const item of theirs) {
+      const id = String(item.id);
+      if (!o.has(id)) {
+        const value = merged(id);
+        if (value !== MISSING) {
+          const at = previous === null ? -1 : result.findIndex(entry => String(entry.id) === previous);
+          if (at >= 0) result.splice(at + 1, 0, value); else result.push(value);
+        }
+      }
+      if (result.some(entry => String(entry.id) === id)) previous = id;
+    }
+    return result;
+  }
+  conflicts.push({ pointer, base: base === MISSING ? undefined : base, ours, theirs });
+  return ours;
+}
+function jsonIndent(text) {
+  const match = /\n([ \t]+)\S/.exec(text);
+  if (!match) return /\n/.test(text.trim()) ? 2 : 0;
+  return match[1].startsWith("\t") ? "\t" : match[1].length;
+}
+// Obsidian writes Canvas files with one node or edge per line; keep that layout so the next save does not rewrite the file.
+function canvasText(value) {
+  if (!isObject(value)) return null;
+  const entry = ([key, item]) => Array.isArray(item)
+    ? `\t${JSON.stringify(key)}:[${item.length ? `\n${item.map(element => `\t\t${JSON.stringify(element)}`).join(",\n")}\n\t` : ""}]`
+    : `\t${JSON.stringify(key)}:${JSON.stringify(item)}`;
+  return `{\n${Object.entries(value).map(entry).join(",\n")}\n}`;
+}
+// JSON text in the layout of an existing file: Canvas lines, tabs or spaces, compact, and its final newline.
+function formatJson(value, like) {
+  const indent = jsonIndent(like);
+  const layout = /^\{\n\t"[^"\n]+":\[\n\t\t\{/m.test(like) || /^\{\n\t"[^"\n]+":\[\]/.test(like) ? canvasText(value) : null;
+  return (layout ?? (indent ? JSON.stringify(value, null, indent) : JSON.stringify(value))) + (like.endsWith("\n") ? "\n" : "");
+}
+// Numbers whose text JSON.parse cannot give back (1.0, 1e3, integers past 2^53): a structural merge would rewrite them.
+function unsafeNumbers(text) {
+  const bare = String(text ?? "").replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  return (bare.match(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) || []).some(token => String(Number(token)) !== token);
+}
+function mergeJson(base, ours, theirs) {
+  if ([base, ours, theirs].some(unsafeNumbers)) return null;
+  let b, o, th;
+  try { b = base === null ? MISSING : JSON.parse(base); o = JSON.parse(ours); th = JSON.parse(theirs); } catch { return null; }
+  const conflicts = [], value = mergeValue(b, o, th, [], conflicts), text = formatJson(value, ours);
+  return { text, conflicts: conflicts.map(item => ({ pointer: item.pointer, base: item.base === undefined ? "" : JSON.stringify(item.base, null, 2),
+    ours: JSON.stringify(item.ours, null, 2), theirs: JSON.stringify(item.theirs, null, 2) })) };
+}
+
+function decode(buffer) {
+  if (buffer === null) return null;
+  if (buffer.subarray(0, 8000).includes(0)) return undefined;
+  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buffer); } catch { return undefined; }
+}
+const pad = value => String(value).padStart(2, "0");
+// `<name> (conflict <login> <YYYY-MM-DD HHmm>).<ext>`; the stamp is local time and never holds a colon (Windows).
+function copyPath(path, login, now = new Date()) {
+  const slash = path.lastIndexOf("/"), folder = path.slice(0, slash + 1), name = path.slice(slash + 1), ext = extension(path);
+  const cut = ext && name.toLowerCase().endsWith(`.${ext}`) ? name.slice(0, name.length - ext.length - 1) : name, stem = cut || name;
+  const who = String(login || "unknown").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-");
+  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}${pad(now.getMinutes())}`;
+  return `${folder}${stem} (conflict ${who} ${stamp})${ext && stem !== name ? `.${name.slice(stem.length + 1)}` : ""}`;
+}
+// Where a passage sits in the merged text, with the context the resolver uses to find it again after later edits.
+function locate(text, from, to) {
+  from = Math.min(from, text.length); to = Math.min(Math.max(from, to), text.length);
+  return { line: text.slice(0, from).split("\n").length - 1, from, to, quote: text.slice(from, to),
+    prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT) };
+}
+
+// mergeFile({ path, base, ours, theirs, theirsLogin?, now? }) → { content: Buffer|null, conflicts: [...], copies: [...] }.
+// content null deletes the file. Conflict entries hold kind, line, from, to, quote, prefix, suffix, base, ours, theirs (and
+// pointer for JSON); offsets refer to the merged text with LF line endings.
+function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin = "", now = new Date() }) {
+  if (ours === null && theirs === null) return { content: null, conflicts: [], copies: [] };
+  if (ours === null) return { content: base !== null && theirs.equals(base) ? null : theirs, conflicts: [], copies: [] };
+  if (theirs === null) return { content: base !== null && ours.equals(base) ? null : ours, conflicts: [], copies: [] };
+  if (ours.equals(theirs)) return { content: ours, conflicts: [], copies: [] };
+  if (base !== null && base.equals(ours)) return { content: theirs, conflicts: [], copies: [] };
+  if (base !== null && base.equals(theirs)) return { content: ours, conflicts: [], copies: [] };
+  const ext = extension(path), b = decode(base), o = decode(ours), th = decode(theirs);
+  const binary = () => {
+    const copy = copyPath(path, theirsLogin, now);
+    return { content: ours, copies: [{ path: copy, content: theirs }],
+      conflicts: [{ kind: "binary", line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "", copyPath: copy }] };
+  };
+  // Git LFS pointers are binary in effect: a merged pointer names an object that does not exist.
+  if (ext === "excalidraw.md" || o === undefined || th === undefined || b === undefined || [ours, theirs].some(buffer => LFS.test(buffer.subarray(0, 64).toString("latin1")))) return binary();
+  // Line endings and a byte-order mark follow ours; the merge itself runs on LF text.
+  const crlf = /\r\n/.test(o), bom = o.startsWith("﻿");
+  const clean = text => text === null ? null : text.replace(/^﻿/, "").replace(/\r\n/g, "\n");
+  // A missing final newline (Obsidian's default) would make two appends one conflicting line: merge with one on every
+  // side and take it away again when ours had none.
+  const finalNewline = clean(o).endsWith("\n") || clean(o) === "", withNewline = text => (text === null || text === "" || text.endsWith("\n") ? text : `${text}\n`);
+  const cb = withNewline(clean(b)), co = withNewline(clean(o)), ct = withNewline(clean(th));
+  const trim = text => (!finalNewline && text.endsWith("\n") ? text.slice(0, -1) : text);
+  const finish = (text, conflicts) => {
+    const output = (bom ? "﻿" : "") + (crlf ? text.replace(/\n/g, "\r\n") : text);
+    return { content: Buffer.from(output, "utf8"), conflicts, copies: [] };
+  };
+  if (JSON_EXT.has(ext)) {
+    const merged = mergeJson(cb, co, ct);
+    if (merged) return finish(trim(merged.text), merged.conflicts.map(item => ({ kind: "json", line: 0, from: 0, to: 0, quote: item.ours, prefix: "", suffix: "", ...item })));
+    // Line merge keeps every number's text; a result that is no longer JSON keeps ours whole and records theirs.
+    const lined = mergeText(cb ?? syntheticBase(co, ct), co, ct, { words: false }), text = trim(lined.text);
+    let valid = true;
+    try { JSON.parse(text); } catch { valid = false; }
+    if (valid) return finish(text, lined.conflicts.map(item => ({ kind: "json", pointer: null, ...locate(text, item.from, item.to), base: item.base, ours: item.ours, theirs: item.theirs })));
+    return finish(trim(co), [{ kind: "json", pointer: null, line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: cb ?? "", ours: trim(co), theirs: trim(ct) }]);
+  }
+  const words = !CODE.has(ext) && !JSON_EXT.has(ext);
+  const baseText = cb ?? syntheticBase(co, ct);
+  const fo = words && splitFrontMatter(co), ft = words && splitFrontMatter(ct);
+  if (fo && ft) {
+    const fb = splitFrontMatter(baseText) ?? { yaml: "", body: baseText };
+    const head = mergeFrontMatter(fb.yaml, fo.yaml, ft.yaml), body = mergeText(fb.body, fo.body, ft.body, { words });
+    const prefix = `---\n${head.yaml}---\n`, text = trim(prefix + body.text);
+    const conflicts = [
+      ...head.conflicts.map(item => ({ kind: "frontmatter", ...locate(text, 4 + item.from, 4 + item.to), base: item.base, ours: item.ours, theirs: item.theirs })),
+      ...body.conflicts.map(item => ({ kind: "text", ...locate(text, prefix.length + item.from, prefix.length + item.to), base: item.base, ours: item.ours, theirs: item.theirs })),
+    ];
+    return finish(text, conflicts);
+  }
+  const merged = mergeText(baseText, co, ct, { words }), text = trim(merged.text);
+  return finish(text, merged.conflicts.map(item => ({ kind: "text", ...locate(text, item.from, item.to), base: item.base, ours: item.ours, theirs: item.theirs })));
+}
+
+module.exports = { mergeFile, mergeText, mergeTokens, mergeJson, formatJson, mergeFrontMatter, copyPath, matches, tokens, extension };
+
+},
+"orbit-collab-core/properties.js": (module, exports) => {
+"use strict";
+// Document properties (front matter): one model for the whole suite, the same one that TeamHub's
+// materials/document-metadata.md describes for people and agents. ORDER is the canonical order; keys that it does not
+// list keep their relative order after it. TYPES are the Obsidian property types (`.obsidian/types.json` stores them under
+// lowercase keys). LEGACY_KEYS are keys that older builds and workflows wrote and that the model replaces; migrate()
+// folds them into the canonical keys. Pure functions only: callers decide when to write. `editor-width` (a note's own
+// text width, 0–100, read by Identity's text width) sits last, where older builds already keep unlisted keys.
+
+const ORDER = Object.freeze([
+  "added", "updated",
+  "Author", "Agent",
+  "origin", "status",
+  "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
+  "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
+  "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision",
+  "orbit_document_id",
+  "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites",
+  "workspace",
+  "aliases", "tags", "cssclasses",
+  "sources",
+  "editor-width",
+]);
+const TYPES = Object.freeze({
+  added: "date", updated: "date", author: "multitext", agent: "multitext", origin: "text", status: "text",
+  orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
+  orbit_kind: "text", orbit_owner: "text", orbit_member: "text", orbit_folder_token: "text",
+  orbit_permission: "text", orbit_editors: "multitext", orbit_assignees: "multitext", orbit_status: "text", orbit_priority: "text",
+  orbit_due: "date", orbit_decision: "text", orbit_document_id: "text",
+  orbit_notify_round: "number", orbit_notify_senders: "multitext", orbit_notify_rewrites: "checkbox", workspace: "text",
+  aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
+  "editor-width": "number",
+});
+// Keys whose lists merge as sets across devices (Orbit Sync's front matter merge): a value one side added stays, a value
+// one side removed goes. `updated` merges to the later date. Every other key merges as a whole value.
+const SET_KEYS = Object.freeze(["Author", "Agent", "orbit_reviewers", "orbit_assignees", "orbit_editors", "orbit_notify_senders", "aliases", "tags", "cssclasses", "sources"]);
+const LATEST_KEYS = Object.freeze(["updated"]);
+// The fields each kind of document carries. `required` are written when a note of that kind is created or normalized;
+// `optional` may appear. Agent files take only dates (memory facts add `sources`).
+const KINDS = Object.freeze({
+  human: { required: ["added", "updated", "Author"], optional: ["orbit_owner", "Agent", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "created", "editor-width"] },
+  "agent-page": { required: ["added", "updated", "Author", "Agent", "origin", "orbit_reviewers"], optional: ["status", "orbit_review", "orbit_review_round", "orbit_review_decision", "orbit_owner", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width"] },
+  "member-board": { required: ["added", "updated", "Author", "orbit_kind", "orbit_owner", "orbit_member"], optional: ["orbit_folder_token"] },
+  "agent-file": { required: ["added", "updated"], optional: ["sources", "status", "workspace", "name", "description"] },
+});
+// Keys that the model replaces. Attribution variants fold into Author / Agent; the review trail of older agent workflows
+// (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
+// page carries no status (other values, such as review or draft, stay).
+const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
+const listOf = value => Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
+function login(value) {
+  if (typeof value !== "string") return null;
+  const id = value.trim().replace(/^@/, "").toLowerCase();
+  return LOGIN.test(id) ? id : null;
+}
+// The canonical position of a key: its index in ORDER, or after every listed key (stable for unlisted keys).
+const rank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
+// A new object with the same entries in canonical order. Unlisted keys keep their relative order after the listed ones.
+function ordered(frontmatter) {
+  const keys = Object.keys(frontmatter || {});
+  const sorted = keys.map((key, index) => ({ key, index })).sort((a, b) => rank(a.key) - rank(b.key) || a.index - b.index).map(item => item.key);
+  const result = {};
+  for (const key of sorted) result[key] = frontmatter[key];
+  return result;
+}
+// Reorders the object that Obsidian's processFrontMatter passes in place (it serializes in insertion order). Returns true
+// when the order changed.
+function reorder(frontmatter) {
+  if (!frontmatter || typeof frontmatter !== "object") return false;
+  const before = Object.keys(frontmatter), next = ordered(frontmatter), after = Object.keys(next);
+  if (before.every((key, index) => key === after[index])) return false;
+  for (const key of before) delete frontmatter[key];
+  for (const key of after) frontmatter[key] = next[key];
+  return true;
+}
+// The kind of a note from its path and front matter. `section` is Split Explorer's section of the note ("human",
+// "agent" or null when unknown); a note in the Agent section is an agent file unless it is a member board page.
+function kindOf(frontmatter = {}, { section = null } = {}) {
+  if (["personal-tasks", "personal-board"].includes(frontmatter?.orbit_kind)) return "member-board";
+  if (section === "agent") return "agent-file";
+  if (frontmatter?.origin === "agent") return "agent-page";
+  return "human";
+}
+// Folds legacy keys into the model. Returns { frontmatter, changes, kept }: `changes` names each key that was added,
+// changed or removed, `kept` the legacy keys left in place because their values are not valid logins. The input is not
+// modified. Never guesses: valid legacy values join the canonical list (deduplicated, the canonical list's order first),
+// invalid ones keep every legacy key in place. Agent files carry no people: their legacy attribution and empty
+// contributor lists go.
+function migrate(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
+  const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
+  const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
+  const fold = (target, sources, valid) => {
+    const present = sources.filter(key => has(fm, key));
+    if (!present.length) return;
+    const values = present.flatMap(key => listOf(fm[key]));
+    if (values.some(value => !valid(value))) { kept.push(...present); return; }
+    const existing = has(fm, target) ? listOf(fm[target]) : null;
+    const merged = [...new Set([...(existing || []), ...values.map(value => target === "Author" ? login(value) : String(value).trim())])];
+    if (!existing || merged.length !== existing.length) { fm[target] = merged; changes.push(target); }
+    for (const key of present) drop(key);
+  };
+  if (kind === "agent-file") {
+    for (const key of ["orbit_author", "author", "authors"]) drop(key);
+    for (const key of ["Author", "orbit_owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
+  } else {
+    // Legacy scalar ownership survives as orbit_owner when nothing else names an owner.
+    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "orbit_owner") && login(fm.orbit_author)) { fm.orbit_owner = login(fm.orbit_author); changes.push("orbit_owner"); }
+    fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)));
+  }
+  fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()));
+  for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
+  // Member board pages are Orbit-managed Board data: older builds marked some `origin: agent`, which they never carry.
+  if (kind === "member-board") drop("origin");
+  if (has(fm, "status") && fm.status === "approved" && kind !== "agent-file") drop("status");
+  // People tags (`people/<login>`) were written by early builds; Orbit never adds them now.
+  if (has(fm, "tags")) {
+    const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
+    if (rest.length !== tags.length) { if (rest.length) fm.tags = rest; else delete fm.tags; changes.push("tags"); }
+  }
+  return { frontmatter: fm, changes: [...new Set(changes)], kept: [...new Set(kept)] };
+}
+// The required keys a note of `kind` lacks.
+function missing(frontmatter = {}, kind = kindOf(frontmatter)) { return (KINDS[kind]?.required || []).filter(key => !has(frontmatter, key)); }
+
+module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, ordered, reorder, kindOf, migrate, missing, login };
+
+},
+"orbit-sync/src/git.js": (module, exports) => {
+"use strict";
+
+// The Git command line through execFile: no shell, no prompts, Buffers for blob content, a timeout on every call.
+// Desktop only; the engine receives this object, so a Node script can drive the same code against scratch repositories.
+const PROMPT_ENV = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_EDITOR: "true", GIT_MERGE_AUTOEDIT: "no", LC_ALL: "C" };
+const CHUNK = 6000;
+
+class GitError extends Error {
+  constructor(message, { code = null, stderr = "", stdout = "", args = [] } = {}) {
+    super(message); this.name = "GitError"; this.code = code; this.stderr = stderr; this.stdout = stdout; this.args = args;
+  }
+}
+
+// Failure classes the engine reacts to; matched against Git's English messages (LC_ALL=C), and only against Git's own
+// message lines (`fatal:`, `error:`, `!`, also as `remote:` lines and push --porcelain's `!` lines): file names that Git lists below a message never decide the class.
+function classify(text) {
+  const value = String(text || "").split(/\r?\n/).filter(line => /^ ?(?:remote: )?(fatal:|error:|!|ssh:|Permission denied|Git is not installed|Git timed out)/.test(line)).join("\n");
+  if (/hook declined|pre-receive hook|protected branch|GH006|GH013/i.test(value)) return "";
+  if (/Authentication failed|could not read (Username|Password)|terminal prompts disabled|Permission denied \(publickey|invalid credentials|HTTP Basic: Access denied|returned error: 40[13]|Repository not found/i.test(value)) return "auth";
+  if (/non-fast-forward|fetch first|cannot lock ref|failed to update ref|stale info|\[rejected\]|\[remote rejected\]|Updates were rejected/i.test(value)) return "rejected";
+  if (/Could not resolve host|unable to access|Failed to connect|Connection (timed out|refused|reset)|Network is unreachable|Operation timed out|early EOF|unexpected disconnect|Could not read from remote repository|SSL_|gnutls|schannel|TLS|timed out|The remote end hung up/i.test(value)) return "offline";
+  if (/index\.lock|Unable to create .*\.lock|another git process/i.test(value)) return "locked";
+  if (/would be overwritten by (merge|checkout)|untracked working tree files would be/i.test(value)) return "dirty";
+  return "";
+}
+
+// createGit({ execFile, cwd, binary, env, timeout }) → { run, text, lines, chunked, binary, cwd }.
+function createGit({ execFile, cwd, binary = "git", env = {}, timeout = 60000 }) {
+  const base = { ...env, ...PROMPT_ENV };
+  function run(args, { input = null, timeout: limit = timeout, ok = [0], literal = true, env: extra = null } = {}) {
+    const full = ["-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "advice.detachedHead=false", ...(literal ? ["--literal-pathspecs"] : []), ...args];
+    return new Promise((resolve, reject) => {
+      let child;
+      try {
+        child = execFile(binary, full, { cwd, env: extra ? { ...base, ...extra } : base, encoding: "buffer", maxBuffer: 256 * 1048576, timeout: limit, windowsHide: true }, (error, stdout, stderr) => {
+          const code = error ? (typeof error.code === "number" ? error.code : null) : 0;
+          const out = { code, stdout: stdout || Buffer.alloc(0), stderr: (stderr || Buffer.alloc(0)).toString("utf8") };
+          if (error && code === null) {
+            const message = error.code === "ENOENT" ? "Git is not installed or not found" : error.killed ? `Git timed out: git ${args[0]}` : error.message;
+            reject(new GitError(message, { code: error.code === "ENOENT" ? "ENOENT" : error.killed ? "TIMEOUT" : null, stderr: out.stderr, args })); return;
+          }
+          if (!ok.includes(code)) { reject(new GitError((out.stderr || out.stdout.toString("utf8")).trim() || `git ${args[0]} failed (${code})`, { code, stderr: out.stderr, stdout: out.stdout.toString("utf8"), args })); return; }
+          resolve(out);
+        });
+      } catch (error) { reject(new GitError(error.message, { code: error.code || null, args })); return; }
+      if (input !== null) child.stdin?.end(input); else child.stdin?.end();
+    });
+  }
+  const text = async (args, options) => (await run(args, options)).stdout.toString("utf8");
+  const trimmed = async (args, options) => (await text(args, options)).trim();
+  // NUL-separated output (-z) into strings.
+  const fields = async (args, options) => (await text(args, options)).split("\0").filter(Boolean);
+  // Pathspec-heavy commands in chunks, so Windows' command-line limit (32 767 characters) is never reached.
+  async function chunked(args, paths, options) {
+    let batch = [], size = 0;
+    for (const path of paths) {
+      if (batch.length && size + path.length + 3 > CHUNK) { await run([...args, "--", ...batch], options); batch = []; size = 0; }
+      batch.push(path); size += path.length + 3;
+    }
+    if (batch.length) await run([...args, "--", ...batch], options);
+  }
+  return { run, text, trimmed, fields, chunked, cwd, binary };
+}
+
+module.exports = { createGit, classify, GitError };
+
+},
 "orbit-sync/src/config-apply.js": (module, exports) => {
 "use strict";
 
@@ -10158,540 +11984,6 @@ class ConflictModal extends Modal {
 module.exports = { ConflictStore, ConflictModal, validRecord, locatePassage, changedRuns };
 
 },
-"orbit-sync/src/merge.js": (module, exports) => {
-"use strict";
-
-// Three-way file merge for Orbit Sync. Pure: no Obsidian, no Git, no file system. Inputs are Buffers (or null for a missing
-// side); the result keeps the local side ("ours") wherever both sides changed the same thing, so nobody who is typing sees
-// their text replaced, and every such place becomes a conflict record carrying the other side's text.
-const MAX_D = 1500, CONTEXT = 64;
-const CODE = new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx", "css", "scss", "less", "py", "sh", "bash", "zsh", "ps1", "bat", "cmd", "rb", "go", "rs",
-  "java", "kt", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "php", "pl", "lua", "r", "sql", "yml", "yaml", "toml", "ini", "cfg", "conf", "html", "htm", "xml", "svg",
-  "vue", "svelte", "lock", "gitignore", "gitattributes", "editorconfig", "env"]);
-const JSON_EXT = new Set(["json", "canvas"]);
-const LFS = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/;
-// Front matter keys merged as sets (contributor lists such as Author, tags) and keys merged to the later date (`updated`):
-// the suite's property model (properties.js SET_KEYS / LATEST_KEYS) plus older spellings. Compared in lowercase.
-const properties = __orbitUse("orbit-collab-core/properties.js");
-const LIST_KEYS = new Set(["tags", "tag", "aliases", "alias", "cssclasses", "cssclass", ...properties.SET_KEYS].map(key => key.toLowerCase()));
-const DATE_KEY = /^(updated|modified|last_?modified|lastmod|date_?modified|date_?updated|updated_?at|modified_?at|mtime)$/i;
-const LATEST = new Set(properties.LATEST_KEYS.map(key => key.toLowerCase()));
-const latestKey = key => DATE_KEY.test(key) || LATEST.has(key.toLowerCase());
-// Tokens for the word-level merge: one token per CJK character, runs of letters and digits, runs of spaces, each newline,
-// and every other character on its own.
-const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uffef";
-const TOKEN = new RegExp(`\\n|[^\\S\\n]+|[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}\\p{M}_])+|[\\s\\S]`, "gu");
-
-const tokens = text => text.match(TOKEN) || [];
-const lines = text => text.match(/[^\n]*\n|[^\n]+$/g) || [];
-const join = parts => parts.join("");
-const same = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
-const extension = path => {
-  const name = String(path).split("/").at(-1).toLowerCase();
-  if (name.endsWith(".excalidraw.md")) return "excalidraw.md";
-  const dot = name.lastIndexOf(".");
-  return dot > 0 ? name.slice(dot + 1) : dot === 0 ? name.slice(1) : "";
-};
-
-// Myers' O(ND) difference algorithm; returns the matched index pairs in order. Common ends are trimmed first; a middle that
-// needs more than MAX_D edits counts as replaced as a whole, which only makes the merge more cautious, never wrong.
-function matches(a, b) {
-  const pairs = [];
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) { pairs.push([start, start]); start++; }
-  let endA = a.length, endB = b.length;
-  const tail = [];
-  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; tail.push([endA, endB]); }
-  const middle = myers(a.slice(start, endA), b.slice(start, endB));
-  if (middle) for (const [x, y] of middle) pairs.push([x + start, y + start]);
-  return pairs.concat(tail.reverse());
-}
-function myers(a, b) {
-  const n = a.length, m = b.length, max = n + m;
-  if (!n || !m) return [];
-  const off = max + 1, v = new Int32Array(2 * max + 3), trace = [];
-  for (let d = 0; d <= max; d++) {
-    if (d > MAX_D) return null;
-    trace.push(v.slice(off - d, off + d + 1));
-    for (let k = -d; k <= d; k += 2) {
-      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1, y = x - k;
-      while (x < n && y < m && a[x] === b[y]) { x++; y++; }
-      v[off + k] = x;
-      if (x >= n && y >= m) return backtrack(trace, d, n, m);
-    }
-  }
-  return [];
-}
-function backtrack(trace, depth, n, m) {
-  const pairs = [];
-  let x = n, y = m;
-  for (let d = depth; d > 0; d--) {
-    const snapshot = trace[d], get = k => snapshot[k + d], k = x - y;
-    const prevK = k === -d || (k !== d && get(k - 1) < get(k + 1)) ? k + 1 : k - 1, prevX = get(prevK), prevY = prevX - prevK;
-    while (x > prevX && y > prevY) { pairs.push([x - 1, y - 1]); x--; y--; }
-    x = prevX; y = prevY;
-  }
-  while (x > 0 && y > 0) { pairs.push([x - 1, y - 1]); x--; y--; }
-  return pairs.reverse();
-}
-
-// diff3: splits the three sequences into stable runs (equal everywhere) and unstable chunks between them.
-function chunks(base, ours, theirs) {
-  const mo = new Array(base.length), mt = new Array(base.length), result = [];
-  for (const [i, j] of matches(base, ours)) mo[i] = j;
-  for (const [i, k] of matches(base, theirs)) mt[i] = k;
-  let i = 0, j = 0, k = 0;
-  for (;;) {
-    if (i < base.length && mo[i] === j && mt[i] === k) {
-      const last = result.at(-1);
-      if (last?.stable) last.items.push(base[i]); else result.push({ stable: true, items: [base[i]] });
-      i++; j++; k++; continue;
-    }
-    let next = i;
-    while (next < base.length && (mo[next] === undefined || mt[next] === undefined)) next++;
-    const endJ = next < base.length ? mo[next] : ours.length, endK = next < base.length ? mt[next] : theirs.length;
-    if (next > i || endJ > j || endK > k) result.push({ stable: false, base: base.slice(i, next), ours: ours.slice(j, endJ), theirs: theirs.slice(k, endK) });
-    if (next >= base.length) break;
-    i = next; j = endJ; k = endK;
-  }
-  return result;
-}
-// One chunk's outcome: the side that changed, the same change once, or null for a true conflict.
-function settle(chunk) {
-  if (same(chunk.ours, chunk.base) || same(chunk.ours, chunk.theirs)) return chunk.theirs;
-  if (same(chunk.theirs, chunk.base)) return chunk.ours;
-  return null;
-}
-// Word-level merge of one conflicting passage. Places where the same tokens changed differently keep ours.
-function mergeTokens(base, ours, theirs) {
-  let text = "", clean = true;
-  for (const chunk of chunks(tokens(base), tokens(ours), tokens(theirs))) {
-    if (chunk.stable) { text += join(chunk.items); continue; }
-    const settled = settle(chunk);
-    if (settled) text += join(settled); else { clean = false; text += join(chunk.ours); }
-  }
-  return { text, clean };
-}
-// Line-level three-way merge with an optional word-level pass over conflicting hunks. Offsets refer to the merged text.
-function mergeText(base, ours, theirs, { words = true } = {}) {
-  let text = "";
-  const conflicts = [];
-  for (const chunk of chunks(lines(base), lines(ours), lines(theirs))) {
-    if (chunk.stable) { text += join(chunk.items); continue; }
-    const settled = settle(chunk);
-    if (settled) { text += join(settled); continue; }
-    const hunk = { base: join(chunk.base), ours: join(chunk.ours), theirs: join(chunk.theirs) };
-    // Both sides added different lines at the same place (two people appending to a note): keep both, ours first.
-    if (words && !chunk.base.length && hunk.ours.endsWith("\n") && hunk.theirs.endsWith("\n")) { text += hunk.ours + hunk.theirs; continue; }
-    if (words) {
-      const merged = mergeTokens(hunk.base, hunk.ours, hunk.theirs);
-      if (merged.clean) { text += merged.text; continue; }
-      conflicts.push({ from: text.length, to: text.length + merged.text.length, ...hunk });
-      text += merged.text; continue;
-    }
-    conflicts.push({ from: text.length, to: text.length + hunk.ours.length, ...hunk });
-    text += hunk.ours;
-  }
-  return { text, conflicts };
-}
-// Two files added on both sides: their common lines act as the base, so additions on either side are both kept.
-function syntheticBase(ours, theirs) {
-  const a = lines(ours), b = lines(theirs);
-  return join(matches(a, b).map(([i]) => a[i]));
-}
-
-// Front matter: a leading YAML block between --- lines, merged per top-level key.
-function splitFrontMatter(text) {
-  const match = /^---[ \t]*\n([\s\S]*?\n)?---[ \t]*(?:\n|$)/.exec(text);
-  return match ? { yaml: match[1] || "", body: text.slice(match[0].length) } : null;
-}
-const KEY_LINE = /^(?:"([^"]+)"|'([^']+)'|([^\s#:'"\-[{][^:]*?|-[^\s:][^:]*?))[ \t]*:(?=[ \t\r\n]|$)/;
-function yamlBlocks(yaml) {
-  const blocks = [];
-  for (const line of lines(yaml)) {
-    const match = KEY_LINE.exec(line);
-    if (match) blocks.push({ key: (match[1] ?? match[2] ?? match[3]).trim(), text: line });
-    else if (blocks.length) blocks.at(-1).text += line;
-    else blocks.push({ key: "\u0000preamble", text: line });
-  }
-  return blocks;
-}
-const unquote = value => value.trim().replace(/^(["'])([\s\S]*)\1$/, "$2");
-function listItems(block) {
-  const value = lines(block)[0].slice(block.indexOf(":") + 1).trim();
-  if (value.startsWith("[")) {
-    if (!value.endsWith("]")) return null;
-    const inner = value.slice(1, -1).trim();
-    return { flow: true, items: inner ? inner.split(",").map(item => item.trim()).filter(Boolean) : [] };
-  }
-  if (value && !value.startsWith("#")) return { flow: false, items: [value], scalar: true };
-  const items = [];
-  let indent = "  ";
-  for (const line of lines(block).slice(1)) {
-    const match = /^([ \t]*)-[ \t]+(.*?)[ \t]*\n?$/.exec(line);
-    if (match) { indent = match[1]; items.push(match[2]); } else if (line.trim()) return null;
-  }
-  return { flow: false, items, indent };
-}
-function mergeList(key, base, ours, theirs) {
-  const b = base ? listItems(base) : { items: [] }, o = listItems(ours), th = listItems(theirs);
-  if (!b || !o || !th) return null;
-  const known = item => unquote(item), inBase = new Set(b.items.map(known)), inTheirs = new Set(th.items.map(known));
-  // Ours' items without those theirs removed, then theirs' additions in their order.
-  const result = o.items.filter(item => !(inBase.has(known(item)) && !inTheirs.has(known(item))));
-  const present = new Set(result.map(known));
-  for (const item of th.items) if (!inBase.has(known(item)) && !present.has(known(item))) { result.push(item); present.add(known(item)); }
-  const head = ours.slice(0, ours.indexOf(":") + 1), newline = ours.endsWith("\n") ? "\n" : "";
-  if (o.flow || (o.scalar && th.flow)) return `${head} [${result.join(", ")}]${newline}`;
-  if (!result.length) return `${head} []${newline}`;
-  const indent = o.indent ?? th.indent ?? "  ";
-  return `${head}\n${result.map(item => `${indent}- ${item}`).join("\n")}${newline}`;
-}
-function scalar(block) { return block.slice(block.indexOf(":") + 1).trim(); }
-function later(ours, theirs) {
-  const a = unquote(scalar(ours)), b = unquote(scalar(theirs)), x = Date.parse(a), y = Date.parse(b);
-  if (Number.isFinite(x) && Number.isFinite(y)) return y > x ? theirs : ours;
-  return b > a ? theirs : ours;
-}
-// Where a key that leads theirs' front matter goes: after a leading preamble (comments before the first key), if any.
-const firstKey = out => (out[0]?.key === "\u0000preamble" ? 1 : 0);
-function mergeFrontMatter(base, ours, theirs) {
-  const map = blocks => new Map(blocks.map(block => [block.key, block.text]));
-  const b = map(yamlBlocks(base)), o = yamlBlocks(ours), om = map(o), th = yamlBlocks(theirs), tm = map(th);
-  const out = [], conflicts = [];
-  const pick = key => {
-    const bv = b.get(key), ov = om.get(key), tv = tm.get(key);
-    if (ov === tv) return ov;
-    // A date that merges to the later one (`updated`) takes the later side even when the other side kept the base: a
-    // contribution taken back on one device never undoes a change that another device made that day or later.
-    if (latestKey(key) && ov !== undefined && tv !== undefined) return later(ov, tv);
-    if (ov === bv) return tv;
-    if (tv === bv) return ov;
-    // A list that one side deleted and the other changed merges as sets: the deleting side removed every value it had,
-    // so a contributor taken back (the whole Author key, when it came with them) stays gone. Nothing left: the key goes.
-    if (bv !== undefined && (ov === undefined) !== (tv === undefined) && LIST_KEYS.has(key.toLowerCase())) {
-      const empty = `${(ov ?? tv).slice(0, (ov ?? tv).indexOf(":"))}: []\n`, merged = mergeList(key, bv, ov ?? empty, tv ?? empty);
-      if (merged !== null) return listItems(merged)?.items.length ? merged : undefined;
-    }
-    // Deleted on one side and changed on the other: keep the changed value.
-    if (ov === undefined) return tv;
-    if (tv === undefined) return ov;
-    if (latestKey(key)) return later(ov, tv);
-    if (LIST_KEYS.has(key.toLowerCase())) { const merged = mergeList(key, bv, ov, tv); if (merged !== null) return merged; }
-    const trim = text => (text ?? "").replace(/\n$/, "");
-    conflicts.push({ key, base: trim(bv), ours: trim(ov), theirs: trim(tv) });
-    return ov;
-  };
-  const seen = new Set();
-  for (const block of o) { if (seen.has(block.key)) continue; seen.add(block.key); const value = pick(block.key); if (value !== undefined) out.push({ key: block.key, text: value }); }
-  // A key only theirs has goes after the key it follows on their side (not at the end), so the canonical property order
-  // that both sides write survives the merge.
-  let previous = null;
-  for (const block of th) {
-    if (!seen.has(block.key)) {
-      seen.add(block.key);
-      const value = pick(block.key);
-      if (value !== undefined) { const at = previous === null ? -1 : out.findIndex(entry => entry.key === previous); out.splice(at >= 0 ? at + 1 : firstKey(out), 0, { key: block.key, text: value }); }
-    }
-    if (out.some(entry => entry.key === block.key)) previous = block.key;
-  }
-  let yaml = "";
-  for (const block of out) {
-    if (yaml && !yaml.endsWith("\n")) yaml += "\n";
-    const conflict = conflicts.find(item => item.key === block.key);
-    if (conflict) { conflict.from = yaml.length; conflict.to = yaml.length + block.text.replace(/\n$/, "").length; }
-    yaml += block.text;
-  }
-  if (yaml && !yaml.endsWith("\n")) yaml += "\n";
-  return { yaml, conflicts };
-}
-
-// JSON and Canvas: structural three-way merge. Objects by key, arrays of objects with an id by id, everything else whole.
-const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
-const equal = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
-const byId = list => Array.isArray(list) && list.every(item => isObject(item) && (typeof item.id === "string" || typeof item.id === "number"));
-const MISSING = Symbol("missing");
-function mergeValue(base, ours, theirs, pointer, conflicts) {
-  if (equal(ours, theirs)) return ours;
-  if (base !== MISSING && equal(base, ours)) return theirs;
-  if (base !== MISSING && equal(base, theirs)) return ours;
-  if (ours === MISSING) return theirs;
-  if (theirs === MISSING) return ours;
-  if (isObject(ours) && isObject(theirs) && (base === MISSING || isObject(base))) {
-    const b = base === MISSING ? {} : base, result = {};
-    for (const key of [...Object.keys(ours), ...Object.keys(theirs).filter(key => !Object.hasOwn(ours, key))]) {
-      const value = mergeValue(Object.hasOwn(b, key) ? b[key] : MISSING, Object.hasOwn(ours, key) ? ours[key] : MISSING,
-        Object.hasOwn(theirs, key) ? theirs[key] : MISSING, [...pointer, key], conflicts);
-      if (value !== MISSING) result[key] = value;
-    }
-    return result;
-  }
-  if (byId(ours) && byId(theirs) && (base === MISSING || byId(base))) {
-    const index = list => new Map(list.map(item => [String(item.id), item]));
-    const b = base === MISSING ? new Map() : index(base), o = index(ours), th = index(theirs), result = [];
-    const merged = id => mergeValue(b.has(id) ? b.get(id) : MISSING, o.has(id) ? o.get(id) : MISSING, th.has(id) ? th.get(id) : MISSING, [...pointer, { id }], conflicts);
-    for (const item of ours) { const value = merged(String(item.id)); if (value !== MISSING) result.push(value); }
-    // Theirs' new items go after the item they followed on their side, so a group of nodes stays together.
-    let previous = null;
-    for (const item of theirs) {
-      const id = String(item.id);
-      if (!o.has(id)) {
-        const value = merged(id);
-        if (value !== MISSING) {
-          const at = previous === null ? -1 : result.findIndex(entry => String(entry.id) === previous);
-          if (at >= 0) result.splice(at + 1, 0, value); else result.push(value);
-        }
-      }
-      if (result.some(entry => String(entry.id) === id)) previous = id;
-    }
-    return result;
-  }
-  conflicts.push({ pointer, base: base === MISSING ? undefined : base, ours, theirs });
-  return ours;
-}
-function jsonIndent(text) {
-  const match = /\n([ \t]+)\S/.exec(text);
-  if (!match) return /\n/.test(text.trim()) ? 2 : 0;
-  return match[1].startsWith("\t") ? "\t" : match[1].length;
-}
-// Obsidian writes Canvas files with one node or edge per line; keep that layout so the next save does not rewrite the file.
-function canvasText(value) {
-  if (!isObject(value)) return null;
-  const entry = ([key, item]) => Array.isArray(item)
-    ? `\t${JSON.stringify(key)}:[${item.length ? `\n${item.map(element => `\t\t${JSON.stringify(element)}`).join(",\n")}\n\t` : ""}]`
-    : `\t${JSON.stringify(key)}:${JSON.stringify(item)}`;
-  return `{\n${Object.entries(value).map(entry).join(",\n")}\n}`;
-}
-// JSON text in the layout of an existing file: Canvas lines, tabs or spaces, compact, and its final newline.
-function formatJson(value, like) {
-  const indent = jsonIndent(like);
-  const layout = /^\{\n\t"[^"\n]+":\[\n\t\t\{/m.test(like) || /^\{\n\t"[^"\n]+":\[\]/.test(like) ? canvasText(value) : null;
-  return (layout ?? (indent ? JSON.stringify(value, null, indent) : JSON.stringify(value))) + (like.endsWith("\n") ? "\n" : "");
-}
-// Numbers whose text JSON.parse cannot give back (1.0, 1e3, integers past 2^53): a structural merge would rewrite them.
-function unsafeNumbers(text) {
-  const bare = String(text ?? "").replace(/"(?:[^"\\]|\\.)*"/g, '""');
-  return (bare.match(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) || []).some(token => String(Number(token)) !== token);
-}
-function mergeJson(base, ours, theirs) {
-  if ([base, ours, theirs].some(unsafeNumbers)) return null;
-  let b, o, th;
-  try { b = base === null ? MISSING : JSON.parse(base); o = JSON.parse(ours); th = JSON.parse(theirs); } catch { return null; }
-  const conflicts = [], value = mergeValue(b, o, th, [], conflicts), text = formatJson(value, ours);
-  return { text, conflicts: conflicts.map(item => ({ pointer: item.pointer, base: item.base === undefined ? "" : JSON.stringify(item.base, null, 2),
-    ours: JSON.stringify(item.ours, null, 2), theirs: JSON.stringify(item.theirs, null, 2) })) };
-}
-
-function decode(buffer) {
-  if (buffer === null) return null;
-  if (buffer.subarray(0, 8000).includes(0)) return undefined;
-  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buffer); } catch { return undefined; }
-}
-const pad = value => String(value).padStart(2, "0");
-// `<name> (conflict <login> <YYYY-MM-DD HHmm>).<ext>`; the stamp is local time and never holds a colon (Windows).
-function copyPath(path, login, now = new Date()) {
-  const slash = path.lastIndexOf("/"), folder = path.slice(0, slash + 1), name = path.slice(slash + 1), ext = extension(path);
-  const cut = ext && name.toLowerCase().endsWith(`.${ext}`) ? name.slice(0, name.length - ext.length - 1) : name, stem = cut || name;
-  const who = String(login || "unknown").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-");
-  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}${pad(now.getMinutes())}`;
-  return `${folder}${stem} (conflict ${who} ${stamp})${ext && stem !== name ? `.${name.slice(stem.length + 1)}` : ""}`;
-}
-// Where a passage sits in the merged text, with the context the resolver uses to find it again after later edits.
-function locate(text, from, to) {
-  from = Math.min(from, text.length); to = Math.min(Math.max(from, to), text.length);
-  return { line: text.slice(0, from).split("\n").length - 1, from, to, quote: text.slice(from, to),
-    prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT) };
-}
-
-// mergeFile({ path, base, ours, theirs, theirsLogin?, now? }) → { content: Buffer|null, conflicts: [...], copies: [...] }.
-// content null deletes the file. Conflict entries hold kind, line, from, to, quote, prefix, suffix, base, ours, theirs (and
-// pointer for JSON); offsets refer to the merged text with LF line endings.
-function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin = "", now = new Date() }) {
-  if (ours === null && theirs === null) return { content: null, conflicts: [], copies: [] };
-  if (ours === null) return { content: base !== null && theirs.equals(base) ? null : theirs, conflicts: [], copies: [] };
-  if (theirs === null) return { content: base !== null && ours.equals(base) ? null : ours, conflicts: [], copies: [] };
-  if (ours.equals(theirs)) return { content: ours, conflicts: [], copies: [] };
-  if (base !== null && base.equals(ours)) return { content: theirs, conflicts: [], copies: [] };
-  if (base !== null && base.equals(theirs)) return { content: ours, conflicts: [], copies: [] };
-  const ext = extension(path), b = decode(base), o = decode(ours), th = decode(theirs);
-  const binary = () => {
-    const copy = copyPath(path, theirsLogin, now);
-    return { content: ours, copies: [{ path: copy, content: theirs }],
-      conflicts: [{ kind: "binary", line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "", copyPath: copy }] };
-  };
-  // Git LFS pointers are binary in effect: a merged pointer names an object that does not exist.
-  if (ext === "excalidraw.md" || o === undefined || th === undefined || b === undefined || [ours, theirs].some(buffer => LFS.test(buffer.subarray(0, 64).toString("latin1")))) return binary();
-  // Line endings and a byte-order mark follow ours; the merge itself runs on LF text.
-  const crlf = /\r\n/.test(o), bom = o.startsWith("﻿");
-  const clean = text => text === null ? null : text.replace(/^﻿/, "").replace(/\r\n/g, "\n");
-  // A missing final newline (Obsidian's default) would make two appends one conflicting line: merge with one on every
-  // side and take it away again when ours had none.
-  const finalNewline = clean(o).endsWith("\n") || clean(o) === "", withNewline = text => (text === null || text === "" || text.endsWith("\n") ? text : `${text}\n`);
-  const cb = withNewline(clean(b)), co = withNewline(clean(o)), ct = withNewline(clean(th));
-  const trim = text => (!finalNewline && text.endsWith("\n") ? text.slice(0, -1) : text);
-  const finish = (text, conflicts) => {
-    const output = (bom ? "﻿" : "") + (crlf ? text.replace(/\n/g, "\r\n") : text);
-    return { content: Buffer.from(output, "utf8"), conflicts, copies: [] };
-  };
-  if (JSON_EXT.has(ext)) {
-    const merged = mergeJson(cb, co, ct);
-    if (merged) return finish(trim(merged.text), merged.conflicts.map(item => ({ kind: "json", line: 0, from: 0, to: 0, quote: item.ours, prefix: "", suffix: "", ...item })));
-    // Line merge keeps every number's text; a result that is no longer JSON keeps ours whole and records theirs.
-    const lined = mergeText(cb ?? syntheticBase(co, ct), co, ct, { words: false }), text = trim(lined.text);
-    let valid = true;
-    try { JSON.parse(text); } catch { valid = false; }
-    if (valid) return finish(text, lined.conflicts.map(item => ({ kind: "json", pointer: null, ...locate(text, item.from, item.to), base: item.base, ours: item.ours, theirs: item.theirs })));
-    return finish(trim(co), [{ kind: "json", pointer: null, line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: cb ?? "", ours: trim(co), theirs: trim(ct) }]);
-  }
-  const words = !CODE.has(ext) && !JSON_EXT.has(ext);
-  const baseText = cb ?? syntheticBase(co, ct);
-  const fo = words && splitFrontMatter(co), ft = words && splitFrontMatter(ct);
-  if (fo && ft) {
-    const fb = splitFrontMatter(baseText) ?? { yaml: "", body: baseText };
-    const head = mergeFrontMatter(fb.yaml, fo.yaml, ft.yaml), body = mergeText(fb.body, fo.body, ft.body, { words });
-    const prefix = `---\n${head.yaml}---\n`, text = trim(prefix + body.text);
-    const conflicts = [
-      ...head.conflicts.map(item => ({ kind: "frontmatter", ...locate(text, 4 + item.from, 4 + item.to), base: item.base, ours: item.ours, theirs: item.theirs })),
-      ...body.conflicts.map(item => ({ kind: "text", ...locate(text, prefix.length + item.from, prefix.length + item.to), base: item.base, ours: item.ours, theirs: item.theirs })),
-    ];
-    return finish(text, conflicts);
-  }
-  const merged = mergeText(baseText, co, ct, { words }), text = trim(merged.text);
-  return finish(text, merged.conflicts.map(item => ({ kind: "text", ...locate(text, item.from, item.to), base: item.base, ours: item.ours, theirs: item.theirs })));
-}
-
-module.exports = { mergeFile, mergeText, mergeTokens, mergeJson, formatJson, mergeFrontMatter, copyPath, matches, tokens, extension };
-
-},
-"orbit-collab-core/properties.js": (module, exports) => {
-"use strict";
-// Document properties (front matter): one model for the whole suite, the same one that TeamHub's
-// materials/document-metadata.md describes for people and agents. ORDER is the canonical order; keys that it does not
-// list keep their relative order after it. TYPES are the Obsidian property types (`.obsidian/types.json` stores them under
-// lowercase keys). LEGACY_KEYS are keys that older builds and workflows wrote and that the model replaces; migrate()
-// folds them into the canonical keys. Pure functions only: callers decide when to write. `editor-width` (a note's own
-// text width, 0–100, read by Identity's text width) sits last, where older builds already keep unlisted keys.
-
-const ORDER = Object.freeze([
-  "added", "updated",
-  "Author", "Agent",
-  "origin", "status",
-  "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
-  "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
-  "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision",
-  "orbit_document_id",
-  "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites",
-  "workspace",
-  "aliases", "tags", "cssclasses",
-  "sources",
-  "editor-width",
-]);
-const TYPES = Object.freeze({
-  added: "date", updated: "date", author: "multitext", agent: "multitext", origin: "text", status: "text",
-  orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
-  orbit_kind: "text", orbit_owner: "text", orbit_member: "text", orbit_folder_token: "text",
-  orbit_permission: "text", orbit_editors: "multitext", orbit_assignees: "multitext", orbit_status: "text", orbit_priority: "text",
-  orbit_due: "date", orbit_decision: "text", orbit_document_id: "text",
-  orbit_notify_round: "number", orbit_notify_senders: "multitext", orbit_notify_rewrites: "checkbox", workspace: "text",
-  aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
-  "editor-width": "number",
-});
-// Keys whose lists merge as sets across devices (Orbit Sync's front matter merge): a value one side added stays, a value
-// one side removed goes. `updated` merges to the later date. Every other key merges as a whole value.
-const SET_KEYS = Object.freeze(["Author", "Agent", "orbit_reviewers", "orbit_assignees", "orbit_editors", "orbit_notify_senders", "aliases", "tags", "cssclasses", "sources"]);
-const LATEST_KEYS = Object.freeze(["updated"]);
-// The fields each kind of document carries. `required` are written when a note of that kind is created or normalized;
-// `optional` may appear. Agent files take only dates (memory facts add `sources`).
-const KINDS = Object.freeze({
-  human: { required: ["added", "updated", "Author"], optional: ["orbit_owner", "Agent", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "created", "editor-width"] },
-  "agent-page": { required: ["added", "updated", "Author", "Agent", "origin", "orbit_reviewers"], optional: ["status", "orbit_review", "orbit_review_round", "orbit_review_decision", "orbit_owner", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width"] },
-  "member-board": { required: ["added", "updated", "Author", "orbit_kind", "orbit_owner", "orbit_member"], optional: ["orbit_folder_token"] },
-  "agent-file": { required: ["added", "updated"], optional: ["sources", "status", "workspace", "name", "description"] },
-});
-// Keys that the model replaces. Attribution variants fold into Author / Agent; the review trail of older agent workflows
-// (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
-// page carries no status (other values, such as review or draft, stay).
-const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
-const listOf = value => Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
-function login(value) {
-  if (typeof value !== "string") return null;
-  const id = value.trim().replace(/^@/, "").toLowerCase();
-  return LOGIN.test(id) ? id : null;
-}
-// The canonical position of a key: its index in ORDER, or after every listed key (stable for unlisted keys).
-const rank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
-// A new object with the same entries in canonical order. Unlisted keys keep their relative order after the listed ones.
-function ordered(frontmatter) {
-  const keys = Object.keys(frontmatter || {});
-  const sorted = keys.map((key, index) => ({ key, index })).sort((a, b) => rank(a.key) - rank(b.key) || a.index - b.index).map(item => item.key);
-  const result = {};
-  for (const key of sorted) result[key] = frontmatter[key];
-  return result;
-}
-// Reorders the object that Obsidian's processFrontMatter passes in place (it serializes in insertion order). Returns true
-// when the order changed.
-function reorder(frontmatter) {
-  if (!frontmatter || typeof frontmatter !== "object") return false;
-  const before = Object.keys(frontmatter), next = ordered(frontmatter), after = Object.keys(next);
-  if (before.every((key, index) => key === after[index])) return false;
-  for (const key of before) delete frontmatter[key];
-  for (const key of after) frontmatter[key] = next[key];
-  return true;
-}
-// The kind of a note from its path and front matter. `section` is Split Explorer's section of the note ("human",
-// "agent" or null when unknown); a note in the Agent section is an agent file unless it is a member board page.
-function kindOf(frontmatter = {}, { section = null } = {}) {
-  if (["personal-tasks", "personal-board"].includes(frontmatter?.orbit_kind)) return "member-board";
-  if (section === "agent") return "agent-file";
-  if (frontmatter?.origin === "agent") return "agent-page";
-  return "human";
-}
-// Folds legacy keys into the model. Returns { frontmatter, changes, kept }: `changes` names each key that was added,
-// changed or removed, `kept` the legacy keys left in place because their values are not valid logins. The input is not
-// modified. Never guesses: valid legacy values join the canonical list (deduplicated, the canonical list's order first),
-// invalid ones keep every legacy key in place. Agent files carry no people: their legacy attribution and empty
-// contributor lists go.
-function migrate(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
-  const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
-  const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
-  const fold = (target, sources, valid) => {
-    const present = sources.filter(key => has(fm, key));
-    if (!present.length) return;
-    const values = present.flatMap(key => listOf(fm[key]));
-    if (values.some(value => !valid(value))) { kept.push(...present); return; }
-    const existing = has(fm, target) ? listOf(fm[target]) : null;
-    const merged = [...new Set([...(existing || []), ...values.map(value => target === "Author" ? login(value) : String(value).trim())])];
-    if (!existing || merged.length !== existing.length) { fm[target] = merged; changes.push(target); }
-    for (const key of present) drop(key);
-  };
-  if (kind === "agent-file") {
-    for (const key of ["orbit_author", "author", "authors"]) drop(key);
-    for (const key of ["Author", "orbit_owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
-  } else {
-    // Legacy scalar ownership survives as orbit_owner when nothing else names an owner.
-    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "orbit_owner") && login(fm.orbit_author)) { fm.orbit_owner = login(fm.orbit_author); changes.push("orbit_owner"); }
-    fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)));
-  }
-  fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()));
-  for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
-  // Member board pages are Orbit-managed Board data: older builds marked some `origin: agent`, which they never carry.
-  if (kind === "member-board") drop("origin");
-  if (has(fm, "status") && fm.status === "approved" && kind !== "agent-file") drop("status");
-  // People tags (`people/<login>`) were written by early builds; Orbit never adds them now.
-  if (has(fm, "tags")) {
-    const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
-    if (rest.length !== tags.length) { if (rest.length) fm.tags = rest; else delete fm.tags; changes.push("tags"); }
-  }
-  return { frontmatter: fm, changes: [...new Set(changes)], kept: [...new Set(kept)] };
-}
-// The required keys a note of `kind` lacks.
-function missing(frontmatter = {}, kind = kindOf(frontmatter)) { return (KINDS[kind]?.required || []).filter(key => !has(frontmatter, key)); }
-
-module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, ordered, reorder, kindOf, migrate, missing, login };
-
-},
 "orbit-sync/src/layout-sync.js": (module, exports) => {
 "use strict";
 
@@ -11391,1050 +12683,6 @@ class PresenceBoard {
 }
 
 module.exports = { EditingTracker, PresenceBoard, parseLog, LOG_ARGS, HOT_WINDOW_MS };
-
-},
-"orbit-sync/src/engine.js": (module, exports) => {
-"use strict";
-
-// The Orbit Sync cycle: commit local changes, fetch, integrate (fast-forward, or a merge built in Git's object database
-// with every conflict resolved in JavaScript), push, and retry push races. No Obsidian imports: the plugin injects Git, the
-// file system, the clock and the editor hooks, so a Node script can drive the same engine against scratch repositories.
-const nodePath = require("node:path");
-const { randomUUID } = require("node:crypto");
-const { classify } = __orbitUse("orbit-sync/src/git.js");
-const { mergeFile, copyPath, extension } = __orbitUse("orbit-sync/src/merge.js");
-// The store layout module is used through its object: from Orbit Collab 0.1.0 its marker and root follow the vault's
-// spelling (MARKER is a live getter, markerPath() the call), so nothing is copied out of it at load time.
-const layoutModule = __orbitUse("orbit-collab-core/store-layout.js");
-const { storePath, place, inLayout, currentLayout } = layoutModule;
-const { AGENT_FOLDERS, agentFolderOf } = __orbitUse("orbit-collab-core/vault-paths.js");
-const { isProtected, topOf, keptFolder } = __orbitUse("orbit-sync/src/protection.js");
-const markerPath = () => (typeof layoutModule.markerPath === "function" ? layoutModule.markerPath() : layoutModule.MARKER);
-// The store root is collaboration/ in store layout 2 and becomes Collaboration/ in TeamHub (a case-only rename after every
-// device runs Orbit Collab 0.1.0); a device may keep either spelling on disk while Git has the other. Store rules compare
-// the canonical lowercase form (store-layout canonicalPath) or with the case-aware within; whatever the engine writes into
-// a tree takes that tree's spelling. The local fallbacks keep this file working with a core that lacks those helpers.
-const STORE_TOP = /^collaboration(?=\/|$)/i;
-const storeCanon = typeof layoutModule.canonicalPath === "function" ? layoutModule.canonicalPath
-  : path => (typeof path === "string" && STORE_TOP.test(path) ? `collaboration${path.slice("collaboration".length)}` : path);
-// Whether `path` is `folder` or inside it, with a store root compared without regard to case.
-const within = typeof layoutModule.within === "function" && typeof layoutModule.canonicalPath === "function" ? (path, folder) => layoutModule.within(path, folder)
-  : (path, folder) => typeof path === "string" && typeof folder === "string" && (storeCanon(path) === storeCanon(folder) || storeCanon(path).startsWith(`${storeCanon(folder)}/`));
-
-const PAUSE = "orbit-sync.pause", INDEX = "orbit-sync-index-", STALE_LOCK = 10 * 60000, MIN_GIT = [2, 38];
-// One cycle per vault at a time, across engine instances and plugin reloads in this window.
-const LOCKS = Symbol.for("orbit-sync.locks");
-const BACKOFF = [10000, 30000, 60000, 300000], AUTH_RETRY = 300000, ERROR_RETRY = 60000, PUSH_TRIES = 6;
-const DEBOUNCE = 3000, MAX_WAIT = 15000, MAX_BYTES = 50 * 1048576, CAP = 20480;
-// Adaptive fetch: fetchMs (10 s) while the window is focused and the person was active in the last ACTIVE_MS; IDLE_FETCH_MS
-// when idle or hidden. A full `git status` runs only after a vault event, at most every FULL_CHECK_MS as a safety net
-// (changes Obsidian does not report, such as files under hidden folders written by other tools), and on request.
-const IDLE_FETCH_MS = 60000, FULL_CHECK_MS = 120000, PAUSE_POLL_MS = 60000;
-// Phases slower than this are recorded on their own in the diagnostics; faster ones only count in the summary.
-const SLOW = { fetch: 5000, push: 5000, merge: 2000, commit: 2000, integrate: 3000, protect: 1000, cycle: 15000 };
-const SUMMARY_MS = 30 * 60000;
-// Reasons that always run a full status; MANUAL ones also commit waiting store-state changes at once.
-const FORCED = new Set(["startup", "manual", "resume", "lock removed"]), MANUAL = new Set(["manual", "resume"]);
-// Text for diagnostics without credentials: a remote URL with a user or token loses it.
-const scrubSecrets = text => String(text || "").replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, "$1***@").slice(0, 2000);
-// While the note in front is "hot" (another member changed it in the last minutes or is editing it), the fetch timer runs
-// this often instead of every fetchMs. Only the delay after a successful cycle is shortened; backoffs stay as they are.
-const HOT_MS = 3000;
-// Derived files that a later scan rewrites anyway: a merge that would conflict keeps the newer side whole, silently.
-// Index snapshots and the members file always; the store's seed files (its README pages and tasks.base, written by
-// every device at startup) only when both sides created them independently (no common version), so a later edit by a
-// person still gets a record. `base` is the merge base's content, or null.
-// Layout 2 (collaboration/) nests its README pages one level deeper and keeps tasks.base in records/. Once the store moved
-// (the marker on either side of a merge, or in the active layout), paths under the legacy root merge like derived files
-// too: older builds may still write there, and the tidy pass moves or drops what they wrote (store-move.js).
-const SEED = [/^Agent\/collaboration\/(?:(?:[^/]+\/)?README\.md|tasks\.base)$/, /^collaboration\/(?:(?:[^/]+\/){0,2}README\.md|records\/tasks\.base)$/];
-// Diagnostics files (diagnostics.js): <store>/log/diagnostics/<YYYY-MM>/<login>--<device>.jsonl, appended by the one device
-// in the name. Never a conflict record, a copy or a to-do; a merge keeps both sides' lines (union).
-const DIAGNOSTICS = /^(?:collaboration\/log|Agent\/collaboration)\/diagnostics\/\d{4}-\d{2}\/[^/]+\.jsonl$/;
-const diagnosticsPath = path => DIAGNOSTICS.test(storeCanon(path));
-// Ours' lines, then theirs' lines that ours lacks, in their order (each file has one appender, so nothing reorders).
-function unionLines(mine, other) {
-  const text = buffer => (buffer ? buffer.toString("utf8") : "");
-  const ours = text(mine).split("\n").filter(Boolean), seen = new Set(ours), out = [...ours];
-  for (const line of text(other).split("\n").filter(Boolean)) if (!seen.has(line)) { seen.add(line); out.push(line); }
-  return Buffer.from(out.length ? `${out.join("\n")}\n` : "", "utf8");
-}
-const DERIVED = (path, base = undefined) => {
-  const canon = storeCanon(path);
-  return diagnosticsPath(path) || [1, 2].some(layout => within(path, storePath(layout, "index")) && canon.endsWith(".json") || storeCanon(storePath(layout, "members")) === canon)
-    || (base === null && SEED.some(pattern => pattern.test(canon))) || (currentLayout() === 2 && inLayout(canon, 1));
-};
-// Store files that only say what a device or an account knows (read marks, open tabs, device records, anchors, index
-// snapshots, observation history, diagnostics). Plugins rewrite them after every pull, which made a third of TeamHub's
-// commits (2,933 in two days, 815 of them only such files). A change to nothing but these waits up to LAZY_MS and then
-// goes into one commit, or rides along with the next change of a note. Nothing else waits.
-const LAZY = /^(?:collaboration\/(?:state\/(?:accounts|devices|anchors|index)|log\/(?:history|diagnostics))|Agent\/collaboration\/(?:accounts|devices|anchors|index|history))\//;
-const lazyPath = path => LAZY.test(storeCanon(path));
-const LAZY_MS = 60000;
-const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
-// Executable binaries (and macOS .app bundles) are never committed when new: they are tool output, not team content.
-const EXECUTABLE = /\.(exe|dll|msi|dmg|pkg|so|dylib)$/i, APP_BUNDLE = /(^|\/)[^/]+\.app\/Contents\//i;
-// A new file the vault should not share by accident: inside a new hidden top-level folder (an agent's scratch folder,
-// a tool's cache) or an executable. Tracked hidden folders (.obsidian/, .github/, .agents/) keep working; sharing a new
-// one takes a commit by hand or a .gitignore exception. Such files are only left uncommitted, never deleted.
-function unsharedName(path, trackedDotFolders) {
-  const parts = path.split("/");
-  if (parts.length > 1 && parts[0].startsWith(".") && !trackedDotFolders.has(parts[0])) return "inside a new hidden folder";
-  if (EXECUTABLE.test(path) || APP_BUNDLE.test(path)) return "executable program";
-  return "";
-}
-const STOPS = [["rebase-merge", "A rebase is in progress. Finish or abort it, then sync again."],
-  ["rebase-apply", "A rebase is in progress. Finish or abort it, then sync again."],
-  ["CHERRY_PICK_HEAD", "A cherry-pick is in progress. Finish or abort it, then sync again."],
-  ["REVERT_HEAD", "A revert is in progress. Finish or abort it, then sync again."],
-  ["BISECT_LOG", "A bisect is in progress. Run git bisect reset, then sync again."]];
-const pad = value => String(value).padStart(2, "0");
-// The title Obsidian Git used: `docs(sync): YYYY-MM-DD HH:mm:ss Z · n files`, Z like +08:00.
-function commitTitle(date, count) {
-  const offset = -date.getTimezoneOffset(), sign = offset >= 0 ? "+" : "-", size = Math.abs(offset);
-  const stamp = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())} ${sign}${pad(Math.floor(size / 60))}:${pad(size % 60)}`;
-  return `docs(sync): ${stamp} · ${count} files`;
-}
-// A path segment Windows cannot create stops the whole pull on Windows devices, so such files never get committed.
-function invalidName(path) {
-  for (const part of path.split("/")) {
-    if (/[<>:"\\|?*\u0000-\u001f]/.test(part)) return "name has characters Windows does not allow";
-    if (/[. ]$/.test(part)) return "name ends with a dot or space";
-    if (RESERVED.test(part)) return "name is reserved on Windows";
-  }
-  return "";
-}
-function parseStatus(raw) {
-  const fields = raw.split("\0"), entries = [];
-  for (let index = 0; index < fields.length; index++) {
-    const field = fields[index];
-    if (field.length < 4) continue;
-    const entry = { x: field[0], y: field[1], path: field.slice(3) };
-    // A rename or copy, staged (X) or in the working tree (Y, intent-to-add), is followed by its source path.
-    if ("RC".includes(entry.x) || "RC".includes(entry.y)) entry.from = fields[++index];
-    entries.push(entry);
-  }
-  return entries;
-}
-const UNMERGED = new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
-// The paths Git lists under "would be overwritten by merge" (tab-indented; C-quoted when they hold quotes or controls).
-function overwrittenPaths(text) {
-  const unquote = value => (!value.startsWith('"') ? value : Buffer.from(value.slice(1, -1).replace(/\\([0-7]{3})|\\(.)/g, (all, octal, char) =>
-    octal ? String.fromCharCode(parseInt(octal, 8)) : ({ n: "\n", t: "\t", '"': '"', "\\": "\\" }[char] ?? char)), "latin1").toString("utf8"));
-  return String(text || "").split(/\r?\n/).filter(line => line.startsWith("\t")).map(line => unquote(line.slice(1).trimEnd())).filter(Boolean);
-}
-// GitHub noreply addresses carry the login; the members file maps names for everything else.
-// Logins keep the members file's spelling (sample-reviewer); matching is case-insensitive.
-function loginOf(email, name, members = []) {
-  const match = /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i.exec(String(email || "").trim());
-  const keys = match ? [match[1]] : [String(name || "").trim(), String(email || "").split("@")[0]];
-  const member = members.find(item => [item.id, item.label].some(value => value && keys.some(key => key && String(value).toLowerCase() === key.toLowerCase())));
-  return member ? String(member.id) : keys.find(Boolean) || "unknown";
-}
-// A cycle that stops on purpose: paused between steps, the branch changed, a hook refused the commit.
-class SyncStop extends Error {
-  constructor(state, message, detail = "") { super(message); this.state = state; this.detail = detail; }
-}
-function versionAtLeast(text, [major, minor]) {
-  const match = /(\d+)\.(\d+)/.exec(String(text || ""));
-  return Boolean(match) && (Number(match[1]) > major || (Number(match[1]) === major && Number(match[2]) >= minor));
-}
-const fileMode = mode => (/^100(644|755)$/.test(mode) ? mode : "100644");
-const SPECIAL = new Set(["120000", "160000"]);
-const capText = value => (Buffer.byteLength(value || "", "utf8") > CAP ? null : value || "");
-
-class SyncEngine {
-  // options: { git, fs (fs.promises), root, clock: { now, setTimeout, clearTimeout, random }, hooks, settings }
-  constructor({ git, fs, root, clock = {}, hooks = {}, settings = {} }) {
-    this.git = git; this.fs = fs; this.root = root; this.hooks = hooks;
-    this.clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id), random: Math.random, ...clock };
-    // conflictFolder may be a function: the folder of the store layout active when a record is written.
-    this.settings = { fetchMs: 10000, conflictFolder: () => place("conflicts"), maxBytes: MAX_BYTES, derived: DERIVED, ...settings };
-    this.state = { state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], kept: null, paused: null, next: 0, branch: "", upstream: "", staleLock: false };
-    this.held = new Set();
-    this.failures = 0; this.running = null; this.again = false; this.stopped = true; this.timer = null; this.touchTimer = null; this.firstTouch = 0;
-    // Work avoided while nothing happened: `dirty` is set by every vault event (touch, markDirty) and cleared by a status
-    // that found nothing left to commit; the counts are reused while HEAD and the remote branch stay the same.
-    this.dirty = true; this.lastFull = 0; this.lazySince = 0; this.lazyTimer = null; this.changedDuring = false;
-    this.countsKey = ""; this.countsValue = null; this.upstreamCache = null;
-    // Diagnostics (orbit-collab-core/diagnostics.js logger, optional) and the counters of the periodic summary.
-    this.log = this.settings.log || null; this.phase = ""; this.lastFailure = "";
-    this.resetStats();
-  }
-  resetStats() {
-    this.stats = { since: this.clock.now(), cycles: 0, git: 0, commits: 0, files: 0, lazyDeferred: 0, statusSkipped: 0, fetches: 0, pulls: 0, merges: 0, pushes: 0, conflicts: 0, kept: 0, errors: 0, phases: {} };
-  }
-  // Counts one Git process (the plugin's execFile wrapper calls it).
-  countGit() { this.stats.git += 1; }
-  status() { return { ...this.state, skipped: [...this.state.skipped], setAside: [...this.state.setAside], running: Boolean(this.running) }; }
-  set(patch) { Object.assign(this.state, patch); this.hooks.onStatus?.(this.status()); }
-  sleep(ms) { return new Promise(resolve => this.clock.setTimeout(resolve, ms)); }
-
-  // Scheduling: one cycle at a time, a fetch timer, and debounced vault changes (3 s, at most 15 s while edits continue).
-  start() { this.stopped = false; return this.sync("startup"); }
-  stop() {
-    this.stopped = true; this.clock.clearTimeout(this.timer); this.clock.clearTimeout(this.touchTimer); this.clock.clearTimeout(this.lazyTimer);
-    this.timer = this.touchTimer = this.lazyTimer = null;
-    this.summary(true);
-  }
-  schedule(delay, reason = "timer") {
-    if (this.stopped) return;
-    this.clock.clearTimeout(this.timer);
-    this.set({ next: this.clock.now() + delay });
-    this.timer = this.clock.setTimeout(() => { this.timer = null; void this.sync(reason); }, delay);
-  }
-  // The person is back (focus, input after an idle spell): fetch soon instead of waiting for the slow idle interval.
-  wake(reason = "focus") {
-    if (this.stopped || this.running || ["offline", "auth", "unsupported", "error", "paused"].includes(this.state.state)) return;
-    if (this.state.next && this.state.next - this.clock.now() <= this.settings.fetchMs) return;
-    this.schedule(0, reason);
-  }
-  // A file changed that Obsidian reported only as a raw event (hidden folders, the configuration folder): the next cycle
-  // runs a full status, without starting one now.
-  markDirty() { this.dirty = true; }
-  // The delay after a successful cycle: the fetch interval while the person is active, the idle interval otherwise.
-  idleDelay() {
-    let active = true;
-    try { active = this.hooks.active ? this.hooks.active() !== false : true; } catch { active = true; }
-    return active ? this.settings.fetchMs : Math.max(this.settings.fetchMs, this.settings.idleFetchMs ?? IDLE_FETCH_MS);
-  }
-  touch() {
-    this.dirty = true;
-    // Offline or signed out, edits wait for the backoff timer instead of starting cycles that fail the same way; while a
-    // pause holds, the pause check picks them up.
-    if (this.stopped || ["offline", "auth", "unsupported", "error", "paused"].includes(this.state.state)) return;
-    const now = this.clock.now();
-    if (!this.touchTimer) this.firstTouch = now;
-    this.clock.clearTimeout(this.touchTimer);
-    const delay = Math.max(0, Math.min(DEBOUNCE, this.firstTouch + MAX_WAIT - now));
-    this.touchTimer = this.clock.setTimeout(() => { this.touchTimer = null; void this.sync("change"); }, delay);
-  }
-  // reason "hot": a fast timer cycle while the note in front is busy; it only fetches and integrates (and pushes what is
-  // already committed). Commits keep the edit debounce, so typing in a hot note is not committed every 3 s.
-  // Edits that arrive during a cycle (often the cycle's own pull reaching the files, or a plugin's follow-up write) wait for
-  // the normal debounce after it instead of starting a second cycle at once, so rapid saves become one commit.
-  sync(reason = "manual") {
-    if (this.running) {
-      if (reason === "change") this.changedDuring = true;
-      else { this.again = true; if (reason !== "hot") this.againFull = true; if (FORCED.has(reason)) this.againForced = reason; }
-      return this.running;
-    }
-    this.running = (async () => {
-      let delay = this.settings.fetchMs, next = reason, nextReason = "timer";
-      try {
-        do {
-          this.again = false; this.againFull = false; this.againForced = "";
-          delay = await this.cycle(next);
-          if (this.againFull) next = this.againForced || "change";
-        } while (this.again && !this.stopped);
-      } finally { this.running = null; }
-      if (delay === this.settings.fetchMs && this.state.state === "synced") {
-        delay = this.idleDelay();
-        if (delay === this.settings.fetchMs && delay > HOT_MS) {
-          try { if (this.hooks.hot?.()) { delay = HOT_MS; nextReason = "hot"; } } catch { /* The normal interval stays. */ }
-        }
-      }
-      this.schedule(delay, nextReason);
-      if (this.changedDuring) { this.changedDuring = false; this.touch(); }
-      return this.status();
-    })();
-    return this.running;
-  }
-
-  // The vault lock: a promise chain on globalThis keyed by the vault folder. Every cycle, pause and lock removal runs
-  // inside it, so two engines (a reload, a settings change, a second instance) never touch the repository at once.
-  async exclusive(action) {
-    const locks = globalThis[LOCKS] || (globalThis[LOCKS] = new Map()), previous = locks.get(this.root) || Promise.resolve();
-    let release;
-    const mine = new Promise(resolve => { release = resolve; }), tail = previous.then(() => mine);
-    locks.set(this.root, tail);
-    try { await previous; return await action(); }
-    finally { release(); if (locks.get(this.root) === tail) locks.delete(this.root); }
-  }
-  busy() { return Boolean(globalThis[LOCKS]?.get(this.root)); }
-  idle() { return Promise.resolve(globalThis[LOCKS]?.get(this.root)).then(() => {}, () => {}); }
-
-  // Paths inside .git are OS paths; vault paths are always "/".
-  gitFile(name) { return nodePath.join(this.gitDir, name); }
-  workFile(path) { return nodePath.join(this.root, ...path.split("/")); }
-  async exists(file) { try { await this.fs.stat(file); return true; } catch { return false; } }
-  async pausedUntil() {
-    if (!this.gitDir) return null;
-    let raw;
-    try { raw = await this.fs.readFile(this.gitFile(PAUSE), "utf8"); } catch { return null; }
-    let until = 0, by = "";
-    try { const value = JSON.parse(raw || "{}"); until = Number(value.until) || 0; by = String(value.by || ""); } catch { /* An empty or hand-written file pauses without end. */ }
-    if (until && until <= this.clock.now()) { await this.fs.unlink(this.gitFile(PAUSE)).catch(() => {}); return null; }
-    return { until, by };
-  }
-  // Resolves once no cycle runs any more: a cycle in progress stops at its next step boundary (it never stops halfway
-  // through a merge or push), so an agent that awaited pause() has the repository to itself.
-  async pause(ms = 0, by = "") {
-    await this.locate();
-    const until = ms > 0 ? this.clock.now() + ms : 0;
-    await this.fs.writeFile(this.gitFile(PAUSE), JSON.stringify({ until, by, at: this.clock.now() }) + "\n");
-    if (this.busy()) this.set({ state: "busy", message: "Finishing the current step before pausing" });
-    await this.idle();
-    this.set({ state: "paused", paused: { until, by }, message: "Paused" });
-  }
-  async resume({ sync = true } = {}) {
-    await this.locate();
-    await this.fs.unlink(this.gitFile(PAUSE)).catch(() => {});
-    this.set({ paused: null, state: "idle", message: "" });
-    return sync ? this.sync("resume") : this.status();
-  }
-  async checkPause() {
-    const paused = await this.pausedUntil();
-    if (paused) { this.set({ paused }); throw new SyncStop("paused", "Paused"); }
-  }
-  async locate() {
-    if (!this.gitDir) this.gitDir = (await this.git.trimmed(["rev-parse", "--absolute-git-dir"])).replace(/\//g, nodePath.sep);
-    return this.gitDir;
-  }
-  // Orbit Sync needs `git merge-tree --write-tree` (Git 2.38): merges never touch the working tree before they are done.
-  async checkGit() {
-    if (this.gitVersion === undefined) this.gitVersion = (await this.git.trimmed(["version"])).replace(/^git version\s*/, "");
-    return { version: this.gitVersion, supported: versionAtLeast(this.gitVersion, MIN_GIT) };
-  }
-  // A lock older than ten minutes is left over from a killed Git; it is removed only when a person asks.
-  async removeStaleLock() {
-    return this.exclusive(async () => {
-      await this.locate();
-      const file = this.gitFile("index.lock");
-      let stat;
-      try { stat = await this.fs.stat(file); } catch { this.set({ staleLock: false }); return false; }
-      if (this.clock.now() - stat.mtimeMs < STALE_LOCK) throw new Error("The Git lock is recent; another Git process may still be running.");
-      await this.fs.unlink(file);
-      this.set({ staleLock: false });
-      return true;
-    }).finally(() => { void this.sync("lock removed"); });
-  }
-
-  // One cycle under the vault lock; returns the delay until the next one.
-  cycle(reason) { return this.exclusive(() => this.cycleLocked(reason)); }
-  // Runs one phase of a cycle: its name goes with an error, its time into the summary, a slow one into the diagnostics.
-  async step(name, work) {
-    const before = this.phase, started = this.clock.now();
-    this.phase = name;
-    try { return await work(); }
-    catch (error) { if (error && typeof error === "object" && !error.phase) { try { error.phase = name; } catch { /* Frozen errors keep no phase. */ } } throw error; }
-    finally {
-      const ms = this.clock.now() - started, entry = this.stats.phases[name] || (this.stats.phases[name] = { n: 0, total: 0, max: 0 });
-      entry.n += 1; entry.total += ms; entry.max = Math.max(entry.max, ms);
-      if (ms >= (SLOW[name] ?? Infinity)) { try { this.log?.perf?.(`sync.${name}`, ms); } catch { /* Diagnostics never stop a cycle. */ } }
-      this.phase = before;
-    }
-  }
-  async cycleLocked(reason) {
-    const started = this.clock.now(), gitBefore = this.stats.git;
-    this.stats.cycles += 1;
-    try {
-      const repo = await this.preflight();
-      if (!repo) return this.state.state === "paused" ? this.pauseDelay() : this.state.state === "waiting" ? 2000 : ERROR_RETRY;
-      this.set({ state: "syncing", reason });
-      // A cycle with nothing to commit does not save editors or ask Git for its status: no vault event since the last clean
-      // check, no request, and the safety-net interval not yet over.
-      const full = reason !== "hot" && (this.dirty || FORCED.has(reason) || this.clock.now() - this.lastFull >= FULL_CHECK_MS);
-      if (full) {
-        await this.hooks.saveEditors?.();
-        await this.onBranch(repo);
-        await this.step("commit", () => this.commitLocal(repo, { flush: MANUAL.has(reason) }));
-      } else if (reason !== "hot") this.stats.statusSkipped += 1;
-      let pushes = 0, dirty = 0, counts = null, pushed = false;
-      for (;;) {
-        await this.checkPause();
-        await this.step("fetch", () => this.fetch(repo));
-        counts = await this.counts(repo);
-        let { ahead, behind } = counts;
-        if (behind) {
-          try { await this.step("integrate", () => this.integrate(repo, ahead)); }
-          catch (error) {
-            // Text typed after the commit blocks the fast-forward: commit it too and try again.
-            // Files this device does not commit (held settings, skipped files) are set aside first, so they cannot block
-            // every later pull.
-            if (classify(error.stderr || error.message) === "dirty" && dirty++ < 3) {
-              await this.setAside(error.stderr || error.message);
-              await this.hooks.saveEditors?.(); await this.onBranch(repo); await this.step("commit", () => this.commitLocal(repo, { flush: true })); continue;
-            }
-            throw error;
-          }
-          counts = await this.counts(repo);
-          ({ ahead, behind } = counts);
-        }
-        this.set({ ahead, behind });
-        if (!ahead) break;
-        await this.checkPause();
-        await this.onBranch(repo);
-        await this.checkOutgoing(repo);
-        try {
-          await this.step("push", () => this.git.run(["push", "--porcelain", repo.remote, `refs/heads/${repo.branch}:refs/heads/${repo.remoteBranch}`], { timeout: 120000 }));
-          this.stats.pushes += 1; pushed = true; break;
-        }
-        catch (error) {
-          // Another member pushed first (or GitHub's ref lock raced): fetch, integrate and push again, never force.
-          if (classify(`${error.stderr || error.message}\n${error.stdout || ""}`) === "rejected" && ++pushes < PUSH_TRIES) { await this.sleep(300 + Math.floor(this.clock.random() * 1200)); continue; }
-          throw error;
-        }
-      }
-      if (pushed) counts = await this.counts(repo);
-      this.failures = 0; this.lastFailure = "";
-      this.set({ state: "synced", message: "", detail: "", at: this.clock.now(), ...counts });
-      return this.settings.fetchMs;
-    } catch (error) {
-      return this.fail(error);
-    } finally {
-      const ms = this.clock.now() - started;
-      if (ms >= SLOW.cycle) { try { this.log?.perf?.("sync.cycle", ms, { reason, git: this.stats.git - gitBefore, state: this.state.state }); } catch { /* Diagnostics only. */ } }
-      this.summary(false);
-    }
-  }
-  // While paused: the pause file is checked again at its end, and at least every minute (an agent may remove it).
-  pauseDelay() {
-    const until = Number(this.state.paused?.until) || 0;
-    return until ? Math.max(1000, Math.min(PAUSE_POLL_MS, until - this.clock.now())) : PAUSE_POLL_MS;
-  }
-  // The counters since the last summary go to the diagnostics every SUMMARY_MS (and when the engine stops).
-  summary(final) {
-    if (!this.log || (!final && this.clock.now() - this.stats.since < SUMMARY_MS) || !this.stats.cycles) return;
-    const minutes = Math.max(1, (this.clock.now() - this.stats.since) / 60000), stats = this.stats, phases = {};
-    for (const [name, entry] of Object.entries(stats.phases)) phases[name] = { n: entry.n, avg: Math.round(entry.total / Math.max(1, entry.n)), max: Math.round(entry.max) };
-    try {
-      this.log.info?.("sync.summary", { minutes: Math.round(minutes), cycles: stats.cycles, git: stats.git, gitPerMinute: Math.round(stats.git / minutes * 10) / 10,
-        commits: stats.commits, files: stats.files, lazyDeferred: stats.lazyDeferred, statusSkipped: stats.statusSkipped, fetches: stats.fetches, pulls: stats.pulls,
-        merges: stats.merges, pushes: stats.pushes, conflicts: stats.conflicts, kept: stats.kept, errors: stats.errors, phases }, { keep: true });
-    } catch { /* Diagnostics only. */ }
-    this.resetStats();
-  }
-  async fail(error) {
-    if (error instanceof SyncStop) {
-      this.set({ state: error.state, message: error.message, detail: error.detail });
-      if (error.state !== "paused") this.record("sync.stopped", { state: error.state, message: error.message, phase: this.phase });
-      return error.state === "paused" ? this.pauseDelay() : ERROR_RETRY;
-    }
-    const kind = error?.code === "ENOENT" ? "unavailable" : classify(error?.stderr || error?.message);
-    const detail = String(error?.message || error).slice(0, 2000);
-    this.stats.errors += 1;
-    this.record("sync.error", { kind: kind || "error", phase: error?.phase || this.phase || "cycle", exit: error?.code ?? null, args: Array.isArray(error?.args) ? error.args.slice(0, 3).join(" ") : "" }, error);
-    let ahead = this.state.ahead;
-    try { if (this.repo) ahead = (await this.counts(this.repo)).ahead; } catch { /* Counts are best effort while failing. */ }
-    if (kind === "offline") {
-      const delay = BACKOFF[Math.min(this.failures++, BACKOFF.length - 1)];
-      this.set({ state: "offline", message: "Offline", detail, ahead });
-      return delay;
-    }
-    if (kind === "auth") { this.set({ state: "auth", message: "Sign in to GitHub again", detail, ahead }); return AUTH_RETRY; }
-    if (kind === "unavailable") { this.set({ state: "unavailable", message: "Git unavailable", detail }); return AUTH_RETRY; }
-    if (kind === "locked") { this.set({ state: "waiting", message: "Waiting for another Git process", detail }); return 2000; }
-    this.set({ state: "error", message: "Sync failed", detail, ahead });
-    return ERROR_RETRY;
-  }
-  // One diagnostics record per distinct failure (a device offline for an hour writes one line, not one per retry).
-  record(event, data, error = null) {
-    if (!this.log) return;
-    const key = `${event}:${data?.kind || data?.state || ""}:${data?.phase || ""}:${String(error?.message || data?.message || "").slice(0, 120)}`;
-    if (key === this.lastFailure) return;
-    this.lastFailure = key;
-    try {
-      if (error) this.log.error?.(event, { name: String(error?.name || "Error"), message: scrubSecrets(error?.message || error), code: error?.code ?? undefined }, { ...data, stderr: scrubSecrets(error?.stderr || "").slice(0, 300) });
-      else this.log.warn?.(event, data);
-    } catch { /* Diagnostics only. */ }
-  }
-
-  async preflight() {
-    try { await this.locate(); }
-    catch (error) {
-      if (error?.code === "ENOENT") throw error;
-      this.set({ state: "blocked", message: "This vault is not a Git repository", detail: String(error.message || "") }); return null;
-    }
-    const git = await this.checkGit();
-    if (!git.supported) { this.set({ state: "unsupported", message: "Update Git to 2.38 or newer to use Orbit Sync", detail: `git ${git.version}` }); return null; }
-    const paused = await this.pausedUntil();
-    if (paused) { this.set({ state: "paused", paused, message: "Paused" }); return null; }
-    if (this.state.paused) this.set({ paused: null });
-    for (const [name, message] of STOPS) if (await this.exists(this.gitFile(name))) { this.set({ state: "blocked", message, detail: "" }); return null; }
-    for (let wait = 0; ; wait++) {
-      let stat = null;
-      try { stat = await this.fs.stat(this.gitFile("index.lock")); } catch { break; }
-      if (this.clock.now() - stat.mtimeMs >= STALE_LOCK) { this.set({ state: "blocked", message: "A stale Git lock (index.lock) stops sync", detail: this.gitFile("index.lock"), staleLock: true }); return null; }
-      if (wait >= 5) { this.set({ state: "waiting", message: "Waiting for another Git process", detail: "" }); return null; }
-      await this.sleep(1000);
-    }
-    if (this.state.staleLock) this.set({ staleLock: false });
-    await this.cleanIndexes();
-    if (await this.exists(this.gitFile("MERGE_HEAD"))) { this.set({ state: "blocked", message: "A merge is in progress outside Orbit Sync. Finish or abort it, then sync again.", detail: "" }); return null; }
-    const branch = await this.currentBranch();
-    if (!branch) { this.set({ state: "blocked", message: "No branch is checked out", detail: "" }); return null; }
-    // This device syncs one branch (saved at the first takeover); any other checked-out branch is left alone.
-    if (this.settings.branch && branch !== this.settings.branch) {
-      this.set({ state: "blocked", message: "Another branch is checked out. Orbit Sync syncs only its own branch on this device; switch back to sync.", detail: `${this.settings.branch} → ${branch}`, branch });
-      return null;
-    }
-    const { remote, merge } = await this.upstreamOf(branch);
-    if (!remote || remote === "." || !merge.startsWith("refs/heads/")) { this.set({ state: "blocked", message: "The branch has no upstream branch", detail: branch }); return null; }
-    const remoteBranch = merge.slice("refs/heads/".length), tracking = `refs/remotes/${remote}/${remoteBranch}`;
-    const repo = this.repo = { branch, remote, remoteBranch, tracking };
-    this.set({ branch, upstream: `${remote}/${remoteBranch}` });
-    return repo;
-  }
-  // The checked-out branch from .git/HEAD (no Git process; a symbolic HEAD file holds `ref: refs/heads/<branch>`), with
-  // `git symbolic-ref` when the file cannot be read. "" when HEAD is detached.
-  async currentBranch() {
-    let text = null;
-    try { text = await this.fs.readFile(this.gitFile("HEAD"), "utf8"); } catch { text = null; }
-    if (typeof text === "string") {
-      const match = /^ref: refs\/heads\/(.+?)\s*$/.exec(text);
-      if (match) return match[1];
-      if (/^[0-9a-f]{40,64}\s*$/.test(text)) return "";
-    }
-    return (await this.git.run(["symbolic-ref", "--short", "-q", "HEAD"], { ok: [0, 1] })).stdout.toString("utf8").trim();
-  }
-  // The branch's upstream from Git's configuration, read again only when the configuration file changed (its time and
-  // size) or the branch did.
-  async upstreamOf(branch) {
-    let stamp = "";
-    try { const stat = await this.fs.stat(await this.configFile()); stamp = `${stat.mtimeMs}:${stat.size}`; } catch { stamp = ""; }
-    const cached = this.upstreamCache;
-    if (stamp && cached && cached.branch === branch && cached.stamp === stamp) return cached;
-    const value = async key => (await this.git.run(["config", "--get", key], { ok: [0, 1] })).stdout.toString("utf8").trim();
-    const result = { branch, stamp, remote: await value(`branch.${branch}.remote`), merge: await value(`branch.${branch}.merge`) };
-    this.upstreamCache = stamp ? result : null;
-    return result;
-  }
-  // The repository's config file: <git dir>/config, or the common directory's in a linked worktree.
-  async configFile() {
-    if (this.configPath) return this.configPath;
-    let dir = this.gitDir;
-    try { const common = (await this.fs.readFile(this.gitFile("commondir"), "utf8")).trim(); if (common) dir = nodePath.resolve(this.gitDir, common); } catch { /* Not a linked worktree. */ }
-    this.configPath = nodePath.join(dir, "config");
-    return this.configPath;
-  }
-  // An agent or a person may check out another branch mid-cycle; nothing is committed, merged or pushed on it.
-  async onBranch(repo) {
-    const branch = await this.currentBranch();
-    if (branch !== repo.branch) throw new SyncStop("blocked", "The checked-out branch changed during sync", `${repo.branch} → ${branch || "HEAD"}`);
-  }
-  // Leftover merge indexes from a crash; only old ones, so another window's merge in progress is never touched.
-  async cleanIndexes() {
-    if (this.cleaned) return;
-    this.cleaned = true;
-    let names = [];
-    try { names = (await this.fs.readdir(this.gitDir)).filter(name => name.startsWith(INDEX)); } catch { return; }
-    for (const name of names) {
-      try { const stat = await this.fs.stat(this.gitFile(name)); if (this.clock.now() - stat.mtimeMs > STALE_LOCK) await this.fs.unlink(this.gitFile(name)); } catch { /* Gone already. */ }
-    }
-  }
-  // Commits made outside Orbit Sync (agents, the terminal, Obsidian Git's views) can add names Windows devices cannot
-  // check out; they are never pushed.
-  async checkOutgoing(repo) {
-    if ((await this.git.run(["rev-parse", "--verify", "-q", repo.tracking], { ok: [0, 1] })).code !== 0) return;
-    const added = await this.git.fields(["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", repo.tracking, "HEAD"]);
-    const bad = added.filter(path => invalidName(path));
-    if (bad.length) throw new SyncStop("blocked", "A commit to push has a file name that Windows cannot use. Rename the file, then sync again.", bad.slice(0, 20).join("\n"));
-  }
-  async localLogin() {
-    const value = async key => (await this.git.run(["config", "--get", key], { ok: [0, 1] })).stdout.toString("utf8").trim();
-    return loginOf(await value("user.email"), await value("user.name"), (await this.hooks.members?.()) || []);
-  }
-  // A held or skipped file that the pull changes: the local version is kept as a conflict copy next to it, then the
-  // file returns to the committed version so the pull can proceed. Nothing of the member's is lost.
-  // hooks.keepsLocal(path) === true: the hook's owner already keeps this device's version elsewhere (a member's
-  // appearance overrides) and writes it again after the pull, so a tracked path only returns to HEAD, without a copy.
-  async setAside(message) {
-    const paths = overwrittenPaths(message).filter(path => this.held.has(path));
-    if (!paths.length) return [];
-    const inHead = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...paths], { ok: [0, 128] }));
-    const login = await this.localLogin(), now = new Date(this.clock.now()), moved = [];
-    for (const path of paths) {
-      let kept = false;
-      if (inHead.has(path) && this.hooks.keepsLocal) { try { kept = (await this.hooks.keepsLocal(path)) === true; } catch { kept = false; } }
-      if (kept) { await this.git.run(["checkout", "HEAD", "--", path]); this.held.delete(path); continue; }
-      const copy = copyPath(path, login, now);
-      try { await this.fs.copyFile(this.workFile(path), this.workFile(copy)); } catch { continue; }
-      if (inHead.has(path)) await this.git.run(["checkout", "HEAD", "--", path]);
-      else await this.fs.unlink(this.workFile(path));
-      this.held.delete(path);
-      moved.push({ path, copy });
-    }
-    if (moved.length) {
-      this.set({ setAside: [...this.state.setAside, ...moved].slice(-50) });
-      const restored = moved.map(item => item.path).filter(path => inHead.has(path));
-      if (restored.length) await this.hooks.afterRevert?.(restored);
-    }
-    return moved;
-  }
-  // Ahead and behind: one `for-each-ref` for both tips, and `rev-list` only when either tip moved since the last count.
-  async counts(repo) {
-    const local = `refs/heads/${repo.branch}`;
-    const rows = (await this.git.text(["for-each-ref", "--format=%(objectname) %(refname)", local, repo.tracking])).split("\n").filter(Boolean);
-    const tip = name => rows.map(row => row.split(" ")).find(([, ref]) => ref === name)?.[0] || "";
-    const head = tip(local), remote = tip(repo.tracking), key = `${head}..${remote}`;
-    if (head && key === this.countsKey && this.countsValue) return { ...this.countsValue };
-    let value;
-    if (!remote) value = { ahead: head ? Number(await this.git.trimmed(["rev-list", "--count", "HEAD"])) : 0, behind: 0 };
-    else if (head === remote) value = { ahead: 0, behind: 0 };
-    else { const [ahead, behind] = (await this.git.trimmed(["rev-list", "--left-right", "--count", `HEAD...${repo.tracking}`])).split(/\s+/).map(Number); value = { ahead, behind }; }
-    this.countsKey = head ? key : ""; this.countsValue = value;
-    return { ...value };
-  }
-  async fetch(repo) {
-    this.stats.fetches += 1;
-    await this.git.run(["fetch", "--no-tags", "--quiet", repo.remote, `+refs/heads/${repo.remoteBranch}:${repo.tracking}`], { timeout: 120000 });
-  }
-
-  // flush: commit waiting store-state changes now (a request, or a pull that their files block).
-  async commitLocal(repo = null, { flush = false } = {}) {
-    // Cleared before Git looks, so an event during the status marks the next cycle again.
-    this.dirty = false; this.lastFull = this.clock.now();
-    const entries = parseStatus(await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"]));
-    if (!entries.length) { if (this.state.skipped.length) this.set({ skipped: [] }); this.lazySince = 0; return 0; }
-    // Tracked means in HEAD: anything only staged (agents' `git add`, Obsidian Git's views) passes the same checks.
-    const tracked = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD"], { ok: [0, 128] })), lower = new Map();
-    const dotFolders = new Set();
-    for (const path of tracked) { lower.set(path.toLowerCase(), path); const slash = path.indexOf("/"); if (slash > 0 && path[0] === ".") dotFolders.add(path.slice(0, slash)); }
-    const candidates = new Map(), skipped = [];
-    for (const entry of entries) {
-      if (UNMERGED.has(entry.x + entry.y)) continue;
-      // A staged rename lists its source too; the source is gone, which update-index --remove records.
-      const items = [{ path: entry.path, x: entry.x, y: entry.y }, ...(entry.from ? [{ path: entry.from, x: "D", y: " ", source: true }] : [])];
-      for (const item of items) {
-        // The source of a rename whose new name is not synced stays as it is in this commit.
-        if (item.source && skipped.some(other => other.path === entry.path)) { skipped.push({ path: item.path, reason: "renamed to a name that is not synced" }); continue; }
-        const path = item.path;
-        if (path.endsWith("/") || candidates.has(path)) continue;
-        const added = !tracked.has(path) && item.x !== "D", deleted = item.y === "D" || (item.x === "D" && item.y === " ");
-        let reason = added ? invalidName(path) || unsharedName(path, dotFolders) : "";
-        if (!reason && added) {
-          const other = lower.get(path.toLowerCase());
-          if (other && other !== path) reason = "name differs from another file only in letter case";
-          else lower.set(path.toLowerCase(), path);
-        }
-        if (!reason && !deleted) {
-          try { if ((await this.fs.stat(this.workFile(path))).size > this.settings.maxBytes) reason = "larger than 50 MB"; } catch { /* Gone since status: recorded as removed. */ }
-        }
-        if (reason) skipped.push({ path, reason });
-        else candidates.set(path, { path, x: item.x, y: item.y, status: item.x + item.y, untracked: item.x === "?" });
-      }
-    }
-    // Protected paths on a member's device (protection.js): kept aside and restored, or held in place.
-    let guard = null;
-    try { guard = this.hooks.protection ? await this.hooks.protection() : null; } catch { guard = null; }
-    if (guard?.rules && candidates.size) {
-      const held = await this.step("protect", () => this.protect(candidates, tracked, guard));
-      skipped.push(...held);
-    }
-    this.set({ skipped });
-    const list = [...candidates.values()];
-    const filtered = this.hooks.filterCommit ? await this.hooks.filterCommit(list) : { stage: list.map(item => item.path), revert: [] };
-    const named = items => (items || []).map(item => (typeof item === "string" ? item : item?.path)).filter(path => candidates.has(path));
-    const reverting = named(filtered?.revert), revert = reverting.filter(path => tracked.has(path)), unstage = reverting.filter(path => !tracked.has(path));
-    if (revert.length) { await this.git.chunked(["checkout", "HEAD"], revert); await this.hooks.afterRevert?.(revert); }
-    // A reverted path that HEAD does not have leaves the index and stays on disk.
-    if (unstage.length) await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], unstage);
-    let stage = named(filtered?.stage).filter(path => !reverting.includes(path));
-    // Only store-state files changed: they wait (LAZY_MS at most) for a change worth a commit of its own.
-    let deferred = new Set();
-    if (stage.length && stage.every(lazyPath) && !revert.length && !flush) {
-      const now = this.clock.now();
-      if (!this.lazySince) this.lazySince = now;
-      if (now - this.lazySince < LAZY_MS) {
-        deferred = new Set(stage); stage = [];
-        this.stats.lazyDeferred += 1;
-        this.clock.clearTimeout(this.lazyTimer);
-        this.lazyTimer = this.clock.setTimeout(() => { this.lazyTimer = null; this.touch(); }, this.lazySince + LAZY_MS - now + 50);
-      }
-    }
-    if (stage.length) { this.lazySince = 0; this.clock.clearTimeout(this.lazyTimer); this.lazyTimer = null; }
-    // Held and skipped paths that were staged by hand go back to HEAD in the index, so the commit carries only what the
-    // checks allowed.
-    this.held = new Set([...skipped.map(item => item.path), ...list.map(item => item.path).filter(path => !stage.includes(path) && !reverting.includes(path) && !deferred.has(path))]);
-    if (this.held.size) await this.git.chunked(["reset", "-q"], [...this.held]);
-    // update-index adds what exists and removes what is gone (deleted, renamed away, vanished since status) without the
-    // pathspec errors `git add` gives for paths that exist nowhere.
-    if (stage.length) await this.git.run(["update-index", "--add", "--remove", "-z", "--stdin"], { input: Buffer.from(stage.map(path => `${path}\0`).join(""), "utf8") });
-    const staged = await this.git.fields(["diff", "--cached", "--name-only", "-z"]);
-    if (!staged.length) return 0;
-    // Editing-session trailers (orbit-collab-core/editing.js) go in a second paragraph; the title keeps its format. A
-    // failing hook never stops the commit.
-    let trailer = "";
-    try { trailer = String((await this.hooks.commitTrailer?.(staged)) || "").trim(); } catch { trailer = ""; }
-    const message = ["-m", commitTitle(new Date(this.clock.now()), staged.length), ...(trailer ? ["-m", trailer] : [])];
-    // ORBIT_SYNC_COMMIT tells Orbit Sync's own pre-commit hook (protection.json gitHook) that the checks above ran.
-    const result = await this.git.run(["commit", "-q", ...message], { ok: [0, 1], env: { ORBIT_SYNC_COMMIT: "1" } });
-    if (result.code === 1) {
-      const output = `${result.stdout.toString("utf8")}\n${result.stderr}`.trim();
-      if (/nothing to commit|nothing added to commit|no changes added to commit/i.test(output)) return 0;
-      throw new SyncStop("error", "A Git hook stopped the commit", output.slice(0, 2000));
-    }
-    try { this.hooks.afterCommit?.(staged); } catch { /* Bookkeeping only. */ }
-    this.stats.commits += 1; this.stats.files += staged.length;
-    return staged.length;
-  }
-
-  // Applies the protection rules to this commit's candidates on a member's device and removes what it handled from them.
-  // Changed or deleted files inside a protected path: the member's version goes to .git/orbit-sync/kept/<UTC time>/<path>
-  // (never deleted automatically) and the team's version comes back from HEAD. New files there move to the same place. A
-  // top-level folder that is gone (deleted or renamed) comes back from HEAD; a copy that a rename left inside another folder
-  // moves aside as well. New top-level files and folders stay where they are, uncommitted. guard.hold (the role is not
-  // known yet): protected changes are only held, nothing is restored. Returns the held paths as skipped entries.
-  // Nothing is restored unless its version was kept first.
-  async protect(candidates, tracked, guard) {
-    const rules = guard.rules, restore = [], aside = [], held = [];
-    const lower = value => value.toLowerCase(), headTops = new Set([...tracked].map(path => lower(topOf(path))));
-    const gone = new Map();
-    const topGone = async top => { const key = lower(top); if (!gone.has(key)) gone.set(key, !(await this.exists(this.workFile(top)))); return gone.get(key); };
-    const deletedOf = item => item.y === "D" || (item.x === "D" && item.y === " ");
-    for (const item of candidates.values()) {
-      const path = item.path, inHead = tracked.has(path), deleted = deletedOf(item);
-      if (isProtected(path, rules)) {
-        if (guard.hold || this.looping(path)) held.push({ path, reason: guard.hold ? "managed by the maintainers" : "managed by the maintainers; it keeps changing on this device, so it stays uncommitted" });
-        else if (inHead) restore.push({ path, deleted });
-        else aside.push(path);
-        continue;
-      }
-      if (!rules.topLevel) continue;
-      const top = topOf(path);
-      if (!inHead && !headTops.has(lower(top))) held.push({ path, reason: "new top-level entry; only the maintainers add these", top: true });
-      else if (inHead && deleted && path.includes("/") && await topGone(top)) {
-        if (guard.hold) held.push({ path, reason: "managed by the maintainers" }); else restore.push({ path, deleted: true, folder: top });
-      }
-    }
-    // A folder renamed into another folder leaves a copy whose path ends with a restored path: it moves aside too.
-    const restoredDeleted = restore.filter(item => item.deleted).map(item => lower(item.path));
-    if (restoredDeleted.length) {
-      const handled = new Set([...aside, ...held.map(item => item.path)]);
-      for (const item of candidates.values()) {
-        if (handled.has(item.path) || tracked.has(item.path) || !item.path.includes("/")) continue;
-        const path = lower(item.path);
-        if (restoredDeleted.some(old => path.endsWith(`/${old}`))) aside.push(item.path);
-      }
-    }
-    if (!restore.length && !aside.length && !held.length) return [];
-    const now = this.clock.now(), folder = keptFolder(now), keptRoot = this.gitFile(folder.split("/").join(nodePath.sep));
-    const target = path => nodePath.join(keptRoot, ...path.split("/"));
-    const kept = [], moved = [], failed = new Set();
-    for (const { path, deleted } of restore) {
-      if (deleted) continue;
-      try { await this.fs.mkdir(nodePath.dirname(target(path)), { recursive: true }); await this.fs.copyFile(this.workFile(path), target(path)); kept.push(path); }
-      catch (error) { if (error?.code !== "ENOENT") failed.add(path); }
-    }
-    const restoring = restore.map(item => item.path).filter(path => !failed.has(path));
-    if (restoring.length) await this.git.chunked(["checkout", "HEAD"], restoring);
-    for (const path of [...restoring, ...aside]) this.noteRestore(path, now);
-    for (const path of aside) {
-      try {
-        await this.fs.mkdir(nodePath.dirname(target(path)), { recursive: true });
-        try { await this.fs.rename(this.workFile(path), target(path)); }
-        catch { await this.fs.copyFile(this.workFile(path), target(path)); await this.fs.unlink(this.workFile(path)); }
-        moved.push(path);
-        await this.removeEmptyParents(path);
-      } catch (error) { if (error?.code !== "ENOENT") failed.add(path); }
-    }
-    if (moved.length) await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], moved);
-    for (const path of failed) held.push({ path, reason: "managed by the maintainers; could not be kept aside" });
-    for (const path of [...restore.map(item => item.path), ...aside, ...held.map(item => item.path)]) candidates.delete(path);
-    // New top-level entries stay and come up again every cycle: each is reported once per session.
-    this.reportedTop ||= new Set();
-    const top = held.filter(item => item.top).map(item => item.path), refusedCount = restoring.length + moved.length;
-    const newTop = top.filter(path => !this.reportedTop.has(path));
-    if (refusedCount || newTop.length) {
-      const report = { at: now, folder: `.git/${folder}`, restored: restoring, kept, moved, topLevel: top, count: refusedCount + top.length };
-      this.stats.kept += refusedCount;
-      this.set({ kept: { at: now, folder: report.folder, count: report.count, paths: [...restoring, ...moved, ...top].slice(0, 20) } });
-      try {
-        if (refusedCount) this.log?.info?.("protect.kept", { count: refusedCount, restored: restoring.length, moved: moved.length, folder: report.folder, paths: [...restoring, ...moved].slice(0, 20) }, { keep: true });
-        if (top.length && !top.every(path => this.reportedTop.has(path))) this.log?.info?.("protect.toplevel", { count: top.length, tops: [...new Set(top.map(topOf))].slice(0, 20) }, { keep: true });
-      } catch { /* Diagnostics only. */ }
-      try { this.hooks.onProtected?.(report); } catch { /* The notice is a courtesy; the files are already safe. */ }
-      for (const path of top) this.reportedTop.add(path);
-    }
-    return held.map(({ path, reason }) => ({ path, reason }));
-  }
-  // Convergence guard: a protected file that comes back changed again and again (a plugin or tool rewriting it) is held
-  // from the third time in ten minutes on, instead of being restored and kept aside every few seconds.
-  noteRestore(path, now) {
-    this.restores ||= new Map();
-    const times = (this.restores.get(path) || []).filter(at => now - at < 600000);
-    times.push(now); this.restores.set(path, times);
-  }
-  looping(path) {
-    const times = (this.restores?.get(path) || []).filter(at => this.clock.now() - at < 600000);
-    if (times.length < 3) return false;
-    this.loopReported ||= new Set();
-    if (!this.loopReported.has(path)) { this.loopReported.add(path); try { this.log?.warn?.("protect.loop", { path, count: times.length }); } catch { /* Diagnostics only. */ } }
-    return true;
-  }
-  // Removes the folders a move emptied, from the deepest up; a folder that still holds anything stops it.
-  async removeEmptyParents(path) {
-    const parts = path.split("/").slice(0, -1);
-    while (parts.length) {
-      try { await this.fs.rmdir(this.workFile(parts.join("/"))); } catch { return; }
-      parts.pop();
-    }
-  }
-
-  // Fast-forward, or a merge computed in Git's object database (git merge-tree, Git 2.38+): conflicts are resolved in a
-  // private temporary index and only the finished, checked merge commit reaches the working tree, through a fast-forward.
-  // Open notes never see conflict markers, and Obsidian merges the new file into an editor that has unsaved text
-  // (verified on 1.14).
-  async integrate(repo, ahead) {
-    const before = await this.git.trimmed(["rev-parse", "HEAD"]);
-    let target = repo.tracking;
-    if (ahead) { target = await this.step("merge", () => this.mergeInMemory(repo, before)); this.stats.merges += 1; }
-    await this.checkPause();
-    await this.onBranch(repo);
-    await this.git.run(["merge", "--ff-only", "--quiet", target]);
-    this.stats.pulls += 1;
-    const changed = await this.git.fields(["diff", "--name-only", "-z", before, "HEAD"]);
-    if (changed.length) {
-      await this.hooks.afterIntegrate?.({ changed, before, git: this.git });
-      if (changed.some(path => [1, 2].some(layout => within(path, storePath(layout, "conflicts"))))) this.hooks.onConflicts?.();
-    }
-    return changed;
-  }
-  // Returns the merge commit.
-  async mergeInMemory(repo, before) {
-    const theirs = await this.git.trimmed(["rev-parse", repo.tracking]);
-    // No directory-rename detection: when one side moved the Orbit store, a file the other side added to a legacy folder
-    // would follow the folder's majority into whichever month folder got most files. It stays at its legacy path, and
-    // Orbit Identity's tidy pass files it by its own time. File rename detection stays on.
-    const result = await this.git.run(["-c", "merge.directoryRenames=false", "merge-tree", "--write-tree", "-z", "--no-messages", before, theirs], { ok: [0, 1] });
-    const fields = result.stdout.toString("utf8").split("\0"), tree = fields[0];
-    const mergeBase = (await this.git.run(["merge-base", before, theirs], { ok: [0, 1] })).stdout.toString("utf8").trim();
-    if (!mergeBase) throw new Error("The local and remote histories share no commit.");
-    // Each merge has its own index file; another merge's file is never read, reused or deleted.
-    const index = this.gitFile(`${INDEX}${randomUUID()}`), env = { GIT_INDEX_FILE: index }, touched = new Set();
-    try {
-      await this.git.run(["read-tree", tree], { env });
-      const stages = new Map();
-      for (const entry of fields.slice(1)) {
-        if (!entry) break;
-        this.addStage(stages, entry);
-      }
-      await this.resolve({ stages, ours: before, theirs, mergeBase, touched, tree,
-        read: async path => this.blobAt(`${tree}:${path}`),
-        put: async (path, content, mode) => { const sha = await this.hashBlob(path, content); await this.git.run(["update-index", "--add", "--cacheinfo", `${fileMode(mode)},${sha},${path}`], { env }); touched.add(path); },
-        putEntry: async (path, mode, sha) => { await this.git.run(["update-index", "--add", "--cacheinfo", `${mode},${sha},${path}`], { env }); touched.add(path); },
-        drop: async path => { await this.git.run(["update-index", "--force-remove", "--", path], { env }); touched.add(path); } });
-      const merged = await this.git.trimmed(["write-tree"], { env });
-      await this.verifyMerge({ merged, before, theirs, mergeBase, touched });
-      const message = `Merge remote-tracking branch '${repo.remote}/${repo.remoteBranch}' into ${repo.branch}`;
-      return await this.git.trimmed(["commit-tree", merged, "-p", before, "-p", theirs, "-m", message]);
-    } finally { await this.fs.unlink(index).catch(() => {}); }
-  }
-  // The last check before anything reaches the working tree: the merge may differ from either side only at paths that one
-  // of the sides changed or that the resolution wrote. Git's rename detection may carry one side's edit to the other side's
-  // new name, so either side's changes count; a path that neither side touched (a lost file) always fails the check.
-  async verifyMerge({ merged, before, theirs, mergeBase, touched }) {
-    const names = async (a, b) => new Set(await this.git.fields(["diff", "--name-only", "--no-renames", "-z", a, b]));
-    const changed = new Set([...(await names(mergeBase, theirs)), ...(await names(mergeBase, before)), ...touched]);
-    const stray = [...(await names(before, merged)), ...(await names(theirs, merged))].filter(path => !changed.has(path));
-    if (stray.length) throw new Error(`The merge check failed; nothing was changed. Unexpected paths: ${[...new Set(stray)].slice(0, 5).join(", ")}`);
-  }
-  addStage(stages, entry) {
-    const match = /^(\d+) ([0-9a-f]+) (\d)\t([\s\S]+)$/.exec(entry);
-    if (!match) return;
-    const [, mode, sha, stage, path] = match;
-    if (!stages.has(path)) stages.set(path, {});
-    stages.get(path)[stage] = { mode, sha };
-  }
-  async blobAt(spec) { const result = await this.git.run(["cat-file", "blob", spec], { ok: [0, 128] }); return result.code === 0 ? result.stdout : null; }
-  async present(rev, path) { return (await this.git.run(["cat-file", "-e", `${rev}:${path}`], { ok: [0, 1, 128] })).code === 0; }
-  // Whether a commit has the store's layout marker, under either spelling of the store root.
-  async storeMarker(rev) {
-    const marker = markerPath(), rest = marker.slice(marker.indexOf("/"));
-    for (const top of AGENT_FOLDERS.store) if (await this.present(rev, `${top}${rest}`)) return true;
-    return false;
-  }
-  // A folder path spelled as `treeish` spells its first segment (an agent folder whose name changed only in case); kept
-  // as it is when the tree has no such folder.
-  async spellIn(treeish, folder) {
-    if (!agentFolderOf(folder)) return folder;
-    const [top, ...rest] = folder.split("/");
-    const names = await this.git.fields(["ls-tree", "-z", "--name-only", treeish], { ok: [0, 128] });
-    const found = names.find(name => name.toLowerCase() === top.toLowerCase());
-    return found ? [found, ...rest].join("/") : folder;
-  }
-  async hashBlob(path, content) { return (await this.git.text(["hash-object", "-w", "--stdin", `--path=${path}`], { input: content })).trim(); }
-  // Resolves every conflicted path, repairs JSON that Git merged line by line into invalid JSON, treats Excalidraw drawings
-  // changed on both sides as conflicts, and adds the conflict records. `put`, `putEntry`, `drop` and `read` write to and
-  // read from the merge being built.
-  async resolve({ stages, ours, theirs, mergeBase, touched, tree = null, read, put, putEntry, drop }) {
-    const members = (await this.hooks.members?.()) || [], records = [], at = this.clock.now();
-    // The last author of the path on that side; for a path that side deleted or never had, its newest commit's author.
-    const author = async (rev, path) => {
-      let line = (await this.git.text(["log", "-1", "--format=%ae%x00%an", rev, "--", path], { ok: [0, 128] })).trim();
-      if (!line) line = (await this.git.text(["log", "-1", "--format=%ae%x00%an", rev], { ok: [0, 128] })).trim();
-      const [email, name] = line.split("\0");
-      return loginOf(email, name, members);
-    };
-    const record = async (path, conflict) => {
-      const item = { schema: 1, id: randomUUID(), path, kind: conflict.kind, at, line: conflict.line || 0, from: conflict.from || 0, to: conflict.to || 0,
-        quote: conflict.quote || "", prefix: conflict.prefix || "", suffix: conflict.suffix || "", base: conflict.base || "", ours: conflict.ours || "", theirs: conflict.theirs || "",
-        oursLogin: await author(ours, conflict.oursPath || path), theirsLogin: await author(theirs, conflict.theirsPath || path), copyPath: conflict.copyPath || "" };
-      if (conflict.pointer !== undefined) item.pointer = conflict.pointer;
-      if (conflict.deletedBy) item.deletedBy = conflict.deletedBy;
-      records.push(item);
-      return item;
-    };
-    // The newer side of a derived file: the side whose last commit of the path is later (ours on a tie).
-    const newerSide = async path => {
-      const time = async rev => Number((await this.git.text(["log", "-1", "--format=%ct", rev, "--", path], { ok: [0, 128] })).trim()) || 0;
-      return (await time(theirs)) > (await time(ours)) ? "theirs" : "ours";
-    };
-    // A merge where either side has moved the store treats the legacy root as derived, also on a device whose own layout
-    // switches only after this merge.
-    const markerOurs = await this.storeMarker(ours), markerTheirs = await this.storeMarker(theirs), moved = markerOurs || markerTheirs;
-    const derived = (path, base) => { try { return (moved && inLayout(storeCanon(path), 1)) || Boolean(this.settings.derived?.(path, base)); } catch { return false; } };
-    const merge = async (path, base, mine, other, mode) => {
-      // Append-only diagnostics: both sides' lines, nothing recorded.
-      if (diagnosticsPath(path)) { if (mine === null && other === null) await drop(path); else await put(path, unionLines(mine, other), mode); return; }
-      const theirsLogin = await author(theirs, path);
-      const result = mergeFile({ path, base, ours: mine, theirs: other, theirsLogin, now: new Date(at) });
-      if (derived(path, base) && (result.conflicts.length || result.copies.length)) {
-        // No record and no copy: the newer side stays whole, and the next scan rewrites the file anyway.
-        const keep = (await newerSide(path)) === "theirs" ? other : mine;
-        if (keep === null) await drop(path); else await put(path, keep, mode);
-        return;
-      }
-      if (result.content === null) await drop(path); else await put(path, result.content, mode);
-      for (const copy of result.copies) await put(copy.path, copy.content, "100644");
-      for (const conflict of result.conflicts) {
-        const item = await record(path, conflict);
-        // Long passages go to a copy of the other side's file; the record keeps the place, not the text.
-        if (["quote", "base", "ours", "theirs"].some(key => capText(item[key]) === null) && other) {
-          if (!item.copyPath) { item.copyPath = copyPath(path, theirsLogin, new Date(at)); await put(item.copyPath, other, "100644"); }
-          for (const key of ["quote", "base", "ours", "theirs"]) item[key] = capText(item[key]) ?? "";
-        }
-      }
-    };
-    const blob = async entry => (entry ? (await this.git.run(["cat-file", "blob", entry.sha])).stdout : null);
-    for (const [path, entry] of stages) {
-      const [base, mine, other] = [entry[1], entry[2], entry[3]];
-      // Symbolic links and submodules are never rewritten as files: ours stays (theirs when ours is gone).
-      if ([base, mine, other].some(item => item && SPECIAL.has(item.mode))) {
-        const keep = mine || other;
-        if (keep) await putEntry(path, keep.mode, keep.sha); else await drop(path);
-        await record(path, { kind: "special" });
-        continue;
-      }
-      // A file and a folder with the same name: Git stores the file as `name~<commit>`; it becomes a readable copy.
-      const aside = /^(.*[^/])~[^/~]+$/.exec(path);
-      if (aside && !base && !(mine && other) && !(await this.present(ours, path)) && !(await this.present(theirs, path))) {
-        const keep = mine || other, side = mine ? ours : theirs, original = aside[1];
-        const copy = copyPath(original, await author(side, original), new Date(at));
-        await drop(path); await putEntry(copy, fileMode(keep.mode), keep.sha); touched.add(original);
-        await record(original, { kind: "moved", copyPath: copy });
-        continue;
-      }
-      // Deleted on one side and changed or renamed on the other: the file stays as that side has it, and the record says
-      // who deleted it, so the deleter can still delete it on purpose.
-      // One side moved the store and the other deleted the legacy file before it knew of the move (an unarchive, a
-      // restore, a resolved conflict, a removed hint): the deletion wins, without a record.
-      if (base && !mine !== !other && markerOurs !== markerTheirs && inLayout(storeCanon(path), 2) && (mine ? markerOurs : markerTheirs)) {
-        await drop(path);
-        continue;
-      }
-      if (base && !mine !== !other) {
-        const keep = mine || other;
-        await putEntry(path, fileMode(keep.mode), keep.sha);
-        if (!derived(path)) await record(path, { kind: "deleted", deletedBy: mine ? "theirs" : "ours" });
-        continue;
-      }
-      await merge(path, await blob(base), await blob(mine), await blob(other), (mine || other || base).mode);
-    }
-    const changedHere = new Set(await this.git.fields(["diff", "--name-only", "--no-renames", "-z", mergeBase, ours]));
-    for (const path of await this.git.fields(["diff", "--name-only", "--no-renames", "-z", mergeBase, theirs])) {
-      if (!changedHere.has(path) || stages.has(path)) continue;
-      const ext = extension(path);
-      if (!["json", "canvas", "excalidraw.md"].includes(ext)) continue;
-      const merged = await read(path);
-      if (merged === null) continue;
-      if (ext !== "excalidraw.md") { try { JSON.parse(merged.toString("utf8")); continue; } catch { /* Redo it structurally below. */ } }
-      // Drawings that Git merged line by line are a guess at best: ours stays and theirs becomes a copy.
-      await merge(path, await this.blobAt(`${mergeBase}:${path}`), await this.blobAt(`${ours}:${path}`), await this.blobAt(`${theirs}:${path}`), "100644");
-    }
-    let folder = typeof this.settings.conflictFolder === "function" ? this.settings.conflictFolder() : this.settings.conflictFolder;
-    // The merged tree decides the store's spelling, so a record never starts a second folder that differs only in case.
-    if (records.length && tree) folder = await this.spellIn(tree, folder);
-    for (const item of records) await put(`${folder}/${item.id}.json`, Buffer.from(JSON.stringify(item, null, 2) + "\n", "utf8"), "100644");
-    if (records.length) {
-      this.stats.conflicts += records.length;
-      try { this.log?.info?.("sync.conflict", { count: records.length, items: records.slice(0, 20).map(item => ({ path: item.path, kind: item.kind })) }, { keep: true }); } catch { /* Diagnostics only. */ }
-      this.hooks.onConflicts?.(records);
-    }
-    return records;
-  }
-}
-
-module.exports = { SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, loginOf, versionAtLeast, PAUSE, HOT_MS, DERIVED, unsharedName };
-
-},
-"orbit-sync/src/git.js": (module, exports) => {
-"use strict";
-
-// The Git command line through execFile: no shell, no prompts, Buffers for blob content, a timeout on every call.
-// Desktop only; the engine receives this object, so a Node script can drive the same code against scratch repositories.
-const PROMPT_ENV = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_EDITOR: "true", GIT_MERGE_AUTOEDIT: "no", LC_ALL: "C" };
-const CHUNK = 6000;
-
-class GitError extends Error {
-  constructor(message, { code = null, stderr = "", stdout = "", args = [] } = {}) {
-    super(message); this.name = "GitError"; this.code = code; this.stderr = stderr; this.stdout = stdout; this.args = args;
-  }
-}
-
-// Failure classes the engine reacts to; matched against Git's English messages (LC_ALL=C), and only against Git's own
-// message lines (`fatal:`, `error:`, `!`, also as `remote:` lines and push --porcelain's `!` lines): file names that Git lists below a message never decide the class.
-function classify(text) {
-  const value = String(text || "").split(/\r?\n/).filter(line => /^ ?(?:remote: )?(fatal:|error:|!|ssh:|Permission denied|Git is not installed|Git timed out)/.test(line)).join("\n");
-  if (/hook declined|pre-receive hook|protected branch|GH006|GH013/i.test(value)) return "";
-  if (/Authentication failed|could not read (Username|Password)|terminal prompts disabled|Permission denied \(publickey|invalid credentials|HTTP Basic: Access denied|returned error: 40[13]|Repository not found/i.test(value)) return "auth";
-  if (/non-fast-forward|fetch first|cannot lock ref|failed to update ref|stale info|\[rejected\]|\[remote rejected\]|Updates were rejected/i.test(value)) return "rejected";
-  if (/Could not resolve host|unable to access|Failed to connect|Connection (timed out|refused|reset)|Network is unreachable|Operation timed out|early EOF|unexpected disconnect|Could not read from remote repository|SSL_|gnutls|schannel|TLS|timed out|The remote end hung up/i.test(value)) return "offline";
-  if (/index\.lock|Unable to create .*\.lock|another git process/i.test(value)) return "locked";
-  if (/would be overwritten by (merge|checkout)|untracked working tree files would be/i.test(value)) return "dirty";
-  return "";
-}
-
-// createGit({ execFile, cwd, binary, env, timeout }) → { run, text, lines, chunked, binary, cwd }.
-function createGit({ execFile, cwd, binary = "git", env = {}, timeout = 60000 }) {
-  const base = { ...env, ...PROMPT_ENV };
-  function run(args, { input = null, timeout: limit = timeout, ok = [0], literal = true, env: extra = null } = {}) {
-    const full = ["-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "advice.detachedHead=false", ...(literal ? ["--literal-pathspecs"] : []), ...args];
-    return new Promise((resolve, reject) => {
-      let child;
-      try {
-        child = execFile(binary, full, { cwd, env: extra ? { ...base, ...extra } : base, encoding: "buffer", maxBuffer: 256 * 1048576, timeout: limit, windowsHide: true }, (error, stdout, stderr) => {
-          const code = error ? (typeof error.code === "number" ? error.code : null) : 0;
-          const out = { code, stdout: stdout || Buffer.alloc(0), stderr: (stderr || Buffer.alloc(0)).toString("utf8") };
-          if (error && code === null) {
-            const message = error.code === "ENOENT" ? "Git is not installed or not found" : error.killed ? `Git timed out: git ${args[0]}` : error.message;
-            reject(new GitError(message, { code: error.code === "ENOENT" ? "ENOENT" : error.killed ? "TIMEOUT" : null, stderr: out.stderr, args })); return;
-          }
-          if (!ok.includes(code)) { reject(new GitError((out.stderr || out.stdout.toString("utf8")).trim() || `git ${args[0]} failed (${code})`, { code, stderr: out.stderr, stdout: out.stdout.toString("utf8"), args })); return; }
-          resolve(out);
-        });
-      } catch (error) { reject(new GitError(error.message, { code: error.code || null, args })); return; }
-      if (input !== null) child.stdin?.end(input); else child.stdin?.end();
-    });
-  }
-  const text = async (args, options) => (await run(args, options)).stdout.toString("utf8");
-  const trimmed = async (args, options) => (await text(args, options)).trim();
-  // NUL-separated output (-z) into strings.
-  const fields = async (args, options) => (await text(args, options)).split("\0").filter(Boolean);
-  // Pathspec-heavy commands in chunks, so Windows' command-line limit (32 767 characters) is never reached.
-  async function chunked(args, paths, options) {
-    let batch = [], size = 0;
-    for (const path of paths) {
-      if (batch.length && size + path.length + 3 > CHUNK) { await run([...args, "--", ...batch], options); batch = []; size = 0; }
-      batch.push(path); size += path.length + 3;
-    }
-    if (batch.length) await run([...args, "--", ...batch], options);
-  }
-  return { run, text, trimmed, fields, chunked, cwd, binary };
-}
-
-module.exports = { createGit, classify, GitError };
 
 }
 };
