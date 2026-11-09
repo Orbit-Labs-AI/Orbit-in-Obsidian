@@ -418,6 +418,12 @@ class WorkspaceService {
     const sourceFiles = this.app.vault.getMarkdownFiles().filter(file => this.allowedSource(file.path));
     if (sourceFiles.length > this.scope.maxFiles) throw new Error("Watched scope exceeds 5000 notes. Narrow the folders before scanning.");
     const next = new Map(), signatures = new Map(), documents = new Map(), errors = [];
+    // Incremental: a note whose size and times in Obsidian's index are unchanged since its last clean parse, for the same
+    // members and store layout, reuses that parse (copies of its records) without being read again. A note that failed
+    // is read and parsed again on every scan, so its diagnostic stays exact.
+    const members = this.members(), context = `${currentLayout()}\0${JSON.stringify(members)}`, parsed = this.parsed ||= new Map();
+    const listedPaths = new Set(sourceFiles.map(file => file.path));
+    for (const path of [...parsed.keys()]) if (!listedPaths.has(path)) parsed.delete(path);
     for (const file of sourceFiles) {
       if (this.disposed) return;
       checkScope();
@@ -426,21 +432,32 @@ class WorkspaceService {
         if (file.stat.size > this.scope.maxFileBytes) throw new Error("Source exceeds 1 MiB; narrow or split it.");
         const path = file.path;
         if (!this.allowedSource(path)) throw new Error("Source left the watched scope before reading.");
-        const raw = await this.app.vault.read(file); checkScope();
-        if (file.path !== path || this.app.vault.getAbstractFileByPath(path) !== file || !this.allowedSource(path)) throw new Error("Source moved or was replaced during scanning; refresh the scope.");
-        if (Buffer.byteLength(raw, "utf8") > this.scope.maxFileBytes) throw new Error("Source exceeds 1 MiB; narrow or split it.");
-        const records = scanMarkdown(path, raw, parseYaml, this.members());
-        const properties = splitFrontmatter(raw, parseYaml).properties;
-        const documentKey = properties.orbit_document_id || "";
-        if (documentKey && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(documentKey)) throw new Error("Invalid orbit_document_id; review the source identity.");
-        documents.set(path, { ...this.documentSnapshot(path, raw), documentKey, file });
+        // Without a modification time (synthetic adapters) nothing is reused.
+        const stampOf = () => Number.isFinite(file.stat?.mtime) && file.stat.mtime > 0 ? `${file.stat.size}:${file.stat.mtime}:${file.stat.ctime}\0${context}` : null;
+        const stamp = stampOf(), earlier = stamp ? parsed.get(path) : null;
+        let parse = earlier?.stamp === stamp ? earlier : null;
+        if (!parse) {
+          parsed.delete(path);
+          const raw = await this.app.vault.read(file); checkScope();
+          if (file.path !== path || this.app.vault.getAbstractFileByPath(path) !== file || !this.allowedSource(path)) throw new Error("Source moved or was replaced during scanning; refresh the scope.");
+          if (Buffer.byteLength(raw, "utf8") > this.scope.maxFileBytes) throw new Error("Source exceeds 1 MiB; narrow or split it.");
+          const records = scanMarkdown(path, raw, parseYaml, members);
+          const properties = splitFrontmatter(raw, parseYaml).properties;
+          const documentKey = properties.orbit_document_id || "";
+          if (documentKey && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(documentKey)) throw new Error("Invalid orbit_document_id; review the source identity.");
+          parse = { stamp, records: structuredClone(records), document: { ...this.documentSnapshot(path, raw), documentKey }, signature: digest(raw) };
+          // A note read while its stamp changed is parsed again next time.
+          if (stamp && stampOf() === stamp) parsed.set(path, parse);
+        } else if (this.app.vault.getAbstractFileByPath(path) !== file) throw new Error("Source moved or was replaced during scanning; refresh the scope.");
+        const records = structuredClone(parse.records);
+        documents.set(path, { ...structuredClone(parse.document), file });
         for (const record of records) {
           if (next.has(record.id)) throw new Error(`Duplicate task/block ID ${record.id}. Keep both sources and resolve the ID before editing.`);
           next.set(record.id, record);
           if (next.size > 10000) throw new Error("More than 10000 indexed items; narrow the watched folders.");
         }
-        signatures.set(file.path, digest(raw));
-      } catch (e) { if (!left(listed)) errors.push(`${file.path}: ${e.message}`); }
+        signatures.set(file.path, parse.signature);
+      } catch (e) { parsed.delete(listed); if (!left(listed)) errors.push(`${file.path}: ${e.message}`); }
     }
     if (errors.length) { this.diagnostics = errors; this.app.workspace.trigger("orbit-workspace:changed"); return; }
     // Validate parent chains across files as well as within each personal task note.

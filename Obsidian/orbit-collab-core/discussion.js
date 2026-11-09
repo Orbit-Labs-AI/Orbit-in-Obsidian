@@ -25,6 +25,25 @@ const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
 const revision = record => JSON.stringify(record?.heads || []);
 const known = message => catalogs.some(catalog => Object.hasOwn(catalog, message));
 const createdAt = record => String(record?.history?.[0]?.at || "");
+// One Board redraw refreshes every visible thread, and each used to list (and copy) every comment of the vault. Threads
+// now share one listing per provider, grouped by topic in journal order, while Identity's journal revision holds; each
+// thread gets its own copies of its topic's comments. Without a revision (an older Identity) every call lists again.
+const listings = new WeakMap();
+function sharedListing(api) {
+  let revision = null;
+  try { revision = typeof api?.journalRevision === "function" ? api.journalRevision() : null; } catch { revision = null; }
+  if (revision === null || revision === undefined) return null;
+  const cached = listings.get(api);
+  if (cached?.revision === revision) return cached;
+  const byTopic = new Map();
+  for (const record of api.list("comment") || []) {
+    const topic = commentTopic(record.values), key = `${topic.kind}\0${topic.id}`;
+    if (byTopic.has(key)) byTopic.get(key).push(record); else byTopic.set(key, [record]);
+  }
+  const entry = { revision, byTopic, reactions: api.list("reaction") || [] };
+  listings.set(api, entry);
+  return entry;
+}
 // There is no floating panel any more; the shim keeps former panel callers harmless.
 const PANEL = Object.freeze({ get opened() { return false; }, show() {}, hide() {}, place() {}, setAnchor() {}, close() {}, dispose() {} });
 function node(parent, tag, className, text) {
@@ -220,6 +239,8 @@ function renderDiscussion(parent, options = {}) {
   const error = node(editorMain, "p", "orbit-discussion-error"); error.setAttribute("role", "alert");
 
   function records(api) {
+    const shared = sharedListing(api);
+    if (shared) return structuredClone(shared.byTopic.get(`${topicKind}\0${topicId}`) || []);
     return (api?.list("comment") || []).filter(record => { const topic = commentTopic(record.values); return topic.kind === topicKind && topic.id === topicId; });
   }
   // An archived decision keeps its discussion readable, but nothing in it can change; so does a document-bound decision
@@ -596,7 +617,7 @@ function renderDiscussion(parent, options = {}) {
     try { currentTopicRevision = topicRevision(api); } catch { /* Keep unavailable topic history readable. */ }
     const members = memberList(api), folded = isFolded(), { undo, ghosts } = pendingUndo(api, list);
     const actor = api?.getActor(), writable = available(api), archived = isArchived(api), access = adminAccess(api, actor);
-    const signature = JSON.stringify([list, ghosts.map(record => record.id), [...undo.keys()], renderPath(), api?.list("reaction"), actor, writable, archived, currentTopicRevision, access.readiness,
+    const signature = JSON.stringify([list, ghosts.map(record => record.id), [...undo.keys()], renderPath(), sharedListing(api)?.reactions ?? api?.list("reaction"), actor, writable, archived, currentTopicRevision, access.readiness,
       draft.editId, draft.confirm, busy, folded, draft.replies || [], rowError, members.map(member => [member?.id, member?.label])]);
     if (signature === commentsSignature) { placeComposer(); return; }
     if (editingInThread()) { pendingRebuild = true; return; }

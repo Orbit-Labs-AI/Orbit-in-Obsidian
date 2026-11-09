@@ -274,3 +274,20 @@ test("corrupt or ambiguous personal metadata and duplicate IDs do not authorize 
   assert.throws(() => personal.appendTask(raw, personal.parsePersonalTasks(raw).tasks[0].data), /already exists/);
   assert.throws(() => md.scanMarkdown(task.source.path, `${raw}\n- [ ] Duplicate ^orbit-${task.id}`, parseYaml), /multiple primary anchors/);
 });
+
+test("an incremental scan rereads only sources whose stat changed", async () => {
+  const f = fixture({ "Notes/a.md": "- [ ] Alpha @bob\n", "Notes/b.md": "- [ ] Beta @bob\n" });
+  for (const [index, file] of [...f.objects.values()].entries()) Object.assign(file.stat, { mtime: 1000 + index, ctime: 1000 + index });
+  await f.service.scan(); const first = f.reads.filter(p => p.startsWith("Notes/")).length;
+  await f.service.scan();
+  assert.equal(f.reads.filter(p => p.startsWith("Notes/")).length, first, "unchanged sources are not read again");
+  f.put("Notes/a.md", "- [x] Alpha @bob\n"); f.objects.get("Notes/a.md").stat.mtime = 2000;
+  await f.service.scan();
+  assert.deepEqual(f.reads.filter(p => p.startsWith("Notes/")).slice(first), ["Notes/a.md"]);
+  const box = title => f.service.list().find(record => record.values.title === title)?.source.checkbox;
+  assert.equal(box("Alpha"), "x"); assert.equal(box("Beta"), " ");
+  // Records handed out are copies: changing one never changes the next scan's result.
+  f.service.records.get(f.service.list().find(record => record.values.title === "Beta").id).values.title = "Changed";
+  await f.service.scan();
+  assert.ok(f.service.list().some(record => record.values.title === "Beta"));
+});

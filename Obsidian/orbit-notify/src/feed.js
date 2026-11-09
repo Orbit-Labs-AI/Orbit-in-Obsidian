@@ -77,7 +77,7 @@ class ActivityFeed {
       if (!root) throw new Error("Git activity needs a desktop vault folder.");
       const modules = this.modules(), { GitHistory, gitBinary, planBatch } = modules;
       const gitPath = await gitBinary(this.app), checked = `${root}\0${gitPath}`;
-      git = new GitHistory({ root, gitPath });
+      git = this.remembering(new GitHistory({ root, gitPath }), checked);
       // The repository check runs once per root and Git binary; any failure repeats it.
       if (this.checked !== checked) { if (!(await git.available())) throw new Error("The vault is not a Git repository with commits."); this.checked = checked; }
       // A reader whose rows predate feed 2 starts again from an empty inbox (its receipts stay, so unchanged IDs stay silent).
@@ -122,6 +122,26 @@ class ActivityFeed {
     finally { try { git?.dispose(); } catch { /* Already closed. */ } }
     return result;
   }
+  // Whether one commit is an ancestor of another, and their merge base, never change for the same two commits. Every
+  // refresh plans its batch again and reads the same few, so the answers are kept per vault and Git binary (at most 512);
+  // anything else, a missing commit included, always asks Git.
+  remembering(git, checked) {
+    if (this.facts?.checked !== checked) this.facts = { checked, answers: new Map() };
+    const answers = this.facts.answers, full = value => typeof value === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(value);
+    for (const name of ["isAncestor", "mergeBase"]) {
+      const ask = git[name].bind(git);
+      git[name] = async (a, b) => {
+        if (!full(a) || !full(b)) return ask(a, b);
+        const key = `${name}\0${a}\0${b}`;
+        if (answers.has(key)) return answers.get(key);
+        const answer = await ask(a, b);
+        if (answers.size >= 512) answers.clear();
+        answers.set(key, answer);
+        return answer;
+      };
+    }
+    return git;
+  }
   // One window base..head: journal events first, then every finished change that is not analyzed yet, then the cursor.
   async window(actor, api, git, { analyzeBatch, groupChanges, sameText }, { base, head, quiet }) {
     const memory = this.memory, started = this.clock();
@@ -129,10 +149,13 @@ class ActivityFeed {
     const commits = memory.window.commits, index = new Map(commits.map((commit, at) => [commit.sha, at])), now = this.clock();
     for (const commit of commits) if (!memory.arrived.has(commit.sha)) memory.arrived.set(commit.sha, now);
     if (memory.arrived.size > ARRIVALS) for (const sha of [...memory.arrived.keys()].slice(0, memory.arrived.size - ARRIVALS)) memory.arrived.delete(sha);
-    const pages = commit => (commit.paths || []).filter(entry => /\.md$/i.test(entry.path) && this.relevant(entry.path, api)).length;
+    // Every commit of the window is grouped again on each run, and the same paths recur across commits: one answer per
+    // path for this run.
+    const relevance = new Map(), relevant = path => { if (!relevance.has(path)) relevance.set(path, this.relevant(path, api)); return relevance.get(path); };
+    const pages = commit => (commit.paths || []).filter(entry => /\.md$/i.test(entry.path) && relevant(entry.path)).length;
     const recent = (this.delivery.state.actors[actor]?.recent || []).filter(entry => now - entry.at < RECENT_MS);
     const { units } = groupChanges(commits, { now, arrived: sha => memory.arrived.get(sha) || now, bulk: commit => pages(commit) > BULK, seeds: recent,
-      relevant: (path, previous) => this.relevant(path, api) || Boolean(previous && this.relevant(previous, api)) });
+      relevant: (path, previous) => relevant(path) || Boolean(previous && relevant(previous)) });
     // The memory after this window: every change analyzed here replaces its entry. One commit without a trailer that
     // touches several notes makes one change per note under the same key, so entries are told apart by author and note.
     const identity = entry => `${entry.key}\0${entry.sender}\0${entry.paths[0]}`;

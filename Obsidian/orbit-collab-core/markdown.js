@@ -34,7 +34,23 @@ function safePath(path, extension = "md") {
     && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
       && !/^(private|archive|archives|archived|私有|私人|归档)$/i.test(part));
 }
+// Every check walks the path with synchronous lstat/realpath calls, and one scan, refresh or comment pass asks for the
+// same paths thousands of times. A result (pass, or the outside-the-vault error) is reused for PHYSICAL_TTL ms per
+// base, path and hidden roots; Identity forgets all of them on every vault create, delete and rename, so a link that
+// Obsidian sees appear is checked again at once. Unexpected filesystem errors are never cached.
+const PHYSICAL_TTL = 2000, PHYSICAL_MAX = 20000, physicalChecks = new Map();
+function forgetPhysicalPaths() { physicalChecks.clear(); }
 function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
+  const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`, now = Date.now(), cached = physicalChecks.get(key);
+  if (cached && now - cached.at < PHYSICAL_TTL) { if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path."); return; }
+  let outside = false;
+  try { checkPhysicalPath(base, relative, allowHiddenRoots); }
+  catch (error) { if (error?.physical !== true) throw error; outside = true; }
+  if (physicalChecks.size >= PHYSICAL_MAX) physicalChecks.clear();
+  physicalChecks.set(key, { at: now, outside });
+  if (outside) throw new Error("Source resolves outside the vault or into a protected path.");
+}
+function checkPhysicalPath(base, relative, allowHiddenRoots) {
   if (!base || !fs.existsSync(base)) return; // Synthetic adapters have no filesystem root.
   const root = fs.realpathSync(base);
   let candidate = paths.join(base, relative);
@@ -46,7 +62,7 @@ function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
   let visible = resolved.split(paths.sep).join("/");
   for (const prefix of allowHiddenRoots) if (within(visible, prefix)) { visible = `Legacy${visible.slice(prefix.length)}`; break; }
   if (resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
-    || (resolved && !safePath(`${visible}/probe.md`))) throw new Error("Source resolves outside the vault or into a protected path.");
+    || (resolved && !safePath(`${visible}/probe.md`))) throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
 }
 function within(path, folder) { return folder === "" || path === folder || path.startsWith(`${folder}/`); }
 // A scope folder that names an agent folder (vault-paths.js: Tools, Guides, Collaboration …) matches either spelling of its
@@ -453,4 +469,4 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
   lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
   return lines.join(eol);
 }
-module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
+module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };

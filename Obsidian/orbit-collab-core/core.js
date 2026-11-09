@@ -792,6 +792,14 @@ class Journal {
     const key = `${event.entity}/${event.entityId}`, record = this.records.get(key) || this.hiddenRecords.get(key);
     return record && record.values.owner === receipt.owner && this.isAdmin(receipt.admin) ? receipt.admin : "";
   }
+  // A number that changes whenever list() or get() could return something else. A load replaces the projected records
+  // and the admin receipts that annotate copies; neither changes in place, so their identities are the version.
+  revision() {
+    if (this.revisionOf?.records !== this.records || this.revisionOf.admin !== this.adminReceipts) {
+      this.revisionOf = { records: this.records, admin: this.adminReceipts, value: (this.revisionOf?.value || 0) + 1 };
+    }
+    return this.revisionOf.value;
+  }
   // A copy of a record for callers: history entries that an admin wrote in the owner's name gain `by: <admin>` (the
   // `actor` stays the owner). Only copies are annotated; the journal's own events, which packing and write-back compare
   // with files, never carry `by`.

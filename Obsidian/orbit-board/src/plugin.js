@@ -859,6 +859,13 @@ class OrbitBoardPlugin extends Plugin {
     return api?.version === 1 && api.workspace?.version === 1 ? api : null;
   }
 
+  // snapshot().canWrite without listing (and copying) every record: an actor and no journal or workspace diagnostics.
+  canWrite() {
+    const api = this.provider();
+    if (!api) return false;
+    try { return Boolean(api.getActor()) && api.errors().length === 0 && (api.workspace?.diagnostics || []).length === 0; } catch { return false; }
+  }
+
   snapshot() {
     const empty = { available: false, actor: null, canWrite: false, tasks: [], members: [], views: [], decisions: [], comments: [], errors: [] };
     const api = this.provider();
@@ -974,7 +981,7 @@ class OrbitBoardPlugin extends Plugin {
       const control = select(property(section, fieldLabel(field)), entries, record.values[field] || (field === "priority" ? "none" : "team"));
       // Permissions: the owner and the team's admins (front matter, which every build reads; no journal gate).
       const policy = item => (permissions.canChangePolicy || ((value, actor) => canEdit(value, actor) && (value.values || value).owner === actor))(item, api.getActor());
-      control.disabled = !this.snapshot().canWrite || !canEdit(record, api.getActor()) || (field === "permission" && !policy(record));
+      control.disabled = !this.canWrite() || !canEdit(record, api.getActor()) || (field === "permission" && !policy(record));
       control.addEventListener("change", () => { void this.run("Update document properties", async () => {
         const value = control.value, live = await this.readyProvider(true), current = live.get("task", record.id);
         if (!current || !canEdit(current, live.getActor()) || (field === "permission" && !policy(current))) throw new Error("Only the explicit owner can change document permissions.");

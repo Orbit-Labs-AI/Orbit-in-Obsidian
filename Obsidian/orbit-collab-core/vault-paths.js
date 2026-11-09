@@ -54,11 +54,13 @@ function attachmentInbox(rootNamesList) {
   return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
 }
 // Which agent folder a path is in (its key), or null. Compares the first segment without regard to case.
+// Scope checks ask this for every excluded folder of every path, so the names are looked up in one map.
+const AGENT_KEYS = new Map();
+for (const [key, names] of Object.entries(AGENT_FOLDERS)) for (const name of names) if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
 function agentFolderOf(path) {
   const top = lower(firstSegment(path));
   if (!top) return null;
-  for (const [key, names] of Object.entries(AGENT_FOLDERS)) if (names.some(name => lower(name) === top)) return key;
-  return null;
+  return AGENT_KEYS.get(top) ?? null;
 }
 // Whether `path` is `folder` or inside it, with the first segment compared without regard to case and the rest exactly.
 function within(path, folder) {

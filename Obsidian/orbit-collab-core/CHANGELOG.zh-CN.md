@@ -30,6 +30,7 @@
 - **Orbit Sync 保护维护者的文件夹，空闲时开销更低（0.1.0-dev.4）。** `<Tools>/obsidian/protection.json` 列出只由维护者修改的路径；在成员的设备上，Orbit Sync 把对它们的修改另存，而不是提交。空闲设备启动的 Git 进程少得多，仅存储状态的变化最多等 60 秒合成一个提交，诊断文件按行取并集合并（见 Orbit Sync 的更新日志和 [Orbit Sync](CONTRACT.md#orbit-sync)，英文）。
 - **Orbit Split View：按标签识别日志、统一视图、“移动到…”和一级文件夹保护（0.1.0-dev.4）**（见其更新日志和 [Orbit Split View in the suite](CONTRACT.md#orbit-split-view-in-the-suite)，英文）。
 - **Diagrams 和 Tweet Card 做更少的工作（0.1.0-dev.4）。** 使用 Pele 时，Diagrams 只在图表接近可见区域时才绘制，并复用 Mermaid 的绘制结果；Tweet Card 在实时预览中只读取候选行，在阅读视图中只在卡片接近可见区域时才获取未缓存的帖子（见它们的更新日志）。
+- **扫描、重绘和刷新更快（0.1.0-dev.4）。** 工作区增量扫描、物理路径检查结果复用 2 秒（仓库新建、删除、重命名时作废）、按路径索引的移动记录、讨论按日志版本共用一份评论列表（`api.journalRevision()`），以及 Notify 动态中保留的 Git 祖先关系回答。在 TeamHub 的副本上测得：扫描 0.3–2.8 秒 → 30–60 毫秒，看板“提及”重绘 0.9–1.0 秒 → 0.1 秒，Notify 刷新 110 → 40 毫秒（[范围](CONTRACT.md)）。
 
 ## 0.0.9 — 2026-10-29
 「Feature 3」轮：看板所有页签默认“与我相关”，提及和讨论默认折叠并按最新通知或评论排序；同步时通知列表不再抽动；团队维护者成为管理员；成员可以保留自己的外观；待办卡片可以直接处理任务、投票和审阅，未结束的决策都有待办。

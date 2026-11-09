@@ -8,6 +8,7 @@ Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development bui
 - **Newest first in Browse decisions.** Active decisions by priority, then the latest change; closed ones by when voting ended; archived ones by when they were archived, newest first.
 - **Admins without the wait.** Admins edit, end, reopen and otherwise change others' decisions at once; the nine "waiting for members' updates" checks are gone. The change is written in the owner's name with an admin receipt, so every member's build reads it.
 - **One redraw per change (0.1.0-dev.4).** Decision cards in notes redraw once per animation frame for the several events that one change fires.
+- **Shared speedups (0.1.0-dev.4).** Decision discussions share one listing of comments, and path checks are reused briefly (see Orbit Identity and Orbit Comments).
 
 ## 0.0.9 — 2026-10-29
 Released with Orbit Collab 0.0.9. Round "Feature 3": admins manage others' decisions, and `api.vote` lets Notify cast a ballot.
