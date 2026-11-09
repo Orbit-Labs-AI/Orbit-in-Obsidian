@@ -423,12 +423,22 @@
   color: var(--text-faint);
 }
 
-/* The Agent pane folded to its row: its tab group stops growing (Obsidian keeps its height for unfolding) and its list is
-   hidden, so the upper and middle panes get the space. */
+/* The Agent pane folded to its row: its tab group is exactly the row's height (measured into
+   --split-explorer-folded-height; Obsidian keeps its own height for unfolding) and its list is hidden, so the upper and
+   middle panes get the space. The fixed basis and min-height keep the flex layout and the resize handle from taking it
+   to 0. */
 .split-explorer-pane-folded {
-  flex-grow: 0 !important;
-  flex-basis: auto !important;
-  min-height: 0 !important;
+  flex: 0 0 var(--split-explorer-folded-height, 36px) !important;
+  height: var(--split-explorer-folded-height, 36px) !important;
+  min-height: var(--split-explorer-folded-height, 36px) !important;
+  max-height: var(--split-explorer-folded-height, 36px) !important;
+  overflow: hidden;
+}
+
+.split-explorer-pane-folded > .workspace-tab-container,
+.split-explorer-pane-folded .workspace-leaf,
+.split-explorer-pane-folded .workspace-leaf-content {
+  min-height: 0;
 }
 
 .split-explorer-pane-folded .nav-files-container,

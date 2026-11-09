@@ -99,6 +99,7 @@ const KIND_LINE = /^(record|audit):\s*(.*)$/i; // a line that marks what its pat
 const KINDS = Object.freeze(['record', 'audit']);
 const KIND_ICONS = Object.freeze({ record: 'history', audit: 'scan-search' });
 const LEGACY_RECORDS_KEY = 'split-explorer-records'; // the folders that listed their records in 0.1.0 development builds
+const FOLDED_ROW_HEIGHT = 36;                    // the folded Agent pane's height when its row cannot be measured yet
 const AGENT_FOLD_KEY = 'split-explorer-agent-folded'; // per device and vault: the Agent pane is folded to its row
 const REVEALS_KEY = 'split-explorer-reveals';  // per device and vault: folders that show their records or audits
 const SCOPE_KEY = 'split-explorer-scopes';     // per device and vault: the folder each pane shows
@@ -3305,15 +3306,25 @@ class SplitExplorerPlugin extends Plugin {
   setAgentFolded(folded) {
     this.agentFolded = Boolean(folded);
     this.app.saveLocalStorage(AGENT_FOLD_KEY, this.agentFolded ? '1' : null);
-    this.applyAgentFold();
     for (const leaf of this.agentLeaves()) if (leaf.view && this.rows.has(leaf.view)) this.paintRow(leaf.view);
+    this.applyAgentFold();
   }
 
+  // The folded group keeps exactly the pane's row: its height is the row's, measured, so that neither the flex layout nor
+  // Obsidian's resize handle can take it to 0 and leave nothing to click.
   applyAgentFold() {
     const fold = this.agentFolded && this.isPanes() && this.splitActive;
     for (const leaf of this.agentLeaves()) {
       const group = leaf.parent, el = group?.containerEl;
-      el?.toggleClass?.('split-explorer-pane-folded', fold && (group.children?.length ?? 1) === 1);
+      if (!el?.toggleClass) continue;
+      const folded = fold && (group.children?.length ?? 1) === 1;
+      if (folded) {
+        const row = leaf.view ? this.rows.get(leaf.view) : null;
+        const measured = Math.ceil(row?.getBoundingClientRect?.().height || 0);
+        const height = measured >= 20 ? measured + 2 : FOLDED_ROW_HEIGHT;
+        el.style.setProperty('--split-explorer-folded-height', `${height}px`);
+      } else el.style.removeProperty?.('--split-explorer-folded-height');
+      el.toggleClass('split-explorer-pane-folded', folded);
     }
   }
 
