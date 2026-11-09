@@ -1,8 +1,15 @@
-# Split Explorer test record
+# Orbit Split View test record
 
 Verification for 0.0.4 and 0.0.3, followed by historical checks for 0.0.2 and 0.0.1. Automated tests run with `npm test`; host checks use an isolated Obsidian instance and synthetic vault, never the user's profile or notes. The [development record](development.md) explains the decisions behind the behaviour tested here.
 
-## Unreleased verification — 2026-11-09: records
+## Unreleased verification — 2026-11-09: Orbit Split View, switch views, record and audit views
+
+- **Offline:** `npm test` 105 passed, 0 failed, 0 skipped (Node.js 26.12.1, macOS). No tests were added. `settings.test.mjs` now expects the new keys `layout`, `switcher` and `memberRoot` and their validation; `history.test.mjs` expects the new name in the description of an entry from a newer version.
+- **Throwaway script outside the repository:** kinds from `record:`/`audit:` lines with `!` and inheritance; `visible` per mode, including a folder that holds both an ordinary note and records; `parseSwitcher` with groups, comments, `lucide-` prefixes and bad icon names; `kindRulesFor` adding and removing an `audit:` line; `renameInRules` moving `audit:` lines; and the 6384a96 build (before records) placing nothing by `record:` or `audit:` lines.
+- **Read, not run:** Obsidian 1.15.0's `app.js` (from `obsidian-1.15.0.asar`) for `FileExplorerView.sort`, `vChildren.setChildren`, `NavHeader.addNavButton` and where the nav header sits, which the switcher and the folder-as-root listing rely on.
+- **Not checked:** anything in Obsidian (the lead session runs one isolated check); Obsidian 1.14; Orbit Sync's team layout with an Agent leaf on a member device; the member folders with real bindings.
+
+## Unreleased verification — 2026-11-09: records (folding UI, replaced the same day)
 
 - **Offline:** `npm test` 105 passed, 0 failed, 0 skipped (Node.js 26.12.1, macOS). No tests were added (the suite adds tests only on the maintainer's request); one existing persistence test exposed that `onRename` ran on a plugin built without the records state, which `renameOpenRecords` now tolerates.
 - **Throwaway script outside the repository** on a synthetic vault shaped like the team vault: record lines never change a section; `isRecord` follows lines, folders and `record: !`; folders that hold only records fold away and a folder with one unfolded note does not; counts, `outermostFolded`, `explainRecord`; record lines follow renames (`renameInRules`, `laterNames`); `recordRulesForFold` adds, removes, writes a header into a new file, writes a device line when a device pattern overrides and saves on the device when asked; a `fold` entry is actionable and described.

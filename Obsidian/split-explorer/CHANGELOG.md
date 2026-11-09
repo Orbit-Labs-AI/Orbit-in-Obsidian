@@ -2,19 +2,25 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-All notable changes to Split Explorer, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
+All notable changes to Orbit Split View (Split Explorer before 0.1.0), newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## Unreleased
-Records fold away in their folder: iteration records, change logs and daily summaries stay in their section and folder without burying the folder's other pages (toward Orbit Collab 0.1.0, installed in TeamHub as a development build).
+Split Explorer becomes **Orbit Split View**: a view switcher instead of a pile of top-level folders, fewer chrome rows, and records and AI audits in views of their own (toward Orbit Collab 0.1.0, installed in TeamHub as a development build).
+
+### Changed
+
+- **The name.** The plugin is called Orbit Split View in its manifest, settings, commands and notices. Its ID `orbit-split-explorer`, its folder, settings, `.split-explorer`, the history and the API object stay, so installs and settings carry over.
+- **Switch views, the new default layout.** One centered row of icons above Files' buttons: the top-level folder groups, separated by thin lines, then a robot icon for Agent; groups wrap whole on a narrow sidebar. A folder icon lists that folder's Human items as the list's root, without its row or an indentation; clicking it again shows the whole Human list; the robot icon lists the Agent section in the same list. No Agent tab and no section labels: Files has two rows above the list. The choice is kept per device. **Layout: Two lists** keeps the earlier layout.
+- **Records and AI audits have views.** Records and AI audits and research, and folders that hold only them, are left out of every list. Two buttons after Files' own, **Records** (`history`) and **AI audits and research** (`scan-search`), switch the list to only that kind, with folder paths; they exclude each other and look pressed while on. The folder-row clock and count, the per-folder unfolding and its local storage, the dashed line and the **Show all records** button of the earlier development build are gone; nothing jumps when a view opens or closes.
 
 ### Added
 
-- **Records.** A rule line `record: <pattern>` in `.split-explorer` or this device's rules folds what it matches away as records; `record: !<pattern>` keeps an item unfolded, and the last matching line wins. Records keep their section (Human or Agent) and their folder; a folder of records makes everything in it a record unless a line says otherwise.
-- **The number on a folder's row.** A folder lists no records and no folders that hold only records; its row ends with a clock icon and how many records it folds away. A click lists them after its other items, quieter and below a dashed line, and opens the folder; another click folds them away. Each device remembers which folders list their records.
-- **Show all records.** A header button in each list that has records, and the command **Show or fold away all records**, list every record in place or fold them all away.
-- **Fold away from the menu.** **Fold away as a record** and **Stop folding away as a record** write or remove a `record:` line where **Save moves in** says; the change is a history entry of type `fold` and can be undone. A folder that holds records offers **List the N records folded away here** and **Fold the records here away again**.
-- **Records stay findable.** Reveal file in navigation lists the records of the file's folder first; while a list's filter box has text, records are listed so that the filter finds them. Record lines naming a path follow renames and moves made in Obsidian.
-- **Settings and API.** The status card counts the records folded away, **Check an item** names the record line that decides an item, the vault rules show two record examples, and `api.isRecord(path)` answers for other plugins (`api.version` 2).
+- **The switcher's folders** (team setting `switcher`): one `folder = icon` per line with a Lucide icon, a blank line between groups. Missing folders are skipped, unknown icons show as `folder`, and unlisted top-level Human folders follow in a last group, so nothing becomes unreachable; empty means one group of every top-level Human folder.
+- **Your own folders.** Choosing the member root (team setting `memberRoot`, `团队` by default) opens the folders that Orbit Collab binds to the member's GitHub login from Orbit Identity (`orbit-member-folder.json`) or that are named `<alias> (@<login>)`, and closes the other members'.
+- **Icons are drop targets.** A folder icon moves dropped items into that folder like its row, with history and Undo; the robot icon changes only their section.
+- **Reveal and create follow the views.** Reveal file in navigation, breadcrumbs and bookmarks switch to the item's top-level folder or Agent and to its records or audit view; New note and New folder create in the shown folder when no folder was clicked.
+- **Audit lines.** `audit: <pattern>` and `audit: !<pattern>` work like record lines; the last matching line of either kind decides, and `!` makes an item ordinary. Builds before them read these lines as patterns that match nothing.
+- **Menu, commands and API.** **Set as record**, **Set as AI audit and research** and their removals write or remove a line where **Save moves in** says, as undoable history entries of type `fold` (`as: "audit"` for audits). The commands **Show records** and **Show AI audits and research** replace **Show or fold away all records**. `api.kindOf(path)` returns `"record"`, `"audit"` or `null`; `api.isRecord(path)` stays; `api.version` is 3.
 
 ## 0.0.7 — 2026-10-29
 Split Explorer keeps the Orbit collaboration store in the Agent section.

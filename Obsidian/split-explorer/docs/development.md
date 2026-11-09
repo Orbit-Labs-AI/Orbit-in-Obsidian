@@ -1,10 +1,10 @@
-# Split Explorer development record
+# Orbit Split View development record
 
-How Split Explorer came about and how it changed, newest first: what was asked, what was decided and why, what went wrong and what is still open. Release notes for users are in the [changelog](../CHANGELOG.md); the [test record](testing.md) lists what was checked for the current version.
+How Orbit Split View (named Split Explorer before 0.1.0) came about and how it changed, newest first: what was asked, what was decided and why, what went wrong and what is still open. Release notes for users are in the [changelog](../CHANGELOG.md); the [test record](testing.md) lists what was checked for the current version.
 
 ## Process
 
-- From suite 0.0.3 on, Split Explorer is part of the Orbit collaboration suite, Orbit Collab: it is developed on the `orbit-collab` branch, and `main` receives it only through the suite's release pull requests, merged with a merge commit and tagged `orbit-collab-v<suite version>`. It was released on its own up to `split-explorer-v0.0.4`; its former `split-explorer` branch was deleted on 2026-10-29.
+- From suite 0.0.3 on, Split Explorer (Orbit Split View from 0.1.0) is part of the Orbit collaboration suite, Orbit Collab: it is developed on the `orbit-collab` branch, and `main` receives it only through the suite's release pull requests, merged with a merge commit and tagged `orbit-collab-v<suite version>`. It was released on its own up to `split-explorer-v0.0.4`; its former `split-explorer` branch was deleted on 2026-10-29.
 - A routine release raises only the last number, for example 0.0.1 → 0.0.2, and may happen often. Raising the middle number (0.x.0) is a periodic milestone that needs `yhyfhgs`'s explicit approval; 1.0.0 is never released on anyone's initiative.
 - The Orbit Labs team vault (TeamHub) carries a copy of each released version in `.obsidian/plugins/orbit-split-explorer/`, byte for byte the tagged files, and team members receive it through their Git sync on `collab`.
 
@@ -17,7 +17,35 @@ How Split Explorer came about and how it changed, newest first: what was asked, 
 | 0.0.2 | 2026-10-17 | [#41](https://github.com/Orbit-Labs-AI/orbit-tools/pull/41) | `split-explorer-v0.0.2` | Agent rules for the whole vault in `.split-explorer` |
 | 0.0.1 | 2026-10-17 | [#40](https://github.com/Orbit-Labs-AI/orbit-tools/pull/40) | `split-explorer-v0.0.1` | First version: Human and Agent sections, sorted by property or rule, with items dragged between them |
 
-## Unreleased — 2026-11-09: records fold away
+## Unreleased — 2026-11-09: Orbit Split View, switch views, record and audit views
+
+### Request
+
+Later on 2026-11-09 `yhyfhgs` asked for the plugin to be renamed Orbit Split View as part of the Orbit collaboration suite, and for three changes. The top-level folders 公司, 团队, 知识库 and 指南 should form one level at the top, each with an icon like the Agent robot, centered, switching the folder list with one click so that first-level folders stop piling up; in 团队 the member's own folders should show by default, through Orbit Identity. The five functions 产品与研发, 市场与增长, 商务与销售, 品牌与设计 and 其他职能 form the second level, five icons side by side, "the core part". Iteration records and version logs must stay hideable, but the morning's design (clicking beside a folder, with rows jumping) was not elegant enough: two buttons after the five buttons of the New note row should switch to a records view and an AI audit and research view. Finally the view had too many layers (an Agent icon, then buttons, then the Agent label); the split should be lean and show the folder structure.
+
+### Decisions
+
+- **One list, a switcher.** The default layout `switch` drops the Agent leaf and the labels: Files gets one icon row above Obsidian's nav header, and the Agent icon shows the Agent section in the same list (`viewSection` answers Agent for it). Two chrome rows remain: the switcher and Obsidian's buttons. The old layout stays as `layout: lists`, because the code paths already existed and members may prefer it; it costs a `layout` check in a few places.
+- **A folder as the list's root.** Obsidian 1.15.0's `sort()` calls `vc.sort()` for every folder item and then `getSortedFolderItems(root)` for the tree's root, and `vChildren.setChildren` re-parents items to the owner. Returning the chosen folder's items for the root, and nothing for the folder itself, therefore lists them at the root level without the folder's row and without indentation, using only the method that was already wrapped. Leaving the view sorts again and Obsidian re-parents them back.
+- **Configuration as text.** `switcher` holds `folder = icon` lines with blank lines between groups, parsed by `parseSwitcher`; it is a team setting like every key but `author` and `history`. Unlisted top-level Human folders always get icons in a last group so nothing is unreachable, and an empty text means one group. Icons use `setIcon`; an icon that draws nothing falls back to `folder`. The defaults stay empty because the plugin also works outside TeamHub; the README and the settings show the Orbit Labs examples.
+- **The member's folders.** Bindings are read from `orbit-member-folder.json` (core `member-folders.js`, `{schema, login, token, kind}`) anywhere below the member root, plus folder names ending in `(@login)`, which covers today's `团队/成员与分工/` and `团队/进展汇报/周报/` and a future `团队/<alias> (@<login>)/`. They open once each time the member root is chosen (and once at start or when Orbit Identity loads), so the member can still close them.
+- **Scope per device.** What the switcher shows is in local storage (`split-explorer-scope`), like open folders. Turning the split off in Switch views is per device too (`split-explorer-split-off`), as closing the Agent tab was.
+- **Agent leaves from shared layouts.** Orbit Sync's team layout may still contain the Agent leaf. In Switch views the plugin closes Agent leaves at start and, after a `layout-change`, one second later (debounced), so that a layout apply can verify its result first; a maintainer device then captures a layout without it.
+- **Records and audits as modes.** A mode (`null`, `record`, `audit`) filters every list: `Classifier.masksOf` keeps, for each folder, the sections it holds ordinary items, records and audits for, and `visible(item, section, mode)` lists a folder that leads to an item of that kind. The mode lives in memory, not in storage: a list that opens in a records view after a restart would look empty. Nothing is drawn into rows, so nothing jumps.
+- **One ordered list of kind lines.** `record:` and `audit:` lines are parsed together (`parseKindRules`); the last line that matches an item at its own level decides, whichever prefix it has, and `!` of either prefix makes the item ordinary. Without a match an item takes its folder's kind. This keeps "the later line wins" true for both kinds and lets `record: !` lines from the morning keep their meaning. Released builds (0.0.7 and before) and the morning's build skip nothing but read `audit: …` as an anchored or name pattern that starts with `audit: `, which no vault path matches, so they list everything as before.
+- **History.** Marks are still entries of type `fold` (`record`: set or unset; `as: "audit"` for audits), so entries written by the morning's build stay readable and undoable; the morning's build describes an audit entry as a record entry. The history format stays version 1.
+- **API version 3** adds `kindOf(path)`; `isRecord(path)` is unchanged.
+- **Reveal.** A reveal switches the mode to the item's (`modeFor`) and the switcher to its top-level folder or Agent (`scopeTo`); while the whole Human list shows, a Human item is revealed there without switching, since it is already listed. Root-level files reveal in the whole Human list.
+
+### Open
+
+- Checked offline only; the switcher, the re-parenting of a folder's items and the member folders have not been seen in Obsidian yet. Obsidian 1.14 was not looked at.
+- Literal `record:` and `audit:` lines follow moves but are not pruned when the new folder already gives the same kind (`pruneLines` handles section lines only).
+- Released builds do not move `audit:` lines on renames (they move `record:` lines only from the morning's build on), so a rename made on an old build leaves an `audit:` line naming the old path.
+
+## Unreleased — 2026-11-09: records fold away (replaced the same day)
+
+The folding UI below was replaced the same day by the record and audit views above; the record lines, `isRecord` and the `fold` history type remain.
 
 ### Request
 
@@ -35,7 +63,7 @@ On 2026-11-09 `yhyfhgs` reported that development and research produce many AI-w
 
 ### Open
 
-- Records at the vault root have no number; the header button and Reveal file list them.
+- Records at the vault root have no number; the header button and Reveal file list them. (Moot after the record views.)
 - Checked in Obsidian 1.15.0 only; devices on 1.14 run the same explorer methods but were not checked for this change.
 - After a drop, literal `record:` lines follow the moved items but are not pruned when the new folder already gives the same record state (`pruneLines` handles section lines only).
 
