@@ -3,10 +3,11 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released).
+Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development build 0.1.0-dev.4).
 
 - **Admins moderate comments.** Admins resolve or reopen any thread, delete, permanently delete and restore others' comments, and re-select their range, at once and for every member's build; they never change others' words.
 - **The comment bar follows the view.** The margin header (Comments count, Unresolved/All, new comment, Board, changes) and the folded count chip and changes button stay at the top of the view while you scroll, in Live Preview, Source mode and Reading view. The header is hidden by default in every mode, also with folding off, and appears when the pointer moves near its place at the top of the comment column, covering notes only while shown; on a folded margin it appears beside the chip without opening the margin. It hides shortly after the pointer leaves and at once on scroll; keyboard focus still shows it.
+- **One Git head watcher (0.1.0-dev.4).** Comments shares the vault's Git head watcher with Identity and Notify, which stops while the window is hidden, and its Git commands report slow runs and failures to the suite's diagnostics.
 
 ## 0.0.8 — 2026-10-29
 Released with Orbit Collab 0.0.9. Round "Feature 3": admins close discussions, and the wheel scrolls the note over an open comment.

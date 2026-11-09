@@ -26,9 +26,12 @@ Each request from `yhyfhgs` is one round: **Bug Fix N** for fixes, **Feature N**
    and decisions.
 2. **Evidence.** Investigate production problems read-only: `git log` and diffs of TeamHub, conflict records in
    `collaboration/state/conflicts/` (also deleted ones in history, under `Agent/collaboration/conflicts/` before the store
-   moved to [layout 2](../CONTRACT.md#store-layouts) on 2026-10-29), device records in `collaboration/state/devices/`, the
-   shared settings in `tools/obsidian/`. Never write to TeamHub to reproduce a problem; reproduce it in the e2e
-   environment.
+   moved to [layout 2](../CONTRACT.md#store-layouts) on 2026-10-29), device records in `collaboration/state/devices/`,
+   [diagnostics](../CONTRACT.md#diagnostics) in `collaboration/log/diagnostics/<YYYY-MM>/` (from 0.1.0-dev.4), the
+   [store catalog](../CONTRACT.md#store-catalog) `collaboration/catalog.json`, and the shared settings in
+   `Tools/obsidian/` (`tools/obsidian/` before TeamHub's 2026-11-09 restructure). After stage 2 of that restructure the
+   store root is `Collaboration/`; code accepts either spelling. Never write to TeamHub to reproduce a problem; reproduce
+   it in the e2e environment.
 3. **Contracts first.** Before parallel work, the planner fixes the shared contracts in code (core modules, record
    formats, API names) and writes one brief. Workers own disjoint files; nobody edits another worker's files.
 4. **Implementation.** Work on the `orbit-collab` branch (topic branches start from it and merge back into it). Commit
@@ -46,10 +49,10 @@ Each request from `yhyfhgs` is one round: **Bug Fix N** for fixes, **Feature N**
    (`项目/Orbit Tools/Orbit Collab/迭代记录/YYYY-MM-DD Bug Fix N.md`, Chinese first, then English) in the shape of
    release notes: the suite and plugin versions, the changes in layers (category, then topic with its plugins, then
    details), the resolved feedback items, the round's Board tasks, the decision timeline with a live card of the release
-   decision, verification and known limits. TeamHub's guide `guides/orbit-suite-changes.md` gives the template. Link the
+   decision, verification and known limits. TeamHub's guide `orbit-suite-changes.md` (in `Guides/`, `guides/` before the restructure) gives the template. Link the
    record from the round's task and request its review (this creates the round's review decision). Create the release
-   decision for the maintainer, update the feedback page's 已经解决, the changelogs and TeamHub's
-   `memory/projects/orbit-tools.md`. Keep the record current: when a task changes status, a decision ends, the release
+   decision for the maintainer, update the feedback page's 已经解决, the changelogs and TeamHub's project memory page
+   for Orbit Tools (in `Memory/`, `memory/` before the restructure). Keep the record current: when a task changes status, a decision ends, the release
    merges or a later round finds a regression, update the record without being asked.
 9. **Release.** Set the versions by [the suite's version rules](../../../docs/releases.md#orbit-collab-versions): one
    suite version in `suite.json`, a patch for each plugin whose shipped files changed. Open a version-release pull request
@@ -63,8 +66,12 @@ Each request from `yhyfhgs` is one round: **Bug Fix N** for fixes, **Feature N**
   the maintainer turns on after every device record (`collaboration/state/devices/` in store layout 2,
   `Agent/collaboration/devices/` in layout 1) shows the new build.
 - Migrations run once per device and account, keep the old data in place and never notify about old items.
-- Shared state that several devices of one account write lives in per-device files (`accounts/`, `anchors/`, `devices/`),
-  never in one file that two devices rewrite. Derived files must never raise conflict to-dos.
+- Shared state that several devices of one account write lives in per-device files (`accounts/`, `anchors/`, `devices/`,
+  `log/diagnostics/`), never in one file that two devices rewrite. Derived files must never raise conflict to-dos. State
+  that only one device needs stays on that device (Identity's index snapshot and history cache from 0.1.0), never in Git.
+- Paths that people may rename take any spelling: agent folders through `vault-paths.js`, the store root through
+  `store-layout.js` ([agent folder names](../CONTRACT.md#agent-folder-names)). Never compare such a path's first segment
+  exactly, and never rename a team folder from code.
 - Settings: everything is a team setting except identity and device bindings (Git path, credentials, caches, per-device
   receipts). A plugin whose `data.json` Orbit Sync rewrites implements `onExternalSettingsChange()`.
 - Never require a manual step on members' devices. If one is unavoidable, the distribution notice says so.
@@ -72,6 +79,13 @@ Each request from `yhyfhgs` is one round: **Bug Fix N** for fixes, **Feature N**
 ## Debugging and fixes
 
 - Start from the member's report and the evidence above; write down the root cause before the fix.
+- Read the diagnostics first. On a running device the bridge request `diagnostics.recent` (filters `level`, `plugin`,
+  `event`, `since`) returns the newest records in memory, `diagnostics.stats` the counts and this device's file, and
+  `diagnostics.flush` writes what waits. Across devices, read the JSONL files in the store, for example with TeamHub's
+  `python3 Tools/teamhub.py store export --kind diagnostics`. Records hold paths, counts, timings and error messages,
+  never note text.
+- A new code path that can fail in the background or take long reports to diagnostics (`createLogger`, or a push to
+  `app.orbitDiagnostics` in plugins without core modules), with paths and counts only.
 - Reproduce in an e2e environment with synthetic content. Never copy TeamHub notes, member data or chat text into a
   fixture, a test or a commit.
 - Fix the cause in the shared core when several plugins share the symptom; keep the fix in the plugin otherwise.
@@ -105,12 +119,13 @@ On the maintainer's device, with the TeamHub rules (`guides/git-sync.md`, the `o
 1. Build from a committed state of `orbit-collab`, run the checks and record the commit.
 2. Pause Orbit Sync (`sync.pause`), wait until it reports `paused`, and check that no `.git/index.lock` exists.
 3. Copy each plugin's `main.js`, `manifest.json` and `styles.css` into `.obsidian/plugins/<id>/`; update
-   `tools/obsidian/collaboration-plugins.json` (its `suite` entry from the release policy's `suite` object, the source
-   commit and the hashes) and shared settings in `tools/obsidian/`.
+   `Tools/obsidian/collaboration-plugins.json` (its `suite` entry from the release policy's `suite` object, the source
+   commit and the hashes) and shared settings in `Tools/obsidian/` (`tools/obsidian/` before TeamHub's restructure).
 4. Commit once with a maintainer as author (`feat(obsidian): install Orbit Collab <suite version>`), resume the sync
    and let it push.
 5. Reload the plugins on this device, then read back: plugin versions, the device record (it must name the suite build
-   `<suite version>+<YYYY.MM.DD>`), Identity's journal diagnostics, `sync.status`.
+   `<suite version>+<YYYY.MM.DD>`, or `<suite version>+<YYYY.MM.DD>-dev.N` for a development build), Identity's journal
+   diagnostics, `sync.status` and `diagnostics.recent` with `level: "error"`.
 
 ## Distribution notice
 
@@ -120,7 +135,10 @@ After the install is read back:
    `collaboration/records/releases/` in TeamHub's store layout 2 (`Agent/collaboration/releases/` in layout 1; fields in
    [CONTRACT.md](../CONTRACT.md)): `version`, `build` and `plugins` from `suite.json`, title `Orbit Collab <suite version>`.
    Orbit Notify shows every member a release row, a banner and an update to-do with **复制更新提示词**, which completes
-   when that device runs the record's plugin versions.
+   when that device runs the record's plugin versions. A development build keeps the release's plugin versions, so its
+   record takes the next patch version as a pseudo-version and its `build` names the development build (0.1.0-dev.4:
+   `orbit-collab-v0.0.10.json`, `build: "0.0.9+2026.11.09-dev.4"`); the to-do completes when that device runs that build
+   ([release records](../CONTRACT.md#release-records)).
 2. Update the TeamHub guide page `项目/Orbit Tools/Orbit Collab/Orbit 协作套件更新指南.md`: what changed, how to update
    safely, and one ```text block with the agent prompt; it mentions `@all`, so devices on older builds get a mention.
 3. Read the device records the next day and follow up with members whose devices still run an older suite build.

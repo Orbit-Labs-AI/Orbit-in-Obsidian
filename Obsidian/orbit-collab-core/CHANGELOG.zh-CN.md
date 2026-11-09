@@ -3,7 +3,7 @@
 [English](CHANGELOG.md) | 简体中文
 
 ## Unreleased
-面向 Orbit Collab 0.1.0（尚未发布；以开发版安装在 TeamHub）。管理员无需等待成员更新即可使用全部管理权限；Orbit Identity 增加正文宽度滑块。
+面向 Orbit Collab 0.1.0（尚未发布；以开发版 0.1.0-dev.4 安装在 TeamHub）。管理员无需等待成员更新即可使用全部管理权限；Orbit Identity 增加正文宽度滑块。开发版 0.1.0-dev.4 增加智能体可读的诊断记录和存储目录，空闲时做更少的工作，并保护只由维护者修改的文件夹。
 
 - **仓库结构（TeamHub 重组）。** 成员文件夹无论在哪里都按绑定找到，缺少时由 Identity 的 `memberRoot` 和 `weeklyFolder` 决定位置；任何 `<别名> (@<账号>)` 文件夹中的成员任务列表和个人看板都能识别；看板的 `projectRoot` 取代固定的 `项目`（[member folder layout](CONTRACT.md#identity-and-member-controls)，英文）。
 - **新的在前与任务时间（Feature 8）。** 成员任务元数据新增 `createdAt`、`createdBy`、`updatedAt` 和 `updatedBy`（旧版本保留但不读取）；新任务块和状态变更放在所在分组的最上方；桥接接口的默认顺序值为 `−Date.now()`；`workspace.query` 新的在前；看板“任务”页的排序 `created`（最新在前）成为默认值，决策列表和备用提醒也是新的在前（[Member task documents](CONTRACT.md#member-task-documents)，英文）。
@@ -16,6 +16,20 @@
 - **评论栏跟随视图**（Orbit Comments 页边，见其更新日志）。
 - **Split Explorer 更名为 Orbit Split View。** 左侧栏有三个窗格：上栏和中栏各有自己的一级文件夹（分组由团队设置 `switcher` 决定），下栏是智能体区，每栏只有一行文件夹图标和操作按钮；成员根目录（`团队`）按 Orbit Collab 的绑定展开成员自己的文件夹，名称以日期开头的项目按从新到旧排列（`newestFirst`）；不论哪一类，以匹配的最后一行为准）仍属于原来的区和文件夹，不出现在列表中，由标题栏的两个按钮打开各自的视图。API 版本为 3，新增 `kindOf(path)`；历史记录仍使用类型 `fold`。Identity 中两条提到 Split Explorer 的界面文字改为 Orbit Split View（[Orbit Split View in the suite](CONTRACT.md#orbit-split-view-in-the-suite)，英文；见 Orbit Split View 的更新日志）。
 - **Obsidian 1.15 下的 Diagrams。** Obsidian 1.15 改用 Pele 而不是 Mermaid 绘制图表；Diagrams 用 CSS 让它们沿用 Mermaid 版本的 Orbit 主题，自己绘制热力图，缩放按钮只在悬停时显示（见 Diagrams 的更新日志）。
+- **存储根目录两种拼写都可以（0.1.0-dev.4）。** 布局 2 的根目录可以是 `collaboration/` 或 `Collaboration/`：TeamHub 重组的第 2 阶段用只改大小写的重命名改名，某台设备的磁盘上可能暂时保留旧拼写。`store-layout.js` 采用仓库根目录下对应子文件夹的拼写（`resolveStoreRoot`、`followRoot`；没有时为 `collaboration`），比较存储路径的第一段时不区分大小写（`within`、`canonicalPath`、`spelledLike`），并像跟随标记文件一样跟随根目录的重命名。`MARKER` 现在是读取时计算的属性（`markerPath()`），`layoutAt(adapter, names?)` 接受根目录的子项名称。代码不会重命名这个文件夹，`store.json` 的格式不变。Git 动态按提交时的拼写读取事件和管理员回执的路径（[Store layouts](CONTRACT.md#store-layouts)，英文）。
+- **智能体文件夹的名称（0.1.0-dev.4）。** 新的 `vault-paths.js` 认识 TeamHub 首字母大写的智能体文件夹（`Attachments/`、`Collaboration/`、`Guides/`、`Memory/`、`Templates/`、`Tools/`）及其旧名称，并向仓库查询实际存在的拼写。Identity 和 Notify 在 `Tools/obsidian/` 或 `tools/obsidian/` 中读取 `sync.json`。范围中指向智能体文件夹的条目（例如 `tools`）也排除另一种拼写（`Tools/`），默认范围同时列出两种拼写（[Agent folder names](CONTRACT.md#agent-folder-names)，英文）。
+- **存储中的诊断记录（0.1.0-dev.4）。** 新的 `diagnostics.js`：每个 Obsidian 应用有一个汇集器（`app.orbitDiagnostics`，版本 1），以 JSON 对象收集所有套件插件的错误、警告和慢操作，从不包含笔记文本。存储和设备确定后，由 Identity 为它提供写入器：记录追加到 `<存储>/log/diagnostics/<YYYY-MM>/<账号>--<设备>.jsonl`（布局 1：`diagnostics/<YYYY-MM>/`），每个文件只有一个写入者，一台设备的文件每月写到 4 MiB 后不再增长。日志加载、工作区扫描、历史加载、每条 Git 命令（`git.<命令>`）、后台失败、看板重绘和 Notify 刷新都会报告给它；重复出现的失败只记录一次（[Diagnostics](CONTRACT.md#diagnostics)，英文）。
+- **存储目录（0.1.0-dev.4）。** 新的 `store-catalog.js`：`<存储>/catalog.json` 列出存储中的每个位置，包括路径、格式、格式版本、写入者、保留方式、是否经 Git 共享以及内容，并列出设备本地的文件。维护者的设备在内容不同时写入它；其中不含时间（[Store catalog](CONTRACT.md#store-catalog)，英文）。
+- **桥接请求（0.1.0-dev.4）。** Identity 响应 `diagnostics.recent`、`diagnostics.stats`、`diagnostics.flush` 和 `store.catalog`（[agent interface](CONTRACT.md#agent-querywrite-interface)，英文）。
+- **索引快照留在本设备（0.1.0-dev.4）。** Identity 的索引快照（每位成员约 0.5 MB）以前在每次观察后重写 `state/index/<账号>.json`，并推送给每位成员：TeamHub 两天内因此产生 276 个提交。现在它以紧凑 JSON 保存在 `<配置目录>/plugins/orbit-identity/index/<账号>.json`。共享文件不再写入；只有当它更新时才作为基线读取，因为同一账号另一台设备上的旧版本可能仍在写入它（[index snapshots](CONTRACT.md#index-snapshots-and-observation-history)，英文）。
+- **历史只记录变化的部分（0.1.0-dev.4）。** 对已变化条目的观察只保留条目 ID 和变化的字段（前后两侧都是），记录带有 `changes: "fields"`；新出现或离开的条目仍保留完整投影。与该账号对此条目的最新记录相同的变化不会再写一次。读取方只比较两侧都有的字段，因此所有版本都能读取这些记录。`history-store.js` 新增 `changedPair`、`sameChange` 和 `HistoryStore#latest`，`HistoryStore(adapter, {cache, logger})` 把条目保存在设备本地的缓存（`history-entries.json`）中，因此每次会话只读取尚未见过的历史文件。
+- **按事件刷新（0.1.0-dev.4）。** Identity 不再每 5 秒列出一次日志、团队和设备文件。存储文件事件每到一批就刷新一次（第一个事件后 400 毫秒；刷新进行中到达的事件会在其后再触发一次），Git HEAD 移动时也会刷新。保留 60 秒一次的轮询作为后备，窗口隐藏时停止。`watchHead` 现在是每个仓库共享的一个轮询器（`globalThis.__orbitHeadWatchers1`），供 Identity、Comments 和 Notify 使用，窗口隐藏时停止。
+- **合并重绘（0.1.0-dev.4）。** 新的 `schedule.js`（`frameBatched`）：一次变化会触发多个事件，看板视图和决策卡片对它们只在每个动画帧重绘一次。
+- **开发版的更新待办（0.1.0-dev.4）。** `build` 以 `-dev` 或 `-dev.N` 结尾的发布记录，在本设备的 Identity 运行该构建或更新的构建后即完成（`api.build`，格式为 `<版本>+<BUILD>`；本构建为 `0.0.9+2026.11.09-dev.4`）。更早的版本只比较 `plugins`，因此 0.1.0-dev.4 的记录是 `orbit-collab-v0.0.10.json`（[release records](CONTRACT.md#release-records)，英文）。
+- **测量结果（0.1.0-dev.4）。** 在一个隔离的 Obsidian 1.15 会话中、使用 TeamHub 存储的副本测得：加载后的 JavaScript 堆小 4–10%，拉取 50 个事件少用约 12% 的渲染进程时间，Notify 滚动时最慢的一帧从 17 毫秒降到 9 毫秒。加载和首次渲染耗时不变；构建包增大 2.8%。
+- **Orbit Sync 保护维护者的文件夹，空闲时开销更低（0.1.0-dev.4）。** `<Tools>/obsidian/protection.json` 列出只由维护者修改的路径；在成员的设备上，Orbit Sync 把对它们的修改另存，而不是提交。空闲设备启动的 Git 进程少得多，仅存储状态的变化最多等 60 秒合成一个提交，诊断文件按行取并集合并（见 Orbit Sync 的更新日志和 [Orbit Sync](CONTRACT.md#orbit-sync)，英文）。
+- **Orbit Split View：按标签识别日志、统一视图、“移动到…”和一级文件夹保护（0.1.0-dev.4）**（见其更新日志和 [Orbit Split View in the suite](CONTRACT.md#orbit-split-view-in-the-suite)，英文）。
+- **Diagrams 和 Tweet Card 做更少的工作（0.1.0-dev.4）。** 使用 Pele 时，Diagrams 只在图表接近可见区域时才绘制，并复用 Mermaid 的绘制结果；Tweet Card 在实时预览中只读取候选行，在阅读视图中只在卡片接近可见区域时才获取未缓存的帖子（见它们的更新日志）。
 
 ## 0.0.9 — 2026-10-29
 「Feature 3」轮：看板所有页签默认“与我相关”，提及和讨论默认折叠并按最新通知或评论排序；同步时通知列表不再抽动；团队维护者成为管理员；成员可以保留自己的外观；待办卡片可以直接处理任务、投票和审阅，未结束的决策都有待办。

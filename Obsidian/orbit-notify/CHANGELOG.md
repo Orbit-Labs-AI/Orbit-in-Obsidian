@@ -3,13 +3,17 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released).
+Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development build 0.1.0-dev.4).
 
 - **Admin changes reach the owner.** A change an admin wrote in the owner's name counts as the admin's: the owner is notified, the admin is not.
 - **Submitted tasks wait for acceptance.** A task submitted for acceptance (in review) no longer reminds its assignees of the deadline; its owner gets one to-do, "Task … waits for your acceptance", whose Complete accepts it, and the assignees' earlier to-dos end as Submitted for acceptance.
 - **Agent work is marked.** Rows from commits with an `Assisted-by` trailer, and agent pages waiting for review, show the sender as "Name (Agent)" in cards, rows and banners.
 - **Ended votes are news.** "Voting has ended" moved from To-do to Activity → Updates, since there is nothing to do; the To-do count no longer includes it.
 - **No flash of old mentions after a start or update.** Mention reminders no longer show in Activity as unread before the activity feed's first run and the reader's marks have loaded.
+- **Rows open while a note has a selection (0.1.0-dev.4).** Selected text anywhere, for example in the note, blocked every row's click; now only a selection inside the row counts. A press on a row holds the panel's redraw back until the click, so a redraw after a pull no longer swallows the click.
+- **The inbox redraws only while shown (0.1.0-dev.4).** A collapsed sidebar, a tab behind another or a hidden window redraws once it shows again.
+- **Update to-dos for development builds (0.1.0-dev.4).** An update to-do for a development build (a release record whose `build` ends in `-dev` or `-dev.N`) is done once this device runs that build or a later one, as Orbit Identity's `api.build` reports.
+- **One Git head watcher and diagnostics (0.1.0-dev.4).** Notify shares the vault's Git head watcher with Identity and Comments, reads the maintainers from `Tools/obsidian/sync.json` or `tools/obsidian/sync.json`, and reports slow refreshes (`notify.refresh`) and new failures (`notify.failed`) to the suite's diagnostics.
 
 ## 0.0.8 — 2026-10-29
 Released with Orbit Collab 0.0.9. Round "Feature 3": the list holds still during syncs, To-do cards act on tasks, votes and reviews, and review cards show their real state and round.

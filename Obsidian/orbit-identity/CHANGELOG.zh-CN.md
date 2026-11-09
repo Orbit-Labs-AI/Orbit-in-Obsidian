@@ -3,13 +3,19 @@
 [English](CHANGELOG.md) | 简体中文
 
 ## Unreleased
-面向 Orbit Collab 0.1.0（尚未发布）。开发版在设备记录中的构建号为 `<版本>+<日期>-dev`。
+面向 Orbit Collab 0.1.0（尚未发布；以开发版 0.1.0-dev.4 安装在 TeamHub）。开发版在设备记录中的构建号为 `<版本>+<日期>-dev[.N]`；本构建为 `0.0.9+2026.11.09-dev.4`。
 
 - **成员文件夹放在仓库指定的位置。** 团队设置 **成员根目录**（`memberRoot`，默认 `团队/成员与分工`）和 **周报文件夹**（`weeklyFolder`，默认 `团队/进展汇报/周报/{name}`）决定缺少的成员文件夹建在哪里。已有的文件夹无论被移到哪里都按绑定找到，归属记录随之更新；不会在旧位置重新创建。任何 `<别名> (@<账号>)` 文件夹中的任务列表和个人看板都在范围内。
 - **任务时间与顺序。** 新的成员任务记录 `createdAt`、`createdBy`、`updatedAt` 和 `updatedBy`，每次通过 Orbit 修改都会更新后两项；新任务和状态变更后的任务放在 `任务与待办.md` 中所在分组的最上方；`workspace.query` 新的在前；备用的 **我的提醒** 先列逾期项，再按截止日期排列，与 Orbit Notify 的待办顺序一致。
 - **正文宽度。** 状态栏滑块设置本机笔记的显示宽度（0–100：700 px 加每级 10 px，通过 Obsidian 的“缩减栏宽”生效），点击数值恢复为团队默认值。每台设备在本地存储（`orbit-identity-text-width`）中保存自己的宽度，不进入 Git。团队设置 `textWidthSlider`、`textWidthDefault`（默认 0，不改变任何人的排版）和 `textWidthSliderLength` 控制滑块和默认值，笔记属性 `editor-width` 让显示该笔记的窗格使用自己的宽度。命令：加宽正文、收窄正文、恢复默认正文宽度。灵感来自 MugishoMp 的 Editor Width Slider（MIT）。
 - **管理员无需等待。** 管理员可以立即修改他人的评论和决策：`api.adminReadiness()` 始终返回就绪，团队设置不再列出阻碍管理员的成员。
 - **验收提醒。** 任务处于待验收时，`reminders.list` 给任务所有者一条 `assignment` 提醒（“等待你验收”），不再提醒执行人；页面审阅和复审提醒带 `agent: true`。
+- **供智能体读取的诊断记录（0.1.0-dev.4）。** 存储和设备确定后，Identity 把套件的诊断记录（所有 Orbit 插件的错误、警告和慢操作，从不包含笔记文本）写入 `<存储>/log/diagnostics/<YYYY-MM>/<账号>--<设备>.jsonl`；每台设备只写自己的文件，每月写到 4 MiB 后不再增长。桥接请求 `diagnostics.recent`、`diagnostics.stats` 和 `diagnostics.flush` 在本设备上读取和写入这些记录。
+- **存储目录（0.1.0-dev.4）。** 在维护者的设备上，Identity 维护 `<存储>/catalog.json`，即供智能体使用的存储位置总表，只在内容变化时写入。请求 `store.catalog` 返回它。
+- **`api.build`（0.1.0-dev.4）。** API 给出本设备运行的套件构建 `<版本>+<BUILD>`，与设备记录相同。Orbit Notify 用它完成开发版的更新待办。
+- **索引产生的提交更少（0.1.0-dev.4）。** 索引快照保留在本设备（Identity 插件文件夹中的 `index/<账号>.json`），不再写入 `state/index/<账号>.json`；以前每次观察都会重写那个文件，再经 Git 发给每位成员。对已变化条目的历史观察只保留变化的字段，同一账号的另一台设备已记录的变化不再重复写入。设备本地的缓存（`history-entries.json`）让每次会话只读取新的历史文件。
+- **有变化时刷新，不再每 5 秒刷新（0.1.0-dev.4）。** 存储文件变化时（每批一次）和 Git HEAD 移动时，Identity 会刷新；另有 60 秒一次的后备轮询，窗口隐藏时停止。它与 Comments 和 Notify 共用一个 Git HEAD 监视器。刷新进行中到达的存储事件会再触发一次刷新。
+- **重命名的智能体文件夹（0.1.0-dev.4）。** 团队文件从 `Tools/obsidian/sync.json` 或 `tools/obsidian/sync.json` 读取，存储可以是 `Collaboration/` 或 `collaboration/`，存储相关的提示使用仓库实际的拼写。
 
 ## 0.0.9 — 2026-10-29
 携带 Orbit Collab 0.0.9：设备记录写明套件构建 `0.0.9+2026.10.29`。「Feature 3」轮：管理员身份，以及每个未结束决策的待办。

@@ -127,7 +127,7 @@ Agent `document.create` 接受 `content` 中的 frontmatter，保留明确的规
 
 **Settings → Orbit Identity** 顶部的横幅显示当前身份或问题，下面的设置分为**身份**、**新笔记**、**提醒**和**隐私**几组。**刷新身份**、**身份与成员**和**编辑我的别名**按钮立即生效。下表中保存的偏好只有在设置页末尾的**保存设置**（Save settings）一行点击**保存**后才生效；保存前该行显示“有未保存的更改。”，保存后显示“设置已保存。”，出错时也在该行显示。
 
-当 [Orbit Sync](../orbit-sync/README.zh-CN.md) 共享 Obsidian 配置（`tools/obsidian/sync.json`）时，这些偏好是**团队设置**：维护者的设置写入每位成员的 `data.json`，Identity 通过 `onExternalSettingsChange` 立即应用，无需重新加载（语言变化时重新注册命令，并触发 `orbit-language:changed` 和 `orbit-identity:preferences`；排除文件夹变化时重新扫描）。已打开且没有改动的设置页会显示新值；有未保存改动时保留草稿，并提示团队设置已变化。共享的值无效时继续使用当前设置，并显示为状态问题。在成员设备上，若 Orbit Sync 管理这些设置且只有维护者可以修改（Orbit Sync 的 `api.teamSettings("orbit-identity")`），设置页显示“团队设置 · 由 @… 统一管理”，并禁用共享的控件；策略保留在本机的键仍可修改。没有 Orbit Sync 时，这些设置只保存在本机：
+当 [Orbit Sync](../orbit-sync/README.zh-CN.md) 共享 Obsidian 配置（`Tools/obsidian/sync.json`（或 `tools/…`））时，这些偏好是**团队设置**：维护者的设置写入每位成员的 `data.json`，Identity 通过 `onExternalSettingsChange` 立即应用，无需重新加载（语言变化时重新注册命令，并触发 `orbit-language:changed` 和 `orbit-identity:preferences`；排除文件夹变化时重新扫描）。已打开且没有改动的设置页会显示新值；有未保存改动时保留草稿，并提示团队设置已变化。共享的值无效时继续使用当前设置，并显示为状态问题。在成员设备上，若 Orbit Sync 管理这些设置且只有维护者可以修改（Orbit Sync 的 `api.teamSettings("orbit-identity")`），设置页显示“团队设置 · 由 @… 统一管理”，并禁用共享的控件；策略保留在本机的键仍可修改。没有 Orbit Sync 时，这些设置只保存在本机：
 
 | `data.json` 字段 | 默认值 | 含义 |
 | --- | --- | --- |
@@ -223,7 +223,7 @@ Agent 撰写、等待审阅的页面在 front matter 中带有 `origin: agent` �
 
 ## 管理员
 
-团队的维护者就是**管理员**（TeamHub 中为 `yhyfhgs`）：Orbit Sync 统一管理 Identity 设置时取它验证过的名单，否则取 `tools/obsidian/sync.json` 的 `maintainers`，都没有则没有管理员。Orbit Sync 的团队设置或这个文件变化时，Identity 会重新读取名单。
+团队的维护者就是**管理员**（TeamHub 中为 `yhyfhgs`）：Orbit Sync 统一管理 Identity 设置时取它验证过的名单，否则取 `Tools/obsidian/sync.json`（或 `tools/…`） 的 `maintainers`，都没有则没有管理员。Orbit Sync 的团队设置或这个文件变化时，Identity 会重新读取名单。
 
 - **管理员可以做什么。** 修改其他成员的任务、文档（包括用 `orbit_permission: owner` 或 `participants` 保护的笔记）及其权限和编辑者；解决或重新打开其他成员的评论讨论（但不改动他们的文字）；修改其他成员的决策；归档、恢复和删除其他成员的决策，并撤销任何人的删除。成员卡片、投票和表态仍只属于本人。和 Orbit 的其他权限一样，这是协作约定，不是访问控制。
 - **等待 0.0.9。** 0.0.9 之前的版本读不了管理员对他人评论或决策（以及他人旧式日志任务的权限）的修改，所以这类修改要等每位成员都有一台设备用上 Orbit Collab 0.0.9 或更高版本，且最近 30 天内没有设备记录旧版本（保持更新的成员不会再次等待）。修改成员任务文档和其他笔记、归档和删除无需等待。
