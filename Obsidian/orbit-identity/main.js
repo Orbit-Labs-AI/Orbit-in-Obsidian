@@ -61,7 +61,7 @@ const CAPACITY_WARNINGS = Object.freeze({
 // This device's readiness record names its build: the manifest version plus this constant. Bump it with every release,
 // so each device announces a new build once. A development build installed between releases ends in "-dev", so device
 // records tell it apart from the release whose versions it still carries.
-const BUILD = "2026.10.30-dev.3";
+const BUILD = "2026.11.09-dev";
 // The random ID of this device, per vault, in Obsidian's local storage: never in data.json (written only by Save in the
 // settings), Git or sync, so two devices never share it.
 const DEVICE_KEY = "orbit-identity-device";
@@ -14866,9 +14866,14 @@ class WorkspaceService {
       if (live.source.personal) {
         assertCanEdit(this.documentSnapshot(file.path, raw), writer);
         // Any write of the task also stores the current paths of documents that moved since (the patch's own win).
-        // Every write through Orbit also records when and by whom the task last changed (0.1.0).
-        const write = { ...(this.staleRelations(live.values, this.metaHints(live.source.text, file.path)) || {}), ...patch, updatedAt: new Date().toISOString(), updatedBy: writer };
-        const next = updatePersonalTask(raw, record.id, write, this.taskContext(file.path, { ...live.values, ...write }));
+        // A write that changes the task also records when and by whom it last changed (0.1.0); a write that changes
+        // nothing leaves the note byte for byte, so repeated updates stay deterministic and never churn the file.
+        const base = { ...(this.staleRelations(live.values, this.metaHints(live.source.text, file.path)) || {}), ...patch };
+        let next = updatePersonalTask(raw, record.id, base, this.taskContext(file.path, { ...live.values, ...base }));
+        if (next !== raw) {
+          const write = { ...base, updatedAt: new Date().toISOString(), updatedBy: writer };
+          next = updatePersonalTask(raw, record.id, write, this.taskContext(file.path, { ...live.values, ...write }));
+        }
         if (Buffer.byteLength(next, "utf8") > this.scope.maxFileBytes) throw new Error("Member task note exceeds 1 MiB.");
         scanMarkdown(file.path, next, parseYaml, this.members()); return next;
       }
