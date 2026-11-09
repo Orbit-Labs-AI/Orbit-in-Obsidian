@@ -172,9 +172,14 @@ function movesOf(commits) {
   return moves;
 }
 
+// The logger of the plugin whose bundle holds this copy of the module (every plugin bundles its own copy).
+let gitLogger = null;
+function useGitLogger(logger) { gitLogger = logger || null; }
 class GitHistory {
-  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576 } = {}) {
-    this.root = root; this.gitPath = gitPath; this.execFile = execFile; this.spawn = spawn;
+  // `logger` (diagnostics.js; by default the one this bundle set with useGitLogger) times each Git command (perf
+  // "git.<command>") and records failures.
+  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576, logger = gitLogger } = {}) {
+    this.root = root; this.gitPath = gitPath; this.execFile = execFile; this.spawn = spawn; this.logger = logger;
     this.timeout = Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 15000;
     this.maxBlob = Number.isSafeInteger(maxBlob) && maxBlob >= 0 ? maxBlob : 1048576;
     this.children = new Set(); this.disposed = false;
@@ -189,8 +194,13 @@ class GitHistory {
     return new Promise((resolve, reject) => {
       try { this.ready(); } catch (error) { reject(error); return; }
       let child = null;
+      const started = Date.now();
       const done = (error, stdout, stderr) => {
         if (child) this.children.delete(child);
+        if (this.logger) {
+          this.logger.perf?.(`git.${args[0]}`, Date.now() - started);
+          if (error && !(Number.isInteger(error.code) && codes.includes(error.code)) && !this.disposed) this.logger.warn?.("git.failed", { command: args[0], code: error.code ?? null, signal: error.signal ?? null });
+        }
         if (this.disposed) return reject(disposedError());
         const output = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? ""));
         if (!error) return resolve({ code: 0, stdout: output });
@@ -463,9 +473,26 @@ async function gitBinary(app) {
   } catch { return "git"; }
 }
 
+// Watches the repository's HEAD and current branch ref and calls onChange when either moves. One poller per repository
+// serves every plugin of the app (0.1.0: Identity's moves, Comments and Notify each watched on their own before): it lives
+// on globalThis under a versioned key, and the last unsubscribe stops it. While the window is hidden (document.hidden)
+// it does not poll; it checks at once when the window shows again. Returns the unsubscribe function.
+const HEAD_WATCHERS = "__orbitHeadWatchers1";
 function watchHead({ root, fs: files = fs, interval = 2000, onChange }) {
+  const period = Number.isFinite(interval) && interval >= 100 ? interval : 2000;
+  // A custom fs (tests) gets a watcher of its own.
+  const shared = files === fs ? (globalThis[HEAD_WATCHERS] ||= new Map()) : null;
+  let watcher = shared?.get(root);
+  if (!watcher) {
+    watcher = headPoller({ root, files, interval: period, onStop: () => shared?.delete(root) });
+    shared?.set(root, watcher);
+  }
+  return watcher.subscribe(onChange, period);
+}
+function headPoller({ root, files, interval, onStop }) {
   const io = files.promises || { stat: async file => files.statSync(file), readFile: async (file, encoding) => files.readFileSync(file, encoding) };
-  let stopped = false, busy = false, last = null;
+  let stopped = false, busy = false, last = null, timer = null, period = interval;
+  const subscribers = new Set();
   const read = async file => { try { return await io.readFile(file, "utf8"); } catch { return null; } };
   const stat = async file => { try { const info = await io.stat(file); return `${info.mtimeMs}:${info.size}`; } catch { return "-"; } };
   const gitDir = async () => {
@@ -479,27 +506,49 @@ function watchHead({ root, fs: files = fs, interval = 2000, onChange }) {
   const signature = async () => {
     const dir = await gitDir();
     if (!dir) return "none";
-    const common = await read(paths.join(dir, "commondir")), shared = common?.trim() ? paths.resolve(dir, common.trim()) : dir;
+    const common = await read(paths.join(dir, "commondir")), sharedDir = common?.trim() ? paths.resolve(dir, common.trim()) : dir;
     const headFile = paths.join(dir, "HEAD"), head = await read(headFile), ref = /^ref:\s*(\S+)\s*$/.exec(head || "")?.[1];
     const parts = [dir, await stat(headFile), head];
-    if (ref && safeRef(ref)) for (const folder of new Set([dir, shared])) { const file = paths.join(folder, ...ref.split("/")); parts.push(await stat(file), await read(file)); }
-    parts.push(await stat(paths.join(shared, "packed-refs")), await stat(paths.join(shared, "reftable", "tables.list")));
+    if (ref && safeRef(ref)) for (const folder of new Set([dir, sharedDir])) { const file = paths.join(folder, ...ref.split("/")); parts.push(await stat(file), await read(file)); }
+    parts.push(await stat(paths.join(sharedDir, "packed-refs")), await stat(paths.join(sharedDir, "reftable", "tables.list")));
     return JSON.stringify(parts);
   };
+  const hidden = () => { try { return typeof document !== "undefined" && document.hidden === true && last !== null; } catch { return false; } };
   const tick = async () => {
-    if (busy || stopped) return;
+    if (busy || stopped || hidden()) return;
     busy = true;
     try {
       const next = await signature();
       if (stopped) return;
       const changed = last !== null && next !== last; last = next;
-      if (changed) { try { const result = onChange?.(); if (typeof result?.catch === "function") result.catch(() => {}); } catch { /* The watcher never throws. */ } }
+      if (changed) for (const listener of [...subscribers]) {
+        try { const result = listener?.(); if (typeof result?.catch === "function") result.catch(() => {}); } catch { /* The watcher never throws. */ }
+      }
     } catch { /* The watcher never throws. */ } finally { busy = false; }
   };
-  const timer = setInterval(() => { void tick(); }, Number.isFinite(interval) && interval >= 100 ? interval : 2000);
-  timer?.unref?.();
+  const visible = () => { try { if (!document.hidden) void tick(); } catch { /* No document. */ } };
+  const start = () => {
+    if (timer) clearInterval(timer);
+    timer = setInterval(() => { void tick(); }, period);
+    timer?.unref?.();
+  };
+  try { if (typeof document !== "undefined") document.addEventListener("visibilitychange", visible); } catch { /* No document. */ }
+  start();
   void tick();
-  return () => { stopped = true; clearInterval(timer); };
+  return {
+    subscribe(listener, wanted) {
+      subscribers.add(listener);
+      if (wanted < period) { period = wanted; start(); }
+      let done = false;
+      return () => {
+        if (done) return;
+        done = true; subscribers.delete(listener);
+        if (subscribers.size) return;
+        stopped = true; clearInterval(timer); onStop?.();
+        try { if (typeof document !== "undefined") document.removeEventListener("visibilitychange", visible); } catch { /* No document. */ }
+      };
+    },
+  };
 }
 
-module.exports = { GitHistory, gitBinary, watchHead, movesOf, parseRawLog, RENAME_LIMIT };
+module.exports = { GitHistory, gitBinary, useGitLogger, watchHead, movesOf, parseRawLog, RENAME_LIMIT };

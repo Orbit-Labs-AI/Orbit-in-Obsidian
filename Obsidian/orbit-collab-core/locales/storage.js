@@ -30,6 +30,7 @@ module.exports = {
   "{members} still run an older Orbit build, which reads only {path}. Until they update, their Orbit shows none of the moved records and writes new ones into the old folder.": "{members} 仍在使用旧版 Orbit，它只读取 {path}。在他们升级之前，他们的 Orbit 看不到已迁移的记录，并会把新记录写入旧文件夹。",
   "Ask them to update Orbit first; each name turns ready once its device runs 0.0.6.": "请先让他们升级 Orbit；设备运行 0.0.6 后，对应成员会显示为已就绪。",
   "store.migrate takes only force (true or false).": "store.migrate 只接受 force（true 或 false）。",
+  "diagnostics.recent takes limit, level, plugin, event and since.": "diagnostics.recent 只接受 limit、level、plugin、event 和 since。",
   "The store is already moving. Please wait.": "存储正在迁移，请稍候。",
   "The shared records are already in {path}.": "共享记录已经位于 {path}。",
   "Fix the collaboration journal's diagnostics before moving the store.": "请先修复协作日志的诊断问题，再迁移存储。",

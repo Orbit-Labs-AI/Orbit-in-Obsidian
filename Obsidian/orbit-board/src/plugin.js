@@ -6,6 +6,8 @@ const { mentions } = require("../../orbit-collab-core/markdown");
 const permissions = require("../../orbit-collab-core/permissions");
 const { canEdit, PERMISSIONS } = permissions;
 const { t, configureI18n } = require("../../orbit-collab-core/i18n");
+const { createLogger } = require("../../orbit-collab-core/diagnostics");
+const { frameBatched } = require("../../orbit-collab-core/schedule");
 const { STATUSES, PRIORITIES, safeNotePath, validLogin } = require("./core");
 // Some of these names are used only by the test suffixes appended to this file; keep them in scope.
 const {
@@ -735,6 +737,7 @@ function statusView(plugin, control) {
 
 class OrbitBoardPlugin extends Plugin {
   async onload() {
+    this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-board", build: this.manifest?.version });
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
     // Admins (Identity 0.0.9+) pass the owner-only checks; an older permissions module has no resolver to set.
     permissions.configurePermissions?.({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
@@ -912,11 +915,18 @@ class OrbitBoardPlugin extends Plugin {
     return () => this.subscribers.delete(callback);
   }
 
-  // Subscribers run on every background refresh, so failures are logged and shown inline, never as toasts.
+  // Subscribers run on every background refresh, so failures are logged and shown inline, never as toasts. One change
+  // fires several workspace events; views redraw once per animation frame for all of them (0.1.0).
   notify() {
+    (this.notifySoon ||= frameBatched(() => this.notifyNow()))();
+  }
+  notifyNow() {
+    if (!this.active) return;
+    const span = this.logger?.span("board.render", { views: this.subscribers?.size || 0 });
     for (const callback of this.subscribers || []) {
-      try { callback(); } catch (error) { console.error("orbit-board: subscriber failed", error); }
+      try { callback(); } catch (error) { console.error("orbit-board: subscriber failed", error); this.logger?.error("board.render-failed", error); }
     }
+    span?.end();
   }
 
   // Errors of actions started inside a Board view go to that view's status line; other callers keep a Notice.
@@ -1131,6 +1141,8 @@ class OrbitBoardPlugin extends Plugin {
 
   onunload() {
     this.active = false;
+    this.notifySoon?.cancel();
+    void this.logger?.dispose().catch(() => {});
     clearTimeout(this.reviewTimer);
     this.api = undefined;
     this.dragged = null;

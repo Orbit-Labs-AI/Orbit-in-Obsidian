@@ -61,7 +61,9 @@ test("candidate scanning does not rewrite source Markdown", async () => {
   const raw = "Discuss @bob.\n\n#decision Choose @alice"; const f = fixture({ "Notes/a.md": raw }); await f.service.scan();
   assert.equal(f.files.get("Notes/a.md"), raw); assert.equal(f.writes.includes("Notes/a.md"), false);
   assert.equal(f.service.query({ member: "bob", kind: "mention" }).length, 1);
-  assert.ok(f.files.has("Agent/collaboration/index/alice.json"));
+  // The index snapshot is device-local from 0.1.0; the shared index/ copy is no longer written.
+  assert.ok(f.files.has(".obsidian/plugins/orbit-identity/index/alice.json"));
+  assert.equal(f.files.has("Agent/collaboration/index/alice.json"), false);
 });
 test("title edits preserve inline status, assignees and an existing block reference", () => {
   const raw = "- [ ] Review @bob <!-- orbit-status:in-review --> ^existing";

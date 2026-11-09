@@ -2,6 +2,8 @@
 
 const { Plugin, Modal, Component, MarkdownView, MarkdownRenderer, MarkdownRenderChild, Notice, EditorSuggest, TFile, Scope, Menu, setIcon } = require("obsidian");
 const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
+const { createLogger } = require("../../orbit-collab-core/diagnostics");
+const { frameBatched } = require("../../orbit-collab-core/schedule");
 // Admins (Identity 0.0.9) pass the bundle's edit checks; builds of the core before 0.0.9 have no resolver to configure.
 const permissions = require("../../orbit-collab-core/permissions");
 const { adminAccess, manages } = require("./admin");
@@ -661,8 +663,11 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.root?.remove();
     });
     this.buildShell();
+    // One change fires several of these events: the card redraws once per animation frame for all of them (0.1.0).
+    const soon = this.refreshSoon = frameBatched(() => this.refresh(), () => this.root?.ownerDocument?.defaultView);
+    this.register(() => soon.cancel());
     for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-language:changed", "orbit-reviews:changed", "orbit-identity:lifecycle", "layout-change"]) {
-      this.registerEvent(this.plugin.app.workspace.on(event, () => this.refresh()));
+      this.registerEvent(this.plugin.app.workspace.on(event, soon));
     }
     // A review decision shows its page's state, which changes with the page's front matter.
     const cache = this.plugin.app.metadataCache;
@@ -2584,8 +2589,10 @@ class DecisionCardChild extends MarkdownRenderChild {
       for (const node of [this.root, this.missingEl, this.discussionEl]) node?.remove();
     });
     this.buildShell();
+    const soon = this.refreshSoon = frameBatched(() => this.refresh(), () => this.root?.ownerDocument?.defaultView);
+    this.register(() => soon.cancel());
     for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-language:changed", "orbit-identity:lifecycle"]) {
-      this.registerEvent(this.plugin.app.workspace.on(event, () => this.refresh()));
+      this.registerEvent(this.plugin.app.workspace.on(event, soon));
     }
     this.refresh();
   }
@@ -3569,6 +3576,7 @@ class CreatedModal extends Modal {
 
 module.exports = class OrbitDecisionsPlugin extends Plugin {
   onload() {
+    this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-decisions", build: this.manifest?.version });
     if (typeof permissions.configurePermissions === "function") permissions.configurePermissions({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
     this.active = true;
@@ -4369,6 +4377,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
 
   onunload() {
     this.active = false;
+    void this.logger?.dispose().catch(() => {});
     this.api = undefined;
     this.homes?.dispose();
     openQuickVote()?.close();
