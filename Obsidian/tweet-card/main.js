@@ -31,6 +31,21 @@ const TIMEOUT = 15e3;
 // Plugins of the Orbit collaboration suite that this one follows when they run.
 const IDENTITY_PLUGIN = 'orbit-identity';
 const SYNC_PLUGIN = 'orbit-sync';
+// Performance (Orbit Collab 0.1.0).
+const NEAR_VIEW = '600px 0px';     // Reading view: an uncached post is fetched when its card comes this close to view
+const SLOW_FETCH = 3000;           // ms; slower post requests are reported to the suite's diagnostics
+const SAVE_IDLE = 5000;            // ms; the cache is written when the app is idle, at the latest this long after
+
+// The suite's diagnostics sink (Orbit Collab 0.1.0), when a suite plugin created it: errors and slow requests, never
+// note text or post contents. Without the sink nothing is recorded.
+function diagnose(plugin, level, event, ms, data) {
+  const sink = plugin?.app?.orbitDiagnostics;
+  if (!sink || sink.version !== 1 || typeof sink.push !== 'function') return;
+  try {
+    if (!plugin.diagnosticsAttached) { sink.attach?.(plugin.manifest?.id || 'orbit-tweet-card'); plugin.diagnosticsAttached = sink; }
+    sink.push({ plugin: plugin.manifest?.id || 'orbit-tweet-card', build: plugin.manifest?.version, level, event, ms, data });
+  } catch (_) { /* diagnostics never break cards */ }
+}
 
 /* ---------- Settings ---------- */
 
@@ -572,7 +587,7 @@ class PostStore {
 
   load(id) {
     if (this.loading.has(id)) return this.loading.get(id);
-    const job = this.schedule(() => fetchPost(id))
+    const job = this.schedule(() => this.timed(fetchPost, id))
       .then((result) => {
         if (result.state === 'ok') {
           this.posts.set(id, { post: result.post, fetched: Date.now(), used: Date.now() });
@@ -592,6 +607,19 @@ class PostStore {
       .finally(() => this.loading.delete(id));
     this.loading.set(id, job);
     return job;
+  }
+
+  // Runs one request; `report` (set by the plugin) hears how long it took and how it ended, without the post.
+  async timed(fetch, id) {
+    const started = Date.now();
+    try {
+      const result = await fetch(id);
+      this.report?.(Date.now() - started, result.state);
+      return result;
+    } catch (error) {
+      this.report?.(Date.now() - started, 'error', error);
+      throw error;
+    }
   }
 
   schedule(task) {
@@ -1048,6 +1076,7 @@ function applyStyle(doc, settings) {
 /* ---------- Live Preview ---------- */
 
 const refreshCards = StateEffect.define();
+const STATUS_HINT = /\/status/i;
 const CODE_NODE = /codeblock|inline-code|math|comment|frontmatter/i;
 
 function insideCode(tree, pos) {
@@ -1070,6 +1099,11 @@ class CardWidget extends WidgetType {
     return other.id === this.id && other.epoch === this.epoch;
   }
 
+  // The card's last measured height, so the editor places lines below an off-screen card without measuring it.
+  get estimatedHeight() {
+    return this.plugin.heights.get(this.id) ?? -1;
+  }
+
   toDOM(view) {
     const host = createDiv({ cls: 'tweet-card-host tweet-card-host--editor' });
     // Clicking the card body (not a link, control or media) moves the cursor onto
@@ -1081,44 +1115,79 @@ class CardWidget extends WidgetType {
       view.dispatch({ selection: { anchor: line.to } });
       view.focus();
     });
-    this.plugin.mount(host, this.id, this.url, () => { if (host.isConnected) view.requestMeasure(); }, true);
+    const id = this.id, heights = this.plugin.heights;
+    this.plugin.mount(host, id, this.url, () => {
+      if (!host.isConnected) return;
+      view.requestMeasure({ key: host, read: () => host.offsetHeight, write: (height) => {
+        if (!(height > 0)) return;
+        heights.delete(id);
+        heights.set(id, height);
+        if (heights.size > 500) heights.delete(heights.keys().next().value);
+      } });
+    }, true);
     return host;
   }
 }
 
+// Which of the card lines the selection touches, as a key: a cursor move that changes none of them keeps the
+// decorations as they are.
+function editingKey(state, lines) {
+  let key = '';
+  for (const [from, to] of lines) if (state.selection.ranges.some((r) => r.from <= to && r.to >= from)) key += `${from},`;
+  return key;
+}
+
+// The decorations of the visible lines, and the card lines among them ([from, to] each).
 function cardDecorations(plugin, view) {
   const { state } = view;
-  if (!plugin.settings.livePreview || !state.field(editorLivePreviewField, false)) return Decoration.none;
-  if (plugin.skips(state.field(editorInfoField, false)?.file?.path)) return Decoration.none;
+  const none = { decorations: Decoration.none, lines: [] };
+  if (!plugin.settings.livePreview || !state.field(editorLivePreviewField, false)) return none;
+  if (plugin.skips(state.field(editorInfoField, false)?.file?.path)) return none;
   const builder = new RangeSetBuilder();
-  const tree = syntaxTree(state);
+  const lines = [];
+  let tree = null;
   for (const { from, to } of view.visibleRanges) {
     for (let pos = from; pos <= to;) {
       const line = state.doc.lineAt(pos);
       pos = line.to + 1;
+      // Every post link has /status in it; other lines are skipped without the full pattern.
+      if (!STATUS_HINT.test(line.text)) continue;
       const match = matchLinkLine(line.text, plugin.settings.namedLinks);
-      if (!match || insideCode(tree, line.from + match.start)) continue;
+      if (!match) continue;
+      tree ??= syntaxTree(state);
+      if (insideCode(tree, line.from + match.start)) continue;
+      lines.push([line.from, line.to]);
       const editing = state.selection.ranges.some((r) => r.from <= line.to && r.to >= line.from);
       // Off the cursor line the link text is hidden; the card itself stays put either way.
       if (!editing) builder.add(line.from + match.start, line.from + match.end, Decoration.replace({}));
       builder.add(line.to, line.to, Decoration.widget({ widget: new CardWidget(plugin, match.id, match.url), side: 1 }));
     }
   }
-  return builder.finish();
+  return { decorations: builder.finish(), lines };
 }
 
 function editorExtension(plugin) {
   return ViewPlugin.fromClass(class {
     constructor(view) {
-      this.decorations = cardDecorations(plugin, view);
+      this.build(view);
+    }
+
+    build(view) {
+      const { decorations, lines } = cardDecorations(plugin, view);
+      this.decorations = decorations;
+      this.lines = lines;
+      this.editing = editingKey(view.state, lines);
     }
 
     update(update) {
       const modeChanged = update.startState.field(editorLivePreviewField, false) !== update.state.field(editorLivePreviewField, false);
       const refreshed = update.transactions.some((tr) => tr.effects.some((effect) => effect.is(refreshCards)));
-      if (update.docChanged || update.viewportChanged || update.selectionSet || modeChanged || refreshed
+      if (update.docChanged || update.viewportChanged || modeChanged || refreshed
           || syntaxTree(update.startState) !== syntaxTree(update.state)) {
-        this.decorations = cardDecorations(plugin, update.view);
+        this.build(update.view);
+      } else if (update.selectionSet && editingKey(update.state, this.lines) !== this.editing) {
+        // Only a cursor move: the decorations change when it enters or leaves a card line.
+        this.build(update.view);
       }
     }
   }, { decorations: (value) => value.decorations });
@@ -1298,8 +1367,16 @@ module.exports = class TweetCardPlugin extends Plugin {
     const saved = (await this.loadData()) || {};
     this.settings = sanitizeSettings(saved.settings);
     this.epoch = 0;
-    this.save = debounce(() => this.saveData({ settings: this.settings, cache: this.store.toJSON() }), 2000, true);
+    this.heights = new Map();   // post id → last card height in the editor
+    this.waiting = new Map();   // Reading view: card host → its fetch, until it comes near view
+    this.nearObservers = new Map();
+    // Writing the cache serialises every kept post: it waits for an idle moment, so typing and scrolling stay smooth.
+    this.save = debounce(() => this.whenIdle(() => this.saveData({ settings: this.settings, cache: this.store.toJSON() })), 2000, true);
     this.store = new PostStore(saved.cache, () => this.save());
+    this.store.report = (ms, state, error) => {
+      if (state === 'error') diagnose(this, 'warn', 'tweet-card.fetch-error', ms, { name: error?.name, message: /^(timeout|syndication HTTP \d+)$/.test(error?.message) ? error.message : undefined });
+      else if (ms >= SLOW_FETCH) diagnose(this, 'perf', 'tweet-card.fetch', ms, { state });
+    };
     this.applySettings();
     this.restyle();
     this.registerEvent(this.app.workspace.on('window-open', (_, win) => applyStyle(win.document, this.settings)));
@@ -1374,7 +1451,10 @@ module.exports = class TweetCardPlugin extends Plugin {
 
   onunload() {
     this.unloaded = true;
+    this.unloading = true;
     this.save?.run?.();
+    for (const observer of this.nearObservers?.values() || []) observer.disconnect();
+    this.waiting?.clear();
     for (const doc of this.documents()) applyStyle(doc, null);
   }
 
@@ -1405,7 +1485,40 @@ module.exports = class TweetCardPlugin extends Plugin {
     // In the editor a link may still be typed; ask X only once it has settled.
     const load = () => { if (!settle || host.isConnected) this.store.load(id).then(show); };
     if (settle) setTimeout(load, 500);
-    else load();
+    else this.whenNear(host, load);
+  }
+
+  // Reading view renders sections around the visible ones and keeps others aside: a post is fetched when its card
+  // comes near the visible part of the note, not for every link of a long note at once.
+  whenNear(host, load) {
+    const win = host.ownerDocument?.defaultView || window;
+    if (!win.IntersectionObserver) { load(); return; }
+    let observer = this.nearObservers.get(win);
+    if (!observer) {
+      observer = new win.IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          observer.unobserve(entry.target);
+          const waiting = this.waiting.get(entry.target);
+          this.waiting.delete(entry.target);
+          waiting?.load();
+        }
+      }, { rootMargin: NEAR_VIEW });
+      this.nearObservers.set(win, observer);
+    }
+    // Cards of notes that were closed long ago stop waiting.
+    const now = Date.now();
+    for (const [other, waiting] of this.waiting) {
+      if (!other.isConnected && now - waiting.at > 600e3) { observer.unobserve(other); this.waiting.delete(other); }
+    }
+    this.waiting.set(host, { load, at: now });
+    observer.observe(host);
+  }
+
+  // Runs `task` when the app is idle (at the latest after SAVE_IDLE), or at once while the plugin unloads.
+  whenIdle(task) {
+    if (this.unloading || typeof window === 'undefined' || typeof window.requestIdleCallback !== 'function') return task();
+    window.requestIdleCallback(() => task(), { timeout: SAVE_IDLE });
   }
 
   // The main window and any pop-out windows.
