@@ -1,5 +1,5 @@
 /*
- * Orbit Split View (Orbit Labs). The view switcher above Files and its drop targets, the label above
+ * Orbit Split View (Orbit Labs). Each pane's row of folder icons (drop targets too) and actions, the label above
  * each list in the Two lists layout, which is also a drop target (Obsidian's drag manager adds
  * is-drop-target while items hover over it), the hint the Agent section shows while it is empty, the
  * records and audit buttons, the settings page and the history window. The
@@ -307,30 +307,62 @@
   font-size: var(--font-ui-small);
 }
 
-/* Switch views: one centred row of view icons above the header buttons, in groups that wrap whole when the sidebar
-   is narrow. The chosen view's icon looks like an active tab; a folder icon is also a drop target. */
-.split-explorer-switcher {
+/* Panes: one row above each pane's list, its folder icons on the left and its actions on the right, in place of
+   Obsidian's own buttons (hidden, their functions are in the row). The row never wraps: at 260–300 px the icons
+   shrink. The middle and Agent panes' tab headers are hidden, so each pane has this one row above its list. */
+.split-explorer-row {
   display: flex;
   flex: 0 0 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: var(--size-2-2) var(--size-4-1);
-  padding: var(--size-4-1) var(--size-4-2) 0;
-}
-
-.split-explorer-switcher-group {
-  display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: var(--size-2-1);
+  gap: var(--size-2-2);
+  min-width: 0;
+  padding: var(--size-2-2) var(--size-4-2);
 }
 
-.split-explorer-switcher-divider {
-  flex: none;
-  width: var(--border-width);
-  height: var(--icon-m);
-  background-color: var(--background-modifier-border);
+.split-explorer-row .split-explorer-switcher {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.split-explorer-row .split-explorer-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 1px;
+  margin-inline-start: auto;
+  padding-inline-start: var(--size-2-2);
+  border-inline-start: var(--border-width) solid var(--background-modifier-border);
+}
+
+.split-explorer-row .clickable-icon {
+  flex: 0 1 auto;
+  min-width: 18px;
+  padding: var(--size-2-2) var(--size-2-3);
+  --icon-size: var(--icon-s);
+  --icon-stroke: var(--icon-s-stroke-width);
+}
+
+.split-explorer-pane-mark {
+  display: flex;
+  padding: var(--size-2-2);
+  color: var(--text-faint);
+  --icon-size: var(--icon-xs);
+  --icon-stroke: var(--icon-xs-stroke-width);
+}
+
+.split-explorer-pane > .nav-header > .nav-buttons-container {
+  display: none;
+}
+
+.split-explorer-pane-group > .workspace-tab-header-container {
+  display: none;
 }
 
 .split-explorer-switch {
@@ -370,4 +402,9 @@
 /* Multi-line examples, such as the switcher's, keep their lines. */
 .split-explorer-help code {
   white-space: pre-wrap;
+}
+
+/* In Panes the header keeps only the filter box, when it is shown. */
+.split-explorer-pane > .nav-header {
+  padding: 0;
 }

@@ -4,12 +4,12 @@
  * Orbit Split View (Orbit Labs, plugin id orbit-split-explorer) — shows the file explorer as two
  * sections, Agent and Human, and switches between top-level folders.
  *
- * By default (the layout "Switch views") the core Files view shows one section at a time: an icon bar
- * above its buttons switches between the top-level Human folders, each listed as the list's root, the
- * whole Human list and the Agent section. The older layout "Two lists" adds a second Files view,
- * registered by this plugin, for the Agent section. Either way the vault's real folders are shown: each
- * section lists only the files that belong to it, with the folders needed to reach them, so no "Agent"
- * or "Human" folders are ever created.
+ * By default (the layout "Panes") the left sidebar stacks three file explorers: Files (the upper pane) and a
+ * second Files view (the middle pane), each with its own top-level Human folders as icons in one row above its
+ * list, and a third for the Agent section. A folder chosen in a pane is listed as that pane's root. The older
+ * layout "Two lists" keeps Files for Human and one more view for Agent. Either way the vault's real folders are
+ * shown: each section lists only the files that belong to it, with the folders needed to reach them, so no
+ * "Agent" or "Human" folders are ever created.
  *
  * A note belongs to the section its property names (`workspace: agent` or `human` by
  * default). Other files and folders follow Agent rules, patterns in the style of
@@ -37,7 +37,7 @@
  * New note and New folder buttons create in the folder picked there, and each list's
  * tree.setSearchFilter, so that its filter box also finds records and audits. In the Two lists
  * layout, closing the Agent section turns the split off: Files then lists everything again. A
- * folder chosen in the switcher becomes the list's root because getSortedFolderItems returns its
+ * folder chosen in a pane becomes the list's root because getSortedFolderItems returns its
  * items for the vault root (Obsidian 1.15.0 re-parents them there) and nothing for the folder.
  * Obsidian also leaves files and folders whose names start with a dot out of the vault. The plugin wraps the file system adapter's reconcileDeletion so that
  * they are indexed like any other file: all of them by default, listed in the Agent
@@ -49,7 +49,7 @@
  */
 
 const {
-  AbstractInputSuggest, FileSystemAdapter, ItemView, Modal, Notice, Plugin, PluginSettingTab, Setting,
+  AbstractInputSuggest, FileSystemAdapter, ItemView, Menu, Modal, Notice, Plugin, PluginSettingTab, Setting,
   SettingGroup, TFile, TFolder, debounce, moment, normalizePath, setIcon, setTooltip,
 } = require('obsidian');
 
@@ -63,6 +63,11 @@ const STORE_ROOTS = Object.freeze(['Agent/collaboration', 'collaboration']);
 
 const CORE_VIEW = 'file-explorer';
 const AGENT_VIEW = 'split-explorer-agent';
+const MIDDLE_VIEW = 'split-explorer-middle';    // the middle pane of the Panes layout: a second Files view
+const PANE_SIZES = Object.freeze({ upper: 35, middle: 40, agent: 25 }); // first heights of the three panes, in percent
+const SORT_ORDERS = ['alphabetical', 'alphabeticalReverse', 'byModifiedTime', 'byModifiedTimeReverse', 'byCreatedTime', 'byCreatedTimeReverse'];
+// A name that begins with a date: YYYY-MM-DD, YYYYMMDD or YYYY-MM, then the end, a space, a hyphen or an underscore.
+const DATED_NAME = /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_-])/;
 const SET_UP_KEY = 'split-explorer-set-up';   // per device and vault: the Agent section was opened once
 const DEVICE_KEY = 'split-explorer-device';   // per device and vault: this device's ID in the history
 const VAULT_RULES_FILE = '.split-explorer';    // the vault's own Agent rules, at the vault root
@@ -94,9 +99,9 @@ const KIND_LINE = /^(record|audit):\s*(.*)$/i; // a line that marks what its pat
 const KINDS = Object.freeze(['record', 'audit']);
 const KIND_ICONS = Object.freeze({ record: 'history', audit: 'scan-search' });
 const LEGACY_RECORDS_KEY = 'split-explorer-records'; // the folders that listed their records in 0.1.0 development builds
-const SCOPE_KEY = 'split-explorer-scope';      // per device and vault: the view the switcher shows
-const SPLIT_OFF_KEY = 'split-explorer-split-off'; // per device and vault: the split was turned off in Switch views
-const LAYOUTS = ['switch', 'lists'];
+const SCOPE_KEY = 'split-explorer-scopes';     // per device and vault: the folder each pane shows
+const SPLIT_OFF_KEY = 'split-explorer-split-off'; // per device and vault: the split was turned off in Panes
+const LAYOUTS = ['panes', 'lists'];
 const MEMBER_MARKER = 'orbit-member-folder.json'; // Orbit Collab's member-folder binding: { schema, login, token, kind }
 
 /* ---------- Settings ---------- */
@@ -114,15 +119,16 @@ const DEFAULTS = Object.freeze({
   history: true,                             // record changes in the vault's history folder
   author: '',                                // the name shown next to this device's changes
   archive: 'Archive',                        // the archive folder: drops into it keep each item's folder path
-  layout: 'switch',                          // 'switch': one list with a view switcher; 'lists': two lists
-  switcher: '',                              // the switcher's folders: `folder = icon` lines, a blank line between groups
+  layout: 'panes',                           // 'panes': three panes with their own folder icons; 'lists': two lists
+  switcher: '',                              // the panes' folders: `folder = icon` lines, a blank line between groups
   memberRoot: '团队',                         // the folder whose view opens the member's own folders
+  newestFirst: true,                         // names that begin with a date are listed newest first
 });
 const POSITIONS = ['below', 'above'];
 const MOVE_TARGETS = ['vault', 'device'];
 const VAULT_EXAMPLES = [2, 6, 4, 1, 8, 9, 10];     // the patterns shown as examples for the vault's rules
 const DEVICE_EXAMPLES = [0, 5, 3, 7];          // and for this device's
-// The switcher's examples: the Orbit Labs vault today and as planned.
+// The panes' examples: the Orbit Labs vault today and as planned.
 const SWITCHER_EXAMPLES = [
   ['团队 = users\n知识库 = library\n指南 = compass\n\n项目 = folder-kanban', 'Orbit Labs today · 今天的 Orbit Labs'],
   ['公司 = building-2\n团队 = users\n知识与指南 = library\n\n产品与研发 = code\n市场与增长 = trending-up\n商务与销售 = handshake\n品牌与设计 = palette\n其他职能 = briefcase', 'Orbit Labs as planned · 规划中的 Orbit Labs'],
@@ -147,6 +153,8 @@ function sanitizeSettings(saved) {
     if (!archive || (safeVaultPath(archive) && !isHiddenPath(archive))) settings.archive = archive;
   }
   if (LAYOUTS.includes(saved?.layout)) settings.layout = saved.layout;
+  else if (saved?.layout === 'switch') settings.layout = 'panes';   // the single list of the first 0.1.0 builds
+  if (typeof saved?.newestFirst === 'boolean') settings.newestFirst = saved.newestFirst;
   if (typeof saved?.switcher === 'string') settings.switcher = saved.switcher.replace(/\r\n/g, '\n').replace(/\s+$/, '').slice(0, 4000);
   if (typeof saved?.memberRoot === 'string') {
     const root = saved.memberRoot.trim().replace(/^\/+|\/+$/g, '');
@@ -193,7 +201,20 @@ const STRINGS = {
       audit: (n) => `${n} ${n === 1 ? 'item is' : 'items are'} no longer AI audits and research`,
     },
     dropInto: (folder) => `Move into ${folder}`,
-    emptySwitch: (property) => `Nothing here yet. Drop files or folders on the Agent icon above, right-click one and choose “Move to Agent section”, or give a note the property ${property}: agent.`,
+    paneMiddle: 'Folders',
+    actionNew: 'New note (right-click: new folder)',
+    actionNewNote: 'New note',
+    actionNewFolder: 'New folder',
+    actionMore: 'More',
+    sortOrder: {
+      alphabetical: 'File name (A to Z)', alphabeticalReverse: 'File name (Z to A)',
+      byModifiedTime: 'Modified time (new to old)', byModifiedTimeReverse: 'Modified time (old to new)',
+      byCreatedTime: 'Created time (new to old)', byCreatedTimeReverse: 'Created time (old to new)',
+    },
+    collapseAll: 'Collapse all',
+    expandAll: 'Expand all',
+    autoReveal: 'Auto-reveal current file',
+    emptySwitch: (property) => `Nothing here yet. Right-click files or folders and choose “Move to Agent section”, drop them here, or give a note the property ${property}: agent.`,
     empty: (property) => `Nothing here yet. Drop files or folders from the Human list on the Agent label, right-click one and choose “Move to Agent section”, or give a note the property ${property}: agent. Dropping them on a folder in this list moves them into that folder; dropping them on the empty area only changes their section.`,
     archiveMenu: 'Archive (keep the folder path)',
     archiveSuffix: 'archived',
@@ -227,7 +248,7 @@ const STRINGS = {
     historyOff: 'The change history is off. Turn it on in Settings → Orbit Split View.',
     intro: 'Orbit Split View splits Files into Human and Agent, without moving anything on disk, and switches between top-level folders. A note’s property or an Agent rule decides where an item is listed.',
     statusOn: (place) => `The split is on: the Agent section is ${place} Files.`,
-    statusSwitch: 'The split is on: the icons above Files switch between top-level folders, the whole Human list and Agent.',
+    statusSwitch: 'The split is on: three panes, upper and middle for the top-level Human folders and lower for Agent.',
     statusOff: 'The split is off: Files lists every file.',
     statAgent: 'files in Agent',
     statHuman: 'files in Human',
@@ -239,18 +260,20 @@ const STRINGS = {
     split: 'Split the file explorer',
     splitDesc: 'On: Files shows Human and Agent apart; off: Files lists every file again, as it does without the plugin.',
     layout: 'Layout',
-    layoutDesc: 'Switch views: one list, with icons above it that switch between top-level folders, the whole Human list and Agent. Two lists: Human in Files and Agent in a list of its own.',
-    layoutChoice: { switch: 'Switch views', lists: 'Two lists' },
-    groupSwitch: 'Switch views',
-    switcher: 'Folders in the switcher',
-    switcherDesc: 'One top-level folder per line, as folder = icon, with a Lucide icon name; a blank line starts a new group. Folders that do not exist are skipped; top-level Human folders not named here follow in a last group with the icon folder. Empty: one group with every top-level Human folder. Click an icon to list that folder, click it again for the whole Human list; the robot icon lists Agent.',
+    layoutDesc: 'Panes: three panes in the sidebar, upper and middle with their own top-level folder icons and lower for Agent, each with one row of icons and actions. Two lists: Human in Files and Agent in a list of its own.',
+    layoutChoice: { panes: 'Panes', lists: 'Two lists' },
+    groupSwitch: 'Panes',
+    switcher: 'Folders of the panes',
+    switcherDesc: 'One top-level folder per line, as folder = icon, with a Lucide icon name; a blank line starts the next group. The first group is the upper pane’s, the others the middle pane’s. Folders that do not exist are skipped; top-level Human folders not named here follow in the middle pane with the icon folder. Empty: every top-level Human folder in the upper pane. Click an icon to list that folder in its pane, click it again for all of the pane’s folders.',
     switcherExamples: [
       ['团队 = users', 'The folder 团队 with the Lucide icon users'],
-      ['(blank line)', 'Starts a new group, set apart by a thin line'],
+      ['(blank line)', 'Ends the upper pane’s group; what follows is in the middle pane'],
       ['知识库', 'Without an icon: the icon folder'],
     ],
+    newestFirst: 'Newest first',
+    newestFirstDesc: 'On: among folders, and among files, names that begin with a date (2026-11-07, 20261107 or 2026-11, then a space or hyphen and more) are listed newest first; other names keep Obsidian’s order. Off: Obsidian’s order.',
     memberRoot: 'Member root',
-    memberRootDesc: 'Choosing this top-level folder in the switcher opens your own folders, as Orbit Identity knows you (folders bound to your GitHub login by Orbit Collab, or named “alias (@login)”), and closes the other members’. Empty: nothing opens.',
+    memberRootDesc: 'Choosing this top-level folder in its pane opens your own folders, as Orbit Identity knows you (folders bound to your GitHub login by Orbit Collab, or named “alias (@login)”), and closes the other members’. Empty: nothing opens.',
     showHidden: 'Show hidden items',
     showHiddenDesc: 'On: every folder and file whose name starts with a dot, such as .claude, is listed in the section chosen here; off: only the hidden items you choose under Hidden items are.',
     hiddenSectionChoice: { [AGENT]: 'In Agent', [HUMAN]: 'In Human' },
@@ -453,7 +476,20 @@ const STRINGS = {
     unmarkMenu: { record: '不再设为记录', audit: '不再设为 AI 审计与调研' },
     unmarkManyMenu: { record: (n) => `${n} 项不再设为记录`, audit: (n) => `${n} 项不再设为 AI 审计与调研` },
     dropInto: (folder) => `移到 ${folder}`,
-    emptySwitch: (property) => `这里还没有内容。把文件或文件夹拖到上方的智能体图标上，或者右键选择“移到智能体区”，也可以给笔记加上属性 ${property}: agent。`,
+    paneMiddle: '文件夹',
+    actionNew: '新建笔记（右键：新建文件夹）',
+    actionNewNote: '新建笔记',
+    actionNewFolder: '新建文件夹',
+    actionMore: '更多',
+    sortOrder: {
+      alphabetical: '文件名（A 到 Z）', alphabeticalReverse: '文件名（Z 到 A）',
+      byModifiedTime: '修改时间（从新到旧）', byModifiedTimeReverse: '修改时间（从旧到新）',
+      byCreatedTime: '创建时间（从新到旧）', byCreatedTimeReverse: '创建时间（从旧到新）',
+    },
+    collapseAll: '全部折叠',
+    expandAll: '全部展开',
+    autoReveal: '自动定位当前文件',
+    emptySwitch: (property) => `这里还没有内容。右键文件或文件夹选择“移到智能体区”，或把它们拖到这里，也可以给笔记加上属性 ${property}: agent。`,
     empty: (property) => `这里还没有内容。把人工列表中的文件或文件夹拖到“智能体”标签上，或者右键选择“移到智能体区”，也可以给笔记加上属性 ${property}: agent。拖到这个列表中的文件夹上时，项目会移进该文件夹；拖到空白处时只改变分区，不移动位置。`,
     archiveMenu: '归档（保留原目录结构）',
     archiveSuffix: '归档',
@@ -487,7 +523,7 @@ const STRINGS = {
     historyOff: '更改历史已关闭，请在“设置 → Orbit Split View”中开启。',
     intro: 'Orbit Split View 把文件列表分成人工和智能体两个区，不移动磁盘上的任何文件，并可在一级文件夹之间切换；笔记的属性或智能体规则决定每一项列在哪个区。',
     statusOn: (place) => `分区已开启：智能体区位于文件列表${place}。`,
-    statusSwitch: '分区已开启：文件列表上方的图标在一级文件夹、整个人工区和智能体区之间切换。',
+    statusSwitch: '分区已开启：三个窗格，上栏和中栏放人工区的一级文件夹，下栏是智能体区。',
     statusOff: '分区已关闭：文件列表显示全部文件。',
     statAgent: '智能体区的文件',
     statHuman: '人工区的文件',
@@ -499,18 +535,20 @@ const STRINGS = {
     split: '拆分文件列表',
     splitDesc: '开启：文件列表把人工和智能体分开显示；关闭：文件列表重新显示全部文件，与未使用插件时相同。',
     layout: '布局',
-    layoutDesc: '切换视图：一个列表，上方的图标在一级文件夹、整个人工区和智能体区之间切换。两个列表：文件列表显示人工区，智能体区单独成为一个列表。',
-    layoutChoice: { switch: '切换视图', lists: '两个列表' },
-    groupSwitch: '切换视图',
-    switcher: '切换栏中的文件夹',
-    switcherDesc: '每行一个一级文件夹，写作 文件夹 = 图标，图标为 Lucide 图标名；空行开始新的一组。不存在的文件夹会被跳过；这里没有列出的人工区一级文件夹放在最后一组，图标为 folder。留空：所有人工区一级文件夹组成一组。点击图标只列出该文件夹，再次点击回到整个人工区；机器人图标列出智能体区。',
+    layoutDesc: '三栏：侧栏中的三个窗格，上栏和中栏各有自己的一级文件夹图标，下栏是智能体区，每栏只有一行图标和操作按钮。两个列表：文件列表显示人工区，智能体区单独成为一个列表。',
+    layoutChoice: { panes: '三栏', lists: '两个列表' },
+    groupSwitch: '三栏',
+    switcher: '各栏的文件夹',
+    switcherDesc: '每行一个一级文件夹，写作 文件夹 = 图标，图标为 Lucide 图标名；空行开始下一组。第一组属于上栏，其余各组属于中栏。不存在的文件夹会被跳过；这里没有列出的人工区一级文件夹放在中栏，图标为 folder。留空：所有人工区一级文件夹都在上栏。点击图标在该栏中只列出这个文件夹，再次点击列出该栏的全部文件夹。',
     switcherExamples: [
       ['团队 = users', '文件夹 团队，使用 Lucide 图标 users'],
-      ['（空行）', '开始新的一组，组之间用细线隔开'],
+      ['（空行）', '结束上栏的一组；之后的文件夹属于中栏'],
       ['知识库', '不写图标：使用图标 folder'],
     ],
+    newestFirst: '新的在前',
+    newestFirstDesc: '开启：在文件夹之间、以及文件之间，名称以日期开头的项目（2026-11-07、20261107 或 2026-11，后接空格或连字符和其他文字）按从新到旧排列；其他名称保持 Obsidian 的顺序。关闭：使用 Obsidian 的顺序。',
     memberRoot: '成员根目录',
-    memberRootDesc: '在切换栏中选择这个一级文件夹时，展开 Orbit Identity 识别的你自己的文件夹（Orbit Collab 绑定到你的 GitHub 账号的文件夹，或名为“别名 (@账号)”的文件夹），并收起其他成员的文件夹。留空：不展开任何文件夹。',
+    memberRootDesc: '在所在的栏中选择这个一级文件夹时，展开 Orbit Identity 识别的你自己的文件夹（Orbit Collab 绑定到你的 GitHub 账号的文件夹，或名为“别名 (@账号)”的文件夹），并收起其他成员的文件夹。留空：不展开任何文件夹。',
     showHidden: '显示隐藏项',
     showHiddenDesc: '开启：名称以点开头的文件夹和文件（例如 .claude）全部列在这里选择的分区；关闭：只显示你在“隐藏项”中选择显示的项目。',
     hiddenSectionChoice: { [AGENT]: '放在智能体区', [HUMAN]: '放在人工区' },
@@ -892,7 +930,32 @@ function kindRulesFor(text, deviceLines, item, kind, set, parentKind, target = '
   return { text: sameLines(kept, lines) ? text : joinText(kept, text), device };
 }
 
-// The switcher's folders from its setting: one `folder = icon` per line (the icon is a Lucide name and may be left
+// The sort key of a name that begins with a date ('YYYYMMDD', '00' for a month alone), or null.
+function dateKey(name) {
+  const match = DATED_NAME.exec(String(name ?? ''));
+  if (!match) return null;
+  const [, year, m1, d1, m2, d2, m3] = match;
+  return `${year}${m1 ?? m2 ?? m3}${d1 ?? d2 ?? '00'}`;
+}
+
+// Explorer items with the dated names among the folders, and among the files, put newest first in the places that
+// dated names held; folders stay before files and every other item keeps its place. Equal dates keep their order.
+function newestFirst(items, isFolder, nameOf) {
+  const result = [...items];
+  for (const folders of [true, false]) {
+    const slots = [];
+    result.forEach((item, index) => {
+      if (isFolder(item) === folders && dateKey(nameOf(item)) !== null) slots.push(index);
+    });
+    if (slots.length < 2) continue;
+    const dated = slots.map((index, order) => ({ item: result[index], key: dateKey(nameOf(result[index])), order }))
+      .sort((a, b) => (a.key === b.key ? a.order - b.order : a.key < b.key ? 1 : -1));
+    slots.forEach((index, at) => { result[index] = dated[at].item; });
+  }
+  return result;
+}
+
+// The panes' folders from their setting: one `folder = icon` per line (the icon is a Lucide name and may be left
 // out), a blank line between groups, `#` for comments. Returns the groups as [[{ folder, icon }]].
 function parseSwitcher(text) {
   const groups = [];
@@ -2021,7 +2084,12 @@ function wrapMethod(object, name, factory) {
 
 // Shown in place of the Agent section when the core Files plugin is off.
 class UnavailableView extends ItemView {
-  getViewType() { return AGENT_VIEW; }
+  constructor(leaf, type = AGENT_VIEW) {
+    super(leaf);
+    this.type = type;
+  }
+
+  getViewType() { return this.type; }
   getDisplayText() { return T.section[AGENT]; }
   getIcon() { return ICONS[AGENT]; }
 
@@ -2198,6 +2266,7 @@ class SplitExplorerPlugin extends Plugin {
     this.reloadVaultRules = debounce(() => this.loadVaultRules(), 100, true);
     this.classifier.setRules(this.allRules());
     this.agentViews = new WeakSet();
+    this.middleViews = new WeakSet();      // the middle panes of the Panes layout
     this.splitActive = false;
     this.patched = false;
     this.writes = new Map();             // note => its latest property write, so writes run in order
@@ -2213,15 +2282,14 @@ class SplitExplorerPlugin extends Plugin {
     this.headerClick = null;             // the explorer view whose header button is being clicked
     this.opened = null;                  // { path, at }: the file opened last
     this.app.saveLocalStorage(LEGACY_RECORDS_KEY, null);   // 0.1.0 development builds kept unfolded folders here
-    this.scope = this.loadScope();       // { agent, path }: what the switcher shows; neither is the whole Human list
-    this.splitOff = this.app.loadLocalStorage(SPLIT_OFF_KEY) === '1';   // the split is off in Switch views
-    this.mode = null;                    // null, 'record' or 'audit': which items the lists show
-    this.switchers = new Map();          // explorer view => its switcher bar
-    this.modeButtons = new Map();        // explorer view => { record, audit }: its header buttons
-    this.memberShown = false;            // the member's folders were opened since the member root was chosen
-    this.retireAgentLeaves = debounce(() => {
-      if (this.isSwitch()) for (const leaf of this.agentLeaves()) leaf.detach();
-    }, 1000, true);
+    this.scopes = this.loadScopes();     // { upper, middle }: the folder each pane shows, '' for all of its folders
+    this.splitOff = this.app.loadLocalStorage(SPLIT_OFF_KEY) === '1';   // the split is off in Panes
+    this.modes = { upper: null, middle: null, agent: null };   // per pane: null, 'record' or 'audit'
+    this.lastPane = 'upper';             // the pane focused last, for the commands
+    this.rows = new Map();               // explorer view => its pane row: folder icons and actions
+    this.modeButtons = new Map();        // explorer view => { record, audit }: its header buttons in Two lists
+    this.memberShown = new WeakSet();    // views that opened the member's folders since their member root was chosen
+    this.repairPanes = debounce(() => this.ensurePanes(), 1000, true);
     // For the other plugins: the section an item is listed in ('human' or 'agent', or null for a bad path), whether
     // it is a record (true or false, or null for a bad path) and its kind ('record', 'audit' or null).
     this.api = Object.freeze({
@@ -2250,7 +2318,8 @@ class SplitExplorerPlugin extends Plugin {
 
     this.installHidden();
 
-    this.registerView(AGENT_VIEW, (leaf) => this.createAgentView(leaf));
+    this.registerView(AGENT_VIEW, (leaf) => this.createPaneView(leaf, 'agent'));
+    this.registerView(MIDDLE_VIEW, (leaf) => this.createPaneView(leaf, 'middle'));
     this.settingTab = new SplitExplorerSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
     this.addCommand({ id: 'show-agent-section', name: T.showAgent, callback: () => this.showAgent() });
@@ -2272,7 +2341,10 @@ class SplitExplorerPlugin extends Plugin {
         name: T.modeCommand[kind],
         checkCallback: (checking) => {
           if (!this.splitActive) return false;
-          if (!checking) this.setMode(this.mode === kind ? null : kind);
+          if (!checking) {
+            const view = this.paneView(this.lastPane) ?? this.paneView('upper');
+            if (view) this.setMode(view, this.modeOf(view) === kind ? null : kind);
+          }
           return true;
         },
       });
@@ -2287,7 +2359,7 @@ class SplitExplorerPlugin extends Plugin {
     this.hiddenActive = false;
     this.settingTab?.cancelSaves();
     this.reloadVaultRules?.cancel?.();
-    this.retireAgentLeaves?.cancel?.();
+    this.repairPanes?.cancel?.();
     this.historyChanged?.cancel?.();
     this.notifyGit?.cancel?.();
     for (const { observer } of this.iconicWatches.values()) observer.disconnect();
@@ -2298,13 +2370,14 @@ class SplitExplorerPlugin extends Plugin {
       this.undecorate(view);
       view.requestSort();
     }
+    for (const leaf of this.paneLeaves()) leaf.parent?.containerEl?.removeClass?.('split-explorer-pane-group');
     this.forgetHidden();
   }
 
   async start() {
     this.registerEvents();
-    if (this.isSwitch()) {
-      for (const leaf of this.agentLeaves()) leaf.detach();
+    if (this.isPanes()) {
+      if (!this.splitOff) await this.ensurePanes();
     } else if (!this.app.loadLocalStorage(SET_UP_KEY)) {
       this.app.saveLocalStorage(SET_UP_KEY, '1');
       if (this.agentLeaves().length === 0) await this.showAgentSection(false);
@@ -2319,8 +2392,8 @@ class SplitExplorerPlugin extends Plugin {
     // Iconic sets up its explorer support only once the layout is ready, after this runs,
     // and may be turned on later; a cheap check picks it up whenever it appears.
     this.registerInterval(window.setInterval(() => {
-      for (const agentView of this.explorerViews()) {
-        if (this.agentViews.has(agentView)) this.watchIconic(agentView);
+      for (const paneView of this.explorerViews()) {
+        if (this.agentViews.has(paneView) || this.middleViews.has(paneView)) this.watchIconic(paneView);
       }
     }, 2000));
   }
@@ -2345,6 +2418,7 @@ class SplitExplorerPlugin extends Plugin {
     this.registerEvent(workspace.on('layout-change', () => this.updateSplit()));
     // A row picked in a section stops being the place for new items once another pane takes the focus.
     this.registerEvent(workspace.on('active-leaf-change', (leaf) => {
+      if (leaf?.view && this.explorerViews().includes(leaf.view)) this.lastPane = this.paneOf(leaf.view);
       for (const view of this.explorerViews()) if (leaf?.view !== view) this.picked?.delete(view);
     }));
     this.registerEvent(workspace.on('window-close', () => this.settleGit()));
@@ -2366,7 +2440,7 @@ class SplitExplorerPlugin extends Plugin {
     const suite = () => {
       if (this.applyLanguage()) {
         this.refresh();
-        for (const leaf of this.agentLeaves()) leaf.updateHeader?.();
+        for (const leaf of this.paneLeaves()) leaf.updateHeader?.();
       }
       this.showMemberFolders();
       this.redrawSettings();
@@ -2378,17 +2452,22 @@ class SplitExplorerPlugin extends Plugin {
 
   /* ----- Views and layout ----- */
 
-  // A second core Files view that reports its own type, title and icon, and keeps its
-  // expanded folders apart from the Human section's.
-  createAgentView(leaf) {
+  // A further core Files view, for the Agent section or the middle pane, that reports its own type, title, icon and
+  // pane (`splitPane` in its view state, so saved and shared layouts name it), and keeps its expanded folders apart.
+  createPaneView(leaf, pane) {
+    const type = pane === 'agent' ? AGENT_VIEW : MIDDLE_VIEW;
     const create = this.app.viewRegistry.getViewCreatorByType(CORE_VIEW);
-    if (!create) return new UnavailableView(leaf);
+    if (!create) return new UnavailableView(leaf, type);
     const view = create(leaf);
-    view.getViewType = () => AGENT_VIEW;
-    view.getDisplayText = () => T.section[AGENT];
-    view.icon = ICONS[AGENT];
-    if (view.tree) view.tree.id = AGENT_VIEW;
-    this.agentViews.add(view);
+    view.getViewType = () => type;
+    view.getDisplayText = () => (pane === 'agent' ? T.section[AGENT] : T.paneMiddle);
+    view.icon = pane === 'agent' ? ICONS[AGENT] : 'folders';
+    const getState = view.getState;
+    view.getState = function (...args) {
+      return { ...(getState?.apply(this, args) ?? {}), splitPane: pane };
+    };
+    if (view.tree) view.tree.id = type;
+    (pane === 'agent' ? this.agentViews : this.middleViews).add(view);
     this.patchExplorer(Object.getPrototypeOf(view));
     return view;
   }
@@ -2397,47 +2476,134 @@ class SplitExplorerPlugin extends Plugin {
     return this.app.workspace.getLeavesOfType(AGENT_VIEW);
   }
 
-  // Every loaded explorer view, in both sections; views still deferred are skipped.
+  middleLeaves() {
+    return this.app.workspace.getLeavesOfType(MIDDLE_VIEW);
+  }
+
+  paneLeaves() {
+    return [...this.middleLeaves(), ...this.agentLeaves()];
+  }
+
+  // Every loaded explorer view, in every pane; views still deferred are skipped.
   explorerViews() {
     const { workspace } = this.app;
-    return [...workspace.getLeavesOfType(CORE_VIEW), ...this.agentLeaves()]
+    return [...workspace.getLeavesOfType(CORE_VIEW), ...this.middleLeaves(), ...this.agentLeaves()]
       .map((leaf) => leaf.view)
       .filter((view) => typeof view?.getSortedFolderItems === 'function' && typeof view.requestSort === 'function');
   }
 
-  // The section a view lists: the Agent view's Agent; Files lists Human, or in Switch views what the switcher chose.
+  // The pane a view is: 'agent', 'middle', or 'upper' for Files.
+  paneOf(view) {
+    if (this.agentViews.has(view)) return 'agent';
+    return this.middleViews.has(view) ? 'middle' : 'upper';
+  }
+
+  paneView(pane) {
+    return this.explorerViews().find((view) => this.paneOf(view) === pane) ?? null;
+  }
+
+  // The section a view lists: Agent in the Agent view, Human in Files and the middle pane, nothing while the split is
+  // off (Files then lists everything).
   viewSection(view) {
     if (this.agentViews.has(view)) return AGENT;
     if (!this.splitActive) return null;
-    return this.isSwitch() && this.scope.agent ? AGENT : HUMAN;
+    if (this.middleViews.has(view)) return this.isPanes() ? HUMAN : null;
+    return HUMAN;
   }
 
-  isSwitch() {
-    return this.settings.layout === 'switch';
+  isPanes() {
+    return this.settings.layout === 'panes';
   }
 
-  // "Show Agent section": the Agent view in Switch views, the Agent list in Two lists.
+  // "Show Agent section": the Agent pane or list.
   async showAgent() {
-    if (!this.isSwitch()) return this.showAgentSection(true);
+    if (!this.isPanes()) return this.showAgentSection(true);
     this.setSplitOff(false);
-    this.setScope({ agent: true, path: '' });
+    await this.ensurePanes();
+    const leaf = this.agentLeaves()[0];
+    if (leaf) await this.app.workspace.revealLeaf(leaf);
   }
 
-  // Turns the split on or off in Switch views, on this device.
-  setSplitOff(off) {
+  // Turns the split on or off in Panes, on this device: off closes the middle and Agent panes.
+  async setSplitOff(off) {
     this.splitOff = off;
     this.app.saveLocalStorage(SPLIT_OFF_KEY, off ? '1' : null);
+    if (off) for (const leaf of this.paneLeaves()) leaf.detach();
+    else await this.ensurePanes();
     this.updateSplit();
   }
 
-  // Applies the layout setting: Switch views closes the Agent list, Two lists opens it unless the split is off.
+  // Applies the layout setting: Panes opens the middle and Agent panes, Two lists closes the middle pane and opens the
+  // Agent list, unless the split is off.
   async applyLayout() {
-    if (this.isSwitch()) {
-      for (const leaf of this.agentLeaves()) leaf.detach();
-    } else if (!this.splitOff && this.agentLeaves().length === 0) {
-      await this.showAgentSection(false);
+    if (this.isPanes()) {
+      if (!this.splitOff) await this.ensurePanes();
+    } else {
+      for (const leaf of this.middleLeaves()) leaf.detach();
+      for (const leaf of this.paneLeaves()) leaf.parent?.containerEl?.removeClass?.('split-explorer-pane-group');
+      if (!this.splitOff && this.agentLeaves().length === 0) await this.showAgentSection(false);
     }
     this.updateSplit(true);
+  }
+
+  // The Panes layout: Files, then the middle pane (while it has folders), then the Agent pane, each in its own tab
+  // group below Files. A missing pane is created, a second copy closed; the panes' tab headers are hidden. Panes
+  // created here get first heights of about 35, 40 and 25 percent; after that Obsidian keeps the user's heights.
+  async ensurePanes() {
+    if (!this.isPanes() || this.splitOff || this.ensuring) return;
+    const workspace = this.app?.workspace;
+    const files = workspace?.getLeavesOfType?.(CORE_VIEW)[0];
+    if (!files) return;
+    this.ensuring = true;
+    try {
+      const previous = workspace.getMostRecentLeaf();
+      for (const leaves of [this.middleLeaves(), this.agentLeaves()]) for (const extra of leaves.slice(1)) extra.detach();
+      const wantMiddle = this.paneFolders('middle').length > 0;
+      let middle = this.middleLeaves()[0] ?? null;
+      let agent = this.agentLeaves()[0] ?? null;
+      let created = false;
+      if (!wantMiddle && middle) {
+        middle.detach();
+        middle = null;
+      }
+      if (wantMiddle && !middle) {
+        middle = workspace.createLeafBySplit(files, 'horizontal', false);
+        await middle.setViewState({ type: MIDDLE_VIEW, active: false, state: { splitPane: 'middle' } });
+        created = true;
+      }
+      if (!agent) {
+        agent = workspace.createLeafBySplit(middle ?? files, 'horizontal', false);
+        await agent.setViewState({ type: AGENT_VIEW, active: false, state: { splitPane: 'agent' } });
+        created = true;
+      }
+      for (const leaf of [middle, agent]) {
+        if (!leaf) continue;
+        // A view created here loads before its list is on screen; apply its saved expanded folders again.
+        if (created && typeof leaf.view?.sort === 'function') {
+          leaf.view.sort();
+          leaf.view.tree?.loadFolds?.();
+        }
+        const group = leaf.parent;
+        group?.containerEl?.toggleClass?.('split-explorer-pane-group', (group.children?.length ?? 1) === 1);
+      }
+      if (created) this.sizePanes(files, middle, agent);
+      if (created && previous && workspace.getMostRecentLeaf() !== previous) workspace.setActiveLeaf(previous, { focus: false });
+    } finally {
+      this.ensuring = false;
+    }
+    this.updateSplit();
+  }
+
+  // First heights of the panes, when their tab groups are the only groups of one split.
+  sizePanes(files, middle, agent) {
+    const groups = [[files, PANE_SIZES.upper], [middle, PANE_SIZES.middle], [agent, PANE_SIZES.agent]]
+      .filter(([leaf]) => leaf).map(([leaf, size]) => [leaf.parent, size]);
+    const split = groups[0][0]?.parent;
+    if (!split || groups.some(([group]) => group?.parent !== split) || split.children?.length !== groups.length) return;
+    if (groups.some(([group]) => typeof group.setDimension !== 'function')) return;
+    const total = groups.reduce((sum, [, size]) => sum + size, 0);
+    for (const [group, size] of groups) group.setDimension(Math.round((size / total) * 100));
+    this.app.workspace.requestSaveLayout();
   }
 
   // Opens the Agent section below or above Files, as the settings say (or in the left
@@ -2487,7 +2653,7 @@ class SplitExplorerPlugin extends Plugin {
   // folders are kept; they are saved under the section's own tree id.
   async placeAgentSection() {
     const leaves = this.agentLeaves();
-    if (leaves.length === 0 || this.isSwitch()) return;
+    if (leaves.length === 0 || this.isPanes()) return;
     for (const leaf of leaves) leaf.detach();
     await this.showAgentSection(false);
   }
@@ -2501,16 +2667,27 @@ class SplitExplorerPlugin extends Plugin {
         this.iconicWatches.delete(view);
       }
     }
-    // In Switch views an Agent list only arrives with a restored or shared layout; it closes a moment later, so
-    // that whatever applied that layout sees it applied first.
-    if (this.isSwitch() && this.agentLeaves().length > 0) this.retireAgentLeaves();
-    const active = this.isSwitch() ? !this.splitOff : this.agentLeaves().length > 0;
+    // In Panes a restored or shared layout may lack a pane or bring a second copy; they are put right a moment later,
+    // so that whatever applied that layout sees it applied first.
+    if (this.isPanes() && !this.splitOff && !this.ensuring
+      && (this.agentLeaves().length !== 1 || this.middleLeaves().length !== (this.paneFolders('middle').length ? 1 : 0))) this.repairPanes();
+    if (!this.isPanes() && this.middleLeaves().length) this.repairLists();
+    const active = this.isPanes() ? !this.splitOff : this.agentLeaves().length > 0;
     if (active === this.splitActive && !force) {
       for (const view of views) this.decorate(view);
       return;
     }
     this.splitActive = active;
     this.refresh();
+  }
+
+  // In Two lists a middle pane from a restored or shared layout closes a moment later.
+  repairLists() {
+    if (this.listsRepair) return;
+    this.listsRepair = window.setTimeout(() => {
+      this.listsRepair = null;
+      if (!this.isPanes()) for (const leaf of this.middleLeaves()) leaf.detach();
+    }, 1000);
   }
 
   // Re-reads everything and redraws both sections.
@@ -2524,15 +2701,15 @@ class SplitExplorerPlugin extends Plugin {
     }
   }
 
-  // Adds or removes a view's chrome: in Switch views the switcher above the header, in Two lists the section label;
-  // the empty-state hint of the Agent section and the header buttons of the records and audit modes.
+  // Adds or removes a view's chrome: in Panes the pane's one row (folder icons and actions) in place of Obsidian's
+  // buttons; in Two lists the section label and the records and audit buttons; the Agent section's empty-state hint.
   decorate(view) {
     const section = this.viewSection(view);
     const list = view.navFileContainerEl;
     const container = list?.parentElement;
     if (!container) return;
     let label = container.querySelector(':scope > .split-explorer-label');
-    if (section && this.settings.labels && !this.isSwitch()) {
+    if (section && this.settings.labels && !this.isPanes()) {
       if (!label) {
         label = this.createLabel();
         container.insertBefore(label, list);
@@ -2552,16 +2729,16 @@ class SplitExplorerPlugin extends Plugin {
         hint = createDiv({ cls: 'split-explorer-empty' });
         container.insertBefore(hint, list);
       }
-      hint.setText(this.isSwitch() ? T.emptySwitch(this.settings.property) : T.empty(this.settings.property));
+      hint.setText(this.isPanes() ? T.emptySwitch(this.settings.property) : T.empty(this.settings.property));
     } else {
       hint?.remove();
       container.removeClass('split-explorer-is-empty');
     }
-    if (section && this.isSwitch() && !this.agentViews.has(view)) this.paintSwitcher(view);
-    else this.removeSwitcher(view);
-    if (section) this.paintModeButtons(view);
+    if (section && this.isPanes()) this.paintRow(view);
+    else this.removeRow(view);
+    if (section && !this.isPanes()) this.paintModeButtons(view);
     else this.removeModeButtons(view);
-    if (section === AGENT) this.watchIconic(view);
+    if (section && (this.agentViews.has(view) || this.middleViews.has(view))) this.watchIconic(view);
     if (section) {
       this.watchDrops(view);
       this.watchHeader(view);
@@ -2588,7 +2765,7 @@ class SplitExplorerPlugin extends Plugin {
   }
 
   undecorate(view) {
-    this.removeSwitcher(view);
+    this.removeRow(view);
     this.removeModeButtons(view);
     const container = view.navFileContainerEl?.parentElement;
     if (!container) return;
@@ -2738,25 +2915,28 @@ class SplitExplorerPlugin extends Plugin {
     }
     this.patched = true;
     const plugin = this;
-    // Items of the other section, outside the folder the switcher chose or not shown in the mode are not in a list.
+    // Items of the other section, outside the pane's folders or not shown in the mode are not in a list.
     const outside = (view, item) => Boolean(plugin.viewSection(view) && item && !plugin.listed(view, item));
 
-    // A folder chosen in the switcher is the list's root: its items are listed at the root, without its own row or
+    // A folder chosen in a pane is the list's root: its items are listed at the root, without its own row or
     // an indentation, and its row lists nothing.
     this.register(wrapMethod(proto, 'getSortedFolderItems', (original) => function (folder) {
       const section = plugin.viewSection(this);
-      if (!section) return original.call(this, folder);
+      if (!section) {
+        const items = original.call(this, folder);
+        return plugin.settings.newestFirst ? plugin.newestFirst(items) : items;
+      }
       const scope = plugin.scopeFolder(this);
       if (scope && folder === scope) return [];
       const root = isRoot(folder);
       const items = original.call(this, scope && root ? scope : folder);
       const shown = items.filter((item) => plugin.listed(this, item.file, section));
       if (section === AGENT && root) {
-        plugin.containerOf(this)?.toggleClass('split-explorer-is-empty', shown.length === 0 && !plugin.mode && !this.tree?.filter);
+        plugin.containerOf(this)?.toggleClass('split-explorer-is-empty', shown.length === 0 && !plugin.modeOf(this) && !this.tree?.filter);
       }
-      // Top-level folders come and go with sorting: the switcher follows.
-      if (root && plugin.switchers.has(this)) plugin.paintSwitcher(this);
-      return shown;
+      // Top-level folders come and go with sorting: the pane's row follows.
+      if (root && plugin.rows.has(this)) plugin.paintRow(this);
+      return plugin.settings.newestFirst ? plugin.newestFirst(shown) : shown;
     }));
     // The other section's files are neither highlighted nor revealed here. A view that
     // loaded before this patch still calls the original onFileOpen from its event
@@ -2778,8 +2958,8 @@ class SplitExplorerPlugin extends Plugin {
       const section = plugin.viewSection(this);
       if (section && file) {
         plugin.assignCreated(file, section);
-        const mode = plugin.modeFor(file, section);
-        if (mode !== plugin.mode) plugin.setMode(mode);
+        const mode = plugin.modeFor(this, file, section);
+        if (mode !== plugin.modeOf(this)) plugin.setMode(this, mode);
       }
       return original.call(this, file, newLeaf);
     }));
@@ -2810,7 +2990,7 @@ class SplitExplorerPlugin extends Plugin {
   // The folder that "New folder" or "New note" in a section creates in: the folder of the row clicked last in that
   // section (in the last 5 minutes, while that section kept the focus, never inside the archive), unless a file opened
   // since is the active one; for a folder, else the active file's folder when that file is listed in the section; else
-  // the folder the switcher chose. Null leaves the choice to Obsidian (its default location for new notes).
+  // the folder the pane shows. Null leaves the choice to Obsidian (its default location for new notes).
   newItemParent(view, kind) {
     const section = this.splitActive ? this.viewSection(view) : null;
     if (!section) return null;
@@ -2837,8 +3017,9 @@ class SplitExplorerPlugin extends Plugin {
   }
 
   // "Reveal file in navigation", breadcrumbs and bookmarks go through the core plugin, which knows only the first
-  // Files view. An item is revealed where it is listed: the switcher goes to its top-level folder or to Agent (in Two
-  // lists, the Agent list opens), and the lists go to its mode, records or audits, or back to ordinary items.
+  // Files view. An item is revealed in the pane or list that has it: in Panes, that pane shows its top-level folder
+  // (or keeps showing all of its folders), and the pane goes to the item's mode, records or audits, or back to
+  // ordinary items.
   patchRevealCommand() {
     const instance = this.app.internalPlugins?.plugins?.[CORE_VIEW]?.instance;
     if (typeof instance?.revealInFolder !== 'function') return;
@@ -2846,20 +3027,21 @@ class SplitExplorerPlugin extends Plugin {
     this.register(wrapMethod(instance, 'revealInFolder', (original) => async function (file) {
       if (plugin.splitActive && file) {
         const section = plugin.classifier.revealSection(file);
-        const mode = plugin.modeFor(file, section);
-        if (mode !== plugin.mode) plugin.setMode(mode);
-        if (plugin.isSwitch()) plugin.scopeTo(file, section);
-        else if (section === AGENT) {
-          const leaf = plugin.agentLeaves()[0];
-          if (leaf) {
-            await plugin.app.workspace.revealLeaf(leaf);
-            plugin.app.workspace.setActiveLeaf(leaf, { focus: true });
-            leaf.view.sort?.();
-            leaf.view.revealInFolder?.(file);
+        const pane = section === AGENT ? 'agent' : plugin.isPanes() ? plugin.paneOfPath(file.path) : 'upper';
+        const view = plugin.paneView(pane);
+        if (view) {
+          const mode = plugin.modeFor(view, file, section);
+          if (mode !== plugin.modeOf(view)) plugin.setMode(view, mode);
+          if (plugin.isPanes() && pane !== 'agent') plugin.scopeTo(view, file);
+          if (pane !== 'upper') {
+            await plugin.app.workspace.revealLeaf(view.leaf);
+            plugin.app.workspace.setActiveLeaf(view.leaf, { focus: true });
+            view.sort?.();
+            view.revealInFolder?.(file);
             return;
           }
+          view.sort?.();
         }
-        for (const view of plugin.explorerViews()) view.sort?.();
       }
       return original.call(this, file);
     }));
@@ -2869,74 +3051,29 @@ class SplitExplorerPlugin extends Plugin {
     return view.navFileContainerEl?.parentElement ?? null;
   }
 
-  /* ----- Switch views ----- */
+  /* ----- Panes ----- */
 
-  // The view the switcher showed last on this device: { agent: true } for Agent, { path } for a top-level folder, or
-  // neither for the whole Human list.
-  loadScope() {
+  // The folder each pane showed last on this device: a top-level folder's path, or '' for all of the pane's folders.
+  // A pane without a saved choice shows its first folder.
+  loadScopes() {
     const saved = this.app.loadLocalStorage(SCOPE_KEY);
-    if (saved?.agent === true) return { agent: true, path: '' };
-    const path = typeof saved?.path === 'string' && safeVaultPath(saved.path) && !saved.path.includes('/') ? saved.path : '';
-    return { agent: false, path };
-  }
-
-  saveScope() {
-    const { agent, path } = this.scope;
-    this.app.saveLocalStorage(SCOPE_KEY, agent ? { agent: true } : path ? { path } : null);
-  }
-
-  // The top-level folder a view lists as its root, or null: only Files in Switch views, while the split is on.
-  scopeFolder(view = null) {
-    if (!this.isSwitch() || !this.splitActive || this.scope.agent || !this.scope.path) return null;
-    if (view && this.agentViews.has(view)) return null;
-    const folder = this.vaultItem(this.scope.path);
-    return folder instanceof TFolder && folder.parent && isRoot(folder.parent) ? folder : null;
-  }
-
-  // Whether a view lists an item: in its section, inside the folder the switcher chose, and of the mode's kind; while
-  // the filter box has text, items of every kind are listed so that the filter finds them.
-  listed(view, item, section = this.viewSection(view)) {
-    if (!section || !item) return false;
-    const scope = this.scopeFolder(view);
-    if (scope && (item === scope || !inside(item.path, scope.path))) return false;
-    if (view.tree?.filter) return this.classifier.shows(item, section);
-    return this.classifier.visible(item, section, this.mode);
-  }
-
-  // Shows another view: a top-level folder, Agent, or the whole Human list. Choosing the shown view again goes back to
-  // the whole Human list.
-  setScope(next, { toggle = false } = {}) {
-    const same = next.agent === this.scope.agent && next.path === this.scope.path;
-    this.scope = toggle && same ? { agent: false, path: '' } : { agent: Boolean(next.agent), path: next.agent ? '' : next.path ?? '' };
-    this.saveScope();
-    this.memberShown = false;
-    for (const view of this.explorerViews()) {
-      this.decorate(view);
-      view.sort?.();
-      if (this.mode) this.openModeFolders(view);
-      view.onFileOpen?.(this.app.workspace.getActiveFile());
+    const scopes = {};
+    for (const pane of ['upper', 'middle']) {
+      const path = saved?.[pane];
+      if (path === '' || (typeof path === 'string' && safeVaultPath(path) && !path.includes('/'))) scopes[pane] = path;
     }
-    this.showMemberFolders();
+    return scopes;
   }
 
-  // Before a reveal: the view that lists the item. The whole Human list already lists every Human item.
-  scopeTo(item, section) {
-    if (section === AGENT) {
-      if (!this.scope.agent) this.setScope({ agent: true });
-      return;
-    }
-    const top = item.path.split('/')[0];
-    const folder = item.path.includes('/') ? this.vaultItem(top) : null;
-    if (!folder) {
-      if (this.scope.agent || this.scope.path) this.setScope({ agent: false, path: '' });
-      return;
-    }
-    if (this.scope.agent || (this.scope.path && this.scope.path !== top)) this.setScope({ agent: false, path: top });
+  saveScopes() {
+    this.app.saveLocalStorage(SCOPE_KEY, Object.keys(this.scopes).length ? { ...this.scopes } : null);
   }
 
-  // The switcher's groups of top-level folders: the setting's groups, with folders that do not exist left out, then the
-  // top-level Human folders that the setting does not name, under the icon `folder`.
-  switcherGroups() {
+  // The folders of a pane with their icons. The setting's first group is the upper pane's, its other groups the middle
+  // pane's, followed by the top-level Human folders that no group names, so nothing is unreachable. Folders that do not
+  // exist are skipped; without groups, every top-level Human folder is in the upper pane.
+  paneFolders(pane) {
+    if (pane === 'agent') return [];
     const top = this.app.vault.getRoot().children.filter((item) => item instanceof TFolder);
     const find = (name) => top.find((folder) => folder.name === name)
       ?? top.find((folder) => folder.name.toLowerCase() === name.toLowerCase());
@@ -2955,75 +3092,215 @@ class SplitExplorerPlugin extends Plugin {
     const rest = top.filter((folder) => !used.has(folder.path) && this.classifier.shows(folder, HUMAN))
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((folder) => ({ folder, icon: 'folder' }));
-    if (rest.length) groups.push(rest);
-    return groups;
+    if (groups.length === 0) return pane === 'upper' ? rest : [];
+    return pane === 'upper' ? groups[0] : [...groups.slice(1).flat(), ...rest];
   }
 
-  // The bar of view icons above a view's header buttons: folder groups, then Agent, separated by thin lines. Built again
-  // only when the folders, icons or language change; the active icon is marked on every call.
-  paintSwitcher(view) {
+  // The pane that lists a Human path: the pane of its top-level folder; files at the vault root are in the upper pane.
+  paneOfPath(path) {
+    const top = String(path).split('/')[0];
+    return this.paneFolders('middle').some(({ folder }) => folder.path === top) ? 'middle' : 'upper';
+  }
+
+  // The top-level folder a view lists as its root, or null: in Panes, the upper or middle pane's chosen folder; null
+  // while it shows all of its folders.
+  scopeFolder(view = null) {
+    if (!view || !this.isPanes() || !this.splitActive) return null;
+    const pane = this.paneOf(view);
+    if (pane === 'agent') return null;
+    let path = this.scopes[pane];
+    if (path === undefined) path = this.paneFolders(pane)[0]?.folder.path ?? '';
+    if (!path) return null;
+    const folder = this.vaultItem(path);
+    return folder instanceof TFolder && folder.parent && isRoot(folder.parent) ? folder : null;
+  }
+
+  // The mode of a view's pane: null for ordinary items, 'record' or 'audit'.
+  modeOf(view) {
+    return this.modes[this.isPanes() ? this.paneOf(view) : this.agentViews.has(view) ? 'agent' : 'upper'] ?? null;
+  }
+
+  // Whether a view lists an item: in its section; in Panes inside the pane's chosen folder, or while the pane shows
+  // all of its folders inside one of them (the upper pane also lists the files at the vault root); and of the mode's
+  // kind. The Agent pane, which has no mode buttons, lists every kind, and so does a list whose filter box has text.
+  listed(view, item, section = this.viewSection(view)) {
+    if (!section || !item) return false;
+    const pane = this.paneOf(view);
+    if (this.isPanes() && pane !== 'agent') {
+      const scope = this.scopeFolder(view);
+      if (scope) {
+        if (item === scope || !inside(item.path, scope.path)) return false;
+      } else if (!isRoot(item)) {
+        const top = item.path.split('/')[0];
+        const atRoot = !item.path.includes('/') && !(item instanceof TFolder);
+        if (!(atRoot && pane === 'upper') && !this.paneFolders(pane).some(({ folder }) => folder.path === top)) return false;
+      }
+    }
+    if (view.tree?.filter || (this.isPanes() && pane === 'agent')) return this.classifier.shows(item, section);
+    return this.classifier.visible(item, section, this.modeOf(view));
+  }
+
+  // Shows another folder in a view's pane; choosing the shown folder again shows all of the pane's folders. Other panes
+  // keep theirs.
+  setScope(view, path, { toggle = false } = {}) {
+    const pane = this.paneOf(view);
+    if (pane === 'agent') return;
+    const current = this.scopeFolder(view)?.path ?? '';
+    this.scopes[pane] = toggle && current === path ? '' : path;
+    this.saveScopes();
+    this.memberShown.delete(view);
+    this.decorate(view);
+    view.sort?.();
+    if (this.modeOf(view)) this.openModeFolders(view);
+    view.onFileOpen?.(this.app.workspace.getActiveFile());
+    this.showMemberFolders();
+  }
+
+  // Before a reveal: the folder of the pane that lists the item. A pane that shows all of its folders lists it already.
+  scopeTo(view, item) {
+    const top = item.path.split('/')[0];
+    const current = this.scopeFolder(view);
+    if (!item.path.includes('/')) {
+      if (current) this.setScope(view, '');
+      return;
+    }
+    if (current && current.path !== top) this.setScope(view, top);
+  }
+
+  // A pane's one row above its list: its folder icons on the left (the Agent pane shows a small mark), its actions on
+  // the right. Obsidian's own buttons are hidden; the actions keep their functions. Built again only when the icons or
+  // the language change; the active icon and pressed buttons are marked on every call.
+  paintRow(view) {
     const container = this.containerOf(view);
     if (!container) return;
-    let bar = this.switchers.get(view);
-    if (!bar || bar.parentElement !== container) {
-      bar?.remove();
-      bar = createDiv({ cls: 'split-explorer-switcher' });
-      bar.setAttribute('role', 'toolbar');
+    const pane = this.paneOf(view);
+    container.addClass('split-explorer-pane');
+    let row = this.rows.get(view);
+    if (!row || row.parentElement !== container) {
+      row?.remove();
+      row = createDiv({ cls: 'split-explorer-row' });
       const header = view.headerDom?.navHeaderEl;
-      container.insertBefore(bar, header?.parentElement === container ? header : container.firstChild);
-      this.switchers.set(view, bar);
+      container.insertBefore(row, header?.parentElement === container ? header : container.firstChild);
+      this.rows.set(view, row);
     }
-    const groups = this.switcherGroups();
-    const key = JSON.stringify([groups.map((group) => group.map(({ folder, icon }) => [folder.path, icon])), T.section[AGENT]]);
-    if (bar.dataset.key !== key) {
-      bar.dataset.key = key;
-      bar.empty();
-      const button = (parent, label, icon, scope, accept) => {
-        const el = parent.createDiv({ cls: 'clickable-icon split-explorer-switch', attr: { role: 'button', tabindex: '0', 'aria-label': label } });
-        el.dataset.scope = scope.agent ? '' : scope.path;
-        if (scope.agent) el.dataset.agent = '1';
+    const folders = this.paneFolders(pane);
+    const key = JSON.stringify([pane, folders.map(({ folder, icon }) => [folder.path, icon]), T.section[AGENT], T.actionNew]);
+    if (row.dataset.key !== key) {
+      row.dataset.key = key;
+      row.empty();
+      const left = row.createDiv({ cls: 'split-explorer-switcher', attr: { role: 'toolbar' } });
+      if (pane === 'agent') {
+        const mark = left.createDiv({ cls: 'split-explorer-pane-mark', attr: { 'aria-label': T.section[AGENT] } });
+        setIcon(mark, ICONS[AGENT]);
+      }
+      for (const { folder, icon } of folders) {
+        const path = folder.path;
+        const el = left.createDiv({ cls: 'clickable-icon split-explorer-switch', attr: { role: 'button', tabindex: '0', 'aria-label': folder.name } });
+        el.dataset.scope = path;
         setIcon(el, icon);
         if (!el.querySelector('svg')) setIcon(el, 'folder');
-        setTooltip?.(el, label, { placement: 'bottom' });
-        el.addEventListener('click', () => this.setScope(scope, { toggle: true }));
+        setTooltip?.(el, folder.name, { placement: 'bottom' });
+        el.addEventListener('click', () => this.setScope(view, path, { toggle: true }));
         el.addEventListener('keydown', (event) => {
           if (event.key !== 'Enter' && event.key !== ' ') return;
           event.preventDefault();
-          this.setScope(scope, { toggle: true });
+          this.setScope(view, path, { toggle: true });
         });
-        this.dropTarget(el, accept);
-      };
-      for (const group of groups) {
-        const groupEl = bar.createDiv({ cls: 'split-explorer-switcher-group' });
-        for (const { folder, icon } of group) {
-          const path = folder.path;
-          button(groupEl, folder.name, icon, { agent: false, path }, (items, over) => this.dropOnFolderIcon(items, path, over));
-        }
-        bar.createDiv({ cls: 'split-explorer-switcher-divider' });
+        this.dropTarget(el, (items, over) => this.dropOnFolderIcon(items, path, over));
       }
-      const agentEl = bar.createDiv({ cls: 'split-explorer-switcher-group' });
-      button(agentEl, T.section[AGENT], ICONS[AGENT], { agent: true, path: '' }, (items, over) => {
-        if (!over) {
-          this.endDrag();
-          this.moveItems(items, AGENT);
-        }
-        return T.moveTo[AGENT];
+      const right = row.createDiv({ cls: 'split-explorer-actions' });
+      const action = (icon, label, onClick, cls = '') => {
+        const el = right.createDiv({ cls: `clickable-icon split-explorer-action ${cls}`.trim(), attr: { role: 'button', tabindex: '0', 'aria-label': label } });
+        setIcon(el, icon);
+        setTooltip?.(el, label, { placement: 'bottom' });
+        el.addEventListener('click', (event) => onClick(event, el));
+        el.addEventListener('keydown', (event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          onClick(event, el);
+        });
+        return el;
+      };
+      const create = action('square-pen', T.actionNew, (event) => this.createItem(view, 'file', event));
+      create.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        this.newMenu(view, event);
       });
+      if (pane !== 'agent') {
+        for (const kind of KINDS) {
+          const el = action(KIND_ICONS[kind], T.modeButton[kind], () => this.setMode(view, this.modeOf(view) === kind ? null : kind), 'split-explorer-mode-button');
+          el.dataset.kind = kind;
+          if (!el.querySelector('svg')) setIcon(el, kind === 'audit' ? 'file-search' : 'history');
+        }
+      }
+      action('more-horizontal', T.actionMore, (event) => this.moreMenu(view, event));
     }
     const current = this.scopeFolder(view)?.path ?? '';
-    for (const el of bar.querySelectorAll('.split-explorer-switch')) {
-      const active = el.dataset.agent ? this.scope.agent : !this.scope.agent && Boolean(current) && el.dataset.scope === current;
+    for (const el of row.querySelectorAll('.split-explorer-switch')) {
+      const active = Boolean(current) && el.dataset.scope === current;
+      el.toggleClass('is-active', active);
+      el.setAttribute('aria-pressed', String(active));
+    }
+    for (const el of row.querySelectorAll('.split-explorer-mode-button')) {
+      const active = this.modeOf(view) === el.dataset.kind;
       el.toggleClass('is-active', active);
       el.setAttribute('aria-pressed', String(active));
     }
   }
 
-  removeSwitcher(view) {
-    this.switchers.get(view)?.remove();
-    this.switchers.delete(view);
+  removeRow(view) {
+    this.rows.get(view)?.remove();
+    this.rows.delete(view);
+    this.containerOf(view)?.removeClass('split-explorer-pane');
   }
 
-  // Items dropped on a folder icon move into that folder, exactly as on its row in the Human list.
+  // New note or New folder from a pane's row: Obsidian's own handlers, in the folder the pane picks (newItemParent).
+  createItem(view, kind, event) {
+    this.headerClick = view;
+    window.setTimeout(() => { if (this.headerClick === view) this.headerClick = null; }, 0);
+    const handler = kind === 'folder' ? view.onCreateNewFolderClick : view.onCreateNewNoteClick;
+    if (typeof handler === 'function') {
+      handler.call(view, event ?? new MouseEvent('click'));
+      return;
+    }
+    const parent = this.newItemParent(view, kind) ?? this.app.vault.getRoot();
+    view.createAbstractFile?.(kind, parent, 'tab');
+  }
+
+  // The New button's menu: New note and New folder.
+  newMenu(view, event) {
+    if (typeof Menu !== 'function') return;
+    const menu = new Menu();
+    menu.addItem((item) => item.setTitle(T.actionNewNote).setIcon('square-pen').onClick(() => this.createItem(view, 'file')));
+    menu.addItem((item) => item.setTitle(T.actionNewFolder).setIcon('folder-plus').onClick(() => this.createItem(view, 'folder')));
+    menu.showAtMouseEvent(event);
+  }
+
+  // The More button's menu: Obsidian's sort orders, collapse or expand all, and auto-reveal of the active file.
+  moreMenu(view, event) {
+    if (typeof Menu !== 'function') return;
+    const menu = new Menu();
+    menu.addItem((item) => item.setTitle(T.actionNewFolder).setIcon('folder-plus').onClick(() => this.createItem(view, 'folder')));
+    menu.addSeparator();
+    if (typeof view.setSortOrder === 'function') {
+      for (const order of SORT_ORDERS) {
+        menu.addItem((item) => item.setTitle(T.sortOrder[order]).setChecked(view.sortOrder === order).onClick(() => view.setSortOrder(order)));
+      }
+      menu.addSeparator();
+    }
+    const tree = view.tree;
+    if (typeof tree?.setCollapseAll === 'function') {
+      menu.addItem((item) => item.setTitle(T.collapseAll).setIcon('chevrons-down-up').onClick(() => tree.setCollapseAll(true)));
+      menu.addItem((item) => item.setTitle(T.expandAll).setIcon('chevrons-up-down').onClick(() => tree.setCollapseAll(false)));
+    }
+    if (typeof view.onToggleAutoReveal === 'function') {
+      menu.addItem((item) => item.setTitle(T.autoReveal).setIcon('gallery-vertical').setChecked(Boolean(view.autoRevealFile))
+        .onClick(() => view.onToggleAutoReveal()));
+    }
+    menu.showAtMouseEvent(event);
+  }
+
+  // Items dropped on a folder icon move into that folder, exactly as on its row.
   dropOnFolderIcon(items, path, over) {
     const folder = this.vaultItem(path);
     if (!(folder instanceof TFolder) || !this.splitActive || !this.dragSection) return null;
@@ -3036,9 +3313,14 @@ class SplitExplorerPlugin extends Plugin {
     return T.dropInto(folder.name);
   }
 
+  // Newest first among siblings whose names begin with a date (setting newestFirst).
+  newestFirst(items) {
+    return newestFirst(items, (item) => item?.file instanceof TFolder, (item) => (item?.file instanceof TFile ? item.file.basename : item?.file?.name));
+  }
+
   /* ----- Records and audits ----- */
 
-  // The header buttons that switch a list to its records or to its AI audits and research, after Obsidian's own.
+  // In Two lists, the header buttons that switch a list to its records or to its AI audits and research.
   paintModeButtons(view) {
     let buttons = this.modeButtons.get(view);
     if (!buttons || !buttons.record.isConnected || !buttons.audit.isConnected) {
@@ -3047,7 +3329,7 @@ class SplitExplorerPlugin extends Plugin {
       buttons?.audit?.remove();
       buttons = {};
       for (const kind of KINDS) {
-        const el = view.headerDom.addNavButton(KIND_ICONS[kind], '', () => this.setMode(this.mode === kind ? null : kind), 'split-explorer-mode-button');
+        const el = view.headerDom.addNavButton(KIND_ICONS[kind], '', () => this.setMode(view, this.modeOf(view) === kind ? null : kind), 'split-explorer-mode-button');
         if (!el.querySelector('svg')) setIcon(el, kind === 'audit' ? 'file-search' : 'history');
         buttons[kind] = el;
       }
@@ -3055,7 +3337,7 @@ class SplitExplorerPlugin extends Plugin {
     }
     for (const kind of KINDS) {
       const el = buttons[kind];
-      const active = this.mode === kind;
+      const active = this.modeOf(view) === kind;
       el.toggleClass('is-active', active);
       el.setAttribute('aria-pressed', String(active));
       const tip = T.modeButton[kind];
@@ -3074,32 +3356,33 @@ class SplitExplorerPlugin extends Plugin {
     this.modeButtons.delete(view);
   }
 
-  // Lists ordinary items (null), only records or only audits, in every list. A records or audit view opens every
-  // folder on the way to its items; leaving it closes them again, so its openings never reach the usual list.
-  setMode(mode) {
+  // Lists ordinary items (null), only records or only audits in a view's pane; other panes keep their mode. A records
+  // or audit view opens every folder on the way to its items; leaving it closes them again, so its openings never reach
+  // the usual list.
+  setMode(view, mode) {
     const next = KINDS.includes(mode) ? mode : null;
-    const views = this.explorerViews();
-    if (next !== this.mode) for (const view of views) this.restoreFolds(view);
-    this.mode = next;
-    for (const view of views) {
-      this.decorate(view);
-      view.sort?.();
-      if (this.mode) this.openModeFolders(view);
-    }
+    const pane = this.isPanes() ? this.paneOf(view) : this.agentViews.has(view) ? 'agent' : 'upper';
+    if (this.isPanes() && pane === 'agent') return;
+    if (next !== this.modes[pane]) this.restoreFolds(view);
+    this.modes[pane] = next;
+    this.decorate(view);
+    view.sort?.();
+    if (next) this.openModeFolders(view);
   }
 
-  // Opens the folders a view lists in the current records or audit view, inside the folder the switcher shows: only
-  // folders that lead to such items are visited. Each folder's earlier state is kept once, for restoreFolds.
+  // Opens the folders a view lists in its records or audit view, inside the pane's folder: only folders that lead to
+  // such items are visited. Each folder's earlier state is kept once, for restoreFolds.
   openModeFolders(view) {
     const section = this.viewSection(view);
     const items = view.fileItems;
-    if (!this.mode || !section || !items) return;
+    const mode = this.modeOf(view);
+    if (!mode || !section || !items) return;
     this.modeFolds = this.modeFolds ?? new Map();
     const saved = this.modeFolds.get(view) ?? new Map();
     this.modeFolds.set(view, saved);
     const walk = (folder) => {
       for (const child of folder.children) {
-        if (!(child instanceof TFolder) || !this.classifier.visible(child, section, this.mode)) continue;
+        if (!(child instanceof TFolder) || !this.listed(view, child, section)) continue;
         const item = items[child.path];
         if (item && typeof item.setCollapsed === 'function') {
           if (!saved.has(child.path)) saved.set(child.path, Boolean(item.collapsed));
@@ -3123,11 +3406,12 @@ class SplitExplorerPlugin extends Plugin {
     }
   }
 
-  // The mode in which a section lists an item: the current one when it does, else the first that does.
-  modeFor(item, section) {
+  // The mode in which a view lists an item: its current one when it does, else the first that does.
+  modeFor(view, item, section) {
     const { classifier } = this;
-    if (classifier.visible(item, section, this.mode)) return this.mode;
-    return [null, ...KINDS].find((mode) => classifier.visible(item, section, mode)) ?? this.mode;
+    const current = this.modeOf(view);
+    if (classifier.visible(item, section, current)) return current;
+    return [null, ...KINDS].find((mode) => classifier.visible(item, section, mode)) ?? current;
   }
 
   // How many files the vault holds of each kind, counted again only after the split changes.
@@ -3196,11 +3480,14 @@ class SplitExplorerPlugin extends Plugin {
   // other members', once each time the view is chosen. Folders are found by Orbit Collab's bindings
   // (`orbit-member-folder.json` with the member's login) and by the folder name's ` (@login)` ending.
   async showMemberFolders() {
-    const root = this.scopeFolder();
-    if (this.memberShown || !root || !this.settings.memberRoot || root.path !== this.settings.memberRoot) return;
+    const memberRoot = this.settings.memberRoot;
+    const views = this.explorerViews().filter((view) => !this.memberShown.has(view)
+      && memberRoot && this.scopeFolder(view)?.path === memberRoot);
+    if (views.length === 0) return;
+    const root = this.scopeFolder(views[0]);
     const login = this.identityActor()?.toLowerCase();
     if (!login) return;
-    this.memberShown = true;
+    for (const view of views) this.memberShown.add(view);
     const own = new Set(), others = new Set();
     const walk = async (folder) => {
       for (const child of folder.children) {
@@ -3220,7 +3507,6 @@ class SplitExplorerPlugin extends Plugin {
     };
     await walk(root);
     for (const folder of own) others.delete(folder);
-    const views = this.explorerViews().filter((view) => this.scopeFolder(view) === root);
     for (const view of views) {
       const items = view.fileItems ?? {};
       for (const folder of others) await items[folder.path]?.setCollapsed?.(true);
@@ -3621,10 +3907,15 @@ class SplitExplorerPlugin extends Plugin {
   // so that older entries in the history find their items; a folder's contents go with it.
   // A move this plugin makes itself is recorded with its change, which also moves the rule lines.
   onRename(file, oldPath) {
-    // The switcher keeps showing a top-level folder that is renamed.
-    if (file instanceof TFolder && this.scope && !this.scope.agent && this.scope.path === oldPath && oldPath) {
-      this.scope = { agent: false, path: file.path.includes('/') ? '' : file.path };
-      this.saveScope();
+    // A pane keeps showing a top-level folder that is renamed.
+    if (file instanceof TFolder && this.scopes && oldPath && !oldPath.includes('/')) {
+      let changed = false;
+      for (const pane of Object.keys(this.scopes)) {
+        if (this.scopes[pane] !== oldPath) continue;
+        this.scopes[pane] = file.path.includes('/') ? '' : file.path;
+        changed = true;
+      }
+      if (changed) this.saveScopes();
     }
     const own = [...(this.ownMoves ?? [])].some(({ from, to }) => inside(oldPath, from) && renamedPath(oldPath, from, to) === file.path);
     const next = own ? null : renameInRules(this.settings.rules, oldPath, file.path);
@@ -3812,7 +4103,7 @@ class SplitExplorerPlugin extends Plugin {
   }
 
   async updateSettings(change) {
-    const { hidden, showHidden, layout } = this.settings;
+    const { hidden, showHidden, layout, switcher } = this.settings;
     Object.assign(this.settings, change);
     this.settings = sanitizeSettings(this.settings);
     this.showRules = parseShowList(this.settings.hidden);   // the default section of hidden items reads it
@@ -3823,6 +4114,7 @@ class SplitExplorerPlugin extends Plugin {
     this.refresh();
     if (!sameLines(hidden, this.settings.hidden) || showHidden !== this.settings.showHidden) await this.syncHidden();
     if (layout !== this.settings.layout) await this.applyLayout();
+    else if (switcher !== this.settings.switcher && this.isPanes() && !this.splitOff) await this.ensurePanes();   // the middle pane follows its folders
     return saved;
   }
 
@@ -4507,6 +4799,7 @@ class SplitExplorerPlugin extends Plugin {
     if (!sameLines(before.hidden, next.hidden) || before.showHidden !== next.showHidden) this.syncHidden();
     if (before.layout !== next.layout) await this.applyLayout();
     else if (before.position !== next.position) await this.placeAgentSection();
+    else if (before.switcher !== next.switcher && this.isPanes() && !this.splitOff) await this.ensurePanes();
     this.redrawSettings();
   }
 
@@ -4752,7 +5045,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     this.team = this.plugin.teamSettings?.() ?? null;
     this.renderStatus(containerEl);
     this.renderCore(containerEl);
-    if (this.plugin.isSwitch()) this.renderSwitch(containerEl);
+    if (this.plugin.isPanes()) this.renderSwitch(containerEl);
     this.renderClassification(containerEl);
     this.renderHidden(containerEl);
     this.renderHistory(containerEl);
@@ -4788,7 +5081,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     const card = containerEl.createDiv({ cls: 'split-explorer-status' });
     const head = card.createDiv({ cls: 'split-explorer-status-head' });
     head.createSpan({ cls: plugin.splitActive ? 'split-explorer-status-dot is-on' : 'split-explorer-status-dot' });
-    head.createSpan({ text: !plugin.splitActive ? T.statusOff : plugin.isSwitch() ? T.statusSwitch : T.statusOn(T.place[plugin.settings.position]) });
+    head.createSpan({ text: !plugin.splitActive ? T.statusOff : plugin.isPanes() ? T.statusSwitch : T.statusOn(T.place[plugin.settings.position]) });
     const counts = plugin.sectionCounts();
     const stats = card.createDiv({ cls: 'split-explorer-stats' });
     const stat = (value, label) => {
@@ -4820,7 +5113,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
       .setName(T.split)
       .setDesc(T.splitDesc)
       .addToggle((toggle) => toggle.setValue(plugin.splitActive).onChange(async (value) => {
-        if (plugin.isSwitch()) plugin.setSplitOff(!value);
+        if (plugin.isPanes()) await plugin.setSplitOff(!value);
         else if (value) await plugin.showAgentSection(true);
         else plugin.hideAgentSection();
         this.display();
@@ -4835,6 +5128,10 @@ class SplitExplorerSettingTab extends PluginSettingTab {
           await plugin.updateSettings({ layout: value });
           this.display();
         })), 'layout'));
+    add((setting) => this.teamMark(setting
+      .setName(T.newestFirst)
+      .setDesc(T.newestFirstDesc)
+      .addToggle((toggle) => toggle.setValue(plugin.settings.newestFirst).onChange((value) => plugin.updateSettings({ newestFirst: value }))), 'newestFirst'));
     add((setting) => {
       setting.setName(T.showHidden).setDesc(plugin.hiddenSupported ? T.showHiddenDesc : T.hiddenUnsupported);
       if (!plugin.hiddenSupported) return;
@@ -4859,7 +5156,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
         await plugin.updateSettings({ history: value });
         this.display();
       })));
-    if (plugin.isSwitch()) return;
+    if (plugin.isPanes()) return;
     add((setting) => this.teamMark(setting
       .setName(T.labels)
       .setDesc(T.labelsDesc)
@@ -4877,7 +5174,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
         })), 'position'));
   }
 
-  // The folders of the switcher and the member root, in the Switch views layout.
+  // The folders of the panes and the member root, in the Panes layout.
   renderSwitch(containerEl) {
     const { plugin } = this;
     const add = settingGroup(containerEl, T.groupSwitch);
