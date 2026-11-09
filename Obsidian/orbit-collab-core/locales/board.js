@@ -19,6 +19,7 @@ module.exports = {
   "Board": "看板",
   "Filter": "筛选",
   "Manual order": "手动排序",
+  "Newest first": "最新在前",
   "Recently updated": "最近更新",
   "Latest activity": "最近动态",
   "Show backlog and canceled": "显示待规划和已取消",

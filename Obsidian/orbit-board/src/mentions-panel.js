@@ -25,6 +25,20 @@ function granularity(record) {
   const structure = Object.hasOwn(GRANULARITY, record.source?.structure) ? record.source.structure : "paragraph";
   return [structure, GRANULARITY[structure]];
 }
+// With the Title sort, pages whose names begin with a date (YYYY-MM-DD, YYYYMMDD or YYYY-MM) come first, newest first;
+// 0 leaves two other names to the title order (0.1.0).
+const DATED = /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_-])/;
+function dateOf(name) {
+  const match = DATED.exec(String(name || ""));
+  return match ? `${match[1]}${match[2] ?? match[4] ?? match[6]}${match[3] ?? match[5] ?? "00"}` : "";
+}
+function datedFirst(a, b) {
+  const left = dateOf(a), right = dateOf(b);
+  if (!left && !right) return 0;
+  if (!left || !right) return left ? -1 : 1;
+  return left === right ? 0 : left < right ? 1 : -1;
+}
+
 function fileName(path) {
   return String(path || "").split("/").at(-1).replace(/\.md$/i, "");
 }
@@ -97,7 +111,7 @@ const mentionsPanel = {
     const ordered = [...groups].map(([path, records]) => {
       const notified = Math.max(0, ...records.map(record => timeOf(record.id)));
       return { path, records, notified, activity: byTitle || notified ? 0 : this.mentionActivity(records, snapshot) };
-    }).sort((a, b) => (byTitle ? names.compare(fileName(a.path), fileName(b.path))
+    }).sort((a, b) => (byTitle ? datedFirst(fileName(a.path), fileName(b.path)) || names.compare(fileName(a.path), fileName(b.path))
       : Number(!a.notified) - Number(!b.notified) || b.notified - a.notified || b.activity - a.activity) || a.path.localeCompare(b.path));
     for (const { path, records } of ordered) this.renderMentionGroup(path, records, snapshot, promoted, byTitle ? null : timeOf);
     if (!tasks.length) element(this.board, "p", "orbit-ui-empty orbit-board-empty", "No mentions match these filters. Choose All or clear the search.");

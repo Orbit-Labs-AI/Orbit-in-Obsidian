@@ -60,7 +60,8 @@ const DEFAULT_MEMBER = "@me";
 const defaultFilters = () => ({ ...emptyFilters(), assignee: DEFAULT_MEMBER });
 // One sort key per tab, kept per device. Panels read view.sortFor(tab); saved shared views carry only rank|priority|due.
 const SORTS = {
-  tasks: [["rank", "Manual order"], ["priority", "Priority"], ["due", "Due date"], ["updated", "Recently updated"], ["title", "Title"]],
+  // "created" (0.1.0) is first, so it is the default; builds before 0.1.0 read it as an unknown key and use their first, rank.
+  tasks: [["created", "Newest first"], ["rank", "Manual order"], ["priority", "Priority"], ["due", "Due date"], ["updated", "Recently updated"], ["title", "Title"]],
   // The stored key stays `activity`: groups and entries by the newest mention notification (Notify), else activity.
   mentions: [["activity", "Latest mention"], ["title", "Title"]],
   reviews: [["updated", "Latest change"], ["title", "Title"]],
@@ -514,8 +515,11 @@ class OrbitBoardView extends ItemView {
     return compareTasks(this.state.sortBy, updatedAt);
   }
 
-  // Latest journal change or, for a task scanned from a note, that note's modification time.
+  // The task's own `updatedAt` (member task notes, from 0.1.0); else the latest journal change or, for a task scanned
+  // from a note, that note's modification time.
   updatedAt(record) {
+    const own = Date.parse(record.values?.updatedAt || "");
+    if (Number.isFinite(own)) return own;
     const journal = Date.parse(record.history?.at?.(-1)?.at || "") || 0, path = record.source?.path;
     const file = path ? this.app?.vault?.getAbstractFileByPath?.(path) : null;
     return Math.max(journal, Number(file?.stat?.mtime) || 0);
@@ -4162,6 +4166,7 @@ module.exports = {
   "Board": "看板",
   "Filter": "筛选",
   "Manual order": "手动排序",
+  "Newest first": "最新在前",
   "Recently updated": "最近更新",
   "Latest activity": "最近动态",
   "Show backlog and canceled": "显示待规划和已取消",
@@ -5386,6 +5391,10 @@ function validateMetadata(data) {
   if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
   if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
   if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
+  // When and by whom the task was created and last changed through Orbit (0.1.0). Builds before 0.1.0 do not read these
+  // fields and keep them when they rewrite the metadata ({ ...data, ...patch }).
+  for (const field of ["createdAt", "updatedAt"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 40 || !Number.isFinite(Date.parse(data[field])))) throw new Error(`Invalid personal task ${field}.`);
+  for (const field of ["createdBy", "updatedBy"]) if (data[field] !== undefined && !LOGIN.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
 }
 function uniqueLine(raw, text, required = true) {
   let fence = null;
@@ -5456,11 +5465,14 @@ function taskBlock(data, content = "", eol = "\n", context = {}) {
   const meta = metaLine(data, context);
   return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
 }
+// New blocks and status moves go to the top of their section (0.1.0), below the heading and its blank line, so the
+// newest task reads first. Builds before 0.1.0 append at the end of the section; both orders parse the same.
 function insertBlock(raw, block, status) {
   const parsed = parsePersonalTasks(raw), index = STATUSES.indexOf(status);
   if (!parsed || index < 0) throw new Error("Missing task region or invalid status.");
-  const at = parsed.headings[index + 1]?.start ?? parsed.end.start;
-  const eol = eolOf(raw);
+  const eol = eolOf(raw), limit = parsed.headings[index + 1]?.start ?? parsed.end.start;
+  let at = Math.min(parsed.headings[index].end, limit);
+  if (raw.startsWith(eol, at) && at + eol.length <= limit) at += eol.length;
   return raw.slice(0, at) + block + eol + raw.slice(at);
 }
 function appendTask(raw, data, content = "", context = {}) {
@@ -9772,7 +9784,22 @@ function rank(record) {
   return Number.isFinite(record.values.rank) ? record.values.rank : 0;
 }
 
-// rank|priority|due are the shareable keys; "updated" needs the caller's clock (journal or file time) and "title" the UI language.
+// When a task was created, for "Newest first": its `createdAt` (from 0.1.0), else a rank that is a timestamp (the
+// bridge's default rank was Date.now() and is −Date.now() from 0.1.0), else nothing. [known, value]: tasks with a time
+// come first, newest first; the others follow by rank, the highest (the latest added before 0.1.0) first.
+function createdKey(record) {
+  const at = Date.parse(record.values?.createdAt || "");
+  if (Number.isFinite(at)) return [0, at];
+  const value = rank(record);
+  return Math.abs(value) >= 1e11 ? [0, Math.abs(value)] : [1, value];
+}
+function newerFirst(a, b) {
+  const [ka, va] = createdKey(a), [kb, vb] = createdKey(b);
+  return ka - kb || vb - va;
+}
+
+// rank|priority|due are the shareable keys; "updated" needs the caller's clock (journal or file time) and "title" the UI
+// language. Ties go newest first, then by rank.
 function compareTasks(sortBy, updatedAt) {
   const titles = sortBy === "title" ? collator() : null;
   return (a, b) => {
@@ -9780,8 +9807,9 @@ function compareTasks(sortBy, updatedAt) {
     if (sortBy === "priority") order = PRIORITIES.indexOf(b.values.priority) - PRIORITIES.indexOf(a.values.priority);
     if (sortBy === "due") order = (a.values.due || "9999-99-99").localeCompare(b.values.due || "9999-99-99");
     if (sortBy === "updated" && updatedAt) order = updatedAt(b) - updatedAt(a);
+    if (sortBy === "rank") order = rank(a) - rank(b);
     if (titles) order = titles.compare(friendly(a.values.title), friendly(b.values.title));
-    return order || rank(a) - rank(b) || a.id.localeCompare(b.id);
+    return order || newerFirst(a, b) || rank(a) - rank(b) || a.id.localeCompare(b.id);
   };
 }
 // Names sort the way the UI language reads them (pinyin order in Chinese), with numbers in numeric order.
@@ -9803,6 +9831,12 @@ function between(before, after) {
 function nextRank(tasks) {
   const maximum = tasks.filter((task) => !conflicted(task)).reduce((value, task) => Math.max(value, rank(task)), 0);
   return between({ values: { rank: maximum } }, null);
+}
+
+// The rank of a new task: before every other, so it comes first in Manual order (0.1.0).
+function firstRank(tasks) {
+  const minimum = tasks.filter((task) => !conflicted(task)).reduce((value, task) => Math.min(value, rank(task)), 0);
+  return between(null, { values: { rank: minimum } });
 }
 
 function changedFields(base, draft) {
@@ -9831,7 +9865,7 @@ module.exports = {
   VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, CORE_STATUSES, PERMISSION_LABELS, FILTER_FIELDS, STATUS_LABELS, DEFAULT_TASK,
   element, button, asyncButton, iconButton, input, options, select, property, titleCase, conflicted, same, copy, display, short, dateTime,
   taskTitle, friendly, sourceLabel, richText, sourceMarkdown, renderMarkdown, recordEntries, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters,
-  memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, matches, rank, compareTasks, between, nextRank, changedFields, assertUnchanged,
+  memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, matches, rank, compareTasks, between, nextRank, firstRank, changedFields, assertUnchanged,
   renderConflicts,
 };
 
@@ -12820,6 +12854,20 @@ function granularity(record) {
   const structure = Object.hasOwn(GRANULARITY, record.source?.structure) ? record.source.structure : "paragraph";
   return [structure, GRANULARITY[structure]];
 }
+// With the Title sort, pages whose names begin with a date (YYYY-MM-DD, YYYYMMDD or YYYY-MM) come first, newest first;
+// 0 leaves two other names to the title order (0.1.0).
+const DATED = /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_-])/;
+function dateOf(name) {
+  const match = DATED.exec(String(name || ""));
+  return match ? `${match[1]}${match[2] ?? match[4] ?? match[6]}${match[3] ?? match[5] ?? "00"}` : "";
+}
+function datedFirst(a, b) {
+  const left = dateOf(a), right = dateOf(b);
+  if (!left && !right) return 0;
+  if (!left || !right) return left ? -1 : 1;
+  return left === right ? 0 : left < right ? 1 : -1;
+}
+
 function fileName(path) {
   return String(path || "").split("/").at(-1).replace(/\.md$/i, "");
 }
@@ -12892,7 +12940,7 @@ const mentionsPanel = {
     const ordered = [...groups].map(([path, records]) => {
       const notified = Math.max(0, ...records.map(record => timeOf(record.id)));
       return { path, records, notified, activity: byTitle || notified ? 0 : this.mentionActivity(records, snapshot) };
-    }).sort((a, b) => (byTitle ? names.compare(fileName(a.path), fileName(b.path))
+    }).sort((a, b) => (byTitle ? datedFirst(fileName(a.path), fileName(b.path)) || names.compare(fileName(a.path), fileName(b.path))
       : Number(!a.notified) - Number(!b.notified) || b.notified - a.notified || b.activity - a.activity) || a.path.localeCompare(b.path));
     for (const { path, records } of ordered) this.renderMentionGroup(path, records, snapshot, promoted, byTitle ? null : timeOf);
     if (!tasks.length) element(this.board, "p", "orbit-ui-empty orbit-board-empty", "No mentions match these filters. Choose All or clear the search.");
@@ -13718,7 +13766,7 @@ const { observedItem, stable } = __orbitUse("orbit-collab-core/history-store.js"
 const { STATUSES, newId, safeNotePath } = __orbitUse("orbit-collab-core/core.js");
 const {
   VIEW_TYPE, TASK_FIELDS, PERMISSION_LABELS, DEFAULT_TASK, element, button, input, select, titleCase, conflicted, same, copy,
-  short, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, nextRank,
+  short, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, firstRank,
   changedFields, assertUnchanged, renderConflicts, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   pickAssignees, commentsApi, commentsPlaceholder, relativeTime, dateTime, localDay, options, collator, followTasks,
   sortableList, compareTasks, between, rank, adminState,
@@ -14008,7 +14056,7 @@ class TaskEditorModal extends BoardModal {
     this.base = copy(record?.values || {});
     // A new task starts due one week out; a reminder stays next to the field until the person changes or confirms it.
     this.dueSuggested = !record && !Object.hasOwn(this.defaults, "due");
-    const initial = { ...copy(DEFAULT_TASK), ...(record ? this.base : { assignee: snapshot.actor || "", rank: nextRank(snapshot.tasks), ...(this.dueSuggested ? { due: inWeek() } : {}), ...this.defaults }) };
+    const initial = { ...copy(DEFAULT_TASK), ...(record ? this.base : { assignee: snapshot.actor || "", rank: firstRank(snapshot.tasks), ...(this.dueSuggested ? { due: inWeek() } : {}), ...this.defaults }) };
     const parentTask = !record && this.defaults.parentId ? snapshot.tasks.find(task => task.id === this.defaults.parentId) : null;
     if (parentTask) element(this.hero, "p", "orbit-ui-meta").textContent = t("Subtask of {title}", { title: taskTitle(parentTask) });
     if (convert) this.renderSourceLink();
@@ -14444,7 +14492,7 @@ class TaskEditorModal extends BoardModal {
     // Member task notes and new tasks keep their related documents as a list.
     if (this.supports("links") && (!this.record || this.record.source?.personal) && !same(this.links, this.initialLinks)) values.links = [...this.links];
     if (!values.title) throw new Error("Enter a title.");
-    if (!Number.isFinite(values.rank)) values.rank = this.record ? this.base.rank : nextRank(this.plugin.snapshot().tasks);
+    if (!Number.isFinite(values.rank)) values.rank = this.record ? this.base.rank : firstRank(this.plugin.snapshot().tasks);
     if (values.note && !safeNotePath(values.note)) throw new Error("Use a safe vault-relative Markdown path.");
     return values;
   }

@@ -33,7 +33,8 @@ const DEFAULT_MEMBER = "@me";
 const defaultFilters = () => ({ ...emptyFilters(), assignee: DEFAULT_MEMBER });
 // One sort key per tab, kept per device. Panels read view.sortFor(tab); saved shared views carry only rank|priority|due.
 const SORTS = {
-  tasks: [["rank", "Manual order"], ["priority", "Priority"], ["due", "Due date"], ["updated", "Recently updated"], ["title", "Title"]],
+  // "created" (0.1.0) is first, so it is the default; builds before 0.1.0 read it as an unknown key and use their first, rank.
+  tasks: [["created", "Newest first"], ["rank", "Manual order"], ["priority", "Priority"], ["due", "Due date"], ["updated", "Recently updated"], ["title", "Title"]],
   // The stored key stays `activity`: groups and entries by the newest mention notification (Notify), else activity.
   mentions: [["activity", "Latest mention"], ["title", "Title"]],
   reviews: [["updated", "Latest change"], ["title", "Title"]],
@@ -487,8 +488,11 @@ class OrbitBoardView extends ItemView {
     return compareTasks(this.state.sortBy, updatedAt);
   }
 
-  // Latest journal change or, for a task scanned from a note, that note's modification time.
+  // The task's own `updatedAt` (member task notes, from 0.1.0); else the latest journal change or, for a task scanned
+  // from a note, that note's modification time.
   updatedAt(record) {
+    const own = Date.parse(record.values?.updatedAt || "");
+    if (Number.isFinite(own)) return own;
     const journal = Date.parse(record.history?.at?.(-1)?.at || "") || 0, path = record.source?.path;
     const file = path ? this.app?.vault?.getAbstractFileByPath?.(path) : null;
     return Math.max(journal, Number(file?.stat?.mtime) || 0);

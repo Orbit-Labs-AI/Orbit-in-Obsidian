@@ -15,7 +15,7 @@ const { observedItem, stable } = require("../../orbit-collab-core/history-store"
 const { STATUSES, newId, safeNotePath } = require("./core");
 const {
   VIEW_TYPE, TASK_FIELDS, PERMISSION_LABELS, DEFAULT_TASK, element, button, input, select, titleCase, conflicted, same, copy,
-  short, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, nextRank,
+  short, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, firstRank,
   changedFields, assertUnchanged, renderConflicts, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
   pickAssignees, commentsApi, commentsPlaceholder, relativeTime, dateTime, localDay, options, collator, followTasks,
   sortableList, compareTasks, between, rank, adminState,
@@ -305,7 +305,7 @@ class TaskEditorModal extends BoardModal {
     this.base = copy(record?.values || {});
     // A new task starts due one week out; a reminder stays next to the field until the person changes or confirms it.
     this.dueSuggested = !record && !Object.hasOwn(this.defaults, "due");
-    const initial = { ...copy(DEFAULT_TASK), ...(record ? this.base : { assignee: snapshot.actor || "", rank: nextRank(snapshot.tasks), ...(this.dueSuggested ? { due: inWeek() } : {}), ...this.defaults }) };
+    const initial = { ...copy(DEFAULT_TASK), ...(record ? this.base : { assignee: snapshot.actor || "", rank: firstRank(snapshot.tasks), ...(this.dueSuggested ? { due: inWeek() } : {}), ...this.defaults }) };
     const parentTask = !record && this.defaults.parentId ? snapshot.tasks.find(task => task.id === this.defaults.parentId) : null;
     if (parentTask) element(this.hero, "p", "orbit-ui-meta").textContent = t("Subtask of {title}", { title: taskTitle(parentTask) });
     if (convert) this.renderSourceLink();
@@ -741,7 +741,7 @@ class TaskEditorModal extends BoardModal {
     // Member task notes and new tasks keep their related documents as a list.
     if (this.supports("links") && (!this.record || this.record.source?.personal) && !same(this.links, this.initialLinks)) values.links = [...this.links];
     if (!values.title) throw new Error("Enter a title.");
-    if (!Number.isFinite(values.rank)) values.rank = this.record ? this.base.rank : nextRank(this.plugin.snapshot().tasks);
+    if (!Number.isFinite(values.rank)) values.rank = this.record ? this.base.rank : firstRank(this.plugin.snapshot().tasks);
     if (values.note && !safeNotePath(values.note)) throw new Error("Use a safe vault-relative Markdown path.");
     return values;
   }

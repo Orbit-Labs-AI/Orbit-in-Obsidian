@@ -465,7 +465,13 @@ class ReminderModal extends Modal {
     this.contentEl.replaceChildren(); this.contentEl.createEl("h2", { text: t("My reminders") });
     this.contentEl.createEl("p", { text: t("Your reminders. Acknowledging one archives it on all your devices after they sync; other members see only their own reminders.") });
     let rows;
-    try { rows = this.service.list().filter(row => !row.acknowledged); }
+    // Ordered as Orbit Notify orders its to-dos, without its per-device arrival times: overdue first, then by due date
+    // and title (0.1.0).
+    const late = row => row.reason === "Overdue" || row.category === "expired";
+    try {
+      rows = this.service.list().filter(row => !row.acknowledged)
+        .sort((a, b) => Number(late(b)) - Number(late(a)) || String(a.due || "9").localeCompare(String(b.due || "9")) || String(a.title).localeCompare(String(b.title)));
+    }
     catch (error) { this.contentEl.createEl("p", { cls: "orbit-identity-inline-error", text: t(error.message) }); return; }
     if (!rows.length) this.contentEl.createEl("p", { text: t("No pending reminders.") });
     // Bound the DOM without marking hidden entries as read.

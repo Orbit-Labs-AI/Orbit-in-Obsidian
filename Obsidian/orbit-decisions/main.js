@@ -2836,8 +2836,22 @@ class OpenDecisionModal extends Modal {
     this.votes = new Map(live.map(record => [record.id, voteState(api, record)]));
     const ended = record => ["ended", "closed"].includes(this.votes.get(record.id)?.phase) && !hasConflicts(record);
     const active = live.filter(record => !ended(record)), closed = live.filter(ended);
-    const order = (left, right) => PRIORITY_RANK[priorityOf(left.values)] - PRIORITY_RANK[priorityOf(right.values)]
-      || String(left.values?.title || "").localeCompare(String(right.values?.title || ""));
+    // Newest first (0.1.0): active decisions by priority, then the latest change; closed ones by when voting ended;
+    // archived ones by when they were archived. The title breaks ties.
+    const time = value => { const at = Date.parse(value || ""); return Number.isFinite(at) ? at : 0; };
+    const changedAt = record => Math.max(0, ...(Array.isArray(record.history) ? record.history : []).map(event => time(event?.at)));
+    const endedAt = record => {
+      const closes = (Array.isArray(record.history) ? record.history : []).filter(event => event?.patch && Object.hasOwn(event.patch, "status")).map(event => time(event.at));
+      if (record.values?.status === "closed" && closes.length) return Math.max(...closes);
+      return time(this.votes.get(record.id)?.deadline) || changedAt(record);
+    };
+    const archivedAt = record => time(record.archived?.at) || changedAt(record);
+    const byTitle = (left, right) => String(left.values?.title || "").localeCompare(String(right.values?.title || ""));
+    const orders = {
+      active: (left, right) => PRIORITY_RANK[priorityOf(left.values)] - PRIORITY_RANK[priorityOf(right.values)] || changedAt(right) - changedAt(left) || byTitle(left, right),
+      closed: (left, right) => endedAt(right) - endedAt(left) || byTitle(left, right),
+      archived: (left, right) => archivedAt(right) - archivedAt(left) || byTitle(left, right),
+    };
     const state = this.plugin.listState ||= new Map();
     this.reviews = reviewsByDecision(this.app);
     for (const [key, label, list, defaultOpen] of [["active", "Active decisions", active, true], ["closed", "Closed", closed, false], ...(archived.length ? [["archived", "Archived", archived, false]] : [])]) {
@@ -2848,7 +2862,7 @@ class OpenDecisionModal extends Modal {
       element(summary, "span", t(label), "orbit-ui-section-title");
       element(summary, "span", String(list.length), "orbit-ui-count");
       const rows = element(details, "div", undefined, "orbit-decisions-rows");
-      for (const record of list.sort(order)) this.renderRow(rows, record, api);
+      for (const record of list.sort(orders[key])) this.renderRow(rows, record, api);
       if (!list.length) element(rows, "p", t(key === "active" ? "No active decisions." : "No closed decisions yet."), "orbit-decisions-empty");
     }
   }
@@ -7393,6 +7407,7 @@ module.exports = {
   "Board": "看板",
   "Filter": "筛选",
   "Manual order": "手动排序",
+  "Newest first": "最新在前",
   "Recently updated": "最近更新",
   "Latest activity": "最近动态",
   "Show backlog and canceled": "显示待规划和已取消",
@@ -8617,6 +8632,10 @@ function validateMetadata(data) {
   if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
   if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
   if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
+  // When and by whom the task was created and last changed through Orbit (0.1.0). Builds before 0.1.0 do not read these
+  // fields and keep them when they rewrite the metadata ({ ...data, ...patch }).
+  for (const field of ["createdAt", "updatedAt"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 40 || !Number.isFinite(Date.parse(data[field])))) throw new Error(`Invalid personal task ${field}.`);
+  for (const field of ["createdBy", "updatedBy"]) if (data[field] !== undefined && !LOGIN.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
 }
 function uniqueLine(raw, text, required = true) {
   let fence = null;
@@ -8687,11 +8706,14 @@ function taskBlock(data, content = "", eol = "\n", context = {}) {
   const meta = metaLine(data, context);
   return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
 }
+// New blocks and status moves go to the top of their section (0.1.0), below the heading and its blank line, so the
+// newest task reads first. Builds before 0.1.0 append at the end of the section; both orders parse the same.
 function insertBlock(raw, block, status) {
   const parsed = parsePersonalTasks(raw), index = STATUSES.indexOf(status);
   if (!parsed || index < 0) throw new Error("Missing task region or invalid status.");
-  const at = parsed.headings[index + 1]?.start ?? parsed.end.start;
-  const eol = eolOf(raw);
+  const eol = eolOf(raw), limit = parsed.headings[index + 1]?.start ?? parsed.end.start;
+  let at = Math.min(parsed.headings[index].end, limit);
+  if (raw.startsWith(eol, at) && at + eol.length <= limit) at += eol.length;
   return raw.slice(0, at) + block + eol + raw.slice(at);
 }
 function appendTask(raw, data, content = "", context = {}) {

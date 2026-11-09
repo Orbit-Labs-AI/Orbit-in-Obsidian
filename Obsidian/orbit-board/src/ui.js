@@ -280,7 +280,22 @@ function rank(record) {
   return Number.isFinite(record.values.rank) ? record.values.rank : 0;
 }
 
-// rank|priority|due are the shareable keys; "updated" needs the caller's clock (journal or file time) and "title" the UI language.
+// When a task was created, for "Newest first": its `createdAt` (from 0.1.0), else a rank that is a timestamp (the
+// bridge's default rank was Date.now() and is −Date.now() from 0.1.0), else nothing. [known, value]: tasks with a time
+// come first, newest first; the others follow by rank, the highest (the latest added before 0.1.0) first.
+function createdKey(record) {
+  const at = Date.parse(record.values?.createdAt || "");
+  if (Number.isFinite(at)) return [0, at];
+  const value = rank(record);
+  return Math.abs(value) >= 1e11 ? [0, Math.abs(value)] : [1, value];
+}
+function newerFirst(a, b) {
+  const [ka, va] = createdKey(a), [kb, vb] = createdKey(b);
+  return ka - kb || vb - va;
+}
+
+// rank|priority|due are the shareable keys; "updated" needs the caller's clock (journal or file time) and "title" the UI
+// language. Ties go newest first, then by rank.
 function compareTasks(sortBy, updatedAt) {
   const titles = sortBy === "title" ? collator() : null;
   return (a, b) => {
@@ -288,8 +303,9 @@ function compareTasks(sortBy, updatedAt) {
     if (sortBy === "priority") order = PRIORITIES.indexOf(b.values.priority) - PRIORITIES.indexOf(a.values.priority);
     if (sortBy === "due") order = (a.values.due || "9999-99-99").localeCompare(b.values.due || "9999-99-99");
     if (sortBy === "updated" && updatedAt) order = updatedAt(b) - updatedAt(a);
+    if (sortBy === "rank") order = rank(a) - rank(b);
     if (titles) order = titles.compare(friendly(a.values.title), friendly(b.values.title));
-    return order || rank(a) - rank(b) || a.id.localeCompare(b.id);
+    return order || newerFirst(a, b) || rank(a) - rank(b) || a.id.localeCompare(b.id);
   };
 }
 // Names sort the way the UI language reads them (pinyin order in Chinese), with numbers in numeric order.
@@ -311,6 +327,12 @@ function between(before, after) {
 function nextRank(tasks) {
   const maximum = tasks.filter((task) => !conflicted(task)).reduce((value, task) => Math.max(value, rank(task)), 0);
   return between({ values: { rank: maximum } }, null);
+}
+
+// The rank of a new task: before every other, so it comes first in Manual order (0.1.0).
+function firstRank(tasks) {
+  const minimum = tasks.filter((task) => !conflicted(task)).reduce((value, task) => Math.min(value, rank(task)), 0);
+  return between(null, { values: { rank: minimum } });
 }
 
 function changedFields(base, draft) {
@@ -339,7 +361,7 @@ module.exports = {
   VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, CORE_STATUSES, PERMISSION_LABELS, FILTER_FIELDS, STATUS_LABELS, DEFAULT_TASK,
   element, button, asyncButton, iconButton, input, options, select, property, titleCase, conflicted, same, copy, display, short, dateTime,
   taskTitle, friendly, sourceLabel, richText, sourceMarkdown, renderMarkdown, recordEntries, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters,
-  memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, matches, rank, compareTasks, between, nextRank, changedFields, assertUnchanged,
+  memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, matches, rank, compareTasks, between, nextRank, firstRank, changedFields, assertUnchanged,
   renderConflicts,
 };
 

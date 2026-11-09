@@ -2809,8 +2809,22 @@ class OpenDecisionModal extends Modal {
     this.votes = new Map(live.map(record => [record.id, voteState(api, record)]));
     const ended = record => ["ended", "closed"].includes(this.votes.get(record.id)?.phase) && !hasConflicts(record);
     const active = live.filter(record => !ended(record)), closed = live.filter(ended);
-    const order = (left, right) => PRIORITY_RANK[priorityOf(left.values)] - PRIORITY_RANK[priorityOf(right.values)]
-      || String(left.values?.title || "").localeCompare(String(right.values?.title || ""));
+    // Newest first (0.1.0): active decisions by priority, then the latest change; closed ones by when voting ended;
+    // archived ones by when they were archived. The title breaks ties.
+    const time = value => { const at = Date.parse(value || ""); return Number.isFinite(at) ? at : 0; };
+    const changedAt = record => Math.max(0, ...(Array.isArray(record.history) ? record.history : []).map(event => time(event?.at)));
+    const endedAt = record => {
+      const closes = (Array.isArray(record.history) ? record.history : []).filter(event => event?.patch && Object.hasOwn(event.patch, "status")).map(event => time(event.at));
+      if (record.values?.status === "closed" && closes.length) return Math.max(...closes);
+      return time(this.votes.get(record.id)?.deadline) || changedAt(record);
+    };
+    const archivedAt = record => time(record.archived?.at) || changedAt(record);
+    const byTitle = (left, right) => String(left.values?.title || "").localeCompare(String(right.values?.title || ""));
+    const orders = {
+      active: (left, right) => PRIORITY_RANK[priorityOf(left.values)] - PRIORITY_RANK[priorityOf(right.values)] || changedAt(right) - changedAt(left) || byTitle(left, right),
+      closed: (left, right) => endedAt(right) - endedAt(left) || byTitle(left, right),
+      archived: (left, right) => archivedAt(right) - archivedAt(left) || byTitle(left, right),
+    };
     const state = this.plugin.listState ||= new Map();
     this.reviews = reviewsByDecision(this.app);
     for (const [key, label, list, defaultOpen] of [["active", "Active decisions", active, true], ["closed", "Closed", closed, false], ...(archived.length ? [["archived", "Archived", archived, false]] : [])]) {
@@ -2821,7 +2835,7 @@ class OpenDecisionModal extends Modal {
       element(summary, "span", t(label), "orbit-ui-section-title");
       element(summary, "span", String(list.length), "orbit-ui-count");
       const rows = element(details, "div", undefined, "orbit-decisions-rows");
-      for (const record of list.sort(order)) this.renderRow(rows, record, api);
+      for (const record of list.sort(orders[key])) this.renderRow(rows, record, api);
       if (!list.length) element(rows, "p", t(key === "active" ? "No active decisions." : "No closed decisions yet."), "orbit-decisions-empty");
     }
   }

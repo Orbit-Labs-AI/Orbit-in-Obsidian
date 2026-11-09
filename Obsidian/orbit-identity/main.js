@@ -5284,6 +5284,7 @@ module.exports = {
   "Board": "看板",
   "Filter": "筛选",
   "Manual order": "手动排序",
+  "Newest first": "最新在前",
   "Recently updated": "最近更新",
   "Latest activity": "最近动态",
   "Show backlog and canceled": "显示待规划和已取消",
@@ -9712,6 +9713,10 @@ function validateMetadata(data) {
   if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
   if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
   if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
+  // When and by whom the task was created and last changed through Orbit (0.1.0). Builds before 0.1.0 do not read these
+  // fields and keep them when they rewrite the metadata ({ ...data, ...patch }).
+  for (const field of ["createdAt", "updatedAt"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 40 || !Number.isFinite(Date.parse(data[field])))) throw new Error(`Invalid personal task ${field}.`);
+  for (const field of ["createdBy", "updatedBy"]) if (data[field] !== undefined && !LOGIN.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
 }
 function uniqueLine(raw, text, required = true) {
   let fence = null;
@@ -9782,11 +9787,14 @@ function taskBlock(data, content = "", eol = "\n", context = {}) {
   const meta = metaLine(data, context);
   return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
 }
+// New blocks and status moves go to the top of their section (0.1.0), below the heading and its blank line, so the
+// newest task reads first. Builds before 0.1.0 append at the end of the section; both orders parse the same.
 function insertBlock(raw, block, status) {
   const parsed = parsePersonalTasks(raw), index = STATUSES.indexOf(status);
   if (!parsed || index < 0) throw new Error("Missing task region or invalid status.");
-  const at = parsed.headings[index + 1]?.start ?? parsed.end.start;
-  const eol = eolOf(raw);
+  const eol = eolOf(raw), limit = parsed.headings[index + 1]?.start ?? parsed.end.start;
+  let at = Math.min(parsed.headings[index].end, limit);
+  if (raw.startsWith(eol, at) && at + eol.length <= limit) at += eol.length;
   return raw.slice(0, at) + block + eol + raw.slice(at);
 }
 function appendTask(raw, data, content = "", context = {}) {
@@ -11611,7 +11619,13 @@ class ReminderModal extends Modal {
     this.contentEl.replaceChildren(); this.contentEl.createEl("h2", { text: t("My reminders") });
     this.contentEl.createEl("p", { text: t("Your reminders. Acknowledging one archives it on all your devices after they sync; other members see only their own reminders.") });
     let rows;
-    try { rows = this.service.list().filter(row => !row.acknowledged); }
+    // Ordered as Orbit Notify orders its to-dos, without its per-device arrival times: overdue first, then by due date
+    // and title (0.1.0).
+    const late = row => row.reason === "Overdue" || row.category === "expired";
+    try {
+      rows = this.service.list().filter(row => !row.acknowledged)
+        .sort((a, b) => Number(late(b)) - Number(late(a)) || String(a.due || "9").localeCompare(String(b.due || "9")) || String(a.title).localeCompare(String(b.title)));
+    }
     catch (error) { this.contentEl.createEl("p", { cls: "orbit-identity-inline-error", text: t(error.message) }); return; }
     if (!rows.length) this.contentEl.createEl("p", { text: t("No pending reminders.") });
     // Bound the DOM without marking hidden entries as read.
@@ -14080,6 +14094,13 @@ function localDate() { const d = new Date(); return `${d.getFullYear()}-${String
 const PROMOTE_FIELDS = ["title", "description", "assignees", "priority", "due", "labels", "project", "cycle", "status"];
 // Markers Orbit adds to a pinned source block; a converted task's copy of the block leaves them out.
 const stripMarkers = text => String(text).replace(/[ \t]*<!--\s*orbit-[\s\S]*?-->/g, "").replace(/[ \t]+\^orbit-[\w-]+(?=\s|$)/g, "");
+// When a task was created, for newest-first lists: [0, time] from `createdAt` or a timestamp rank, [1, rank] otherwise.
+function createdKey(record) {
+  const at = Date.parse(record?.values?.createdAt || ""), rank = Number(record?.values?.rank);
+  if (Number.isFinite(at)) return [0, at];
+  if (Number.isFinite(rank) && Math.abs(rank) >= 1e11) return [0, Math.abs(rank)];
+  return [1, Number.isFinite(rank) ? rank : 0];
+}
 function validateTaskPatch(patch) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(k => ![...Object.keys(MAP), "assignee", "assignees", "note", "links", "mentions"].includes(k))) throw new Error("Unsupported native task field.");
   // Linked mentions (member task notes only): up to 100 distinct candidate IDs, in the member's order.
@@ -14234,11 +14255,15 @@ class WorkspaceService {
     return Object.keys(patch).length ? patch : null;
   }
   // includeArchived only reveals records flagged orbit_archived; sources under Archive are never scanned or returned.
+  // Newest first (0.1.0): by `createdAt`, else a timestamp rank, else the higher rank; records without either keep their order.
   query({ member = "", status = "", kind = "", text = "", includeArchived = false } = {}) {
     const who = member === "@me" ? this.actor : member;
     return this.list().filter(r => (!member || (who && (r.assignees.includes(who) || (!r.assignees.length && r.values.owner === who))))
       && (!status || r.values.status === status) && (!kind || r.nativeKind === kind)
-      && (includeArchived || !r.values.archived) && (!text || `${r.values.title} ${r.source.path}`.toLowerCase().includes(text.toLowerCase())));
+      && (includeArchived || !r.values.archived) && (!text || `${r.values.title} ${r.source.path}`.toLowerCase().includes(text.toLowerCase())))
+      .map((record, index) => ({ record, index, key: createdKey(record) }))
+      .sort((a, b) => a.key[0] - b.key[0] || b.key[1] - a.key[1] || a.index - b.index)
+      .map(item => item.record);
   }
   async start() {
     this.plugin.registerEvent(this.app.vault.on("create", file => {
@@ -14773,8 +14798,11 @@ class WorkspaceService {
       const raw = file ? await this.app.vault.read(file) : "", snapshot = this.documentSnapshot(path, raw);
       if (file) { this.assertSourceEditor(snapshot, file, actor); assertCanEdit(snapshot, actor); }
       const data = { version: 1, id, owner: actor, title: values.title.trim(), status: "todo", assignees, priority: "none", permission: "team", editors: [], parentId: "",
-        labels: [], project: "", cycle: "", due: "", note: "", decisionId: "", blockedBy: [], rank: values.rank ?? Date.now(), archived: false, ...values };
+        labels: [], project: "", cycle: "", due: "", note: "", decisionId: "", blockedBy: [], rank: values.rank ?? -Date.now(), archived: false, ...values };
       delete data.assignee; delete data.description; data.assignees = assignees; data.title = values.title.trim();
+      // A new task records when and by whom it was created (0.1.0); the default rank puts it first in Manual order.
+      const now = new Date().toISOString();
+      Object.assign(data, { createdAt: now, createdBy: actor, updatedAt: now, updatedBy: actor });
       if (source) {
         data.sourceId = source.id; data.sourceBlock = source.source.blockId || ""; data.note = source.source.path;
         if (source.source.headingLink && source.source.headingLink.length <= 1024) data.sourceHeading = source.source.headingLink; // Link target for the readable source link.
@@ -14838,7 +14866,8 @@ class WorkspaceService {
       if (live.source.personal) {
         assertCanEdit(this.documentSnapshot(file.path, raw), writer);
         // Any write of the task also stores the current paths of documents that moved since (the patch's own win).
-        const write = { ...(this.staleRelations(live.values, this.metaHints(live.source.text, file.path)) || {}), ...patch };
+        // Every write through Orbit also records when and by whom the task last changed (0.1.0).
+        const write = { ...(this.staleRelations(live.values, this.metaHints(live.source.text, file.path)) || {}), ...patch, updatedAt: new Date().toISOString(), updatedBy: writer };
         const next = updatePersonalTask(raw, record.id, write, this.taskContext(file.path, { ...live.values, ...write }));
         if (Buffer.byteLength(next, "utf8") > this.scope.maxFileBytes) throw new Error("Member task note exceeds 1 MiB.");
         scanMarkdown(file.path, next, parseYaml, this.members()); return next;
