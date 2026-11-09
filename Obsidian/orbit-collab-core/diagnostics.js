@@ -17,6 +17,8 @@
 // counted in the `perf.summary` record of the next flush; info stays in memory unless `keep: true`.
 // Privacy: callers MUST NOT pass note text, front matter values, tokens or e-mail addresses. Vault paths, counts, timings,
 // error names, messages and stacks are allowed. Strings are cut to 300 characters (messages 500, stacks 2000).
+// Before a record is kept, the sink redacts local details that error messages and stacks carry: the vault's absolute path
+// becomes `<vault>` (configure's `base`), the home directory `~`, and anything shaped like an e-mail address `<email>`.
 
 const SINK_VERSION = 1;
 const LEVELS = Object.freeze(["error", "warn", "perf", "info"]);
@@ -31,6 +33,34 @@ const DEFAULTS = Object.freeze({
 const MAX_STRING = 300, MAX_MESSAGE = 500, MAX_STACK = 2000, MAX_DEPTH = 3, MAX_ITEMS = 20, MAX_KEYS = 30;
 
 const now = () => Date.now();
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+function homeDirectory() {
+  try { const home = require("os").homedir(); if (typeof home === "string" && home.length > 1) return home; } catch { /* No os module. */ }
+  try { const home = typeof process !== "undefined" ? process.env?.HOME || process.env?.USERPROFILE : ""; if (typeof home === "string" && home.length > 1) return home; } catch { /* No process. */ }
+  return "";
+}
+// A redactor for strings: each local path (and its forward-slash form) by its placeholder, longest first, then e-mails.
+function redactor(base, home) {
+  const pairs = [];
+  for (const [path, mark] of [[base, "<vault>"], [home, "~"]]) {
+    if (typeof path !== "string" || path.length < 2) continue;
+    const trimmed = path.replace(/[\\/]+$/, "");
+    for (const form of new Set([trimmed, trimmed.replace(/\\/g, "/")])) if (form.length > 1) pairs.push([form, mark]);
+  }
+  pairs.sort((a, b) => b[0].length - a[0].length);
+  return text => {
+    let out = text;
+    for (const [path, mark] of pairs) if (out.includes(path)) out = out.split(path).join(mark);
+    return out.includes("@") ? out.replace(EMAIL, "<email>") : out;
+  };
+}
+// Applies `scrub` to every string of a cleaned value (clean() output: plain JSON within the size limits).
+function scrubDeep(value, scrub) {
+  if (typeof value === "string") return scrub(value);
+  if (Array.isArray(value)) return value.map(item => scrubDeep(item, scrub));
+  if (value && typeof value === "object") { const out = {}; for (const [key, item] of Object.entries(value)) out[key] = scrubDeep(item, scrub); return out; }
+  return value;
+}
 const iso = time => new Date(time).toISOString();
 const monthOf = time => iso(time).slice(0, 7);
 const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}…` : value);
@@ -83,6 +113,8 @@ function createSink(options = {}) {
   const settings = { ...DEFAULTS, ...options };
   const ring = [], pending = [], summary = new Map(), plugins = new Set();
   let writer = null, identity = { login: "", device: "" }, timer = null, timerAt = 0, flushing = null, dropped = 0;
+  const home = homeDirectory();
+  let scrub = redactor("", home);
   let counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, dropped: 0 };
 
   function schedule(delay) {
@@ -119,7 +151,7 @@ function createSink(options = {}) {
         plugin: cut(String(record?.plugin || "orbit"), 40), build: record?.build ? cut(String(record.build), 64) : undefined,
         level, event: cut(String(record?.event || "event"), 80) };
       if (Number.isFinite(record?.ms)) entry.ms = Math.round(record.ms);
-      if (record?.data !== undefined) entry.data = clean(record.data);
+      if (record?.data !== undefined) entry.data = scrubDeep(clean(record.data), scrub);
       counts[level] += 1;
       remember(entry);
       if (level === "error" || level === "warn") { keep(entry); schedule(settings.urgentMs); }
@@ -131,9 +163,15 @@ function createSink(options = {}) {
     },
     // The store's owner tells the sink who this device is and how to append lines for a month:
     // write(month, text) appends `text` (JSONL lines, each ending in "\n") to that month's file of this device.
-    configure({ login, device, write } = {}) {
+    // `base` (optional) is the vault's absolute path (adapter.getBasePath()), redacted from records as `<vault>`.
+    configure({ login, device, write, base } = {}) {
       identity = { login: typeof login === "string" ? login : "", device: typeof device === "string" ? device.slice(0, 8) : "" };
       writer = typeof write === "function" ? write : null;
+      if (typeof base === "string" && base) {
+        scrub = redactor(base, home);
+        // Records kept before the vault was known are redacted again.
+        for (const entry of [...pending, ...ring]) if (entry.data !== undefined) entry.data = scrubDeep(entry.data, scrub);
+      }
       for (const entry of pending) { entry.login ??= identity.login || undefined; entry.device ??= identity.device || undefined; }
       schedule(settings.urgentMs);
     },
@@ -172,7 +210,7 @@ function createSink(options = {}) {
         let written = 0;
         for (const [month, text] of byMonth) {
           try { await writer(month, text); written += text.split("\n").length - 1; }
-          catch (error) { remember({ v: 1, ts: iso(now()), plugin: "orbit", level: "warn", event: "diagnostics.write-failed", data: errorFields(error) }); }
+          catch (error) { remember({ v: 1, ts: iso(now()), plugin: "orbit", level: "warn", event: "diagnostics.write-failed", data: scrubDeep(errorFields(error), scrub) }); }
         }
         counts.written += written;
         return written;

@@ -1208,7 +1208,7 @@ class OrbitIdentityPlugin extends Plugin {
         await adapter.write(path, text);
       }
     };
-    sink.configure({ login: actor, device, write });
+    sink.configure({ login: actor, device, write, base: adapter.getBasePath?.() || "" });
     sink.orbitOwner = this;
     void this.writeCatalog().catch(error => this.logger?.warn("catalog.write-failed", { error: messageOf(error) }));
   }
