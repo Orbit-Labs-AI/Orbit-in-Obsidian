@@ -101,6 +101,8 @@ const KIND_ICONS = Object.freeze({ record: 'history', audit: 'scan-search' });
 const LEGACY_RECORDS_KEY = 'split-explorer-records'; // the folders that listed their records in 0.1.0 development builds
 const FOLDED_ROW_HEIGHT = 36;                    // the folded Agent pane's height when its row cannot be measured yet
 const AGENT_FOLD_KEY = 'split-explorer-agent-folded'; // per device and vault: the Agent pane is folded to its row
+const AGENT_HEIGHT_KEY = 'split-explorer-agent-height'; // per device and vault: the Agent tab group's dimension before folding
+const AGENT_DIMENSION = PANE_SIZES.agent;       // the dimension a folded Agent pane keeps when none was remembered
 const REVEALS_KEY = 'split-explorer-reveals';  // per device and vault: folders that show their records or audits
 const SCOPE_KEY = 'split-explorer-scopes';     // per device and vault: the folder each pane shows
 const SPLIT_OFF_KEY = 'split-explorer-split-off'; // per device and vault: the split was turned off in Panes
@@ -2310,8 +2312,9 @@ class SplitExplorerPlugin extends Plugin {
     this.scopes = this.loadScopes();     // { upper, middle }: the folder each pane shows, '' for all of its folders
     this.splitOff = this.app.loadLocalStorage(SPLIT_OFF_KEY) === '1';   // the split is off in Panes
     this.modes = { upper: {}, middle: {}, agent: {} };   // per pane: { record, audit }, which kinds it shows in place
-    this.reveals = this.loadReveals();
-    this.agentFolded = this.app.loadLocalStorage(AGENT_FOLD_KEY) === '1';   // the Agent pane shows only its row   // 'record:<folder>' and 'audit:<folder>': folders that show their own records or audits
+    this.reveals = this.loadReveals();   // 'record:<folder>' and 'audit:<folder>': folders that show their own records or audits
+    this.agentFolded = this.app.loadLocalStorage(AGENT_FOLD_KEY) === '1';   // the Agent pane shows only its row
+    this.foldGuards = new Map();         // Agent tab group => uninstaller of the guard that keeps its stored height
     this.lastPane = 'upper';             // the pane focused last, for the commands
     this.rows = new Map();               // explorer view => its pane row: folder icons and actions
     this.modeButtons = new Map();        // explorer view => { record, audit }: its header buttons in Two lists
@@ -2397,6 +2400,7 @@ class SplitExplorerPlugin extends Plugin {
       view.requestSort();
     }
     for (const leaf of this.paneLeaves()) leaf.parent?.containerEl?.removeClass?.('split-explorer-pane-group', 'split-explorer-pane-folded');
+    for (const [group, uninstall] of this.foldGuards) this.unguardFold(group, uninstall);
     this.forgetHidden();
   }
 
@@ -3306,6 +3310,11 @@ class SplitExplorerPlugin extends Plugin {
   setAgentFolded(folded) {
     this.agentFolded = Boolean(folded);
     this.app.saveLocalStorage(AGENT_FOLD_KEY, this.agentFolded ? '1' : null);
+    // The height to come back to: the Agent tab group's stored dimension before folding.
+    if (this.agentFolded) {
+      const dimension = this.agentLeaves()[0]?.parent?.dimension;
+      this.app.saveLocalStorage(AGENT_HEIGHT_KEY, Number.isFinite(dimension) && dimension >= 5 && dimension < 100 ? String(dimension) : null);
+    }
     for (const leaf of this.agentLeaves()) if (leaf.view && this.rows.has(leaf.view)) this.paintRow(leaf.view);
     this.applyAgentFold();
   }
@@ -3325,6 +3334,71 @@ class SplitExplorerPlugin extends Plugin {
         el.style.setProperty('--split-explorer-folded-height', `${height}px`);
       } else el.style.removeProperty?.('--split-explorer-folded-height');
       el.toggleClass('split-explorer-pane-folded', folded);
+      if (folded) this.guardFold(group);
+      else if (this.foldGuards.has(group)) this.unguardFold(group, this.foldGuards.get(group));
+    }
+    // Groups replaced by a new layout lose their guard.
+    const groups = new Set(this.agentLeaves().map((leaf) => leaf.parent));
+    for (const [group, uninstall] of this.foldGuards) if (!groups.has(group)) { uninstall(); this.foldGuards.delete(group); }
+  }
+
+  // The dimension the folded Agent pane keeps in the layout: the one remembered when it was folded, else 25.
+  agentDimension() {
+    const saved = Number(this.app.loadLocalStorage(AGENT_HEIGHT_KEY));
+    return Number.isFinite(saved) && saved >= 5 && saved < 100 ? saved : AGENT_DIMENSION;
+  }
+
+  // While folded, the Agent tab group's stored dimension stays its unfolded one. Obsidian sets dimensions from the DOM
+  // when a divider is dragged or the window resized, which would store the folded row's height; the guard keeps the
+  // Agent value and scales the siblings so the split's total stays the same, keeping the ratio the user gave them. The
+  // CSS holds the folded row, so nothing changes on screen, and getLayout() and the team layout record the unfolded
+  // proportions.
+  guardFold(group) {
+    if (typeof group?.setDimension !== 'function') return;
+    if (!this.foldGuards.has(group)) {
+      const plugin = this;
+      let scaling = false;
+      const uninstall = wrapMethod(group, 'setDimension', (original) => function (value, ...rest) {
+        // A split without stored dimensions (null) is left as Obsidian makes it.
+        const result = original.call(this, value === null ? null : plugin.agentDimension(), ...rest);
+        if (!scaling) {
+          scaling = true;
+          Promise.resolve().then(() => { try { plugin.balanceFold(group); } finally { scaling = false; } });
+        }
+        return result;
+      });
+      this.foldGuards.set(group, uninstall);
+    }
+    const siblings = (group.parent?.children ?? []).filter((child) => child !== group);
+    if (siblings.length && siblings.every((child) => Number.isFinite(child.dimension))) {
+      group.setDimension(this.agentDimension());
+      this.balanceFold(group);
+    }
+  }
+
+  // Scales the Agent group's siblings so that, with its kept dimension, the split adds up to 100 again.
+  balanceFold(group) {
+    const split = group?.parent, siblings = (split?.children ?? []).filter((child) => child !== group);
+    if (!siblings.length || siblings.some((child) => !Number.isFinite(child.dimension) || typeof child.setDimension !== 'function')) return;
+    const keep = this.agentDimension(), total = siblings.reduce((sum, child) => sum + child.dimension, 0);
+    if (!(total > 0) || Math.abs(total + keep - 100) < 0.01) return;
+    const scale = (100 - keep) / total;
+    for (const child of siblings) child.setDimension(child.dimension * scale);
+    this.app.workspace.requestSaveLayout?.();
+  }
+
+  // Removes the guard and, when the stored dimension is smaller than the remembered one (a fold from an older build, or
+  // one Obsidian recomputed before the guard), restores the remembered height.
+  unguardFold(group, uninstall) {
+    uninstall?.();
+    this.foldGuards.delete(group);
+    const keep = this.agentDimension();
+    if (typeof group?.setDimension === 'function' && (!Number.isFinite(group.dimension) || group.dimension < keep)) {
+      const siblings = (group.parent?.children ?? []).filter((child) => child !== group);
+      if (siblings.every((child) => Number.isFinite(child.dimension))) {
+        group.setDimension(keep);
+        this.balanceFold(group);
+      }
     }
   }
 
