@@ -346,6 +346,8 @@ class OrbitIdentityPlugin extends Plugin {
       // This device's ID as written in its readiness record (null when local storage cannot keep one). Available as soon
       // as the API exists (it is created at the start of onload) and stable for the session.
       deviceId: () => this.disposed ? null : this.deviceId(),
+      // The suite build this device runs, "<version>+<BUILD>", as its device record names it (0.1.0).
+      build: this.suiteBuild(),
       // The suite's preferences that other plugins follow ({language}); "orbit-identity:preferences" fires when they change.
       preferences: () => this.preferences(),
       tiebreak: (id, choice) => this.tiebreak(id, choice),
@@ -438,6 +440,8 @@ class OrbitIdentityPlugin extends Plugin {
     // Orbit Comments (re)registers its provider on this event, also when it loaded before Identity.
     this.app.workspace.trigger("orbit-identity:loaded");
   }
+
+  suiteBuild() { return `${this.manifest?.version || "0.0.0"}+${BUILD}`; }
 
   registerIdentityCommands() {
     this.addCommand({ id: "open-identity", name: t("Open identity and collaboration status"), callback: () => this.openOverview() });
@@ -1108,7 +1112,7 @@ class OrbitIdentityPlugin extends Plugin {
   async announceDevice() {
     const actor = this.getActor();
     if (this.disposed || !actor || !this.layoutStarted) return;
-    const device = this.deviceId(), build = `${this.manifest?.version || "0.0.0"}+${BUILD}`;
+    const device = this.deviceId(), build = this.suiteBuild();
     if (!device || this.deviceAnnounced === `${actor}:${device}:${build}`) return;
     this.deviceAnnounced = `${actor}:${device}:${build}`;
     const file = `${actor}--${device}.json`, path = `${place("devices")}/${file}`, adapter = this.app.vault.adapter;

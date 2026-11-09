@@ -106,6 +106,16 @@ function releasePage(app, path) {
   return file && file.extension === "md" && file.path === path ? file : null;
 }
 const compareVersions = (a, b) => { const x = String(a || "0").split(/[.+-]/).map(Number), y = String(b || "0").split(/[.+-]/).map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return Math.sign(d); } return 0; };
+// Suite builds "<x.y.z>+<YYYY.MM.DD>[-dev[.N]]": by version, then date, then a release over its development builds
+// (no -dev counts as newer), then the development number.
+function compareBuilds(a, b) {
+  const parse = value => { const match = /^(\d+)\.(\d+)\.(\d+)\+(\d{4})\.(\d{2})\.(\d{2})(?:-dev(?:\.(\d+))?)?$/.exec(String(value || ""));
+    return match ? [...match.slice(1, 7).map(Number), match[0].includes("-dev") ? Number(match[7] || 0) : Infinity] : null; };
+  const x = parse(a), y = parse(b);
+  if (!x || !y) return x ? 1 : y ? -1 : 0;
+  for (let index = 0; index < x.length; index++) if (x[index] !== y[index]) return x[index] > y[index] ? 1 : -1;
+  return 0;
+}
 // A release record is trusted when its `by` is a maintainer, every commit that added the file was authored by `by`, and
 // every other commit that changed it (merges that wrote their own content there included) was authored by a maintainer.
 // No history (not committed yet, Git unavailable) fails.
@@ -1290,8 +1300,17 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   // Whether this device runs every plugin of a release at its version or later. A plugin that is not installed here has
   // nothing to update; an updated plugin that is still running its old build waits for the restart.
+  // A development build (0.1.0) keeps the release's plugin versions, so a record whose `build` is a development build
+  // ("<suite>+<YYYY.MM.DD>-dev[.N]") is done when this device runs that suite build or a later one (Identity's api.build,
+  // the build its device record names). Builds before 0.1.0 compare only `plugins`, so such a record lists a version above
+  // the installed one for them (CONTRACT.md, release records).
   upToDate(record) {
     const plugins = this.app.plugins || {};
+    if (/-dev(?:\.\d+)?$/.test(record.build || "")) {
+      let running = "";
+      try { running = plugins.plugins?.["orbit-identity"]?.api?.build || ""; } catch { running = ""; }
+      if (running) return compareBuilds(running, record.build) >= 0;
+    }
     return Object.entries(record.plugins).every(([id, version]) => {
       const installed = plugins.manifests?.[id];
       if (!installed) return true;
