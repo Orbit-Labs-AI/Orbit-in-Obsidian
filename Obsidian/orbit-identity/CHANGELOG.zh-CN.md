@@ -10,7 +10,7 @@
 - **正文宽度。** 状态栏滑块设置本机笔记的显示宽度（0–100：700 px 加每级 10 px，通过 Obsidian 的“缩减栏宽”生效），点击数值恢复为团队默认值。每台设备在本地存储（`orbit-identity-text-width`）中保存自己的宽度，不进入 Git。团队设置 `textWidthSlider`、`textWidthDefault`（默认 0，不改变任何人的排版）和 `textWidthSliderLength` 控制滑块和默认值，笔记属性 `editor-width` 让显示该笔记的窗格使用自己的宽度。命令：加宽正文、收窄正文、恢复默认正文宽度。灵感来自 MugishoMp 的 Editor Width Slider（MIT）。
 - **管理员无需等待。** 管理员可以立即修改他人的评论和决策：`api.adminReadiness()` 始终返回就绪，团队设置不再列出阻碍管理员的成员。
 - **验收提醒。** 任务处于待验收时，`reminders.list` 给任务所有者一条 `assignment` 提醒（“等待你验收”），不再提醒执行人；页面审阅和复审提醒带 `agent: true`。
-- **供智能体读取的诊断记录（0.1.0-dev.4）。** 存储和设备确定后，Identity 把套件的诊断记录（所有 Orbit 插件的错误、警告和慢操作，从不包含笔记文本）写入 `<存储>/log/diagnostics/<YYYY-MM>/<账号>--<设备>.jsonl`；每台设备只写自己的文件，每月写到 4 MiB 后不再增长。桥接请求 `diagnostics.recent`、`diagnostics.stats` 和 `diagnostics.flush` 在本设备上读取和写入这些记录。
+- **供智能体读取的诊断记录（0.1.0-dev.4）。** 存储和设备确定后，Identity 把套件的诊断记录（所有 Orbit 插件的错误、警告和慢操作，从不包含笔记文本）写入 `<存储>/log/diagnostics/<YYYY-MM>/<账号>--<设备>.jsonl`；每台设备只写自己的文件，每月写到 4 MiB 后不再增长。每条记录中的仓库路径、主目录和电子邮件地址都会被隐去。桥接请求 `diagnostics.recent`、`diagnostics.stats` 和 `diagnostics.flush` 在本设备上读取和写入这些记录。
 - **存储目录（0.1.0-dev.4）。** 在维护者的设备上，Identity 维护 `<存储>/catalog.json`，即供智能体使用的存储位置总表，只在内容变化时写入。请求 `store.catalog` 返回它。
 - **`api.build`（0.1.0-dev.4）。** API 给出本设备运行的套件构建 `<版本>+<BUILD>`，与设备记录相同。Orbit Notify 用它完成开发版的更新待办。
 - **索引产生的提交更少（0.1.0-dev.4）。** 索引快照保留在本设备（Identity 插件文件夹中的 `index/<账号>.json`），不再写入 `state/index/<账号>.json`；以前每次观察都会重写那个文件，再经 Git 发给每位成员。对已变化条目的历史观察只保留变化的字段，同一账号的另一台设备已记录的变化不再重复写入。设备本地的缓存（`history-entries.json`）让每次会话只读取新的历史文件。
