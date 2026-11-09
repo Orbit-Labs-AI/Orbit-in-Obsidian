@@ -4,6 +4,14 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Tweet Card, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## Unreleased
+Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development build 0.1.0-dev.4). Cards cost less while you type and scroll.
+
+- **Less work in Live Preview (0.1.0-dev.4).** Lines without `/status` are skipped before the link pattern runs, and the syntax tree is read only for candidate lines. Moving the cursor keeps the cards unless it enters or leaves a card line. Cards give their last measured height, so cards out of view are placed without measuring. With 30 cached links, Live Preview settled in 13–14 ms instead of 22–28 ms.
+- **Fetched when near the view (0.1.0-dev.4).** In Reading view a post that is not cached is fetched only when its card comes within 600 px of the visible part. Cached cards are never fetched again on a new render.
+- **The cache is written when idle (0.1.0-dev.4)**, at most 5 s late, and at once when the plugin unloads.
+- **Diagnostics (0.1.0-dev.4).** While Orbit Collab provides the suite's diagnostics, failed fetches and fetches that take 3 s or more are reported.
+
 ## 0.0.5 — 2026-10-29
 Tweet Card joins the Orbit collaboration suite.
 

@@ -5,7 +5,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 All notable changes to Diagrams, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as a development build). Obsidian 1.15 draws diagrams with its own renderer, Pele, instead of Mermaid; Diagrams now gives Pele's diagrams the look of the Mermaid version, and Pele's zoom buttons show only when wanted.
+Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development build 0.1.0-dev.4). Obsidian 1.15 draws diagrams with its own renderer, Pele, instead of Mermaid; Diagrams now gives Pele's diagrams the look of the Mermaid version, and Pele's zoom buttons show only when wanted.
 
 ### Added
 
@@ -21,6 +21,16 @@ Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as a development b
 - **Full view.** With Pele, the full view copies the whole diagram, also while it is zoomed in the note, and keeps the colour variables it is painted with.
 - **Check API.** With Pele, `api.check` draws each block with Pele, as notes do, and reports `engine` (`pele` or `mermaid`); an error names its position and what was expected, with `errorLine` (the line in the note or the given source) and `errorColumn`. It no longer fails with "this.mermaid.detectType is not a function", and with Pele it needs no vault trust.
 - **Settings.** With Pele the size settings are hidden, because Pele fits and zooms diagrams itself; their values are kept. The body classes that the stylesheet waits for are set in popout windows too.
+- **Drawn when near the view (0.1.0-dev.4).** With Pele, a diagram in a note (Reading view or Live Preview) is drawn only when it comes within 300 px of the visible part; hover previews, canvases, printing and other temporary renders still draw at once. Resizing the window no longer lays out every diagram again, since Pele fits its drawings itself.
+- **Mermaid drawings reused (0.1.0-dev.4).** With Mermaid (Obsidian 1.14), finished drawings are kept by source, theme colours and settings (about 8 MB, the oldest go first) and reused when a note opens again, the view switches or an earlier width returns. Diagrams with `click` lines and check renders are never kept; the store is cleared when settings or the theme change. Width-driven charts (Gantt, XY, Sankey, packet, heatmap) draw again for a new width only after it held for 250 ms and are scaled until then.
+- **Less work for colours and maps (0.1.0-dev.4).** The theme's colours are read once per window and theme change, and theme events are gathered for 120 ms. Folder maps draw again only while on screen; with Pele the shown drawing updates in place, file-only events are ignored, and a change of Orbit Split View's panes redraws a map only when its text changed. A heatmap update with the same text is skipped.
+- **Measured (0.1.0-dev.4).** In an isolated Obsidian 1.15 vault (40 notes, 121 diagrams of 9 kinds), opening a note of 10 diagrams draws 4 at once instead of 9 in Reading view (3 instead of 6 in Live Preview); after garbage collection the page holds 3,498 DOM nodes instead of 8,116.
+- **Diagnostics (0.1.0-dev.4).** While Orbit Collab provides the suite's diagnostics, slow mounts, renders, heatmaps and folder maps (100 ms or more) and their errors (the diagram type or error name only) are reported.
+
+### Fixed
+
+- **Heatmaps no longer hold closed notes (0.1.0-dev.4).** With Pele every heatmap ever mounted stayed in memory with its resize observer, which kept the pages of closed notes alive; a heatmap that leaves the page now stops observing.
+- **Folder maps and renamed folders (0.1.0-dev.4).** Folder maps find the panes' folders without regard to case (`memory/` matches `Memory/`), and while Orbit Split View shows its unified view (no pane folders) a map has one group.
 
 ## 0.0.2 — 2026-10-27
 Diagrams joins the Orbit collaboration suite and ships with Orbit Collab 0.0.5.

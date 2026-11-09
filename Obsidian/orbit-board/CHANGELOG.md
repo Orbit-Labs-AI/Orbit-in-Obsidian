@@ -3,11 +3,14 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released).
+Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development build 0.1.0-dev.4).
 
 - **Project root.** `projectRoot` in `data.json` (a team setting; default `项目`) names the folder whose subfolders the project picker suggests. Existing `project` values stay. A new task's destination names the member's actual task list, wherever the member folder is.
 - **Newest first.** The Tasks sort **Newest first** (`created`, the new default) lists tasks by when they were created (`createdAt`, else a timestamp rank, else the higher rank). New tasks also come first in **Manual order** (rank before every other), ties in every sort go newest first, **Recently updated** uses a member task's `updatedAt`, and Mentions sorted by **Title** put pages whose names begin with a date first, newest first. Builds before 0.1.0 read the `created` sort as unknown and show **Manual order**.
 - **Admins without the wait.** Admin actions on others' tasks, permissions and discussions no longer wait for members' updates; task History shows the admin, with the Admin chip, for changes written in the owner's name.
+- **One redraw per change (0.1.0-dev.4).** One change fires several events; open Board views now redraw once per animation frame for all of them.
+- **Task history shows a change once (0.1.0-dev.4).** History keys an observed change by the fields that differ, so a whole record of an older build and a field-only record of the same change by another member show as one entry.
+- **Diagnostics (0.1.0-dev.4).** Slow and failed redraws are reported to the suite's diagnostics (`board.render`, `board.render-failed`).
 
 ## 0.0.9 — 2026-10-29
 Released with Orbit Collab 0.0.9. Round "Feature 3": Related to me by default, folded and time-ordered Mentions and Discussions, admin controls.
