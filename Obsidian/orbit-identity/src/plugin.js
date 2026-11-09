@@ -21,6 +21,7 @@ const properties = require("../../orbit-collab-core/properties");
 const textWidth = require("../../orbit-collab-core/text-width");
 const vaultPaths = require("../../orbit-collab-core/vault-paths");
 const { createLogger, sinkOf, diagnosticsFile } = require("../../orbit-collab-core/diagnostics");
+const { watchHead, useGitLogger } = require("../../orbit-collab-core/git-history");
 const { catalogOf, catalogText } = require("../../orbit-collab-core/store-catalog");
 // A device's diagnostics file stops growing at this size for the month; later records are counted, not written.
 const DIAGNOSTICS_MAX_BYTES = 4 * 1048576;
@@ -223,7 +224,7 @@ class OrbitIdentityPlugin extends Plugin {
   async onload() {
     this.disposed = false;
     // Structured diagnostics (diagnostics.js): one sink per app for every suite plugin; Identity gives it the writer.
-    this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-identity", build: this.suiteBuild() });
+    this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-identity", build: this.suiteBuild() }); useGitLogger(this.logger);
     const loadSpan = this.logger.span("plugin.load");
     this.layoutStarted = false;
     this.actor = null;
@@ -464,6 +465,12 @@ class OrbitIdentityPlugin extends Plugin {
     const relevant = path => typeof path === "string" && inStore(path) && !path.endsWith(".md");
     const changed = (file, oldPath) => { if (relevant(file?.path) || relevant(oldPath)) this.storeChanged(); };
     for (const name of ["create", "modify", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, changed));
+    // A pull, merge or commit moves the Git head: the shared head watcher (git-history.js, one poller per vault for every
+    // plugin) refreshes too, whatever Obsidian's file events say.
+    const root = this.app.vault.adapter?.getBasePath?.();
+    if (typeof root === "string" && root) {
+      try { this.stopHead = watchHead({ root, onChange: () => this.storeChanged() }); } catch { /* Vault events and the poll remain. */ }
+    }
   }
   // The first event of a burst starts the timer and later ones join it (a steady trickle of writes must not hold the
   // refresh back); events that arrive while a refresh runs start the next one after it.
@@ -931,6 +938,8 @@ class OrbitIdentityPlugin extends Plugin {
     this.adminList = next;
     this.changed();
     this.settingTab?.settingsChanged?.();
+    // A maintainer known only now keeps the store catalog current (configureDiagnostics ran before the list was read).
+    if (this.diagnosticsKey) void this.writeCatalog().catch(error => this.logger?.warn("catalog.write-failed", { error: messageOf(error) }));
   }
   async readSyncFileAdmins() {
     try {
@@ -1761,6 +1770,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.identityRequested = false;
     if (this.pollInterval !== undefined) window.clearInterval(this.pollInterval);
     if (this.storeTimer !== undefined) window.clearTimeout(this.storeTimer);
+    this.stopHead?.(); this.stopHead = null;
     if (this.teamTimer !== undefined) window.clearTimeout(this.teamTimer);
     if (this.adminTimer !== undefined) window.clearTimeout(this.adminTimer);
     if (this.tidyTimer !== undefined) window.clearTimeout(this.tidyTimer);
