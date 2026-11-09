@@ -1148,7 +1148,7 @@ class OrbitBoardPlugin extends Plugin {
     this.dragged = null;
     for (const modal of [...(this.modals || [])]) modal.close();
     this.subscribers?.clear();
-    this.app.workspace.detachLeavesOfType(VIEW_TYPE);
+    // An open board stays open: Obsidian opens its tab again when the plugin loads again (an update through Orbit Sync).
   }
 }
 
