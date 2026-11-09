@@ -16,6 +16,8 @@ const { AccountState, deviceIdOf, reloadAccountStates } = require("../../orbit-c
 const { revealInNote } = require("../../orbit-collab-core/reveal");
 const { isPersonalTaskPath, parsePersonalTasks } = require("../../orbit-collab-core/personal-tasks");
 const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
+const { createLogger } = require("../../orbit-collab-core/diagnostics");
+const { useGitLogger } = require("../../orbit-collab-core/git-history");
 const { ActivityFeed } = require("./feed");
 const VIEW = "orbit-notify-inbox", PAGE = 200, DEVICE = "orbit-notify-device", HOUR = 3600000, DAY = 86400000, NAME = "\u0001", ITEM = "\u0002";
 // Panes: a section's share of the height stays within these bounds, and an open pane is never dragged below PANE_MIN
@@ -1115,6 +1117,7 @@ class NotifySettings extends PluginSettingTab {
 }
 module.exports = class OrbitNotifyPlugin extends Plugin {
   async onload() {
+    this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-notify", build: this.manifest?.version }); useGitLogger(this.logger);
     this.active = true; this.lastError = ""; this.device = this.loadDevice();
     // Admins (Identity's list) may edit others' items; the shared permission checks of this bundle ask Identity.
     configurePermissions?.({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
@@ -1383,7 +1386,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   schedule() { if (!this.active) return; clearTimeout(this.timer); this.timer = setTimeout(() => { void this.run(() => this.refresh(), false); }, 1000); }
   async run(action, showError = true) {
     try { return await action(); }
-    catch (error) { if (this.active) { this.lastError = error?.message || "Orbit notifications are unavailable."; if (showError) new Notice(t(this.lastError)); this.changed(); } }
+    catch (error) { if (this.active) { if ((error?.message || "") !== this.lastError) this.logger?.warn("notify.failed", { error: error?.message || String(error) }); this.lastError = error?.message || "Orbit notifications are unavailable."; if (showError) new Notice(t(this.lastError)); this.changed(); } }
   }
   // Device-local storage (`orbit-notify-device`) keeps only what belongs to this device: the banner test answer, which
   // accounts it migrated, the titles of shown to-dos (titles are the member's view of shared records and never enter
@@ -1895,6 +1898,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!this.delivery) throw new Error(this.lastError || "Notification receipts are unavailable.");
     if (force) this.forceFeed = true;
     if (this.refreshing) { this.refreshPending = true; return this.refreshing; }
+    const span = this.logger?.span("notify.refresh");
     this.refreshing = (async () => {
       do {
         this.refreshPending = false;
@@ -1914,7 +1918,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         if (["submitted", "baseline"].includes(result.status)) this.lastError = "";
       } while (this.refreshPending && this.active);
       this.changed();
-    })().finally(() => { this.refreshing = null; });
+    })().finally(() => { this.refreshing = null; span?.end(); });
     return this.refreshing;
   }
   // A pending comment or decision row whose event file is in the vault while the journal has no record of it yet. Each row
@@ -2550,6 +2554,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       activity, todo: this.todos(rows).map(row => ({ ...strip(row), section: todoSection(row) || "tasks", delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: this.archivedAt(row) !== undefined })) };
   }
   onunload() {
+    void this.logger?.dispose().catch(() => {});
     this.active = false; clearTimeout(this.timer); clearTimeout(this.moreTimer); clearTimeout(this.countTimer); this.countEl = null; this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null;
     // Pending account marks are written before the plugin goes.
     void this.account?.store?.dispose?.(); this.account = null;

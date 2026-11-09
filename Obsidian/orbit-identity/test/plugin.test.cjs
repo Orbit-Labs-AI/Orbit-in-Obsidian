@@ -187,7 +187,7 @@ async function loaded(options) {
   return setup;
 }
 
-test("publishes contract v1 API without writes before layout-ready, and polls every five seconds", async (t) => {
+test("publishes contract v1 API without writes before layout-ready, and polls every minute as a fallback", async (t) => {
   const { plugin, state, window } = await loaded();
   t.after(() => plugin.unload());
   assert.equal(plugin.api.version, 1);
@@ -196,7 +196,8 @@ test("publishes contract v1 API without writes before layout-ready, and polls ev
   assert.equal(state.writes.length, 0);
   assert.equal(state.created.length, 0);
   assert.equal(state.reads, 0);
-  assert.equal(state.intervals.values().next().value.delay, 5000);
+  // 0.1.0: store changes refresh through vault events; the poll is a 60 s fallback.
+  assert.equal(state.intervals.values().next().value.delay, 60000);
   assert.deepEqual([...state.subscriptions.keys()].map(ref => ref.name).sort(), ["file-menu"]);
   state.intervals.values().next().value.callback();
   await plugin.refresh();

@@ -12,7 +12,8 @@ const { createCommentsExtension } = require("./editor-extension");
 const { trackReadingSelection, sectionTop } = require("./reading-selection");
 const { readingRail } = require("./margin");
 const { listChanges, movedPaths, openChanges, lastSeen, markSeen } = require("../../orbit-collab-core/changes");
-const { watchHead } = require("../../orbit-collab-core/git-history");
+const { watchHead, useGitLogger } = require("../../orbit-collab-core/git-history");
+const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { CommentPopover } = require("./popover");
 const { settingsFrom, addSettingsTab } = require("./settings");
 const { t, configureI18n } = require("../../orbit-collab-core/i18n");
@@ -49,6 +50,7 @@ class PassageBubble extends MarkdownRenderChild {
 }
 class OrbitCommentsPlugin extends Plugin {
   async onload() {
+    this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-comments", build: this.manifest?.version }); useGitLogger(this.logger);
     this.active = true; this.bubbles = new Map(); this.sourceSnapshots = new Map(); this.toolbars = new Map(); this.drafts = new Map(); this.composeDrafts = new Map();
     this.discussions = new Set(); this.rails = new Set(); this.readingRails = new Map(); this.readingSections = new Map(); this.sectionMemo = new WeakMap();
     // The floating composer or thread when the margin cannot show one; a thread waiting for its new passage (the
@@ -638,6 +640,7 @@ class OrbitCommentsPlugin extends Plugin {
     // Consumers lose the API first and re-render without comment controls; then every tracked thread,
     // margin and bubble is removed, and only then the provider leaves Identity's slot.
     this.api = undefined; this.active = false; this.popover?.close();
+    void this.logger?.dispose().catch(() => {});
     this.app.workspace.trigger("orbit-comments:unload");
     for (const cleanup of [...(this.discussions || [])]) { try { cleanup(); } catch { /* Its owner already removed it. */ } }
     this.discussions?.clear();

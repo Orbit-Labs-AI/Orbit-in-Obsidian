@@ -146,6 +146,7 @@ async function fixture({ tasks = [task("**Plan** $x^2$")], decisions = [], comme
   const plugin = new Board(); plugin.app = app; plugin.load(); await plugin.onload();
   const view = new Board.test.OrbitBoardView({}, plugin); view.contentEl = app.document.createElement("div"); view.load(); await view.onOpen();
   app.workspace.getLeavesOfType = () => [{ view }];
+  plugin.notifySoon?.flush(); // Redraws are batched per frame (0.1.0): the fixture starts from the settled view.
   const cleanup = () => { view.onClose(); view.unload(); plugin.unload(); };
   return { app, plugin, view, data, api, writes, events, cleanup, as: value => { actor = value; }, errors: value => { errors = value; } };
 }
@@ -215,7 +216,7 @@ test("inline drafts, reply parent, selection, focus and renderer lifecycle survi
   icon(card, "reply").emit("click");
   const editor = card.querySelectorAll(".orbit-discussion-input")[0]; editor.value = "**draft** $\\alpha$"; editor.emit("input"); editor.focus(); editor.setSelectionRange(2, 7, "forward");
   const oldOwner = f.view.cardsOwner, count = f.view.children.size;
-  for (let i = 0; i < 5; i++) f.plugin.notify();
+  for (let i = 0; i < 5; i++) f.plugin.notifyNow(); // notify() batches per frame (0.1.0); notifyNow() is the redraw it runs.
   assert.equal(f.app.document.activeElement, editor); assert.deepEqual([editor.selectionStart, editor.selectionEnd], [2, 7]);
   assert.equal(f.view.children.size, count); assert.equal(oldOwner.loaded, false);
   assert.deepEqual(f.plugin.drafts.get(`task:${item.id}`).parentId, root.id);
@@ -249,7 +250,7 @@ test("discussion rejects missing/conflicted topics, stale own edits, actor switc
   const edit = card.querySelectorAll(".orbit-discussion-edit")[0], input = edit.querySelectorAll("textarea")[0]; input.value = "My edit"; input.emit("input");
   own.heads = [newId()]; edit.querySelectorAll("button").find(node => node.textContent === "Save comment").emit("click"); await tick(); assert.equal(f.writes.length, 0);
   const draft = f.plugin.drafts.get(`task:${item.id}`); assert.equal(draft.editText, "My edit");
-  draft.editId = ""; f.plugin.notify(); card = f.view.board.querySelectorAll(".orbit-board-card")[0];
+  draft.editId = ""; f.plugin.notifyNow(); card = f.view.board.querySelectorAll(".orbit-board-card")[0];
   const composer = card.querySelectorAll(".orbit-discussion-editor")[0].querySelectorAll("textarea")[0]; composer.value = "Keep this draft"; composer.emit("input");
   const submit = () => f.view.board.querySelectorAll("button").find(node => node.textContent === "Send").emit("click");
   f.api.refresh = async () => { f.as("bob"); }; submit(); await tick(); assert.equal(f.writes.length, 0);
