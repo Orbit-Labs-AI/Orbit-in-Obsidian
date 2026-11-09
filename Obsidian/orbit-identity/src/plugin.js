@@ -2342,7 +2342,7 @@ class IdentitySettingsTab extends PluginSettingTab {
       .addButton(control => control.setButtonText(t("Identity and members")).onClick(() => this.plugin.openOverview()));
     new Setting(container).setName(t("My alias")).setDesc(t("The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions."))
       .addButton(control => control.setButtonText(t("Edit my alias")).onClick(() => this.plugin.openMemberCard()));
-    new Setting(container).setName(t("Language")).setDesc(t("Language of the Orbit collaboration plugins and Split Explorer. Member aliases and note content are not translated."))
+    new Setting(container).setName(t("Language")).setDesc(t("Language of the Orbit collaboration plugins and Orbit Split View. Member aliases and note content are not translated."))
       .addDropdown(control => lock("language", control.addOption("zh-CN", t("Simplified Chinese")).addOption("en", t("English")).setValue(draft.language).onChange(value => { draft.language = value; edited(); })));
 
     heading(t("New notes"));

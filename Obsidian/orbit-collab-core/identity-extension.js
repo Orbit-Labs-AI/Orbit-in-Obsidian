@@ -719,7 +719,7 @@ class IdentityExtension {
     this.plugin.workspaceService.assertWrite();
     if (drawing(path)) return { path, kind: null, changed: false, changes: [], kept: [], missing: [], skipped: "drawing" };
     const section = this.sectionOf(path);
-    if (!section) throw new Error(t("Split Explorer is still loading. Try again in a moment."));
+    if (!section) throw new Error(t("Orbit Split View is still loading. Try again in a moment."));
     await this.settleEditors(file);
     const plan = fm => {
       const kind = props.kindOf(fm, { section }), { frontmatter, changes, kept } = props.migrate(fm, { kind });
