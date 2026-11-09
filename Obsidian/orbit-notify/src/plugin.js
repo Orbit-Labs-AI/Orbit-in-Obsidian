@@ -137,6 +137,16 @@ function validRelease(value, name) {
   if (!plugins || typeof plugins !== "object" || Array.isArray(plugins) || Object.keys(plugins).length > 30 || Object.entries(plugins).some(([id, version]) => !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id) || !/^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(version))) return null;
   return { schema: 1, tool: value.tool, version: value.version, build: value.build, plugins: { ...plugins }, at: value.at, by: value.by, title: value.title.trim(), summary: value.summary, notes: value.notes, guide: value.guide, ...(value.prompt ? { prompt: value.prompt } : {}) };
 }
+// Whether the member selected text inside `element` (to copy it): then a click there is not a request to open. A selection
+// elsewhere (in the note, which keeps its selection while the sidebar is clicked) does not count; before 0.1.0 it blocked
+// every row's click.
+function selectedIn(element) {
+  try {
+    const selection = element.ownerDocument.getSelection?.();
+    if (!selection || selection.isCollapsed || !String(selection).trim()) return false;
+    return element.contains(selection.anchorNode) || element.contains(selection.focusNode);
+  } catch { return false; }
+}
 function node(parent, tag, text, className = "") {
   const element = parent.ownerDocument.createElement(tag); element.className = className;
   if (text !== undefined) element.textContent = text; parent.appendChild(element); return element;
@@ -269,15 +279,28 @@ class ReminderView extends ItemView {
     // Clamps are measured from the rendered height, again whenever wrapping or math changes it.
     if (typeof ResizeObserver === "function") this.observer = new ResizeObserver(entries => { for (const entry of entries) this.measure(this.bodies.get(entry.target)); });
     for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-reviews:changed", "orbit-notify:changed", "orbit-sync:changed", "orbit-moves:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queue()));
+    // A panel that is not shown (a collapsed sidebar, another tab in front, a hidden window) redraws once it shows (0.1.0).
+    const shown = () => { if (this.dirty && this.visible()) this.queue(); };
+    for (const name of ["layout-change", "active-leaf-change", "resize"]) this.registerEvent(this.app.workspace.on(name, shown));
+    const doc = this.contentEl.ownerDocument;
+    if (doc) this.registerDomEvent(doc, "visibilitychange", shown);
     await this.render();
   }
   // Refreshes are batched, and wait while the member scrolls (wheel, scroll, touch or a held scrollbar) until it settles.
+  visible() {
+    const element = this.contentEl;
+    try { return element.isConnected !== false && (typeof element.isShown !== "function" || element.isShown()) && element.ownerDocument?.hidden !== true; } catch { return true; }
+  }
   queue(delay = 60) {
     if (!this.alive) return;
+    if (!this.visible()) { this.dirty = true; clearTimeout(this.timer); return; }
+    this.dirty = false;
     clearTimeout(this.timer); this.timer = setTimeout(() => { const wait = this.busy(); if (wait > 0) this.queue(wait); else void this.render(); }, delay);
   }
   // A hold whose release never arrived (the pointer left the window) stops counting after 10 seconds without movement.
-  busy() { const idle = Date.now() - this.scrolled; return this.gripping && idle < 10000 ? SETTLE_MS : Math.max(0, SETTLE_MS - idle); }
+  // A press on a row (until its click) holds a redraw back too: a redraw between press and release replaced the row, and
+  // the click never arrived (0.1.0).
+  busy() { const idle = Date.now() - this.scrolled; return (this.gripping || this.pressing) && idle < 10000 ? SETTLE_MS : Math.max(0, SETTLE_MS - idle); }
   // `immediate`: the member's own step (a tab, a fold, Show older) draws at once, even right after a scroll.
   async render(immediate = false) {
     const generation = ++this.generation;
@@ -362,6 +385,11 @@ class ReminderView extends ItemView {
     const release = () => { if (this.gripping) { this.gripping = false; moved(); } };
     list.addEventListener("touchstart", () => { this.gripping = true; moved(); }, { passive: true });
     for (const name of ["touchend", "touchcancel"]) list.addEventListener(name, release, { passive: true });
+    list.addEventListener("pointerdown", () => {
+      this.pressing = true; moved();
+      const doc = list.ownerDocument, up = () => { doc.removeEventListener("pointerup", up, true); doc.removeEventListener("pointercancel", up, true); setTimeout(() => { this.pressing = false; }, 0); };
+      doc.addEventListener("pointerup", up, true); doc.addEventListener("pointercancel", up, true);
+    }, { capture: true });
     list.addEventListener("pointerdown", event => {
       // A press on a scrollbar: the pointer is past the pane's content box (scrollbars are not part of clientWidth).
       const box = event.target;
@@ -696,7 +724,7 @@ class ReminderView extends ItemView {
   clickable(item, open) {
     item.addEventListener("click", event => {
       const hit = event.target.closest?.(INTERACTIVE);
-      if ((hit && hit !== item && item.contains(hit)) || String(item.ownerDocument.getSelection?.() || "").trim()) return;
+      if ((hit && hit !== item && item.contains(hit)) || selectedIn(item)) return;
       open({ currentTarget: item });
     });
     item.addEventListener("keydown", event => { if (event.key === "Enter" && event.target === item) { event.preventDefault(); open({ currentTarget: item }); } });
