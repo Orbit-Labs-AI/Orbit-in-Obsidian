@@ -826,7 +826,7 @@ class SyncEngine {
     // member's file under another spelling (a staged case-only rename), and the checkout would overwrite it.
     const changedPaths = restore.map(item => item.path), restoredInodes = new Set();
     for (const path of changedPaths) {
-      try { const stat = await this.fs.stat(this.workFile(path)); if (!stat.isFile()) continue; copied.set(path, { mtimeMs: stat.mtimeMs, size: stat.size }); restoredInodes.add(`${stat.dev}:${stat.ino}`); }
+      try { const stat = await this.fs.stat(this.workFile(path)); if (!stat.isFile()) continue; copied.set(path, { mtimeMs: stat.mtimeMs, size: stat.size }); if (stat.ino) restoredInodes.add(`${stat.dev}:${stat.ino}`); }
       catch { /* Gone: the checkout brings it back. */ }
     }
     const hashes = copied.size ? await this.hashFiles([...copied.keys()]) : new Map();
@@ -842,8 +842,9 @@ class SyncEngine {
         kept.push(path);
       } catch (error) { copied.delete(path); if (error?.code !== "ENOENT") failed.set(path, "managed by the maintainers; could not be kept aside"); }
     }
+    // File systems without inode numbers (ino 0) never match, so nothing is mistaken for a restored file.
     const sameAsRestored = new Set();
-    for (const path of aside) { const stat = await this.fs.stat(this.workFile(path)).catch(() => null); if (stat && restoredInodes.has(`${stat.dev}:${stat.ino}`)) sameAsRestored.add(path); }
+    for (const path of aside) { const stat = await this.fs.stat(this.workFile(path)).catch(() => null); if (stat?.ino && restoredInodes.has(`${stat.dev}:${stat.ino}`)) sameAsRestored.add(path); }
     const wanted = restore.map(item => item.path).filter(path => !failed.has(path));
     for (const path of [...wanted, ...aside]) this.noteRestore(path, now);
     const restoring = [];
