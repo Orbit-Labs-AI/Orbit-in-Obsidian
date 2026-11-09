@@ -21,6 +21,7 @@ const defaults = {
   switcher: "",
   memberRoot: "团队",
   newestFirst: true,
+  hiddenExtensions: [],
 };
 
 test("missing or invalid settings fall back to the defaults", () => {
@@ -29,7 +30,7 @@ test("missing or invalid settings fall back to the defaults", () => {
   assert.deepEqual(sanitizeSettings({
     property: "  ", rules: "AGENTS.md", labels: "no", position: "left", unknown: 1,
     moves: "cloud", showHidden: "yes", hiddenSection: "left", hidden: ".claude", history: "yes", author: 7,
-    layout: "tabs", switcher: ["团队"], memberRoot: "团队/成员", newestFirst: "yes",
+    layout: "tabs", switcher: ["团队"], memberRoot: "团队/成员", newestFirst: "yes", hiddenExtensions: "json",
   }), settings);
   assert.equal(sanitizeSettings({ layout: "switch" }).layout, "panes", "the single list of the first 0.1.0 builds");
 });
@@ -39,7 +40,7 @@ test("valid settings are kept, with rule lines trimmed and blank lines dropped",
     property: " audience ", rules: ["  /Specs ", "", 3, "# note"], labels: false, position: "above",
     moves: "device", showHidden: false, hiddenSection: "human",
     hidden: [" .claude ", "", "/.github", null], history: false, author: "  yhyfhgs ",
-    layout: "lists", switcher: "团队 = users\r\n\r\n项目 = folder  \n\n", memberRoot: " /Team/ ", newestFirst: false,
+    layout: "lists", switcher: "团队 = users\r\n\r\n项目 = folder  \n\n", memberRoot: " /Team/ ", newestFirst: false, hiddenExtensions: [" .JSON", "json", "canvas yaml", 3, "../x"],
   });
   assert.deepEqual(settings, {
     property: "audience",
@@ -58,6 +59,7 @@ test("valid settings are kept, with rule lines trimmed and blank lines dropped",
     switcher: "团队 = users\n\n项目 = folder",
     memberRoot: "Team",
     newestFirst: false,
+    hiddenExtensions: ["json", "canvas", "yaml"],
   });
 });
 
@@ -77,6 +79,8 @@ test("the defaults are not shared with the settings they produce", () => {
   const settings = sanitizeSettings(undefined);
   settings.rules.push("/Mine");
   settings.hidden.push(".claude");
+  settings.hiddenExtensions.push("json");
+  assert.equal(DEFAULTS.hiddenExtensions.includes("json"), false);
   assert.equal(DEFAULTS.rules.includes("/Mine"), false);
   assert.equal(DEFAULTS.hidden.includes(".claude"), false);
 });

@@ -27,6 +27,7 @@ Orbit Split View (formerly Split Explorer; plugin ID `orbit-split-explorer`) is 
 ## What it does
 
 - **Three tiers instead of a pile of folders.** The upper pane holds one group of top-level folders (for example 公司, 团队 and 知识与指南), the middle pane the next (for example 产品与研发, 市场与增长, 商务与销售, 品牌与设计 and 其他职能), the lower pane Agent. Each pane has one row: its folder icons on the left, its actions on the right. A click lists only that folder in its pane, as the pane's root, without touching the other panes; a second click lists all of the pane's folders. In the member root, 团队 by default, your own folders open and the other members' close. See [Panes](#panes).
+- **Tool files out of sight.** **Hidden file types**, for example `json`, keeps files of those types out of every pane and list; search and links still reach them.
 - **Newest first.** Folders and files whose names begin with a date, such as meeting notes `2026-11-07.md` or iteration records `2026-10-29-Feature 2.md`, are listed newest first.
 - **Two sections, the same folders.** A note about a project can sit in the Human section while its agent instructions sit in the Agent section, both under the same project folder. A folder appears in each section that has something inside it; an empty folder stays in the section it belongs to.
 - **Notes say where they belong.** A note with the property `workspace: agent` goes to the Agent section, `workspace: human` to the Human section. Agents can set the property themselves when they write notes, and any tool that reads front matter sees it.
@@ -236,6 +237,7 @@ Settings:
 | Keep a change history | Record changes in `.split-explorer-history/`; see [History, undo and restore](#history-undo-and-restore) | On |
 | Layout | **Panes**: upper, middle and Agent panes; **Two lists**: Agent in a list of its own; see [Panes](#panes). A saved `switch` (the single list of the first 0.1.0 builds) becomes Panes | Panes |
 | Newest first | Names that begin with a date are listed newest first; see [Panes](#panes) | On |
+| Hidden file types | Extensions, without the dot and separated by spaces or commas, whose files no pane or list shows, such as `json` for tool data like `orbit-member-folder.json` when **Detect all file extensions** is on. Search, the quick switcher and links still find them | Empty |
 | Section labels | Two lists only: show **Human** and **Agent** above the two lists; the labels are also drop targets | On |
 | Agent section position | Two lists only: below Files or above Files; changing it moves an open Agent section | Below Files |
 | **Panes** | Shown in the Panes layout | |

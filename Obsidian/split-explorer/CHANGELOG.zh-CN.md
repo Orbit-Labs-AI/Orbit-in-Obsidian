@@ -15,6 +15,7 @@ Split Explorer 更名为 **Orbit Split View**：用三个窗格代替成堆的�
 
 ### 新增
 
+- **隐藏的文件类型**（团队设置 `hiddenExtensions`，扩展名不带点，默认为空）：这些类型的文件不出现在任何栏和列表中，例如在显示所有类型文件的仓库中用 `json` 隐藏 Orbit Collab 的 `orbit-member-folder.json`。搜索、快速切换和链接不受影响。
 - **新的在前**（团队设置 `newestFirst`，默认开启）：在每个栏和列表中，在文件夹之间、以及文件之间，名称以日期开头（YYYY-MM-DD、YYYYMMDD 或 YYYY-MM）的项目按从新到旧排列，例如会议记录和迭代记录；其他名称保持 Obsidian 的顺序。
 - **各栏的文件夹**（团队设置 `switcher`）：每行一个 `文件夹 = 图标`，图标为 Lucide 图标名，空行分隔各组；第一组属于上栏。不存在的文件夹会被跳过，未知图标显示为 `folder`，没有列出的人工区一级文件夹放在中栏，因此不会无法进入；留空则所有人工区一级文件夹都在上栏，没有中栏。
 - **你自己的文件夹。** 在列出成员根目录（团队设置 `memberRoot`，默认 `团队`）的那一栏中选择它时，展开 Orbit Collab 绑定到 Orbit Identity 所识别成员 GitHub 账号的文件夹（`orbit-member-folder.json`）或名为 `<别名> (@<账号>)` 的文件夹，并收起其他成员的。

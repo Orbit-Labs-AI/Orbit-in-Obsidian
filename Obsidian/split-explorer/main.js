@@ -123,6 +123,7 @@ const DEFAULTS = Object.freeze({
   switcher: '',                              // the panes' folders: `folder = icon` lines, a blank line between groups
   memberRoot: '团队',                         // the folder whose view opens the member's own folders
   newestFirst: true,                         // names that begin with a date are listed newest first
+  hiddenExtensions: Object.freeze([]),       // file extensions, without the dot, that no list shows
 });
 const POSITIONS = ['below', 'above'];
 const MOVE_TARGETS = ['vault', 'device'];
@@ -136,7 +137,7 @@ const SWITCHER_EXAMPLES = [
 
 // Keeps known keys only, with values of the right type. Rule lines are trimmed and blank ones dropped.
 function sanitizeSettings(saved) {
-  const settings = { ...DEFAULTS, rules: [...DEFAULTS.rules], hidden: [...DEFAULTS.hidden] };
+  const settings = { ...DEFAULTS, rules: [...DEFAULTS.rules], hidden: [...DEFAULTS.hidden], hiddenExtensions: [...DEFAULTS.hiddenExtensions] };
   if (safePropertyKey(saved?.property)) settings.property = saved.property.trim();
   if (['zh', 'en', 'auto'].includes(saved?.language)) settings.language = saved.language;
   if (Array.isArray(saved?.rules)) settings.rules = cleanLines(saved.rules.filter((line) => typeof line === 'string'));
@@ -155,12 +156,23 @@ function sanitizeSettings(saved) {
   if (LAYOUTS.includes(saved?.layout)) settings.layout = saved.layout;
   else if (saved?.layout === 'switch') settings.layout = 'panes';   // the single list of the first 0.1.0 builds
   if (typeof saved?.newestFirst === 'boolean') settings.newestFirst = saved.newestFirst;
+  if (Array.isArray(saved?.hiddenExtensions)) settings.hiddenExtensions = parseExtensions(saved.hiddenExtensions.filter((item) => typeof item === 'string').join(' '));
   if (typeof saved?.switcher === 'string') settings.switcher = saved.switcher.replace(/\r\n/g, '\n').replace(/\s+$/, '').slice(0, 4000);
   if (typeof saved?.memberRoot === 'string') {
     const root = saved.memberRoot.trim().replace(/^\/+|\/+$/g, '');
     if (!root || (safeVaultPath(root) && !root.includes('/'))) settings.memberRoot = root;
   }
   return settings;
+}
+
+// File extensions from text such as "json, .canvas yaml": lower case, without the dot, each once.
+function parseExtensions(text) {
+  const seen = new Set();
+  for (const part of String(text ?? '').split(/[\s,;]+/)) {
+    const extension = part.trim().replace(/^\.+/, '').toLowerCase();
+    if (/^[a-z0-9][a-z0-9._-]{0,31}$/.test(extension)) seen.add(extension);
+  }
+  return [...seen];
 }
 
 function cleanLines(lines) {
@@ -270,6 +282,8 @@ const STRINGS = {
       ['(blank line)', 'Ends the upper pane’s group; what follows is in the middle pane'],
       ['知识库', 'Without an icon: the icon folder'],
     ],
+    hiddenExtensions: 'Hidden file types',
+    hiddenExtensionsDesc: 'File extensions, without the dot and separated by spaces or commas, that no list shows, such as json. Search, the quick switcher and links still find these files. Empty: every file type Obsidian lists is shown.',
     newestFirst: 'Newest first',
     newestFirstDesc: 'On: among folders, and among files, names that begin with a date (2026-11-07, 20261107 or 2026-11, then a space or hyphen and more) are listed newest first; other names keep Obsidian’s order. Off: Obsidian’s order.',
     memberRoot: 'Member root',
@@ -545,6 +559,8 @@ const STRINGS = {
       ['（空行）', '结束上栏的一组；之后的文件夹属于中栏'],
       ['知识库', '不写图标：使用图标 folder'],
     ],
+    hiddenExtensions: '隐藏的文件类型',
+    hiddenExtensionsDesc: '不在任何列表中显示的文件扩展名，不带点，用空格或逗号分隔，例如 json。搜索、快速切换和链接仍能找到这些文件。留空：显示 Obsidian 列出的所有文件类型。',
     newestFirst: '新的在前',
     newestFirstDesc: '开启：在文件夹之间、以及文件之间，名称以日期开头的项目（2026-11-07、20261107 或 2026-11，后接空格或连字符和其他文字）按从新到旧排列；其他名称保持 Obsidian 的顺序。关闭：使用 Obsidian 的顺序。',
     memberRoot: '成员根目录',
@@ -2255,8 +2271,8 @@ class SplitExplorerPlugin extends Plugin {
     this.deviceId = this.loadDeviceId();
     this.classifier = new Classifier({
       readProperty: (file) => propertyValue(this.app.metadataCache.getFileCache(file)?.frontmatter, this.settings.property),
-      isDisplayable: (file) => this.app.viewRegistry.isExtensionRegistered(file.extension)
-        || Boolean(this.app.vault.getConfig('showUnsupportedFiles')),
+      isDisplayable: (file) => !this.hidesExtension(file)
+        && (this.app.viewRegistry.isExtensionRegistered(file.extension) || Boolean(this.app.vault.getConfig('showUnsupportedFiles'))),
       hiddenDefault: (item) => this.hiddenDefaultSection(item.path),
     });
     this.vaultText = await this.readVaultRules();   // the text of .split-explorer, or null
@@ -2923,14 +2939,14 @@ class SplitExplorerPlugin extends Plugin {
     this.register(wrapMethod(proto, 'getSortedFolderItems', (original) => function (folder) {
       const section = plugin.viewSection(this);
       if (!section) {
-        const items = original.call(this, folder);
+        const items = original.call(this, folder).filter((item) => !plugin.hidesExtension(item.file));
         return plugin.settings.newestFirst ? plugin.newestFirst(items) : items;
       }
       const scope = plugin.scopeFolder(this);
       if (scope && folder === scope) return [];
       const root = isRoot(folder);
       const items = original.call(this, scope && root ? scope : folder);
-      const shown = items.filter((item) => plugin.listed(this, item.file, section));
+      const shown = items.filter((item) => !plugin.hidesExtension(item.file) && plugin.listed(this, item.file, section));
       if (section === AGENT && root) {
         plugin.containerOf(this)?.toggleClass('split-explorer-is-empty', shown.length === 0 && !plugin.modeOf(this) && !this.tree?.filter);
       }
@@ -3311,6 +3327,12 @@ class SplitExplorerPlugin extends Plugin {
       this.dropItems(items, path, { section: HUMAN, archive, notify: cross || archive });
     }
     return T.dropInto(folder.name);
+  }
+
+  // Whether the setting hiddenExtensions keeps a file out of every list. Search and the quick switcher still find it.
+  hidesExtension(file) {
+    const list = this.settings?.hiddenExtensions;
+    return Boolean(list?.length) && file instanceof TFile && list.includes(String(file.extension).toLowerCase());
   }
 
   // Newest first among siblings whose names begin with a date (setting newestFirst).
@@ -5132,6 +5154,13 @@ class SplitExplorerSettingTab extends PluginSettingTab {
       .setName(T.newestFirst)
       .setDesc(T.newestFirstDesc)
       .addToggle((toggle) => toggle.setValue(plugin.settings.newestFirst).onChange((value) => plugin.updateSettings({ newestFirst: value }))), 'newestFirst'));
+    add((setting) => {
+      setting.setName(T.hiddenExtensions).setDesc(T.hiddenExtensionsDesc);
+      addHelp(setting.descEl, { value: T.defaultEmpty });
+      const save = this.deferSave((value) => plugin.updateSettings({ hiddenExtensions: parseExtensions(value) }), 500);
+      setting.addText((text) => text.setPlaceholder('json').setValue(plugin.settings.hiddenExtensions.join(' ')).onChange(save));
+      this.teamMark(setting, 'hiddenExtensions');
+    });
     add((setting) => {
       setting.setName(T.showHidden).setDesc(plugin.hiddenSupported ? T.showHiddenDesc : T.hiddenUnsupported);
       if (!plugin.hiddenSupported) return;
