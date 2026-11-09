@@ -17,6 +17,31 @@ How Orbit Split View (named Split Explorer before 0.1.0) came about and how it c
 | 0.0.2 | 2026-10-17 | [#41](https://github.com/Orbit-Labs-AI/orbit-tools/pull/41) | `split-explorer-v0.0.2` | Agent rules for the whole vault in `.split-explorer` |
 | 0.0.1 | 2026-10-17 | [#40](https://github.com/Orbit-Labs-AI/orbit-tools/pull/40) | `split-explorer-v0.0.1` | First version: Human and Agent sections, sorted by property or rule, with items dragged between them |
 
+## Unreleased — 2026-11-09: logs by tag, unified view, Move to… and the top-level guardrail (0.1.0-dev.4)
+
+### Scope
+
+Development build 0.1.0-dev.4 of Orbit Collab (commit 9ea304b): logs and agent docs named by front matter tags, a per-device unified view, **Move to…**, a guardrail that keeps top-level folders with the maintainers, drag and drop decided by the plugin, and folder-by-folder listing instead of whole-tree sorts.
+
+### Decisions
+
+- **Tags first, lines as the fallback.** `tagKindOf` reads `tags` or `tag` (a list or text split at commas and spaces, `#` and case ignored; a child tag counts) and names `orbit/log` a `record` and `orbit/agent` an `audit`. The classifier asks it before the kind lines (`readTagKind`, cached per note in `tagKinds`), so the API kinds, the history type `fold` and API version 3 stay. A note whose tags decide is not offered **Set as …** / **No longer …**: only its tags change it. The interface says 日志 / Agent 文档 (Logs / Agent docs); the command IDs `show-records` and `show-audits` stay.
+- **The unified view changes classes only.** `setUnified` saves `split-explorer-unified` in local storage and `applyUnified` toggles `split-explorer-unified` on `body` and `split-explorer-unified-hidden` on the tab groups that hold only the middle or Agent pane, whose dividers are hidden too, so a drag there cannot store a hidden pane's height as zero. No leaf closes and no tab group resizes, so the serialized layout that Orbit Sync captures stays the same. `paintTopSwitch` puts the switch after the top tab group's headers again after every layout change, since Obsidian rebuilds that row. It is offered only in Panes with the split on (`canUnify`).
+- **The plugin decides drops.** Capturing `dragover`, `dragenter` and `drop` on the explorer container runs before Obsidian's handlers; `dropDecision` names the target (folder row, file row's folder, the pane's top-level folder on the empty area, the vault root only in the unified view), sets the drag manager's action and hover element, and opens a closed folder after `HOVER_OPEN_MS` (700 ms). A refused drop shows no highlight. Every drop goes through `runDrop` inside `exclusive`, so it is one history entry. **Move to…** uses the same path through a `FuzzySuggestModal` (`folderPicker`).
+- **Maintainers from the vault.** `loadMaintainers` reads `maintainers` from `<Tools>/obsidian/sync.json` (`Tools` first, else `tools` in any case; Orbit Sync's default `yhyfhgs` when the key is missing), else Orbit Sync's team settings; with neither, nothing is guarded. The login comes from Identity (`getActor()`, else `identity.get`); an unknown login counts as a member. `guardMenu` disables Obsidian's own rename, delete, copy and move entries for a top-level folder; the plugin's own entries are marked `splitExplorerOwn`.
+- **Folder by folder.** Vault events mark the folders they touch, which are listed again once per frame (`list.events`); tag and property changes wait `RELIST_MS` (120 ms, at most a second, `list.items`). A full refresh runs only for settings, rule edits and language changes. Pane folder lists are cached per classification generation, and the 2-second interval is gone. Relinking after a move reads cached text, skips notes without relative links and yields every `YIELD_MS` (12 ms).
+- **Renames.** A folder's contents report their renames right after the folder's; `carriedRename` skips them, since the folder's rename already carried their lines and its history entry covers them. A rename that only changes the case changes no rule line and writes no history, because every device that receives it through Git would otherwise write both.
+- **Diagnostics.** `report` pushes to `app.orbitDiagnostics` (version 1) when it exists; `timed` reports operations of `SLOW_MS` (100 ms) or more. Paths, counts and timings only.
+
+### Measured
+
+Isolated Obsidian 1.15, 163 folders and 913 notes: 200 note creations 699 → 411 ms; moving a folder of 300 files 417 → 149 ms (main-thread script 85 → 15 ms); load and first render 283 → 270 ms; no full sort during a real drop and its undo.
+
+### Open
+
+- The guardrail covers the lists and Obsidian's menus; scripts, agents and Git are guarded only by Orbit Sync's protected paths on members' devices.
+- When a member moves a folder or another file that is not a note between sections, the rule line goes to `.split-explorer` by default. If the team's `protection.json` protects that file, Orbit Sync on a member's device keeps the change aside and restores the team's version; for members such rule changes would then better default to **This device only**.
+
 ## Unreleased — 2026-11-09: records and audits in place
 
 ### Request

@@ -17,6 +17,20 @@ How Tweet Card came about and how it changed, newest first: what was asked, what
 | 0.0.2 | 2026-10-09 | [#7](https://github.com/Orbit-Labs-AI/orbit-tools/pull/7) | `tweet-card-v0.0.2` | Uncropped media, more post types, a settings page |
 | 0.0.1 | 2026-10-09 | [#6](https://github.com/Orbit-Labs-AI/orbit-tools/pull/6) | `tweet-card-v0.0.1` | First version; first copied into `team-hub` (`collab` c38af17) under the provisional label 1.0.0 |
 
+## Unreleased — 2026-11-09: less work while typing and scrolling (0.1.0-dev.4)
+
+**Scope.** Part of the performance work of Orbit Collab 0.1.0-dev.4 (commit 464401c): less work in the editor and while scrolling, and reports to the suite's diagnostics.
+
+**Decisions.**
+
+- *Candidates first.* Live Preview skips lines without `/status` before the link pattern runs and reads the syntax tree only for candidate lines; a cursor move keeps the decorations unless it enters or leaves a card line (`editingKey`).
+- *Measured heights.* Card widgets report their last measured height, so CodeMirror places cards out of view without measuring them.
+- *Fetch near the view.* In Reading view an uncached post is fetched only when its card comes within 600 px of view (`whenNear`); cached cards are never fetched again on a new render.
+- *Idle cache writes.* The cache is written in an idle callback (`whenIdle`), at most 5 s late, and at once on unload.
+- *Diagnostics.* When `app.orbitDiagnostics` exists, `report` pushes `tweet-card.fetch-error` (warning: the error name and only a fixed message such as `timeout` or `syndication HTTP <code>`) and `tweet-card.fetch` (perf, fetches of 3 s or more; `PostStore.timed`).
+
+**Verification.** Live Preview settled in 13–14 ms instead of 22–28 ms with 30 cached links (isolated Obsidian 1.15).
+
 ## Unreleased — joining Orbit Collab
 
 **Request (`yhyfhgs`, 2026-10-29).** Add Tweet Card to the collaboration suite, as Diagrams joined it in suite 0.0.5.
