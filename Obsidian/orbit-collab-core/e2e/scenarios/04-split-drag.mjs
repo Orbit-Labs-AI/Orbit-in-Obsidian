@@ -1,7 +1,9 @@
-// Split Explorer drag and drop (brief §1.6, W-SPLIT): a cross-section drop on a folder row moves the note into that
+// Orbit Split View drag and drop (brief §1.6, W-SPLIT): a cross-section drop on a folder row moves the note into that
 // folder on disk and into the drop section; a drop on Archive moves the item to Archive/<its path>, reusing existing
 // folders and creating no duplicates; Undo reverses each drop exactly. Drags are synthetic HTML5 drag events on the
-// real rows of both sections (the same listeners a mouse drag reaches).
+// real rows of both sections (the same listeners a mouse drag reaches). The Human section is every Human list: Files and,
+// in the Panes layout (0.1.0), the middle pane (split-explorer-middle), which lists the folders of the second group.
+const HUMAN_VIEWS = ['file-explorer', 'split-explorer-middle'];
 import { exists, readDisk, sleep, commandIds, runCommand } from '../lib.mjs';
 
 const A = '项目/拖拽测试/资料A.md', B = '项目/拖拽测试/资料B.md';
@@ -10,15 +12,18 @@ const TARGET = '项目/智能体资料/目标文件夹', MOVED_A = `${TARGET}/�
 // Expands the folders leading to `paths` in both sections and drags `from` (a row in the section that lists it) onto
 // the row `onto` in section `toSection` ('human' | 'agent'); onto '' targets the list's empty area.
 async function drag(host, from, onto, toSection) {
-  return host.eval(async (from, onto, toSection) => {
-    const ws = window.app.workspace, human = ws.getLeavesOfType('file-explorer')[0]?.view, agent = ws.getLeavesOfType('split-explorer-agent')[0]?.view;
-    if (!human || !agent) return { error: `views: human ${Boolean(human)}, agent ${Boolean(agent)}` };
+  return host.eval(async (from, onto, toSection, humanTypes) => {
+    const ws = window.app.workspace, agent = ws.getLeavesOfType('split-explorer-agent')[0]?.view;
+    const humans = humanTypes.map(type => ws.getLeavesOfType(type)[0]?.view).filter(Boolean);
+    if (!humans.length || !agent) return { error: `views: human ${humans.length}, agent ${Boolean(agent)}` };
     const expand = (view, path) => { const parts = path.split('/'); for (let i = 1; i <= parts.length; i++) view.fileItems?.[parts.slice(0, i).join('/')]?.setCollapsed?.(false); };
-    for (const view of [human, agent]) { expand(view, from.split('/').slice(0, -1).join('/')); if (onto) expand(view, onto.split('/').slice(0, -1).join('/')); }
+    for (const view of [...humans, agent]) { expand(view, from.split('/').slice(0, -1).join('/')); if (onto) expand(view, onto.split('/').slice(0, -1).join('/')); }
     await new Promise(r => setTimeout(r, 400));
     const row = (view, path) => view.containerEl.querySelector(`[data-path="${CSS.escape(path)}"]`);
-    const sourceView = row(human, from) ? human : agent, source = row(sourceView, from);
-    const targetView = toSection === 'agent' ? agent : human;
+    // The Human list that shows a row: Files or the middle pane.
+    const humanWith = path => humans.find(view => row(view, path)) ?? humans[0];
+    const human = humanWith(from), sourceView = row(human, from) ? human : agent, source = row(sourceView, from);
+    const targetView = toSection === 'agent' ? agent : onto ? humanWith(onto) : humans[0];
     const target = onto ? row(targetView, onto) : targetView.containerEl.querySelector('.nav-files-container');
     if (!source || !target) return { error: `rows: source ${Boolean(source)}, target ${Boolean(target)}` };
     const data = new DataTransfer(), opts = { bubbles: true, cancelable: true, dataTransfer: data };
@@ -30,18 +35,21 @@ async function drag(host, from, onto, toSection) {
     target.dispatchEvent(new DragEvent('drop', { ...opts, ...at(target) }));
     source.dispatchEvent(new DragEvent('dragend', { ...opts, ...at(source) }));
     await new Promise(r => setTimeout(r, 1500));
-    return { ok: true, highlighted, sourceSection: sourceView === human ? 'human' : 'agent' };
-  }, from, onto, toSection);
+    return { ok: true, highlighted, sourceSection: sourceView === agent ? 'agent' : 'human' };
+  }, from, onto, toSection, HUMAN_VIEWS);
 }
-const listedIn = (host, path) => host.eval(path => {
+// The sections whose lists show `path`: 'human' once when any Human list (Files or the middle pane) shows it.
+const listedIn = (host, path) => host.eval((path, humanTypes) => {
   const ws = window.app.workspace, out = [];
-  for (const [name, type] of [['human', 'file-explorer'], ['agent', 'split-explorer-agent']]) {
-    const view = ws.getLeavesOfType(type)[0]?.view; const parts = path.split('/');
-    for (let i = 1; i < parts.length; i++) view?.fileItems?.[parts.slice(0, i).join('/')]?.setCollapsed?.(false);
-    if (view?.containerEl.querySelector(`[data-path="${CSS.escape(path)}"]`)) out.push(name);
+  for (const [name, types] of [['human', humanTypes], ['agent', ['split-explorer-agent']]]) {
+    for (const type of types) {
+      const view = ws.getLeavesOfType(type)[0]?.view; const parts = path.split('/');
+      for (let i = 1; i < parts.length; i++) view?.fileItems?.[parts.slice(0, i).join('/')]?.setCollapsed?.(false);
+      if (view?.containerEl.querySelector(`[data-path="${CSS.escape(path)}"]`)) { out.push(name); break; }
+    }
   }
   return out;
-}, path);
+}, path, HUMAN_VIEWS);
 const folders = host => host.eval(() => window.app.vault.getAllFolders ? window.app.vault.getAllFolders().map(f => f.path) : window.app.vault.getAllLoadedFiles().filter(f => f.children).map(f => f.path));
 
 export default {
@@ -67,7 +75,7 @@ export default {
     await ctx.shot(host, 'after-archive-drop');
     // 3. Undo twice: each drop is one history entry and reverses exactly.
     const undo = (await commandIds(host, 'orbit-split-explorer:')).find(id => /undo/.test(id));
-    ctx.require(undo, 'no Split Explorer undo command');
+    ctx.require(undo, 'no Orbit Split View undo command');
     await runCommand(host, undo); await sleep(2000);
     ctx.check('undo 1 put the archived note back and removed the folder it created', await exists(device, B) && !(await exists(device, ARCHIVED_B)) && !(await folders(host)).includes('Archive/项目/拖拽测试'));
     await runCommand(host, undo); await sleep(2000);
