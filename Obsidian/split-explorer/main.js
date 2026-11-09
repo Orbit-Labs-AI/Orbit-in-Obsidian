@@ -123,6 +123,7 @@ const RELIST_MS = 120;                         // property and tag changes are l
 const HOVER_OPEN_MS = 700;                     // a closed folder under a drag opens after this long, as in Files
 const TOOLS_FOLDER = 'tools';                  // <Tools>/obsidian/sync.json names the maintainers; either spelling on disk
 const TEAM_CONFIG = Object.freeze(['obsidian', 'sync.json']);
+const PROTECTION_FILE = 'protection.json';      // <Tools>/obsidian/protection.json: the paths only maintainers change
 const DEFAULT_MAINTAINERS = Object.freeze(['yhyfhgs']);   // Orbit Sync's default when sync.json names none
 const SLOW_MS = 100;                           // operations at least this slow are reported to the suite's diagnostics
 const YIELD_MS = 12;                           // long loops give the window back after this long
@@ -247,6 +248,7 @@ const STRINGS = {
     movePlaceholder: 'Choose the folder to move into…',
     moveRootName: 'Vault root',
     topOnly: (who) => `Top-level folders are managed by the maintainers; please contact ${who}`,
+    protectedOnly: (who) => `This place is managed by the maintainers; please contact ${who}`,
     dropSelf: 'A folder cannot move into itself or into a folder inside it',
     dropHere: 'Already here',
     dropOnFolder: 'Drop onto a folder',
@@ -539,6 +541,7 @@ const STRINGS = {
     movePlaceholder: '选择要移入的文件夹…',
     moveRootName: '仓库根目录',
     topOnly: (who) => `一级文件夹由维护者管理，请联系 ${who}`,
+    protectedOnly: (who) => `这里由维护者管理，请联系 ${who}`,
     dropSelf: '文件夹不能移入自身或其中的文件夹',
     dropHere: '已在此处',
     dropOnFolder: '请拖到一个文件夹上',
@@ -1311,6 +1314,34 @@ function outermost(items) {
     seen.add(key);
     return !items.some((other) => other.folder && other.path.toLowerCase() !== key && inside(item.path, other.path));
   });
+}
+
+// Whether `path` is protected by a team's protection.json ({ paths, allow }): it matches an entry of `paths` and no
+// entry of `allow`, where {login} stands for the member's login (entries with {login} never allow while it is unknown).
+// An entry ending in '/' is a folder and everything in it; any other entry is that exact path. The whole path is
+// compared without regard to case.
+function inProtection(path, protection, login = null) {
+  if (!protection || typeof path !== 'string') return false;
+  const lower = path.replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (!lower) return false;
+  const hit = (entry) => {
+    const rule = entry.replace(/^\/+/, '').toLowerCase();
+    if (!rule || rule === '/') return false;
+    if (rule.endsWith('/')) return lower === rule.slice(0, -1) || lower.startsWith(rule);
+    return lower === rule;
+  };
+  if (!protection.paths.some(hit)) return false;
+  const allow = protection.allow
+    .filter((entry) => login || !entry.includes('{login}'))
+    .map((entry) => (login ? entry.split('{login}').join(login) : entry));
+  return !allow.some(hit);
+}
+
+// A protection.json value as { paths, allow }, or null when it is missing or not schema 1.
+function parseProtection(data) {
+  if (!data || typeof data !== 'object' || data.schema !== 1 || !Array.isArray(data.paths)) return null;
+  const strings = (list) => (Array.isArray(list) ? list.filter((entry) => typeof entry === 'string' && entry.trim()).map((entry) => entry.trim()) : []);
+  return { paths: strings(data.paths), allow: strings(data.allow) };
 }
 
 // Vault items (files and folders) without those inside another of them, each once.
@@ -2571,6 +2602,7 @@ class SplitExplorerPlugin extends Plugin {
     if (this.vaultConflict) new Notice(T.conflictNotice, 10e3);
     this.syncHidden();
     void this.loadMaintainers();
+    void this.loadProtection();
     void this.refreshLogin();
     // Iconic sets up its explorer support only once the layout is ready, after this runs, and may be turned on later.
     // Instead of a timer that runs all the time, the panes look for it a few times after startup, after every layout
@@ -3105,6 +3137,11 @@ class SplitExplorerPlugin extends Plugin {
           plugin.noticeTop();
           return undefined;
         }
+        if (plugin.splitActive && files.some((file) => plugin.protects(file?.path))) {
+          event?.preventDefault?.();
+          plugin.noticeRefusal('protected');
+          return undefined;
+        }
         return remove.call(this, event, ...rest);
       }));
     }
@@ -3425,7 +3462,7 @@ class SplitExplorerPlugin extends Plugin {
       const items = decision.items;
       this.endDrag();
       if (decision.refuse) {
-        if (decision.top) this.noticeTop();
+        if (decision.top) this.noticeRefusal(decision.reason);
         return;
       }
       if (decision.sectionOnly) {
@@ -3500,7 +3537,8 @@ class SplitExplorerPlugin extends Plugin {
     const archive = this.isArchiveDrop(items, target);
     const moves = items.filter((item) => archive || parentOf(item.path).toLowerCase() !== target.toLowerCase());
     if (!cross && moves.length === 0) return { refuse: T.dropHere };
-    if (!this.mayChangeTop(moves, target)) return { refuse: this.topText(), top: true };
+    const refusal = this.moveRefusal(moves, target, archive);
+    if (refusal) return { refuse: refusal === 'protected' ? this.protectedText() : this.topText(), top: true, reason: refusal };
     const name = target ? folder.name : T.moveRootName;
     const item = target ? view.fileItems?.[target] : null;
     return {
@@ -3554,8 +3592,9 @@ class SplitExplorerPlugin extends Plugin {
 
   /* ----- Top-level folders (maintainers only) ----- */
 
-  // <Tools>/obsidian/sync.json as this vault spells its folders (Tools or tools, obsidian in any case), or null.
-  teamConfigPath() {
+  // <Tools>/obsidian/<file> (sync.json by default) as this vault spells its folders (Tools or tools, obsidian and the
+  // file in any case), or null.
+  teamConfigPath(name = TEAM_CONFIG[1]) {
     const find = (folder, name) => {
       const children = folder?.children ?? [];
       return children.find((child) => child.name === name) ?? children.find((child) => child.name?.toLowerCase() === name.toLowerCase()) ?? null;
@@ -3564,18 +3603,69 @@ class SplitExplorerPlugin extends Plugin {
       ?? find(this.app.vault.getRoot?.(), TOOLS_FOLDER);
     if (!(tools instanceof TFolder)) return null;
     const config = find(tools, TEAM_CONFIG[0]);
-    const file = config instanceof TFolder ? find(config, TEAM_CONFIG[1]) : null;
+    const file = config instanceof TFolder ? find(config, name) : null;
     return file instanceof TFile ? file.path : null;
   }
 
   isTeamConfig(path) {
     if (typeof path !== 'string') return false;
-    return path.toLowerCase() === [TOOLS_FOLDER, ...TEAM_CONFIG].join('/');
+    const lower = path.toLowerCase();
+    return lower === [TOOLS_FOLDER, ...TEAM_CONFIG].join('/') || lower === [TOOLS_FOLDER, TEAM_CONFIG[0], PROTECTION_FILE].join('/');
   }
 
+  // Both team files (sync.json and protection.json) are read again a moment after either changes.
   loadMaintainersSoon() {
     window.clearTimeout(this.maintainersTimer);
-    this.maintainersTimer = this.later(() => { void this.loadMaintainers(); }, 300);
+    this.maintainersTimer = this.later(() => { void this.loadMaintainers(); void this.loadProtection(); }, 300);
+  }
+
+  // The protected paths from <Tools>/obsidian/protection.json; a missing or invalid file protects nothing.
+  async loadProtection() {
+    let protection = null;
+    const path = this.teamConfigPath(PROTECTION_FILE);
+    if (path) {
+      try {
+        protection = parseProtection(JSON.parse(await this.app.vault.adapter.read(path)));
+        if (!protection) this.report('warn', 'protection.invalid', undefined, { path });
+      } catch (error) {
+        this.report('warn', 'protection.read', undefined, { path, error: errorInfo(error) });
+      }
+    }
+    this.protection = protection;
+    return protection;
+  }
+
+  // Whether this device's member may not change `path`: a member (not a maintainer) and a protected path.
+  protects(path) {
+    if (!this.protection || this.isMaintainer()) return false;
+    const login = this.identityActor()?.toLowerCase() ?? this.login;
+    return inProtection(path, this.protection, login);
+  }
+
+  // Why moving `items` into `target` (as an archive drop when `archive`) is refused for this member: 'top' for a
+  // top-level folder or the vault root, 'protected' for a protected path where an item is or would land, else null.
+  moveRefusal(items, target, archive = false) {
+    if (!this.mayChangeTop(items, target)) return 'top';
+    const root = archive ? this.archivePath() : null;
+    for (const item of items) {
+      const to = root && !inside(item.path, root) ? `${root}/${item.path}` : joinPath(target, item.name);
+      if (this.protects(item.path) || this.protects(to)) return 'protected';
+    }
+    return null;
+  }
+
+  protectedText() {
+    return T.protectedOnly(this.maintainerHandles());
+  }
+
+  maintainerHandles() {
+    const list = this.maintainers?.length ? this.maintainers : DEFAULT_MAINTAINERS;
+    return list.map((login) => `@${login}`).join(T === STRINGS.zh ? '、' : ', ');
+  }
+
+  // The Notice for a refusal ('top' or 'protected').
+  noticeRefusal(reason) {
+    new Notice(reason === 'protected' ? this.protectedText() : this.topText(), 6e3);
   }
 
   // The team's maintainers: `maintainers` in <Tools>/obsidian/sync.json (Orbit Sync's default when the key is missing),
@@ -3642,8 +3732,7 @@ class SplitExplorerPlugin extends Plugin {
   }
 
   topText() {
-    const list = this.maintainers?.length ? this.maintainers : DEFAULT_MAINTAINERS;
-    return T.topOnly(list.map((login) => `@${login}`).join(T === STRINGS.zh ? '、' : ', '));
+    return T.topOnly(this.maintainerHandles());
   }
 
   noticeTop() {
@@ -3652,7 +3741,7 @@ class SplitExplorerPlugin extends Plugin {
 
   // Native menu entries that would rename, delete, copy or move a top-level folder are disabled for members.
   guardMenu(menu, items) {
-    if (this.isMaintainer() || !items.some((item) => this.isTopFolder(item))) return;
+    if (this.isMaintainer() || !items.some((item) => this.isTopFolder(item) || this.protects(item.path))) return;
     const risky = ['lucide-edit-3', 'lucide-pencil', 'lucide-trash-2', 'lucide-trash', 'lucide-files', 'lucide-copy',
       'lucide-folder-input', 'lucide-folder-tree', 'lucide-folder-symlink', 'lucide-folder-output'];
     const disable = () => {
@@ -3679,6 +3768,10 @@ class SplitExplorerPlugin extends Plugin {
       this.noticeTop();
       return;
     }
+    if (items.some((item) => this.protects(item.path))) {
+      this.noticeRefusal('protected');
+      return;
+    }
     const Picker = folderPicker();
     if (!Picker) return;
     const root = this.app.vault.getRoot();
@@ -3686,6 +3779,8 @@ class SplitExplorerPlugin extends Plugin {
     for (const item of this.app.vault.getAllLoadedFiles()) {
       if (!(item instanceof TFolder) || isRoot(item)) continue;
       if (items.some((moved) => moved instanceof TFolder && inside(item.path, moved.path))) continue;
+      // Members are not offered folders they may not change (protection.json).
+      if (this.protects(item.path)) continue;
       folders.push(item);
     }
     const depth = (folder) => folder.path.split('/').length;
@@ -3701,8 +3796,9 @@ class SplitExplorerPlugin extends Plugin {
 
   async moveToFolder(items, folder) {
     const target = isRoot(folder) ? '' : folder.path;
-    if (!this.mayChangeTop(items, target)) {
-      this.noticeTop();
+    const refusal = this.moveRefusal(items, target, this.isArchiveDrop(items, target));
+    if (refusal) {
+      this.noticeRefusal(refusal);
       return null;
     }
     if (items.some((item) => item instanceof TFolder && inside(target, item.path))) {
@@ -3786,7 +3882,28 @@ class SplitExplorerPlugin extends Plugin {
           plugin.noticeTop();
           return Promise.resolve();
         }
+        if (plugin.splitActive && plugin.protects(file?.path)) {
+          plugin.noticeRefusal('protected');
+          return Promise.resolve();
+        }
         return original.call(this, file, ...rest);
+      }));
+    }
+    // A rename that would land in a protected path is refused before Obsidian renames: the name stays being edited
+    // with the reason shown, and leaving the field keeps the old name.
+    if (typeof proto.saveRename === 'function') {
+      this.register(wrapMethod(proto, 'saveRename', (original) => async function (...args) {
+        const file = this.fileBeingRenamed, item = file ? this.fileItems?.[file.path] : null;
+        const name = item?.innerEl?.getText?.()?.trim?.();
+        if (plugin.splitActive && file && name && typeof file.getNewPathAfterRename === 'function') {
+          const to = file.getNewPathAfterRename(name);
+          if (to !== file.path && plugin.protects(to)) {
+            if (typeof this.displayError === 'function') this.displayError(plugin.protectedText(), item);
+            else plugin.noticeRefusal('protected');
+            return false;
+          }
+        }
+        return original.apply(this, args);
       }));
     }
     if (typeof proto.createAbstractFile !== 'function') return;
@@ -4279,8 +4396,9 @@ class SplitExplorerPlugin extends Plugin {
     const from = this.dragSection && this.dragSection !== 'all' ? this.dragSection : null;
     const cross = from ? from !== HUMAN : items.some((item) => this.classifier.sectionOf(item) !== HUMAN);
     if (moves.length === 0 && !cross) return null;
-    if (!this.mayChangeTop(moves, path)) {
-      if (!over) this.noticeTop();
+    const refusal = this.moveRefusal(moves, path, this.isArchiveDrop(items, path));
+    if (refusal) {
+      if (!over) this.noticeRefusal(refusal);
       return null;
     }
     if (!over) {
@@ -4783,7 +4901,7 @@ class SplitExplorerPlugin extends Plugin {
     const own = (menuItem) => { menuItem.splitExplorerOwn = true; return menuItem; };
     if (this.splitActive) this.guardMenu(menu, items);
     // Moving a top-level folder is for maintainers; their menus offer neither Move to… nor Archive to members.
-    const tops = member && items.some((item) => this.isTopFolder(item));
+    const tops = member && items.some((item) => this.isTopFolder(item) || this.protects(item.path));
     if (items.length && !tops) {
       menu.addItem((menuItem) => own(menuItem)
         .setSection('action')
@@ -5603,8 +5721,9 @@ class SplitExplorerPlugin extends Plugin {
   archiveItems(items) {
     const archive = this.archivePath();
     if (!archive) return null;
-    if (!this.mayChangeTop(items, archive)) {
-      this.noticeTop();
+    const refusal = this.moveRefusal(items, archive, true);
+    if (refusal) {
+      this.noticeRefusal(refusal);
       return null;
     }
     return this.dropItems(items, archive, { section: this.splitActive ? this.sectionOfPath(archive) : null, archive: true, notify: true });
