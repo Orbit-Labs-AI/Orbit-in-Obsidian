@@ -9,6 +9,7 @@ const { assertPhysicalPath, splitFrontmatter, hiddenPath } = require("./markdown
 const { place, inStore } = require("./store-layout");
 const { MANAGED_NOTICE } = require("./personal-tasks");
 const { documentPolicy } = require("./document-metadata");
+const { serialize } = require("./properties");
 const { validateAlias } = require("./people");
 const { assertCanEdit } = require("./permissions");
 const { t } = require("./i18n");
@@ -384,7 +385,7 @@ class MemberFolders {
       const url = `obsidian://orbit-board?vault=${encodeURIComponent(vault)}&member=${encodeURIComponent(login)}&panel=tasks`;
       const now = new Date(), added = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
       // Orbit-managed Board data, not Agent prose: no origin or Agent provenance.
-      const body = `---\nadded: ${added}\nupdated: ${added}\nAuthor: []\norbit_kind: personal-board\norbit_owner: ${JSON.stringify(login)}\norbit_member: ${JSON.stringify(login)}\norbit_folder_token: ${JSON.stringify(state.map.token)}\n---\n\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${TASK_NAME})\n`;
+      const body = `${serialize({ added, updated: added, Author: [], orbit_kind: "personal-board", orbit_owner: login, orbit_member: login, orbit_folder_token: state.map.token })}\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${TASK_NAME})\n`;
       this.checkFile(actor, path); await this.app.vault.create(path, body);
     }
     // Register only the verified managed destination, not a guessed alias path.

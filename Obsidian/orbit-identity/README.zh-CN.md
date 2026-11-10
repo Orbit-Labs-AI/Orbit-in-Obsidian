@@ -68,7 +68,9 @@ bash install.sh /absolute/path/to/test-vault .custom-obsidian
 | **创建带署名的 Markdown 笔记**（`Create attributed Markdown note`） | 打开**新建带署名的笔记**：**标题**、**文件夹**（允许的现有文件夹，带建议；留空表示仓库根目录）和**作者**（你本人，以及用**添加**加入的人）。只有文件夹存在且其中没有同名笔记时，才创建 `<folder>/<title>.md`，写入创建者的 `Author` 和 `orbit_owner`，然后添加所选的共同作者。 |
 | **查看我的提醒**（`Show my reminders`） | 打开当前操作者的本地收件箱；打开相关项或在本机确认提醒。启用 Orbit Notify 后改为打开 Notify 的收件箱。 |
 | **设置文档优先级与权限**（`Set document priority and permission`） | 针对当前笔记打开**文档优先级与权限**：有编辑权限的人可设置优先级，只有所有者可设置权限和编辑者。文件菜单和编辑器菜单中的**设置优先级与权限**以及状态栏标记也能打开它。 |
-| **规范文档属性**（`Normalize document properties`） | 针对当前笔记：把遗留字段并入标准字段（`orbit_author`、`author`、`authors` 中的有效登录名并入 `Author`；移除 `reviewed_by`、`reviewed_at`、`review_basis`、`status: approved` 和 `people/<login>` 标签），用 `added` 补上 `updated`（Agent 页面另补 `Author: []`），并按统一顺序排列属性。通知会说明是否有改动，并列出仍缺少的必需属性；绝不猜测日期或人员。Excalidraw 绘图保持不变；Orbit Split View 仍在加载时会提示稍后再试。 |
+| **规范全部文档属性**（`Normalize all document properties`） | 检查所有共享笔记的属性并打开报告：会调整什么（顺序、格式、值、旧字段）、缺少哪些必需属性、哪些值需要人工查看、哪些笔记保持原样。由维护者以一次提交应用（期间 Orbit Sync 暂停）；只改属性，从不改正文，也不猜测任何内容。应用后再检查一次，不再有需要调整的项。 |
+| **重建缓存并清理**（`Rebuild caches and clean up`） | 先列出、再移除本设备的遗留文件（安装脚本留下的超过 7 天的旧插件版本、超过一天的存储临时文件、其他账号的索引快照，以及回执已迁入账号后的旧 `reminders.json`），并重建缓存。共享历史、记录、其他设备的文件和设置都会保留；回收站只显示不清空。维护者还能看到共享清理：存储中已没有版本读取的索引快照，以及 180 天无活动设备的文件，以一次提交移除。 |
+| **规范文档属性**（`Normalize document properties`） | 针对当前笔记：把遗留字段并入标准字段（`orbit_author`、`author`、`authors` 中的有效登录名并入 `Author`；移除 `reviewed_by`、`reviewed_at`、`review_basis`、`status: approved` 和 `people/<login>` 标签），用 `added` 补上 `updated`（Agent 页面另补 `Author: []`），并把属性写成规范形式（统一顺序、Obsidian 自身的格式、规范的值，见[文档属性](#文档属性)）。通知会说明是否有改动，并列出仍缺少的必需属性；绝不猜测日期或人员。Excalidraw 绘图保持不变；Orbit Split View 仍在加载时会提示稍后再试。 |
 | **加宽正文** / **收窄正文**（`Make text wider` / `Make text narrower`） | 把本机的[正文宽度](#正文宽度)调宽或调窄 5 级（50 px），范围 0–100。 |
 | **恢复默认正文宽度**（`Reset text width`） | 让本机恢复为团队默认的[正文宽度](#正文宽度)。 |
 
@@ -107,11 +109,15 @@ orbit_owner: "your-login"
 
 **贡献者随净改动更新。** 你修改人类分区笔记的正文时（在编辑器中 front matter 以下输入、删除、撤销、重做或移动文字），Identity 会在你最后一次编辑 3 秒后，把你加入 `Author`（如果还不在其中）并把 `updated` 设为今天，一次写入，按统一的属性顺序排列。算数的是一次编辑过程的净改动：Identity 记下你第一次修改之前 front matter 以下的正文，只有正文与它不同时，这份贡献才保留。你的编辑把正文恢复原样时（撤销，或删掉你输入的内容），贡献随之还原：移除这次编辑过程加入的 `Author` 条目（原本就有的条目绝不移除），`updated` 恢复为之前的值；如果期间没有人改动属性，front matter 会逐字节恢复（原本没有 front matter 的笔记会再次去掉它）。关闭笔记、安静 30 分钟，或正文从外部发生变化（拉取、其他插件）时，编辑过程结束；之后的下一次修改开始新的过程。写入不打断输入：光标保持不变，不滚动，不进入撤销历史，输入法正在组字、光标位于 front matter 中或你正在编辑笔记属性时会等待，也不产生历史记录或通知。同步带来的修改、其他插件的修改以及只改属性的修改都不算。
 
-**每篇笔记都保持日期。** 智能体分区中已有 front matter 的笔记，以及共享范围排除的笔记，以同样方式只更新 `updated`，绝不写入 `Author`：智能体文件只带日期。缺少 `added` 时不会按文件的创建时间猜测（同步来的笔记，这个时间是本设备收到它的时间）；“规范化文档属性”会根据证据补上。以下内容不做任何改动：模板（`templates` 文件夹、Templater 的模板文件夹和核心模板插件的文件夹）、协作存储（`Agent/collaboration/` 与 `collaboration/`）、隐藏／私有／归档／本机排除的路径、Orbit 管理的成员文件、Excalidraw 绘图、没有 front matter 的智能体分区笔记、你无权编辑的笔记，以及 `Author` 格式错误或只有旧式 `author`／`authors` 的笔记（请先运行**规范文档属性**）；Orbit Split View 已启用但仍在加载时，编辑不改动任何内容。两位成员同时加入作者时，Orbit Sync 会合并而不产生冲突。
+**每篇笔记都保持日期。** 智能体分区中已有 front matter 的笔记，以及共享范围排除的笔记，以同样方式只更新 `updated`，绝不写入 `Author`：智能体文件只带日期。缺少 `added` 时不会按文件的创建时间猜测（同步来的笔记，这个时间是本设备收到它的时间）；它保持缺失，由规范命令报告。写入时整个属性块会写成规范形式。以下内容不做任何改动：模板（`templates` 文件夹、Templater 的模板文件夹和核心模板插件的文件夹）、协作存储（`Agent/collaboration/` 与 `collaboration/`）、隐藏／私有／归档／本机排除的路径、Orbit 管理的成员文件、Excalidraw 绘图、没有 front matter 的智能体分区笔记、你无权编辑的笔记，以及规范写入无法安全读取属性的笔记（同一属性出现两次、标准属性带注释）；`Author` 含有账号以外内容或只有旧式 `author`／`authors` 的笔记，只把日期更新为今天而不把你加入 `Author`，并在状态栏指出这篇笔记；Orbit Split View 已启用但仍在加载时，编辑不改动任何内容。两位成员同时加入作者时，Orbit Sync 会合并而不产生冲突。
 
-Agent `document.create` 接受 `content` 中的 frontmatter，保留明确的规范贡献者（包括 `[]`）及所有权，添加缺失日期，并将缺省 `origin` 设为 `agent`。不会把操作者设为作者或所有者。传入的旧 `orbit_author` 只有在规范字段缺失、允许兼容回退时才规范化为相应字段。`document.author` **追加一位贡献者**，`document.authors` 接受 `add`／`remove` 列表或 `set`，两者都遵循笔记的文档策略；引入 `Author` 时保留有依据的旧所有者。`document.normalize` 执行与**规范文档属性**相同的操作，返回 `{path,kind,changed,changes,kept,missing}`。工作流 `document.update` 保留 `Author`（包括 `[]`）；操作者只作审计记录，不追加为贡献者。显式追加贡献者使用 `document.author`。Agent 请求字段及受保护的 `document.update` 行为见 [CONTRACT.md（英文）](../orbit-collab-core/CONTRACT.md)。
+Agent `document.create` 接受 `content` 中的 frontmatter，保留明确的规范贡献者（包括 `[]`）及所有权，添加缺失日期，并将缺省 `origin` 设为 `agent`。不会把操作者设为作者或所有者。传入的旧 `orbit_author` 只有在规范字段缺失、允许兼容回退时才规范化为相应字段。`document.author` **追加一位贡献者**，`document.authors` 接受 `add`／`remove` 列表或 `set`，两者都遵循笔记的文档策略；引入 `Author` 时保留有依据的旧所有者。`document.normalize` 执行与**规范文档属性**相同的操作，返回 `{path,kind,changed,changes,details,kept,missing}`；`document.normalizeAll` 接受 `dryRun`（默认 true）、`folder` 和 `limit`，返回 `{dryRun,folder,totals,rows}`，只有维护者可以应用。`api.properties.plan(text, { path })` 为 Orbit Sync 在提交前给出笔记的规范形式。工作流 `document.update` 保留 `Author`（包括 `[]`）；操作者只作审计记录，不追加为贡献者。显式追加贡献者使用 `document.author`。Agent 请求字段及受保护的 `document.update` 行为见 [CONTRACT.md（英文）](../orbit-collab-core/CONTRACT.md)。
 
 整篇笔记作为执行任务须显式设置 **`orbit_kind: document-task`**。负责人、执行状态、截止日期和决策链接分别存于 `orbit_assignees`、`orbit_status`、`orbit_due`、`orbit_decision`，与贡献者及所有权分开。更新保留正文和编辑审阅标记 `status: review`；审阅标记或决策链接均不会推断完成状态或结论。参阅 [Board 文档任务](../orbit-board/README.zh-CN.md#文档任务)。
+
+## 文档属性
+
+Identity 的每个写入者（新笔记、贡献、作者变更、审阅、成员看板）都把属性块写成同一种规范形式，也就是 Obsidian 属性面板自己的写法，所以之后在面板里编辑不会改动格式：标准属性按[统一顺序](../orbit-collab-core/properties.js)排列（`created` 紧跟在 `updated` 之后），其他属性按原样放在后面；列表写成块列表（空列表写 `[]`）；日期写成 `YYYY-MM-DD`；账号小写、不带 `@`；值只在 YAML 需要时加引号；空的可选属性移除；只是重复笔记所在位置分区的 `workspace` 移除；保留文件的换行符，属性下方的正文绝不改动。同一属性出现两次或标准属性带注释的笔记保持原样并报告。在维护者的设备上，Identity 会把属性模型中 `.obsidian/types.json` 缺少的类型补上，不改动已有的类型。
 
 ## 受管理成员文件夹
 

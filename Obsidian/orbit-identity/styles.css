@@ -885,6 +885,16 @@ body button.orbit-ui-list-title:focus-visible { outline: none; border-radius: 4p
 .orbit-ui-list-people { flex: none; display: inline-flex; align-items: center; gap: 2px; }
 .orbit-ui-list-people .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
 .orbit-ui-list-more { color: var(--text-muted); font-size: 11px; }
+/* The end of a windowed list (orbit-collab-core/windowed-list.js): a centered row whose quiet text button draws the next
+   page; scrolling near it does the same. */
+.orbit-ui-sentinel { display: flex; justify-content: center; padding: 6px 0; }
+.orbit-ui-sentinel[hidden] { display: none; }
+body button.orbit-ui-sentinel-more {
+  height: auto; margin: 0; padding: 2px 8px; border: 0; border-radius: 4px; background: none; box-shadow: none;
+  color: var(--text-muted); font: 400 var(--orbit-ui-meta-size, 12px) / 1.4 var(--font-interface); cursor: pointer;
+}
+body button.orbit-ui-sentinel-more:hover { background: none; color: var(--text-normal); }
+body button.orbit-ui-sentinel-more:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
 .orbit-ui-list-actions { flex: none; display: inline-flex; align-items: center; gap: 2px; }
 .orbit-ui-list-actions:empty { display: none; }
 .orbit-ui-list-actions > button { opacity: 0; transition: opacity .12s ease; }

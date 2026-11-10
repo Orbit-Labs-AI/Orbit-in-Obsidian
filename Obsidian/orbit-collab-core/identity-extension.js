@@ -1,9 +1,9 @@
 "use strict";
-const { MarkdownView, parseYaml, stringifyYaml } = require("obsidian");
+const { MarkdownView } = require("obsidian");
 const { execFile } = require("node:child_process");
 const { validLogin } = require("./core");
 const { inStore } = require("./store-layout");
-const { safePath, within, hiddenPath, archivedPath, protectedPath, splitFrontmatter, mentionSpans } = require("./markdown");
+const { safePath, within, hiddenPath, archivedPath, protectedPath, mentionSpans, digest } = require("./markdown");
 const { documentAuthors, documentOwner, canonicalAuthors, documentPolicy } = require("./document-metadata");
 const { renderPerson, pickMembers, MentionSuggest, personColor, personTitle } = require("./people");
 const props = require("./properties");
@@ -20,21 +20,28 @@ const authorRevision = fm => JSON.stringify(["Author", "orbit_author", "author",
 const drawing = (path, fm) => /\.excalidraw\.md$/i.test(path || "") || (fm != null && has(fm, "excalidraw-plugin"));
 const dateText = value => value instanceof Date && !Number.isNaN(value.getTime()) ? value.toISOString().slice(0, 10) : String(value ?? "");
 const loginOf = value => typeof value === "string" ? value.trim().replace(/^@/, "").toLowerCase() : "";
-const yamlOf = object => { const text = stringifyYaml(object); return text.endsWith("\n") ? text : `${text}\n`; };
+// Why the canonical writer leaves a note alone (properties.plan's `refused`), for the status bar and the report.
+function refusal(path, reason) {
+  return new Error(t("The properties of {path} were left as they are because of {reason}. Fix them by hand.", { path, reason: t(props.REFUSALS[reason] || props.REFUSALS.syntax) }));
+}
 // A pause in typing after which an edit counts: the member's login joins Author and `updated` becomes today.
 const CONTRIBUTION_DELAY = 3000;
 // An editing episode ends after this much quiet time: the next typed change starts a new one from the text it finds.
 const EPISODE_QUIET = 30 * 60 * 1000;
+// Contributor keys that a person must look at before Orbit adds anyone: legacy-only `author`/`authors`, or an Author
+// (or legacy orbit_author) that holds something other than GitHub logins.
+function authorsUnreadable(fm) {
+  if (!has(fm, "Author") && ["author", "authors"].some(key => has(fm, key))) return true;
+  try { canonicalAuthors(fm); return false; } catch { return true; }
+}
 // The front matter an edit by `actor` on `today` leads to, in canonical order, or null when nothing changes (already a
-// contributor, already updated today) or when a person must look first (malformed or legacy-only contributor keys,
-// Orbit-managed member files, drawings). `people: false` keeps the dates only (Agent-section files carry no people).
+// contributor, already updated today) or for Orbit-managed member files and drawings. `people: false` keeps the dates
+// only (Agent-section files carry no people); contributor keys a person must look at first also keep the dates only.
 function contributedProperties(fm, actor, today, { people = true } = {}) {
   if (!fm || typeof fm !== "object" || Array.isArray(fm) || managedKind(fm) || drawing("", fm)) return null;
   const next = { ...fm }; let changed = false;
-  if (people) {
-    if (!has(fm, "Author") && ["author", "authors"].some(key => has(fm, key))) return null;
-    let authors;
-    try { authors = canonicalAuthors(fm); } catch { return null; }
+  if (people && !authorsUnreadable(fm)) {
+    const authors = canonicalAuthors(fm);
     if (!authors.includes(actor)) {
       next.Author = [...authors, actor]; changed = true;
       // A legacy scalar owner keeps its rights once Author becomes canonical.
@@ -48,10 +55,11 @@ function contributedProperties(fm, actor, today, { people = true } = {}) {
 // Front matter values as text, so a reparsed date compares equal to the string Orbit wrote.
 const plainProperties = fm => JSON.stringify(Object.entries(fm || {}).map(([key, value]) => [key, value instanceof Date ? dateText(value) : value]));
 // How to take an episode's contribution back from the current front matter `fm` (the text up to `end`, the end of its
-// closing `---` line): { to, insert } replaces offsets 0..to, or null when nothing of the contribution is left. When the
-// properties are still exactly what Orbit wrote, the original front matter text comes back byte for byte (or goes, when
-// the note had none). Otherwise only what the episode added is taken back: the editor's Author entry (never one that was
-// there before), `updated` while it still holds the date Orbit set, and an `added` or `orbit_owner` Orbit filled.
+// closing `---` line): { to, insert } replaces offsets 0..to, { patch } is a change for the canonical writer, null means
+// nothing of the contribution is left. When the properties are still exactly what Orbit wrote, the original front
+// matter text comes back byte for byte (or goes, when the note had none). Otherwise only what the episode added is taken
+// back: the editor's Author entry (never one that was there before), `updated` while it still holds the date Orbit set,
+// and an `added` or `orbit_owner` Orbit filled.
 function revertedFrontmatter(fm, end, applied, actor, nextChar = "") {
   if (!end || !applied) return null;
   if (plainProperties(props.ordered(fm)) === plainProperties(applied.wrote)) {
@@ -74,7 +82,8 @@ function revertedFrontmatter(fm, end, applied, actor, nextChar = "") {
   }
   if (!touched) return null;
   if (!Object.keys(next).length && !applied.front) return { to: end + (nextChar === "\n" ? 1 : 0), insert: "" };
-  return { to: end, insert: `---\n${yamlOf(props.ordered(next))}---` };
+  return { patch: Object.fromEntries(["Author", "updated", "added", "orbit_owner"].filter(key => has(fm, key) || has(next, key))
+    .map(key => [key, has(next, key) ? next[key] : undefined])) };
 }
 // The end offset of a CodeMirror document's YAML front matter (its closing `---` line), or 0 when there is none.
 function frontmatterEnd(doc) {
@@ -235,7 +244,8 @@ class IdentityExtension {
   async start() {
     if (this.disposed) return;
     if (this.plugin.settingsTrusted === false) throw new Error(t("Repair local exclusion settings and reload Identity before automatic collaboration starts."));
-    await this.plugin.refresh({ identity: true });
+    // The first journal load of the session; the Git identity is read again only when startup has not read it yet.
+    await this.plugin.refresh({ identity: !this.plugin.identityAttempted });
     if (this.disposed) return;
     await this.plugin.workspaceService.loadScope();
     if (this.disposed) return;
@@ -295,15 +305,18 @@ class IdentityExtension {
     const contributions = contributionExtension(this);
     if (contributions && typeof this.plugin.registerEditorExtension === "function") this.plugin.registerEditorExtension(contributions);
     this.plugin.registerEvent(this.app.workspace.on("layout-change", () => { this.queueDecorate(); this.closeEpisodes(); }));
+    this.plugin.registerEvent(this.app.workspace.on("file-open", () => this.queueDecorate()));
     this.plugin.registerEvent(this.app.metadataCache.on("changed", () => this.queueDecorate()));
     this.plugin.registerEvent(this.app.workspace.on("orbit-identity:changed", () => this.queueDecorate()));
     this.plugin.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.queueDecorate()));
     this.plugin.registerEvent(this.app.workspace.on("orbit-collab:changed", () => this.queueDecorate()));
     this.plugin.registerEvent(this.app.workspace.on("orbit-language:changed", () => this.queueDecorate()));
+    // Obsidian rebuilds a note's Properties rows and header on its own: only those parts of each Markdown view are
+    // watched (decorate() attaches them), never the whole workspace, so typing and other plugins' renders cost nothing.
     this.observer = new MutationObserver(records => {
       if (records.some(record => [...record.addedNodes].some(node => node.nodeType === 1 && !node.closest?.(".orbit-author-control, .orbit-person, .orbit-mention-live") && !node.classList?.contains("orbit-author-control")))) this.queueDecorate();
     });
-    this.observer.observe(this.app.workspace.containerEl, { childList: true, subtree: true });
+    this.observed = new WeakSet();
     this.queueDecorate();
     await this.plugin.workspaceService.start();
   }
@@ -350,7 +363,7 @@ class IdentityExtension {
     this.folderTimer?.unref?.();
   }
   // True when the actor's alias changed elsewhere (for example a synced journal) since the last folder sync,
-  // or when an exclusion that blocked the member's files was lifted, so the next 5 s poll creates them.
+  // or when an exclusion that blocked the member's files was lifted, so the next refresh creates them.
   foldersStale() {
     const actor = this.plugin.getActor();
     if (this.ready && actor && this.excludedRule && !this.memberFolders.exclusion?.(actor, this.labelOf(actor))) return true;
@@ -386,38 +399,30 @@ class IdentityExtension {
       const adapter = this.app.vault.adapter;
       if (await adapter.exists(".git/index.lock")) { if (current()) { retry = true; this.schedule(file); } return; }
       if (!await untracked(adapter.getBasePath(), path) || !current()) return;
-      const raw = await this.app.vault.read(file); const fm = splitFrontmatter(raw, parseYaml).properties;
+      const fm = props.parse(await this.app.vault.read(file)).frontmatter;
+      // Missing dates of a note created now are today's.
+      const dates = properties => Object.fromEntries(["added", "updated"].filter(key => !properties[key]).map(key => [key, localDate()]));
       // Agent-section files carry dates only (kind agent-file): no people.
       const agent = this.sectionOf(path) === "agent";
       if (agent) {
         if (!managedKind(fm) && !drawing(path, fm) && (!has(fm, "added") || !has(fm, "updated")) && current()) {
           this.plugin.workspaceService.assertWrite();
-          await this.app.fileManager.processFrontMatter(file, properties => {
+          await this.rewrite(file, properties => {
             if (!current()) throw new Error(t("The created note or identity changed before attribution."));
-            if (managedKind(properties)) return;
-            const date = localDate();
-            if (!properties.added) properties.added = date;
-            if (!properties.updated) properties.updated = date;
-            props.reorder(properties);
+            return managedKind(properties) ? null : dates(properties);
           });
         }
-      } else if (!hasAttribution(fm) && !managedKind(fm)) {
+      } else if (!hasAttribution(fm) && !managedKind(fm) && !drawing(path, fm)) {
         if (!current()) return;
-        this.plugin.workspaceService.assertWrite(); let after = null;
-        await this.app.fileManager.processFrontMatter(file, properties => {
+        this.plugin.workspaceService.assertWrite();
+        const written = await this.rewrite(file, properties => {
           if (!current()) throw new Error(t("The created note or identity changed before attribution."));
           this.plugin.workspaceService.assertWrite();
-          if (hasAttribution(properties) || managedKind(properties)) return;
-          properties.Author = [actor];
+          if (hasAttribution(properties) || managedKind(properties)) return null;
           // Ownership follows captured creation intent, never contributor order.
-          if (!has(properties, "orbit_owner")) properties.orbit_owner = actor;
-          const date = localDate();
-          if (!properties.added) properties.added = date;
-          if (!properties.updated) properties.updated = date;
-          props.reorder(properties);
-          after = { Author: [...properties.Author], orbit_owner: documentOwner(properties) };
+          return { Author: [actor], ...(has(properties, "orbit_owner") ? {} : { orbit_owner: actor }), ...dates(properties) };
         });
-        if (after) await this.plugin.workspaceService.audit({ action: "new-note-attribution", actor, path, after });
+        if (written) await this.plugin.workspaceService.audit({ action: "new-note-attribution", actor, path, after: { Author: [...written.frontmatter.Author], orbit_owner: documentOwner(written.frontmatter) } });
       }
       if (current()) { this.known.add(path); await this.saveBaseline(); }
     } finally { if (!retry && this.localCreates.get(path) === intent) this.clearIntent(path); }
@@ -435,9 +440,9 @@ class IdentityExtension {
       // Agent-section files carry dates only (kind agent-file); Human notes also name their creator.
       const section = this.sectionOf(path);
       if (!section) return data; // Split Explorer is still loading: the delayed path decides.
-      if (section === "agent") { intent.injected = { agent: true }; return `---\n${yamlOf({ added: date, updated: date })}---\n${data}`; }
+      if (section === "agent") { intent.injected = { agent: true }; return `${props.serialize({ added: date, updated: date })}${data}`; }
       intent.injected = { Author: [actor], orbit_owner: actor };
-      return `---\n${yamlOf(props.ordered({ added: date, updated: date, Author: [actor], orbit_owner: actor }))}---\n${data}`;
+      return `${props.serialize({ added: date, updated: date, Author: [actor], orbit_owner: actor })}${data}`;
     } catch { return data; } // The delayed path still attributes the note.
   }
   creationTarget(path, actor) {
@@ -471,17 +476,16 @@ class IdentityExtension {
     const current = () => !this.disposed && this.plugin.getActor() === actor && file.path === path && this.app.vault.getAbstractFileByPath(path) === file && this.allowed(path);
     const lost = fm => !managedKind(fm) && (!has(fm, "added") || !has(fm, "updated") || (!agent && !hasAttribution(fm)));
     if (!current()) return;
-    let fm;
-    try { fm = splitFrontmatter(await this.app.vault.read(file), parseYaml).properties; } catch { return; } // Unreadable YAML waits for a person.
-    if (!lost(fm) || !current()) return;
+    const read = props.parse(await this.app.vault.read(file));
+    if (read.refused || !lost(read.frontmatter) || !current()) return; // Unreadable properties wait for a person.
     this.plugin.workspaceService.assertWrite();
-    await this.app.fileManager.processFrontMatter(file, properties => {
-      if (!current() || !lost(properties)) return;
-      const date = localDate();
-      if (!agent && !hasAttribution(properties)) { properties.Author = [actor]; if (!has(properties, "orbit_owner")) properties.orbit_owner = actor; }
-      if (!has(properties, "added")) properties.added = date;
-      if (!has(properties, "updated")) properties.updated = date;
-      props.reorder(properties);
+    await this.rewrite(file, properties => {
+      if (!current() || !lost(properties)) return null;
+      const date = localDate(), patch = {};
+      if (!agent && !hasAttribution(properties)) { patch.Author = [actor]; if (!has(properties, "orbit_owner")) patch.orbit_owner = actor; }
+      if (!has(properties, "added")) patch.added = date;
+      if (!has(properties, "updated")) patch.updated = date;
+      return patch;
     });
   }
   async created(file, intent) {
@@ -576,7 +580,7 @@ class IdentityExtension {
     return views.find(view => view === active) || views[0] || null;
   }
   // One silent write after a pause, by the episode's net change: while the body differs from the episode's baseline,
-  // Author gains the editor and `updated` becomes today (a missing `added` gets the file's creation date); once the
+  // Author gains the editor and `updated` becomes today; once the
   // member's edits restore the baseline, that contribution is taken back. In an open editor it is a front-matter-only
   // change outside the undo history that keeps the cursor and waits for IME composition to end; otherwise it goes
   // through the vault. Notes in a protected policy the editor may not edit are left alone.
@@ -588,22 +592,39 @@ class IdentityExtension {
     // Keyboard focus in this note's Properties panel (its inputs and their suggestions): try again later.
     if (this.editingProperties(file)) { if (attempt < 60) this.queueContribution(file, 2000, attempt + 1); else finish(); return; }
     // A missing `added` is never guessed here: on a synced note the file's creation time is when this device received it,
-    // and two members would write different dates. `document.normalize` fills it from evidence.
+    // and two members would write different dates. It stays missing, and the normalize commands report it.
     const today = localDate(), view = this.editorFor(file), cm = view?.editor?.cm;
-    const options = { people: mode === "people" };
+    const options = { people: mode === "people" }, path = file.path, section = this.sectionOf(path), location = this.locationOf(path);
+    // A problem a person must solve becomes the `contributors` status issue after the write, naming the note.
+    let problem = null;
+    // The whole block in canonical form (properties.plan) with the episode's change applied.
+    const canonical = (text, patch) => {
+      const result = props.plan(text, { section, location, path, patch });
+      if (result.refused) { problem = refusal(path, result.refused); return null; }
+      return result;
+    };
     // What the member's text says now: a net change, or the baseline again.
-    const plan = (text, end, fm) => {
+    const plan = (text, end) => {
+      const read = props.parse(text);
+      if (read.refused) { problem = refusal(path, read.refused); return null; }
+      const fm = read.frontmatter;
       const changed = episode.ended ? episode.changed : bodyOf(text, end) !== episode.baseline;
       if (!canEdit(documentPolicy(fm), actor)) return null;
       if (!changed) {
         const reverted = revertedFrontmatter(fm, end, episode.applied, actor, text[end] || "");
-        return reverted ? { ...reverted, revert: true } : episode.applied ? { revert: true } : null;
+        if (!reverted) return episode.applied ? { revert: true } : null;
+        if (!reverted.patch) return { ...reverted, revert: true };
+        const result = canonical(text, reverted.patch);
+        return result && { to: result.to, insert: result.insert, revert: true };
       }
       // Agent-section notes without front matter stay as they are.
       if (mode === "dates" && !end) return null;
+      if (options.people && authorsUnreadable(fm)) problem = new Error(t("Orbit set today's date in {path} but did not add you to its Author property: that property holds something other than GitHub logins. Fix it by hand.", { path }));
       const next = contributedProperties(fm, actor, today, options);
       if (!next) return null;
-      return { to: end, insert: `---\n${yamlOf(next)}---${end ? "" : "\n"}`, next, front: text.slice(0, end), before: fm };
+      const patch = Object.fromEntries(["Author", "updated", "orbit_owner"].filter(key => has(next, key) && JSON.stringify(next[key]) !== JSON.stringify(fm[key])).map(key => [key, next[key]]));
+      const result = canonical(text, patch);
+      return result && { to: result.to, insert: result.insert, next: result.frontmatter, front: text.slice(0, end), before: fm };
     };
     const record = step => {
       if (step.revert) { episode.applied = null; return; }
@@ -618,10 +639,8 @@ class IdentityExtension {
         if (attempt < 20) this.queueContribution(file, 1000, attempt + 1);
         return;
       }
-      let fm;
-      try { fm = end ? splitFrontmatter(`${doc.sliceString(0, end)}\n`, parseYaml).properties : {}; } catch { return; }
-      const step = plan(doc.toString(), end, fm);
-      if (!step) { finish(); return; }
+      const step = plan(doc.toString(), end);
+      if (!step) { finish(); if (problem) throw problem; return; }
       if (step.insert !== undefined) {
         this.plugin.workspaceService.assertWrite();
         const changes = cm.state.changes({ from: 0, to: step.to, insert: step.insert });
@@ -629,29 +648,57 @@ class IdentityExtension {
           annotations: [Transaction.addToHistory.of(false), Transaction.userEvent.of("orbit.contributors")] });
       }
       record(step); finish();
+      if (problem) throw problem;
       return;
     }
     // The note is closed: the same decision on the saved text, in one atomic write (none when nothing changes).
     const decide = data => {
       if (this.contributionTarget(file, actor) !== mode) return null;
       const text = data.replace(/\r\n/g, "\n"), end = textFrontmatterEnd(text);
-      let fm;
-      try { fm = end ? splitFrontmatter(`${text.slice(0, end)}\n`, parseYaml).properties : {}; } catch { return null; }
-      const step = plan(text, end, fm);
+      const step = plan(text, end);
       if (!step || step.insert === undefined) return step && { step, data };
       const result = step.insert + text.slice(step.to);
       return { step, data: data.includes("\r\n") ? result.replace(/\n/g, "\r\n") : result };
     };
     try {
       const first = decide(await this.app.vault.read(file));
-      if (!first) return;
-      let done = first.step;
-      if (first.data !== undefined && first.step.insert !== undefined) {
-        this.plugin.workspaceService.assertWrite();
-        await this.app.vault.process(file, data => { const again = decide(data); done = again?.step || null; return again ? again.data : data; });
+      if (first) {
+        let done = first.step;
+        if (first.data !== undefined && first.step.insert !== undefined) {
+          this.plugin.workspaceService.assertWrite();
+          await this.app.vault.process(file, data => { const again = decide(data); done = again?.step || null; return again ? again.data : data; });
+        }
+        if (done) record(done);
       }
-      if (done) record(done);
     } finally { finish(); }
+    if (problem) throw problem;
+  }
+  // The section that a note's location gives without its own `workspace` property (Split Explorer's rules), or null
+  // when unknown: a `workspace` value equal to it is redundant and the canonical writer removes it.
+  locationOf(path) {
+    const split = this.app.plugins?.plugins?.["orbit-split-explorer"], file = this.app.vault.getAbstractFileByPath?.(path);
+    if (!file || (split?.settings?.property ?? "workspace") !== "workspace") return null;
+    try { const section = split?.classifier?.inheritedSection?.(file); return section === "human" || section === "agent" ? section : null; }
+    catch { return null; }
+  }
+  // Rewrites a note's front matter in one vault.process through the canonical writer (properties.plan): `change(fm)`
+  // receives the properties read from the current text and returns the writer's patch, or null to leave the note alone.
+  // The body is never touched. Resolves with the plan that was written, or null.
+  async rewrite(file, change, { fill = false } = {}) {
+    const path = file.path, section = this.sectionOf(path), location = this.locationOf(path);
+    let written = null;
+    await this.app.vault.process(file, data => {
+      written = null;
+      const read = props.parse(data);
+      if (read.refused) throw refusal(path, read.refused);
+      const patch = change(read.frontmatter);
+      if (patch === null) return data;
+      const result = props.plan(data, { section, location, path, patch, fill });
+      if (result.refused) throw refusal(path, result.refused);
+      written = result;
+      return result.changed ? result.text : data;
+    });
+    return written;
   }
   // Saves an open editor's unsaved text so a deliberate property change starts from what the member sees.
   async settleEditors(file) {
@@ -676,7 +723,8 @@ class IdentityExtension {
     const actor = this.plugin.getActor(); if (!actor) throw new Error(t("Refresh your own Git identity first."));
     this.plugin.workspaceService.assertWrite();
     await this.settleEditors(file);
-    const raw = await this.app.vault.read(file), properties = splitFrontmatter(raw, parseYaml).properties;
+    const raw = await this.app.vault.read(file), read = props.parse(raw), properties = read.frontmatter;
+    if (read.refused) throw refusal(path, read.refused);
     const before = canonicalAuthors(properties), revision = authorRevision(properties), owner = documentOwner(properties);
     const members = new Set(this.plugin.api.getMembers().map(member => member.id)), dropped = new Set(list(remove).map(loginOf));
     const wanted = (set !== undefined ? set : [...before, ...list(add)]).map(value => {
@@ -697,52 +745,137 @@ class IdentityExtension {
     };
     current(); assertCanEdit(documentPermission(properties), actor);
     const intent = await this.plugin.workspaceService.audit({ action: "author-change-intent", actor, path, before: { Author: before, orbit_owner: owner }, after: { Author: authors, orbit_owner: owner } });
-    await this.app.fileManager.processFrontMatter(file, fm => {
+    await this.rewrite(file, fm => {
       current(); assertCanEdit(documentPermission(fm), actor);
       if (authorRevision(fm) !== revision) throw new Error(t("Author changed while choosing; review the property again."));
-      fm.Author = [...authors];
       // Preserve a legacy scalar owner's existing rights when Author becomes canonical.
-      if (!has(fm, "orbit_owner") && owner) fm.orbit_owner = owner;
-      fm.updated = localDate();
-      props.reorder(fm);
+      return { Author: [...authors], ...(!has(fm, "orbit_owner") && owner ? { orbit_owner: owner } : {}), updated: localDate() };
     });
     await this.plugin.workspaceService.audit({ action: "author-change-completed", actor, path, intent });
     this.queueDecorate();
     return { path, authors };
   }
-  // Normalize document properties: folds legacy keys (properties.migrate), fills the required keys that can be known
-  // (`updated` from `added`; `Author: []` on agent pages) and writes the canonical order. Never guesses dates or people.
+  // Normalize document properties: the canonical form of properties.plan (legacy keys folded, canonical values, order
+  // and format), plus the required keys the note itself proves (`updated` from `added`; `Author: []` on agent pages).
+  // Never guesses dates or people. `changes` names the changed keys, `details` lists { key, what } (properties.plan).
   async normalizeDocument(path) {
     this.plugin.validateNotePath(path); const file = this.app.vault.getAbstractFileByPath(path);
     if (!file || file.extension !== "md") throw new Error(t("The selected Markdown note no longer exists."));
     const actor = this.plugin.getActor(); if (!actor) throw new Error(t("Refresh your own Git identity first."));
     this.plugin.workspaceService.assertWrite();
-    if (drawing(path)) return { path, kind: null, changed: false, changes: [], kept: [], missing: [], skipped: "drawing" };
+    const skipped = { path, kind: null, changed: false, changes: [], details: [], kept: [], missing: [], skipped: "drawing" };
+    if (drawing(path)) return skipped;
     const section = this.sectionOf(path);
     if (!section) throw new Error(t("Orbit Split View is still loading. Try again in a moment."));
     await this.settleEditors(file);
-    const plan = fm => {
-      const kind = props.kindOf(fm, { section }), { frontmatter, changes, kept } = props.migrate(fm, { kind });
-      if (!has(frontmatter, "updated") && has(frontmatter, "added")) { frontmatter.updated = frontmatter.added; changes.push("updated"); }
-      if (kind === "agent-page" && !has(frontmatter, "Author")) { frontmatter.Author = []; changes.push("Author"); }
-      const next = props.ordered(frontmatter), reordered = !changes.length && Object.keys(fm).join("\n") !== Object.keys(next).join("\n");
-      return { kind, next, changes, kept, reordered, missing: props.missing(next, kind) };
-    };
-    const properties = splitFrontmatter(await this.app.vault.read(file), parseYaml).properties;
+    const options = { section, location: this.locationOf(path), path, fill: true };
+    const text = await this.app.vault.read(file);
+    let result = props.plan(text, options);
     // Excalidraw keeps its own properties (drawing data lives in them).
-    if (drawing(path, properties)) return { path, kind: null, changed: false, changes: [], kept: [], missing: [], skipped: "drawing" };
-    let result = plan(properties);
-    if (result.changes.length || result.reordered) {
-      assertCanEdit(documentPolicy(properties), actor);
-      await this.app.fileManager.processFrontMatter(file, fm => {
+    if (result.refused === "drawing") return skipped;
+    if (result.refused) throw refusal(path, result.refused);
+    if (result.changed) {
+      assertCanEdit(documentPolicy(props.parse(text).frontmatter), actor);
+      await this.app.vault.process(file, data => {
         if (this.app.vault.getAbstractFileByPath(path) !== file || this.plugin.getActor() !== actor) throw new Error(t("The note or identity changed before updating the author."));
-        assertCanEdit(documentPolicy(fm), actor);
-        result = plan(fm);
-        for (const key of Object.keys(fm)) delete fm[key];
-        Object.assign(fm, result.next);
+        result = props.plan(data, options);
+        if (result.refused) throw refusal(path, result.refused);
+        assertCanEdit(documentPolicy(props.parse(data).frontmatter), actor);
+        return result.text;
       });
     }
-    return { path, kind: result.kind, changed: result.changes.length > 0 || result.reordered, changes: result.changes, kept: result.kept, missing: result.missing };
+    return { path, kind: result.kind, changed: result.changed, changes: [...new Set(result.changes.map(item => item.key).filter(Boolean))], details: result.changes, kept: result.kept, missing: result.missing };
+  }
+  // Whether the canonical writer may look at a note at all: shared Markdown notes only, never Archive, private, hidden,
+  // excluded or template paths, the store, or drawings.
+  normalizable(path) {
+    return typeof path === "string" && /\.md$/i.test(path) && this.allowed(path) && !archivedPath(path, this.app) && !protectedPath(path)
+      && !this.templatePath(path) && !drawing(path);
+  }
+  // api.properties.plan for Orbit Sync: the canonical form of a note's text before it is committed, or the text as it is
+  // (`changed: false`, `refused: "scope"` or "loading") for a path the writer leaves alone or while Split View loads.
+  planText(text, path) {
+    const none = { path, kind: null, changed: false, text, to: 0, insert: "", frontmatter: {}, changes: [], missing: [], kept: [] };
+    if (this.disposed || !this.normalizable(path)) return { ...none, refused: "scope" };
+    const section = this.sectionOf(path);
+    if (!section) return { ...none, refused: "loading" };
+    return props.plan(text, { section, location: this.locationOf(path), path });
+  }
+  // 规范全部文档属性: the canonical form for every note in scope (or below `folder`, at most `limit` notes). A dry run
+  // writes nothing and returns the report; applying is for maintainers, pauses Orbit Sync around the writes so the team
+  // receives one commit, rewrites only the front matter of each note in one vault.process, skips notes with unsaved
+  // editor text and, given `expected` (path → text digest of the dry run), notes that changed since. Never guesses: a
+  // missing date or person is only reported, so a second dry run after applying reports no change.
+  async normalizeAll({ dryRun = true, folder = "", limit, expected = null } = {}) {
+    if (typeof dryRun !== "boolean" || typeof folder !== "string" || (limit !== undefined && !(Number.isInteger(limit) && limit > 0))) {
+      throw new Error(t("document.normalizeAll takes dryRun (true or false), folder (a vault folder) and limit (a positive whole number)."));
+    }
+    const actor = this.plugin.getActor();
+    if (!actor) throw new Error(t("Refresh your own Git identity first."));
+    if (!dryRun && !this.plugin.isAdmin?.(actor)) throw new Error(t("Only a maintainer can normalize the properties of all documents."));
+    if (this.normalizing) throw new Error(t("Document properties are already being normalized. Please wait."));
+    if (this.app.plugins?.enabledPlugins?.has?.("orbit-split-explorer") && this.sectionOf("") === null) throw new Error(t("Orbit Split View is still loading. Try again in a moment."));
+    const base = folder.replace(/^\/+|\/+$/g, ""), span = this.plugin.logger?.span?.("properties.normalize-all", { dryRun });
+    let files = this.app.vault.getMarkdownFiles().filter(file => (!base || file.path.startsWith(`${base}/`)) && this.normalizable(file.path))
+      .sort((a, b) => a.path.localeCompare(b.path));
+    if (limit) files = files.slice(0, limit);
+    const rows = [], totals = { files: files.length, changed: 0, written: 0, refused: 0, missing: 0, kept: 0, skipped: 0 };
+    const sync = dryRun ? null : this.app.plugins?.plugins?.["orbit-sync"]?.api;
+    let paused = false;
+    this.normalizing = true;
+    try {
+      if (!dryRun) this.plugin.workspaceService.assertWrite();
+      // Paused until the writes are done (an existing pause, someone else's, stays as it is).
+      if (typeof sync?.pause === "function" && typeof sync?.resume === "function" && !sync.status?.()?.paused) {
+        await sync.pause(0);
+        for (let tries = 0; !sync.status?.()?.paused; tries++) {
+          if (tries >= 60) throw new Error(t("Orbit Sync did not pause, so no document was changed."));
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
+        paused = true;
+      }
+      for (const [index, file] of files.entries()) {
+        if (index && index % 20 === 0) await new Promise(resolve => setTimeout(resolve, 0)); // Keep the interface responsive.
+        if (this.disposed) throw new Error(t("Orbit Identity is unavailable. Enable the plugin and try again."));
+        const text = await this.app.vault.read(file), result = this.planText(text, file.path);
+        if (result.refused === "drawing" || result.refused === "scope") continue;
+        if (result.refused === "loading") throw new Error(t("Orbit Split View is still loading. Try again in a moment."));
+        const row = { path: file.path, kind: result.kind, changes: result.changes, missing: result.missing, kept: result.kept, refused: result.refused, hash: digest(text) };
+        if (result.changed) totals.changed++;
+        if (result.refused) totals.refused++;
+        if (result.missing.length) totals.missing++;
+        if (result.kept.length) totals.kept++;
+        if (!dryRun && result.changed) {
+          const skip = expected && expected[file.path] !== row.hash ? "changed" : this.unsaved(file, text) ? "unsaved" : "";
+          if (skip) { row.skipped = skip; totals.skipped++; }
+          else {
+            let written = false;
+            await this.app.vault.process(file, data => {
+              const again = this.planText(data, file.path);
+              if (data !== text || again.refused || !again.changed) return data;
+              written = true;
+              return again.text;
+            });
+            if (written) { row.written = true; totals.written++; } else { row.skipped = "changed"; totals.skipped++; }
+          }
+        }
+        if (result.changed || result.refused || result.missing.length || result.kept.length) rows.push(row);
+      }
+      if (!dryRun && totals.written) await this.plugin.workspaceService.audit({ action: "properties-normalized", actor, folder: base, files: totals.files, written: totals.written });
+      span?.end?.({ files: totals.files, changed: totals.changed, written: totals.written, refused: totals.refused });
+      return { dryRun, folder: base, totals, rows };
+    } catch (error) {
+      this.plugin.logger?.error?.("properties.normalize-all-failed", error, { dryRun, files: totals.files, written: totals.written });
+      throw error;
+    } finally {
+      this.normalizing = false;
+      if (paused) { try { await sync.resume(); } catch (error) { this.plugin.setIssue?.("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: error.message }))); } }
+    }
+  }
+  // Whether an open editor holds text of the note that is not saved yet.
+  unsaved(file, text) {
+    return (this.app.workspace.getLeavesOfType?.("markdown") || []).some(leaf => leaf.view?.file === file && typeof leaf.view.editor?.getValue === "function"
+      && leaf.view.editor.getValue().replace(/\r\n/g, "\n") !== text.replace(/\r\n/g, "\n"));
   }
   queueDecorate() { if (this.disposed) return; clearTimeout(this.decorateTimer); this.decorateTimer = setTimeout(() => this.decorate(), 100); }
   decorate() {
@@ -777,6 +910,10 @@ class IdentityExtension {
         else if (!people.length) parent.appendChild(parent.ownerDocument.createTextNode(t("No document authors")));
       };
       const root = view.containerEl;
+      for (const target of [view.metadataEditor?.containerEl || root.querySelector(".metadata-container"), root.querySelector(".view-header-title-container")]) {
+        if (!target || !this.observer || this.observed.has(target)) continue;
+        this.observed.add(target); this.observer.observe(target, { childList: true, subtree: true });
+      }
       for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-login]")) this.renderMention(wrap, wrap.dataset.orbitLogin);
       for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-all]")) this.renderBroadcast(wrap);
       const rows = root.querySelectorAll(has(fm, "Author") ? '.metadata-property[data-property-key="Author" i]' : '.metadata-property[data-property-key="orbit_author"]');

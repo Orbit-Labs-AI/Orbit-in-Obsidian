@@ -1,0 +1,740 @@
+{
+  "schema": 1,
+  "about": "Golden cases of the canonical front matter writer (orbit-collab-core/properties.js plan). TeamHub's tool tests run the same cases against its Python writer and must produce the same output bytes and report. Inputs marked \"Obsidian's writer\" were produced by the yaml package with Obsidian 1.15's options.",
+  "cases": [
+    {
+      "name": "Obsidian's writer: a canonical Human page stays as it is",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor:\n  - alice\n  - bob\norbit_owner: alice\ntags:\n  - orbit/log\n---\n\nBody text.\n",
+      "output": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor:\n  - alice\n  - bob\norbit_owner: alice\ntags:\n  - orbit/log\n---\n\nBody text.\n",
+      "report": {
+        "changed": false,
+        "kind": "human",
+        "changes": [],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "Obsidian's writer: quoted and plain scalars of other keys are kept byte for byte",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor:\n  - alice\ntitle: \"Plan: phase 2\"\nnote: He said \"go\"\ncount: \"42\"\nempty:\nlist: []\n---\nBody\n",
+      "output": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor:\n  - alice\ntitle: \"Plan: phase 2\"\nnote: He said \"go\"\ncount: \"42\"\nempty:\nlist: []\n---\nBody\n",
+      "report": {
+        "changed": false,
+        "kind": "human",
+        "changes": [],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "Obsidian's writer: keys out of order are reordered, other keys follow in their own order",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nzeta: 1\nAuthor:\n  - alice\ntags:\n  - a\nupdated: 2026-11-10\nalpha: x\nadded: 2026-11-01\n---\nBody\n",
+      "output": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor:\n  - alice\ntags:\n  - a\nzeta: 1\nalpha: x\n---\nBody\n",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": null,
+            "what": "order"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "Flow lists, quoted logins and quoted dates become the canonical block form",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: '2026-10-01'\nupdated: \"2026-11-09\"\nAuthor: [\"sample-reviewer\", \"@yhyfhgs\"]\norbit_owner: \"YHYFHGS\"\n---\n\nBody\n",
+      "output": "---\nadded: 2026-10-01\nupdated: 2026-11-09\nAuthor:\n  - samplereviewer03\n  - yhyfhgs\norbit_owner: yhyfhgs\n---\n\nBody\n",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": "Author",
+            "what": "value"
+          },
+          {
+            "key": "orbit_owner",
+            "what": "value"
+          },
+          {
+            "key": "added",
+            "what": "format"
+          },
+          {
+            "key": "updated",
+            "what": "format"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "Legacy author keys fold into Author in lower case without a case-variant duplicate",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-10-01\nupdated: 2026-10-02\nAuthor:\n  - sample-reviewer\nauthor: samplereviewer03\nreviewed_by: alice\n---\nBody",
+      "output": "---\nadded: 2026-10-01\nupdated: 2026-10-02\nAuthor:\n  - samplereviewer03\n---\nBody",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": "Author",
+            "what": "legacy"
+          },
+          {
+            "key": "author",
+            "what": "legacy"
+          },
+          {
+            "key": "reviewed_by",
+            "what": "legacy"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "status approved goes; people tags go",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-10-01\nupdated: 2026-10-02\nAuthor: []\nstatus: approved\ntags:\n  - people/alice\n  - orbit/log\n---\n",
+      "output": "---\nadded: 2026-10-01\nupdated: 2026-10-02\nAuthor: []\ntags:\n  - orbit/log\n---\n",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": "status",
+            "what": "legacy"
+          },
+          {
+            "key": "tags",
+            "what": "legacy"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "status draft stays",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-10-01\nupdated: 2026-10-02\nAuthor: []\nstatus: draft\n---\n",
+      "output": "---\nadded: 2026-10-01\nupdated: 2026-10-02\nAuthor: []\nstatus: draft\n---\n",
+      "report": {
+        "changed": false,
+        "kind": "human",
+        "changes": [],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "A workspace value equal to the location's section goes; another one stays",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-10-01\nupdated: 2026-10-02\nAuthor: []\nworkspace: human\n---\n",
+      "output": "---\nadded: 2026-10-01\nupdated: 2026-10-02\nAuthor: []\n---\n",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": "workspace",
+            "what": "legacy"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "A workspace that moves a note to the other section stays",
+      "options": {
+        "section": "agent",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-10-01\nupdated: 2026-10-02\nworkspace: agent\n---\n",
+      "output": "---\nadded: 2026-10-01\nupdated: 2026-10-02\nworkspace: agent\n---\n",
+      "report": {
+        "changed": false,
+        "kind": "agent-file",
+        "changes": [],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "Dates: a time goes, slashes and dots convert, created ranks after updated",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\ncreated: 2026.09.30\nupdated: 2026-11-10T08:15:00+08:00\nadded: 2026/10/01\norbit_due: 2026-12-01 18:00\nAuthor: []\n---\n",
+      "output": "---\nadded: 2026-10-01\nupdated: 2026-11-10\ncreated: 2026-09-30\nAuthor: []\norbit_due: 2026-12-01\n---\n",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": "created",
+            "what": "value"
+          },
+          {
+            "key": "updated",
+            "what": "value"
+          },
+          {
+            "key": "added",
+            "what": "value"
+          },
+          {
+            "key": "orbit_due",
+            "what": "value"
+          },
+          {
+            "key": null,
+            "what": "order"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "A date that cannot be known stays as written and is reported",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 11/10/2026\nupdated: 2026-11-10\nAuthor: []\n---\n",
+      "output": "---\nadded: 11/10/2026\nupdated: 2026-11-10\nAuthor: []\n---\n",
+      "report": {
+        "changed": false,
+        "kind": "human",
+        "changes": [],
+        "missing": [],
+        "kept": [
+          "added"
+        ],
+        "refused": ""
+      }
+    },
+    {
+      "name": "Login lists: a text splits when every part is a login; @ and capitals go; first occurrence kept",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: alice, @Bob alice\norbit_assignees: Carol\n---\n",
+      "output": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor:\n  - alice\n  - bob\norbit_assignees:\n  - carol\n---\n",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": "Author",
+            "what": "value"
+          },
+          {
+            "key": "orbit_assignees",
+            "what": "value"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "One invalid login leaves the whole list as written",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: [alice, \"Alice Chen\"]\n---\n",
+      "output": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: [alice, \"Alice Chen\"]\n---\n",
+      "report": {
+        "changed": false,
+        "kind": "human",
+        "changes": [],
+        "missing": [],
+        "kept": [
+          "Author"
+        ],
+        "refused": ""
+      }
+    },
+    {
+      "name": "orbit_notify_senders accepts all",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: []\norbit_notify_senders: \"@All, bob\"\norbit_notify_rewrites: \"false\"\norbit_notify_round: \"2\"\n---\n",
+      "output": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: []\norbit_notify_round: 2\norbit_notify_senders:\n  - all\n  - bob\norbit_notify_rewrites: false\n---\n",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": "orbit_notify_senders",
+            "what": "value"
+          },
+          {
+            "key": "orbit_notify_rewrites",
+            "what": "value"
+          },
+          {
+            "key": "orbit_notify_round",
+            "what": "value"
+          },
+          {
+            "key": null,
+            "what": "order"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "tags as a text split on commas and spaces and lose a leading #",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: []\ntags: \"#orbit/log, research draft\"\naliases: Plan B\n---\n",
+      "output": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: []\naliases:\n  - Plan B\ntags:\n  - orbit/log\n  - research\n  - draft\n---\n",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": "tags",
+            "what": "value"
+          },
+          {
+            "key": "aliases",
+            "what": "value"
+          },
+          {
+            "key": null,
+            "what": "order"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "Empty or null optional keys go; a null Author is the empty list",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor:\ntags: []\naliases:\ncssclasses: []\norbit_due: \"\"\n---\n",
+      "output": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: []\n---\n",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": "Author",
+            "what": "value"
+          },
+          {
+            "key": "tags",
+            "what": "removed"
+          },
+          {
+            "key": "aliases",
+            "what": "removed"
+          },
+          {
+            "key": "cssclasses",
+            "what": "removed"
+          },
+          {
+            "key": "orbit_due",
+            "what": "removed"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "An agent file loses people fields",
+      "options": {
+        "section": "agent",
+        "location": "agent"
+      },
+      "input": "---\nupdated: 2026-11-10\nadded: 2026-11-01\nAuthor: []\nauthor: alice\n---\n",
+      "output": "---\nadded: 2026-11-01\nupdated: 2026-11-10\n---\n",
+      "report": {
+        "changed": true,
+        "kind": "agent-file",
+        "changes": [
+          {
+            "key": "author",
+            "what": "legacy"
+          },
+          {
+            "key": "Author",
+            "what": "legacy"
+          },
+          {
+            "key": null,
+            "what": "order"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "An agent page: Agent from a text, numbers from texts",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-11-10\nupdated: 2026-11-10\nAuthor: []\norigin: agent\nAgent: claude:opus-5.5\nstatus: review\norbit_reviewers: alice bob\norbit_review: pending\norbit_review_round: \"2\"\n---\n> [!danger] Agent 撰写 · 待 alice、bob 审阅\n",
+      "output": "---\nadded: 2026-11-10\nupdated: 2026-11-10\nAuthor: []\nAgent:\n  - claude:opus-5.5\norigin: agent\nstatus: review\norbit_reviewers:\n  - alice\n  - bob\norbit_review: pending\norbit_review_round: 2\n---\n> [!danger] Agent 撰写 · 待 alice、bob 审阅\n",
+      "report": {
+        "changed": true,
+        "kind": "agent-page",
+        "changes": [
+          {
+            "key": "Agent",
+            "what": "value"
+          },
+          {
+            "key": "orbit_reviewers",
+            "what": "value"
+          },
+          {
+            "key": "orbit_review_round",
+            "what": "value"
+          },
+          {
+            "key": null,
+            "what": "order"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "A member board page never carries origin",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-11-01\nupdated: 2026-11-01\nAuthor: []\norigin: agent\norbit_kind: personal-board\norbit_owner: alice\norbit_member: alice\norbit_folder_token: 5f0c2a1e-8b7d-4c3a-9e21-0d4f6b8a7c55\n---\n",
+      "output": "---\nadded: 2026-11-01\nupdated: 2026-11-01\nAuthor: []\norbit_kind: personal-board\norbit_owner: alice\norbit_member: alice\norbit_folder_token: 5f0c2a1e-8b7d-4c3a-9e21-0d4f6b8a7c55\n---\n",
+      "report": {
+        "changed": true,
+        "kind": "member-board",
+        "changes": [
+          {
+            "key": "origin",
+            "what": "legacy"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "CRLF line endings stay CRLF",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\r\nAuthor: alice\r\nadded: 2026-10-01\r\nupdated: 2026-10-01\r\n---\r\nBody\r\nmore\r\n",
+      "output": "---\r\nadded: 2026-10-01\r\nupdated: 2026-10-01\r\nAuthor:\r\n  - alice\r\n---\r\nBody\r\nmore\r\n",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": "Author",
+            "what": "value"
+          },
+          {
+            "key": null,
+            "what": "order"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "A byte order mark goes",
+      "options": {
+        "section": "agent",
+        "location": "agent"
+      },
+      "input": "﻿---\nadded: 2026-11-10\nupdated: 2026-11-10\n---\nBody",
+      "output": "---\nadded: 2026-11-10\nupdated: 2026-11-10\n---\nBody",
+      "report": {
+        "changed": true,
+        "kind": "agent-file",
+        "changes": [
+          {
+            "key": null,
+            "what": "bom"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "Blank lines between keys go; blank lines inside a value stay",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-11-01\n\nupdated: 2026-11-10\nAuthor: []\nsummary: |\n  first\n\n  second\n\n---\nBody",
+      "output": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: []\nsummary: |\n  first\n\n  second\n---\nBody",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": null,
+            "what": "blank"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "Nested values of other keys are copied as written, after the standard keys",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nmeta:\n  source: interview\n  pages: [1, 2]\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: []\n---\n",
+      "output": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: []\nmeta:\n  source: interview\n  pages: [1, 2]\n---\n",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": null,
+            "what": "order"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "A comment on another key stays",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: []\nsource: chat # where it came from\n---\n",
+      "output": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: []\nsource: chat # where it came from\n---\n",
+      "report": {
+        "changed": false,
+        "kind": "human",
+        "changes": [],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "A key that appears twice: refused",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-11-01\nadded: 2026-11-02\n---\n",
+      "output": "---\nadded: 2026-11-01\nadded: 2026-11-02\n---\n",
+      "report": {
+        "changed": false,
+        "kind": null,
+        "changes": [],
+        "missing": [],
+        "kept": [],
+        "refused": "duplicate"
+      }
+    },
+    {
+      "name": "A comment on a standard key: refused",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-11-01 # first draft\nupdated: 2026-11-10\n---\n",
+      "output": "---\nadded: 2026-11-01 # first draft\nupdated: 2026-11-10\n---\n",
+      "report": {
+        "changed": false,
+        "kind": null,
+        "changes": [],
+        "missing": [],
+        "kept": [],
+        "refused": "comment"
+      }
+    },
+    {
+      "name": "A comment line: refused",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\n# properties\nadded: 2026-11-01\n---\n",
+      "output": "---\n# properties\nadded: 2026-11-01\n---\n",
+      "report": {
+        "changed": false,
+        "kind": null,
+        "changes": [],
+        "missing": [],
+        "kept": [],
+        "refused": "comment"
+      }
+    },
+    {
+      "name": "A drawing keeps its own properties",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nexcalidraw-plugin: parsed\ntags: [excalidraw]\n---\n",
+      "output": "---\nexcalidraw-plugin: parsed\ntags: [excalidraw]\n---\n",
+      "report": {
+        "changed": false,
+        "kind": null,
+        "changes": [],
+        "missing": [],
+        "kept": [],
+        "refused": "drawing"
+      }
+    },
+    {
+      "name": "No front matter: nothing is written, missing keys are reported",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "Just a body.\n",
+      "output": "Just a body.\n",
+      "report": {
+        "changed": false,
+        "kind": "human",
+        "changes": [],
+        "missing": [
+          "added",
+          "updated",
+          "Author"
+        ],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "A closing line at the end of the text without a line break",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nupdated: 2026-11-10\nadded: 2026-11-10\nAuthor: []\n---",
+      "output": "---\nadded: 2026-11-10\nupdated: 2026-11-10\nAuthor: []\n---",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": null,
+            "what": "order"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "A value that starts with a double quote and holds no single quote is single-quoted",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: []\norbit_decision: \"\\\"Go\\\" now\"\n---\n",
+      "output": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: []\norbit_decision: '\"Go\" now'\n---\n",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": "orbit_decision",
+            "what": "format"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    }
+  ]
+}

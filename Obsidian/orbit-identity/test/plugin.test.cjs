@@ -141,10 +141,16 @@ function fixture(options = {}) {
   const module = { exports: {} };
   const sandbox = vm.createContext({ window, console });
   const factory = new vm.Script(`(function(require, module, exports) { ${source}\n})`, { filename: "plugin.js" }).runInContext(sandbox);
+  // One translation catalog for the plugin and the modules it loads, as in the bundle (the dialogs moved into their own
+  // modules in 0.1.0-dev.5 and translate with the plugin's language).
+  const i18n = loadLocal(path.resolve(__dirname, "../../orbit-collab-core/i18n.js"), obsidian);
+  const overrides = { "../../orbit-collab-core/i18n": i18n, "./i18n": i18n };
   factory((name) => {
     if (name === "obsidian") return obsidian;
     if (name === "./core") return core;
-    if (name.startsWith("../../orbit-collab-core/")) return loadLocal(path.resolve(__dirname, "../src", `${name}.js`), obsidian, { core });
+    if (name === "../../orbit-collab-core/i18n") return i18n;
+    // Identity's own modules (src/*.js, 0.1.0-dev.5) load like the shared core's.
+    if (name.startsWith("../../orbit-collab-core/") || /^\.\/[a-z-]+$/.test(name)) return loadLocal(path.resolve(__dirname, "../src", `${name}.js`), obsidian, { core, overrides });
     throw new Error(`Unexpected runtime import: ${name}`);
   }, module, module.exports);
   const plugin = new module.exports();
@@ -227,7 +233,8 @@ test("refresh coalesces API/poll callers and focus queues at most one Git follow
   gate.resolve();
   await first;
   assert.equal(state.maxRefreshes, 1);
-  assert.equal(state.refreshes, before + 2);
+  // 0.1.0-dev.5: a window focus re-reads the Git identity only; store changes refresh the journal through events.
+  assert.equal(state.refreshes, before + 1);
   assert.equal(state.identityReads, 2);
 });
 
@@ -333,7 +340,8 @@ test("safe attributed creation is one create with no note reads, rewrites or jou
   assert.equal(file.path, "Notes/New note.md");
   const now = new Date();
   const added = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  assert.equal(state.created[0].contents, `---\nadded: ${added}\nupdated: ${added}\nAuthor: ["octocat"]\norbit_owner: "octocat"\n---\n\n`);
+  // 0.1.0-dev.5: the canonical writer's form (properties.serialize), the one Obsidian's own writer emits.
+  assert.equal(state.created[0].contents, `---\nadded: ${added}\nupdated: ${added}\nAuthor:\n  - octocat\norbit_owner: octocat\n---\n\n`);
   assert.equal(state.reads, 0);
   assert.equal(state.writes.length, 0);
   await assert.rejects(plugin.createAttributedNote("Notes/New note.md", "octocat"), /already exists/);

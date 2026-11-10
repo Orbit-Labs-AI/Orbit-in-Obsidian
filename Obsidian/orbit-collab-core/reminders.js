@@ -162,6 +162,8 @@ async function openDetails(app, id, targetId, options) {
   if (typeof api?.[method] !== "function") throw new Error(t(missing));
   return api[method](targetId, options);
 }
+// Every reveal helper takes the reveal options last ({ newLeaf, leaf, focus, flashMs }; Orbit Notify passes the leaf it
+// opens rows in) and forwards them to revealInNote and to Orbit Comments' api.reveal.
 // A page at its agent review banner (a callout on its first body line), else at its first line.
 async function revealPage(app, path, options) {
   const file = app.vault.getAbstractFileByPath(path);
@@ -181,7 +183,7 @@ async function revealThread(app, { topicId, commentId = "", comments = null, pat
   const api = pluginApi(app, "orbit-comments");
   let failure = null;
   if (typeof api?.reveal === "function") {
-    try { const result = await api.reveal({ topicId, commentId }); if (result?.ok !== false) return result; }
+    try { const result = await api.reveal({ ...(options || {}), topicId, commentId }); if (result?.ok !== false) return result; }
     catch (error) { failure = error; }
   }
   let location = null;
@@ -192,19 +194,21 @@ async function revealThread(app, { topicId, commentId = "", comments = null, pat
   return revealInNote(app, { path: at, line: Number.isInteger(location?.line) ? location.line : line }, options);
 }
 // A reminder row (collectReminders, or Notify's own rows of the same shape) opened by the matrix. get(kind, id) reads the
-// journal; comments is Identity's CommentsService for the thread fallback.
-async function openReminderTarget(app, row, { get = () => null, comments = null } = {}) {
+// journal; comments is Identity's CommentsService for the thread fallback; `options` are the reveal options of a page or
+// a thread (also read from the second argument's `newLeaf` and `leaf` when no fourth argument is given).
+async function openReminderTarget(app, row, { get = () => null, comments = null, newLeaf, leaf } = {}, options = undefined) {
+  const reveal = options ?? (newLeaf !== undefined || leaf ? { ...(newLeaf !== undefined ? { newLeaf } : {}), ...(leaf ? { leaf } : {}) } : undefined);
   const extra = row.commentId ? { commentId: row.commentId } : undefined;
-  if (row.kind === "page") return revealPage(app, row.targetId);
-  if (row.kind === "document") return revealThread(app, { topicId: row.targetId, commentId: row.commentId || "", comments, path: row.sourcePath || "" });
+  if (row.kind === "page") return revealPage(app, row.targetId, reveal);
+  if (row.kind === "document") return revealThread(app, { topicId: row.targetId, commentId: row.commentId || "", comments, path: row.sourcePath || "" }, reveal);
   if (row.kind === "decision") return openDetails(app, "orbit-decisions", row.targetId, extra);
   if (row.kind === "task") {
     let record = null; try { record = get("task", row.targetId); } catch { record = null; }
     if (CANDIDATE_CATEGORIES.has(row.category)) {
       if (!record?.source?.path) throw new Error(t("This mention is no longer available."));
-      return revealSource(app, record.source);
+      return revealSource(app, record.source, reveal);
     }
-    if (row.category === "document-review" && record?.source?.path) return revealPage(app, record.source.path);
+    if (row.category === "document-review" && record?.source?.path) return revealPage(app, record.source.path, reveal);
     return openDetails(app, "orbit-board", row.targetId, extra);
   }
   throw new Error(t("Enable the matching collaboration plugin to open this reminder."));
@@ -246,7 +250,7 @@ class ReminderService {
       this.schedule();
     }));
     // Orbit Notify says when it loads and unloads (and after each of its refreshes): the fallback count follows at once.
-    this.plugin.registerEvent(this.app.workspace.on("orbit-notify:changed", () => this.syncVisibility()));
+    this.plugin.registerEvent(this.app.workspace.on("orbit-notify:changed", () => { this.syncVisibility(); this.schedule(); }));
     // Review requests live in front matter, which can change before the workspace rescans the page.
     const reviews = this.app.metadataCache?.on?.("changed", (file, _data, cache) => { if (cache?.frontmatter && Object.hasOwn(cache.frontmatter, "orbit_reviewers")) this.schedule(); });
     if (reviews) this.plugin.registerEvent(reviews);
@@ -313,8 +317,11 @@ class ReminderService {
     }
     return pages;
   }
+  // While Orbit Notify runs it lists the reminders itself (reminders.list keeps their receipts alive) and this count is
+  // hidden, so nothing is computed here unless this service's own dialog is open.
   schedule() {
     if (this.disposed || !this.started) return;
+    if (this.notifyRunning() && !this.modals.size) { clearTimeout(this.timer); this.syncVisibility(); return; }
     clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(error => {
       this.lastError = error.message;
       this.syncVisibility(); this.status?.setText(t("Reminders unavailable"));
@@ -369,10 +376,19 @@ class ReminderService {
     this.schedule();
     this.plugin.changed?.(true);
   }
-  // When a receipt was written (ms), else 0: the account's, else this device's earlier file.
+  // When a receipt was written (ms), else 0: the account's once its store is ready (the migration copied this device's
+  // earlier receipts into it), else this device's earlier file. reminders.json therefore stops counting after the
+  // migration, and the cleanup command may remove it then.
   receipt(kind, id) {
-    const store = this.storeReady ? this.store : null, value = store ? store.get(RECEIPT[kind] + id) : undefined;
-    return Number.isFinite(value) ? value : this.state[kind]?.[id] || 0;
+    const store = this.storeReady ? this.store : null;
+    if (store) { const value = store.get(RECEIPT[kind] + id); return Number.isFinite(value) ? value : 0; }
+    return this.state[kind]?.[id] || 0;
+  }
+  // Whether this device's reminders.json is no longer needed: the account store holds this device's migration marker.
+  legacyRetired() {
+    let device = null;
+    try { device = this.plugin.deviceId?.() || null; } catch { device = null; }
+    return Boolean(device && this.storeReady && this.store?.has(`reminders.migrated:${device}`));
   }
   // Records receipts. While the store loads, shown receipts wait for the next refresh; an acknowledgement waits for it.
   async record(kind, ids, { wait = false } = {}) {

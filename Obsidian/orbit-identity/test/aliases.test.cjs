@@ -320,11 +320,14 @@ test("author edits follow the document policy (team by default) and recheck perm
   const extension = new IdentityExtension(f.plugin); extension.queueDecorate = () => {};
   await assert.rejects(extension.setAuthor(file.path, "alice"), /permission/); assert.match(file.raw, /bob/);
   file.raw = "---\norbit_author: bob\norbit_permission: team\n---\n";
-  f.state.beforeFrontmatter = fm => { fm.orbit_permission = "owner"; };
+  // The write rereads the text it replaces (one vault.process), so a policy change in between still refuses.
+  f.state.beforeProcess = changed => { changed.raw = changed.raw.replace("orbit_permission: team", "orbit_permission: owner"); };
   await assert.rejects(extension.setAuthor(file.path, "alice"), /permission/);
-  f.state.beforeFrontmatter = null; await extension.setAuthor(file.path, "alice");
-  assert.match(file.raw, /Author: \["bob","alice"\]/);
-  assert.match(file.raw, /orbit_owner: "bob"/); assert.match(file.raw, /orbit_author: "bob"/);
+  file.raw = "---\norbit_author: bob\norbit_permission: team\n---\n";
+  f.state.beforeProcess = null; await extension.setAuthor(file.path, "alice");
+  // 0.1.0-dev.5: the canonical writer (properties.plan) folds the legacy orbit_author into Author and keeps its owner.
+  assert.match(file.raw, /\nAuthor:\n  - bob\n  - alice\norbit_owner: bob\norbit_permission: team\n---\n$/);
+  assert.doesNotMatch(file.raw, /orbit_author/);
 });
 
 test("task comment create/edit/delete project only after successful journal writes; decision comments skip projection", async () => {
@@ -349,4 +352,19 @@ test("document.update forwards the reviewed document hash and fails clearly on o
   await assert.rejects(f.plugin.request(request), /unavailable/);
   let received; f.plugin.workspaceService.updateDocument = (...args) => { received = args; return "saved"; };
   assert.equal(await f.plugin.request(request), "saved"); assert.deepEqual(received, [request.path, request.patch, request.expectedHash]);
+});
+
+// The canonical front matter writer's golden cases (0.1.0-dev.5). TeamHub's tool tests copy properties-golden.json and run
+// the same cases against its Python writer, which must produce the same bytes and report.
+test("the canonical front matter writer matches the golden cases shared with TeamHub", () => {
+  const properties = require("../../orbit-collab-core/properties");
+  const { cases } = JSON.parse(fs.readFileSync(path.join(__dirname, "properties-golden.json"), "utf8"));
+  assert.ok(cases.length >= 20);
+  for (const { name, options, input, output, report } of cases) {
+    const result = properties.plan(input, options);
+    assert.equal(result.text, output, name);
+    assert.deepEqual({ changed: result.changed, kind: result.kind, changes: result.changes, missing: result.missing, kept: result.kept, refused: result.refused }, report, name);
+    assert.equal(properties.plan(result.text, options).changed, false, `${name}: a second pass changes nothing`);
+    if (!report.refused && result.changed) assert.ok(output.endsWith(input.slice(properties.span(input)?.to ?? 0)), `${name}: the body is untouched`);
+  }
 });

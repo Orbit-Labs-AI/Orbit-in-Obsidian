@@ -7,7 +7,7 @@ const { archivedPath, splitFrontmatter } = require("./markdown");
 const { newId } = require("./core");
 const { canEdit } = require("./permissions");
 const { documentPolicy } = require("./document-metadata");
-const { reorder } = require("./properties");
+const props = require("./properties");
 const { GitHistory, gitBinary } = require("./git-history");
 const { t } = require("./i18n");
 const { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS, OPTIONS, MARKER } = require("./review-state");
@@ -65,18 +65,33 @@ class ReviewService {
     if (!MOVES[info.state].includes(to)) throw new Error(t("This review step is not available now."));
     if (!info.next.includes(to)) throw new Error(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."));
     const decisionId = VERDICTS.includes(to) ? await this.verdict(info, to, actor) : info.decisionId;
-    await this.app.fileManager.processFrontMatter(file, frontmatter => {
-      frontmatter.orbit_review = to;
-      // A reported revision and a reopened approval each start a new round.
-      if (to === "revised" || to === "pending") frontmatter.orbit_review_round = info.round + 1;
-      if (decisionId) frontmatter.orbit_review_decision = decisionId;
-      if (to === "approved") delete frontmatter.status; else frontmatter.status = "review";
-      reorder(frontmatter);
+    // The front matter and the banner change in one write, from the text that write replaces: Orbit Sync never commits
+    // one without the other, and a round that changed meanwhile is counted from what the page says now.
+    await this.rewrite(file, frontmatter => {
+      const current = reviewState(frontmatter);
+      if (!current || !MOVES[current.state].includes(to)) throw new Error(t("This review changed. Review the page again before choosing."));
+      return { patch: { orbit_review: to,
+        // A reported revision and a reopened approval each start a new round.
+        ...(to === "revised" || to === "pending" ? { orbit_review_round: current.round + 1 } : {}),
+        ...(decisionId ? { orbit_review_decision: decisionId } : {}),
+        status: to === "approved" ? undefined : "review" }, banner: bannerLine(to, current.reviewers, actor) };
     });
-    await this.app.vault.process(file, raw => withBanner(raw, bannerLine(to, info.reviewers, actor)));
     this.app.workspace.trigger("orbit-reviews:changed", file.path);
     this.app.workspace.trigger("orbit-collab:changed");
     return { ...info, state: to, decisionId, next: MOVES[to] };
+  }
+  // One vault.process through the suite's canonical front matter writer (properties.plan): `change(frontmatter)` reads
+  // the properties of the text being replaced and returns { patch, banner? }; the body changes only by the banner line.
+  async rewrite(file, change) {
+    const extension = this.plugin.extension, path = file.path;
+    const options = { path, section: extension?.sectionOf?.(path) ?? null, location: extension?.locationOf?.(path) ?? null };
+    await this.app.vault.process(file, raw => {
+      const read = props.parse(raw);
+      const { patch, banner } = read.refused ? {} : change(read.frontmatter);
+      const result = read.refused ? read : props.plan(raw, { ...options, patch });
+      if (result.refused) throw new Error(t("The properties of {path} were left as they are because of {reason}. Fix them by hand.", { path, reason: t(props.REFUSALS[result.refused] || props.REFUSALS.syntax) }));
+      return banner ? withBanner(result.text, banner) : result.text;
+    });
   }
   // The page's review decision, created when missing (a request for review, or the first verdict) and recorded in
   // the page's front matter so every device links the same decision.
@@ -86,7 +101,7 @@ class ReviewService {
       const file = this.file(path), info = this.describe(file);
       if (!info) throw new Error(t("This page is not under review."));
       const decision = await this.decisionFor(info);
-      if (decision.id !== info.decisionId) await this.app.fileManager.processFrontMatter(file, frontmatter => { frontmatter.orbit_review_decision = decision.id; reorder(frontmatter); });
+      if (decision.id !== info.decisionId) await this.rewrite(file, () => ({ patch: { orbit_review_decision: decision.id } }));
       this.app.workspace.trigger("orbit-reviews:changed", file.path);
       return { ...info, decisionId: decision.id };
     });
