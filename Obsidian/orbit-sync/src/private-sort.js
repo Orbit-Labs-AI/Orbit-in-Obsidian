@@ -21,7 +21,7 @@ const SECRET_EXAMPLE = ".env.example";
 // Hidden folders that hold a member's private originals move like other files; every other hidden folder is tool state.
 const PRIVATE_HIDDEN = new Set([".private-originals"]);
 // Dependency trees stay: moving one breaks the project that installed it, and it can hold tens of thousands of files.
-const DEPENDENCIES = "node_modules";
+const DEPENDENCIES = new Set(["node_modules", "bower_components"]);
 // A *.key file at least this large is a Keynote document; a smaller one is read to tell a key from a document, so an
 // evicted cloud copy of a large file is never downloaded for the check.
 const KEYNOTE_MIN_BYTES = 65536;
@@ -46,7 +46,7 @@ function kindOf(path) {
   const parts = String(path).split("/"), name = parts.pop(), folders = parts;
   const lower = name.toLowerCase();
   if (folders.includes(SYSTEM_FOLDER) || SYSTEM_NAMES.has(lower) || lower.endsWith(".pyc")) return "system";
-  if (folders.includes(DEPENDENCIES)) return "stay";
+  if (folders.some(part => DEPENDENCIES.has(part))) return "stay";
   if (folders.some(part => part.startsWith(".") && !PRIVATE_HIDDEN.has(part))) return "stay";
   if (path === CONFLICT_LIST || EDITOR.test(name)) return "stay";
   if (SECRET.test(name) && lower !== SECRET_EXAMPLE) return "secret";

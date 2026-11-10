@@ -980,12 +980,18 @@ class SyncEngine {
     if (repo) await this.onBranch(repo);
     let result;
     try { result = await this.step("private", () => this.sortPrivate(folder)); }
-    catch (error) { result = { folder, moved: 0, removed: 0, waiting: 0, failed: 1, errors: { [String(error?.code || error?.name || "error").slice(0, 40)]: 1 } }; }
+    catch (error) {
+      const code = String(error?.code || error?.name || "error").slice(0, 40);
+      result = { at: this.clock.now(), folder, moved: 0, removed: 0, secrets: 0, waiting: 0, failed: 1, errors: { [code]: 1 } };
+      this.set({ privateSort: { ...result, errors: undefined, error: code } });
+    }
     this.privateSeen = folder;
     if (result.failed) {
       this.privateFailures += 1;
       this.privateDue = true;
       this.privateRetryAt = this.clock.now() + PRIVATE_RETRY_STEPS[Math.min(this.privateFailures, PRIVATE_RETRY_STEPS.length) - 1];
+      // A file that waits only for its tab to close keeps the short retry, whatever the backoff of the failures.
+      if (result.waiting) this.privateRetryAt = Math.min(this.privateRetryAt, this.clock.now() + PRIVATE_RETRY_MS);
       // These files are private: diagnostics get error codes and counts, never names.
       const signature = Object.keys(result.errors || {}).sort().join(",");
       if (!this.privateLogged.has(signature)) {
@@ -1057,8 +1063,11 @@ class SyncEngine {
     const order = candidateFolders([...kinds.keys()]), verdict = new Map();
     for (const item of order) {
       let entries;
-      try { entries = await this.fs.readdir(this.workFile(item), { withFileTypes: true }); }
-      catch { verdict.set(nfc(item), false); continue; }
+      try {
+        // A folder on another volume (a mount point and everything below it) is never cleaned up.
+        if ((await this.fs.lstat(this.workFile(item))).dev !== rootDevice) { verdict.set(nfc(item), false); continue; }
+        entries = await this.fs.readdir(this.workFile(item), { withFileTypes: true });
+      } catch { verdict.set(nfc(item), false); continue; }
       let empty = true;
       for (const entry of entries) {
         const rel = nfc(`${item}/${entry.name}`);
@@ -1099,19 +1108,34 @@ class SyncEngine {
   // in as "./<path>", which Git echoes back as given. One path that Git cannot judge (for example one behind a symbolic
   // link) fails the whole batch; then each path is asked about alone, and such a path counts as not ignored.
   async ignoredPaths(paths) {
-    const parse = output => output.toString("utf8").split("\0").filter(Boolean).map(path => nfc(path.replace(/^\.\//, "")));
-    try {
-      const result = await this.git.run(["check-ignore", "-z", "--stdin"], { input: paths.map(path => `./${path}\0`).join(""), ok: [0, 1], literal: false });
-      return new Set(parse(result.stdout));
-    } catch (error) {
-      if (error?.code !== 128) throw error;
-      const ignored = new Set();
-      for (const path of paths) {
-        const result = await this.git.run(["check-ignore", "-q", "--", `./${path}`], { ok: [0, 1, 128], literal: false });
-        if (result.code === 0) ignored.add(nfc(path));
+    const batch = async list => {
+      if (!list.length) return new Set();
+      const result = await this.git.run(["check-ignore", "-z", "--stdin"], { input: list.map(path => `./${path}\0`).join(""), ok: [0, 1], literal: false });
+      return new Set(result.stdout.toString("utf8").split("\0").filter(Boolean).map(path => nfc(path.replace(/^\.\//, ""))));
+    };
+    try { return await batch(paths); }
+    catch (error) { if (error?.code !== 128) throw error; }
+    // A destination behind a symbolic link counts as not ignored without asking Git; the rest goes in one batch again.
+    const linked = new Map();
+    const throughLink = async path => {
+      const parts = path.split("/");
+      for (let depth = 1; depth < parts.length; depth += 1) {
+        const folder = parts.slice(0, depth).join("/");
+        if (!linked.has(folder)) { let link = false; try { link = (await this.fs.lstat(this.workFile(folder))).isSymbolicLink(); } catch { link = false; } linked.set(folder, link); }
+        if (linked.get(folder)) return true;
       }
-      return ignored;
+      return false;
+    };
+    const rest = [];
+    for (const path of paths) if (!(await throughLink(path))) rest.push(path);
+    try { return await batch(rest); }
+    catch (error) { if (error?.code !== 128) throw error; }
+    const ignored = new Set();
+    for (const path of rest) {
+      const result = await this.git.run(["check-ignore", "-q", "--", `./${path}`], { ok: [0, 1, 128], literal: false });
+      if (result.code === 0) ignored.add(nfc(path));
     }
+    return ignored;
   }
   // Whether a *.key file is a Keynote document: a large one is, without reading it (an evicted cloud copy stays evicted);
   // a small one is when it starts like a ZIP archive, not a private key.
