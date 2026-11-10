@@ -39,9 +39,15 @@ function parseProtection(text) {
   if (!allow) return { error: "invalid", detail: "allow" };
   if (raw.topLevel !== undefined && typeof raw.topLevel !== "boolean") return { error: "invalid", detail: "topLevel" };
   if (raw.gitHook !== undefined && typeof raw.gitHook !== "boolean") return { error: "invalid", detail: "gitHook" };
-  const privateFolder = raw.privateFolder === undefined ? "" : raw.privateFolder;
-  if (privateFolder !== "" && (typeof privateFolder !== "string" || !validEntry(privateFolder) || privateFolder.includes("/") || privateFolder.startsWith("."))) return { error: "invalid", detail: "privateFolder" };
-  return { schema: SCHEMA, paths, allow, topLevel: raw.topLevel === true, gitHook: raw.gitHook === true, privateFolder };
+  // A bad privateFolder only turns the private sort off (privateFolderInvalid); it never costs the protection rules. One
+  // trailing "/" is accepted, as folder entries elsewhere in the file end with one.
+  let privateFolder = "", privateFolderInvalid = false;
+  if (raw.privateFolder !== undefined && raw.privateFolder !== "") {
+    const value = typeof raw.privateFolder === "string" ? raw.privateFolder.replace(/\/$/, "") : null;
+    if (value && validEntry(value) && !value.includes("/") && !value.startsWith(".") && value === value.trim()) privateFolder = value;
+    else privateFolderInvalid = true;
+  }
+  return { schema: SCHEMA, paths, allow, topLevel: raw.topLevel === true, gitHook: raw.gitHook === true, privateFolder, privateFolderInvalid };
 }
 
 // One entry as a matcher: a folder ("Guides/") matches everything below it, a file matches itself. Comparisons ignore case

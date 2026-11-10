@@ -335,10 +335,17 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       } });
     return engine;
   }
-  // The files open in any tab: the private sort leaves them where they are until a later run.
+  // The files open in any tab, background tabs included (a deferred leaf has no file on its view, only in its view
+  // state): the private sort leaves them where they are until a later run.
   openPaths() {
     const paths = new Set();
-    try { this.app.workspace.iterateAllLeaves(leaf => { const path = leaf?.view?.file?.path; if (typeof path === "string" && path) paths.add(path); }); } catch { /* No workspace yet. */ }
+    const add = path => { if (typeof path === "string" && path) paths.add(path); };
+    try {
+      this.app.workspace.iterateAllLeaves(leaf => {
+        add(leaf?.view?.file?.path);
+        try { add(leaf?.getViewState?.()?.state?.file); } catch { /* A leaf without a view state. */ }
+      });
+    } catch { /* No workspace yet. */ }
     const active = this.app.workspace.getActiveFile?.()?.path;
     if (active) paths.add(active);
     return [...paths];

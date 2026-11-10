@@ -20,24 +20,33 @@ const SECRET = /^(?:\.env(?:\..+)?|.+\.(?:pem|key))$/i;
 const SECRET_EXAMPLE = ".env.example";
 // Hidden folders that hold a member's private originals move like other files; every other hidden folder is tool state.
 const PRIVATE_HIDDEN = new Set([".private-originals"]);
+// Dependency trees stay: moving one breaks the project that installed it, and it can hold tens of thousands of files.
+const DEPENDENCIES = "node_modules";
+// A *.key file at least this large is a Keynote document; a smaller one is read to tell a key from a document, so an
+// evicted cloud copy of a large file is never downloaded for the check.
+const KEYNOTE_MIN_BYTES = 65536;
 // Obsidian Git's list of conflicted files, at the vault root.
 const CONFLICT_LIST = "conflict-files-obsidian-git.md";
 const ARCHIVE = "archive";
 // The local record of every move and removal, inside the Git folder, so it never syncs.
 const MOVES_LOG = "orbit-sync/private-moves.jsonl";
-// Files open in an editor, and moves that failed, wait at least this long before the next try.
+// Files open in a tab wait this long before the next try; runs that failed wait longer each time (RETRY_STEPS), so a
+// file that can never move (locked, read-only, on another volume) costs one run a day, not one every few minutes.
 const RETRY_MS = 5 * 60000;
+const RETRY_STEPS = [5 * 60000, 15 * 60000, 60 * 60000, 24 * 60 * 60000];
 
 const nfc = value => String(value).normalize("NFC");
 // The key that identifies a path on any disk: NFC (macOS may keep NFD names) and lower case (macOS and Windows ignore it).
 const pathKey = value => nfc(value).toLowerCase();
 
-// move, secret, system or stay for an ignored path; a trailing / marks a folder that Git lists as a whole (a nested
-// repository).
+// move, secret, system or stay for an ignored path. A trailing / marks a folder that Git lists as a whole: a nested
+// repository or a linked worktree, which stays (moving it would break its Git data and the tools that use it).
 function kindOf(path) {
-  const parts = String(path).replace(/\/$/, "").split("/"), name = parts.pop(), folders = parts;
+  if (String(path).endsWith("/")) return "stay";
+  const parts = String(path).split("/"), name = parts.pop(), folders = parts;
   const lower = name.toLowerCase();
-  if (folders.includes(SYSTEM_FOLDER) || (path.endsWith("/") && name === SYSTEM_FOLDER) || SYSTEM_NAMES.has(lower) || lower.endsWith(".pyc")) return "system";
+  if (folders.includes(SYSTEM_FOLDER) || SYSTEM_NAMES.has(lower) || lower.endsWith(".pyc")) return "system";
+  if (folders.includes(DEPENDENCIES)) return "stay";
   if (folders.some(part => part.startsWith(".") && !PRIVATE_HIDDEN.has(part))) return "stay";
   if (path === CONFLICT_LIST || EDITOR.test(name)) return "stay";
   if (SECRET.test(name) && lower !== SECRET_EXAMPLE) return "secret";
@@ -86,4 +95,4 @@ function topmost(folders) {
   return folders.filter(folder => !chosen.has(folder.slice(0, Math.max(0, folder.lastIndexOf("/"))))).sort();
 }
 
-module.exports = { SYSTEM_NAMES, SYSTEM_FOLDER, MOVES_LOG, RETRY_MS, nfc, pathKey, kindOf, isZip, topLevelNames, destination, candidateFolders, topmost };
+module.exports = { SYSTEM_NAMES, SYSTEM_FOLDER, KEYNOTE_MIN_BYTES, MOVES_LOG, RETRY_MS, RETRY_STEPS, nfc, pathKey, kindOf, isZip, topLevelNames, destination, candidateFolders, topmost };
