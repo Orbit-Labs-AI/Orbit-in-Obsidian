@@ -21,7 +21,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const CORE = path.resolve(here, '..');
 export const OBSIDIAN_SRC = path.resolve(CORE, '..');
 export const BUNDLED = ['orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync'];
-// Split Explorer, Diagrams and Tweet Card ship their source main.js; build.mjs does not bundle them.
+// Split Explorer and Diagrams ship a hand-written main.js. Tweet Card did until 0.1.0-dev.5 (build.mjs bundles it as Orbit
+// Cards now), and a tree of an older build (`--from`) still has it that way: a plugin that build.mjs built is skipped below.
 export const SOURCE_PLUGINS = { 'orbit-split-explorer': 'split-explorer', 'orbit-diagrams': 'diagrams', 'orbit-tweet-card': 'tweet-card' };
 // The plugins of the tree that was built last (buildPlugins sets it): a live binding, so scenarios and the runner see
 // the list of the build under test, also when the fixture starts on an older build (createEnv's `from`).

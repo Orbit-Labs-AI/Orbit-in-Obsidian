@@ -158,13 +158,19 @@ export default {
     const watch = host => host.eval(() => {
       const view = window.app.workspace.getLeavesOfType('orbit-board')[0]?.view;
       if (typeof view?.renderBody !== 'function') return false;
-      if (!view.__e2eBody) { view.__e2eBody = view.renderBody; view.renderBody = function (...args) { view.__e2eDraws = (view.__e2eDraws || 0) + 1; return view.__e2eBody.apply(this, args); }; }
-      view.__e2eDraws = 0; return true;
+      // Each draw keeps its callers, so that a failure names what asked for the draw.
+      if (!view.__e2eBody) { view.__e2eBody = view.renderBody; view.renderBody = function (...args) { view.__e2eDraws = (view.__e2eDraws || 0) + 1; (view.__e2eCallers ||= []).push(String(new Error().stack || '').split('\n').slice(2, 8).map(line => line.trim().replace(/\(.*[\\/]/, '(')).join(' < ')); return view.__e2eBody.apply(this, args); }; }
+      view.__e2eDraws = 0; view.__e2eCallers = []; return true;
     });
     const draws = host => host.eval(() => window.app.workspace.getLeavesOfType('orbit-board')[0]?.view?.__e2eDraws ?? null);
+    const callers = host => host.eval(() => (window.app.workspace.getLeavesOfType('orbit-board')[0]?.view?.__e2eCallers || []).slice(0, 3));
     await sleep(5000); // The writes above settle (their history flush and the repair slot).
     for (const host of [maint, bob]) await syncNow(host);
     if (!(await watch(maint)) || !(await watch(bob))) throw new Blocked('the Board view has no renderBody to count list draws with');
+    // The revision of every data source the Board draws, so that a draw names the source that moved.
+    const sources = host => host.eval(() => { try { return window.app.plugins.plugins['orbit-board']?.revisions?.() || null; } catch { return null; } });
+    const lastMoves = host => host.eval(() => { try { const list = window.app.plugins.plugins['orbit-identity']?.moves?.moves || []; return { count: list.length, last: list.slice(-4).map(move => `${move.sha ? move.sha.slice(0, 7) : 'session'} ${move.from} -> ${move.to}`) }; } catch { return null; } });
+    const sourcesBefore = { maint: await sources(maint), bob: await sources(bob) };
     const before = { maint: (await state(maint)).revision, bob: (await state(bob)).revision };
     for (let cycle = 0; cycle < 6; cycle++) {
       await sleep(10000);
@@ -172,7 +178,7 @@ export default {
     }
     const after = { maint: (await state(maint)).revision, bob: (await state(bob)).revision }, drawn = { maint: await draws(maint), bob: await draws(bob) };
     ctx.check('an idle minute of sync cycles and scans raises workspace.revision on neither device', after.maint === before.maint && after.bob === before.bob, { before, after });
-    ctx.check('the Board draws its list on neither device in that minute', drawn.maint === 0 && drawn.bob === 0, drawn);
+    ctx.check('the Board draws its list on neither device in that minute', drawn.maint === 0 && drawn.bob === 0, drawn.maint || drawn.bob ? { ...drawn, callers: { maint: await callers(maint), bob: await callers(bob) }, sources: { before: sourcesBefore, after: { maint: await sources(maint), bob: await sources(bob) } }, lastMoves: { maint: await lastMoves(maint), bob: await lastMoves(bob) } } : drawn);
 
     // 3. History compaction. The old records arrive as an older build wrote them, in one commit of maint's. Orbit Sync
     // holds back a change that deletes more than MASS_DELETE tracked files until a person confirms it; it must not hold
