@@ -143,9 +143,8 @@ function fenceAfter(open, text) {
 const hasFence = text => lines(text).some(line => FENCE.test(line));
 // Line-level three-way merge with an optional word-level pass over conflicting hunks. Offsets refer to the merged text.
 // Inside a fenced code block of a note (and for a hunk that holds a fence line) lines merge as lines only, like a code
-// file: a word merge of `timeout = 10 * 60` would write a value neither side chose. `nested`: the call merges two
-// insertions against their common lines and must not do so again.
-function mergeText(base, ours, theirs, { words = true, nested = false } = {}) {
+// file: a word merge of `timeout = 10 * 60` would write a value neither side chose.
+function mergeText(base, ours, theirs, { words = true } = {}) {
   let text = "", fence = "";
   const conflicts = [];
   const add = part => { text += part; if (words) fence = fenceAfter(fence, part); };
@@ -155,14 +154,13 @@ function mergeText(base, ours, theirs, { words = true, nested = false } = {}) {
     if (settled) { add(join(settled)); continue; }
     const hunk = { base: join(chunk.base), ours: join(chunk.ours), theirs: join(chunk.theirs) };
     const prose = words && !fence && ![hunk.base, hunk.ours, hunk.theirs].some(hasFence);
-    // Both sides added lines at the same place (two people appending to a note): keep both, ours first. Lines that both
-    // added (part of the two insertions is the same) appear once: the insertions merge against their common lines.
+    // Both sides added lines at the same place (two people appending to a note, two devices adding a task block): both
+    // insertions stay whole, ours first. One case folds: an insertion that only continues the other (one side has the
+    // other's lines and more) stands for both. Two different insertions are never woven together by the lines they
+    // happen to share: two task blocks share their marker lines, and a mixture of them would be neither block.
     if (prose && !chunk.base.length && hunk.ours.endsWith("\n") && hunk.theirs.endsWith("\n")) {
-      const common = nested ? "" : syntheticBase(hunk.ours, hunk.theirs);
-      if (!common) { add(hunk.ours + hunk.theirs); continue; }
-      const inner = mergeText(common, hunk.ours, hunk.theirs, { words, nested: true });
-      for (const item of inner.conflicts) conflicts.push({ ...item, from: text.length + item.from, to: text.length + item.to });
-      add(inner.text); continue;
+      add(hunk.ours.startsWith(hunk.theirs) ? hunk.ours : hunk.theirs.startsWith(hunk.ours) ? hunk.theirs : hunk.ours + hunk.theirs);
+      continue;
     }
     if (prose) {
       const merged = mergeTokens(hunk.base, hunk.ours, hunk.theirs);
