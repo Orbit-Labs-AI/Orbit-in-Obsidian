@@ -385,6 +385,16 @@ class ConfigSync {
     if (this.role === "member") void this.syncHook(rules);
     return rules ? { rules, hold: this.role !== "member" } : null;
   }
+  // The vault's private top-level folder from protection.json (`privateFolder`), on every device and role, or "" without
+  // a usable file: Orbit Sync moves the files that Git ignores into it (engine.js sortPrivate).
+  async privateFolder() {
+    if (!this.sync && !this.syncError) await this.readSync();
+    this.resolveRole();
+    const parsed = await this.protectionFile();
+    if (!parsed || parsed === READ_FAILED) return "";
+    if (parsed.privateFolderInvalid) { this.warnOnce("private.invalid", { path: this.teamPath("protection.json") }); return ""; }
+    return parsed.privateFolder || "";
+  }
   async protectionFile() {
     if (this.protectionCache !== undefined) return this.protectionCache;
     // A failed read is not tried again before its backoff ends.
@@ -397,7 +407,8 @@ class ConfigSync {
       this.warnOnce("protect.unreadable", { path, error: scrubText(messageOf(error), [[this.adapter?.getBasePath?.(), "<vault>"]]).slice(0, 200) });
       this.protectionFailures = (this.protectionFailures || 0) + 1;
       this.protectionRetryAt = Date.now() + PROTECTION_RETRY_MS[Math.min(this.protectionFailures, PROTECTION_RETRY_MS.length) - 1];
-      this.problems.set("protection", protectText(t, language, "The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.", { path }));
+      // Only members' changes wait; a maintainer's device reads the file for the private folder alone.
+      if (this.role !== "maintainer") this.problems.set("protection", protectText(t, language, "The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.", { path }));
       this.plugin.render?.();
       return READ_FAILED;
     }

@@ -345,6 +345,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         active: () => document.visibilityState === "visible" && document.hasFocus() && Date.now() - (this.lastInput || 0) < ACTIVE_MS,
         protection: () => this.configSync?.protection?.() || null,
         onProtected: report => this.onProtected(report),
+        privateFolder: () => this.configSync?.privateFolder?.() || "",
+        openPaths: () => this.openPaths(),
+        onPrivateSorted: report => this.onPrivateSorted(report),
         onStatus: status => { this.render(); this.claim(status); },
         saveEditors: () => this.saveEditors(),
         afterIntegrate: input => this.afterIntegrate(input),
@@ -358,6 +361,31 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         hot: () => this.presence.hot(this.app.workspace.getActiveFile?.()?.path || "", Date.now()),
       } });
     return engine;
+  }
+  // The files open in any tab, background tabs included (a deferred leaf has no file on its view, only in its view
+  // state): the private sort leaves them where they are until a later run.
+  openPaths() {
+    const paths = new Set();
+    const add = path => { if (typeof path === "string" && path) paths.add(path); };
+    try {
+      this.app.workspace.iterateAllLeaves(leaf => {
+        add(leaf?.view?.file?.path);
+        try { add(leaf?.getViewState?.()?.state?.file); } catch { /* A leaf without a view state. */ }
+      });
+    } catch { /* No workspace yet. */ }
+    const active = this.app.workspace.getActiveFile?.()?.path;
+    if (active) paths.add(active);
+    return [...paths];
+  }
+  // One notice per private sort that moved or removed something, and one per session for credentials left in place.
+  onPrivateSorted(report) {
+    const folder = `${report.folder}/`;
+    if (report.moved) new Notice(tx("Moved {count} files that Git ignores into {folder}; they keep their paths there.", { count: report.moved, folder }), 12000);
+    else if (report.removed) new Notice(tx("Removed {count} folders that only system files kept.", { count: report.removed }), 8000);
+    if (report.secrets && !this.secretsNoticed) {
+      this.secretsNoticed = true;
+      new Notice(tx("{count} credential files (.env, keys) that Git ignores stay where they are; move them out of the vault.", { count: report.secrets }), 15000);
+    }
   }
   // One notice per refusal batch (and per new top-level entry); the status bar and the panel keep the state.
   onProtected(report) {
@@ -3904,7 +3932,10 @@ module.exports = { normalize, blocks, widenLines, excerptLines, excerptRange, qu
 // comes back from HEAD. Pulls and merges of the maintainers' changes are never held back. Old builds never read the file.
 //
 //   {"schema":1,"paths":["AGENTS.md","Guides/","Tools/"],"allow":["Memory/Members/{login}.md","Memory/Members/{login}/"],
-//    "topLevel":true,"gitHook":false}
+//    "topLevel":true,"gitHook":false,"privateFolder":"私有"}
+//
+// `privateFolder` (optional, every device and role) names the vault's private top-level folder: Orbit Sync moves the
+// files that Git ignores into it (private-sort.js). Older builds ignore the key.
 //
 // Pure rules here (no Obsidian imports, no Git): the engine applies them (engine.js protect), ConfigSync reads the file.
 
@@ -3919,8 +3950,9 @@ function validEntry(value) {
   return parts.every(part => part && part !== "." && part !== "..");
 }
 
-// protection.json text → { schema, paths, allow, topLevel, gitHook }, or { error, detail } when it cannot be used. A newer
-// schema is reported as such: this build is too old to read it, and nothing is protected.
+// protection.json text → { schema, paths, allow, topLevel, gitHook, privateFolder }, or { error, detail } when it cannot be
+// used. A newer schema is reported as such: this build is too old to read it, and nothing is protected. `privateFolder` is
+// one visible folder name at the vault root ("" without one).
 function parseProtection(text) {
   let raw;
   try { raw = JSON.parse(text); } catch (error) { return { error: "invalid", detail: error.message }; }
@@ -3932,7 +3964,15 @@ function parseProtection(text) {
   if (!allow) return { error: "invalid", detail: "allow" };
   if (raw.topLevel !== undefined && typeof raw.topLevel !== "boolean") return { error: "invalid", detail: "topLevel" };
   if (raw.gitHook !== undefined && typeof raw.gitHook !== "boolean") return { error: "invalid", detail: "gitHook" };
-  return { schema: SCHEMA, paths, allow, topLevel: raw.topLevel === true, gitHook: raw.gitHook === true };
+  // A bad privateFolder only turns the private sort off (privateFolderInvalid); it never costs the protection rules. One
+  // trailing "/" is accepted, as folder entries elsewhere in the file end with one.
+  let privateFolder = "", privateFolderInvalid = false;
+  if (raw.privateFolder !== undefined && raw.privateFolder !== "") {
+    const value = typeof raw.privateFolder === "string" ? raw.privateFolder.replace(/\/$/, "") : null;
+    if (value && validEntry(value) && !value.includes("/") && !value.startsWith(".") && value === value.trim()) privateFolder = value;
+    else privateFolderInvalid = true;
+  }
+  return { schema: SCHEMA, paths, allow, topLevel: raw.topLevel === true, gitHook: raw.gitHook === true, privateFolder, privateFolderInvalid };
 }
 
 // One entry as a matcher: a folder ("Guides/") matches everything below it, a file matches itself. Comparisons ignore case
@@ -4014,7 +4054,7 @@ const FALLBACK = Object.freeze({ schema: SCHEMA, paths: ["AGENTS.md", "README.md
 
 module.exports = { FALLBACK, SCHEMA, KEPT_DIR, HOOK_MARK, parseProtection, rulesFor, isProtected, topOf, keptFolder, hookScript, validEntry };
 
-// Texts of the guardrail. They belong in orbit-collab-core/locales/sync.js; until they are there, the Simplified Chinese
+// Texts of the guardrail and the private folder. They belong in orbit-collab-core/locales/sync.js; until they are there, the Simplified Chinese
 // versions below are used (t() returns a key it does not know unchanged).
 const TEXTS_ZH = Object.freeze({
   "These files are managed by the maintainers; your changes were saved to {folder}. To change them, contact {maintainers}.": "这些文件由维护者管理，你的修改已另存到 {folder}；如需修改请联系 {maintainers}",
@@ -4032,6 +4072,10 @@ const TEXTS_ZH = Object.freeze({
   "protection rules could not be read; held for safety": "无法读取保护规则，为安全起见暂不提交",
   "The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.": "无法读取保护规则（{path}）；对智能体文件夹的修改会等到能读取时再处理。",
   "folder name differs from an existing folder only in letter case": "文件夹名与已有文件夹只差大小写",
+  // The private folder (privateFolder): ignored files moved there (private-sort.js).
+  "Moved {count} files that Git ignores into {folder}; they keep their paths there.": "已把 {count} 个被 Git 忽略的文件移到 {folder}，路径保持不变",
+  "Removed {count} folders that only system files kept.": "已删除 {count} 个只剩系统文件的旧文件夹",
+  "{count} credential files (.env, keys) that Git ignores stay where they are; move them out of the vault.": "{count} 个被 Git 忽略的凭证文件（.env、密钥）留在原处，请把它们移出这个库",
 });
 // t() with the texts above as the fallback for keys the core catalogs do not have yet.
 function protectText(t, language, key, values = {}) {
@@ -8748,6 +8792,16 @@ class ConfigSync {
     if (this.role === "member") void this.syncHook(rules);
     return rules ? { rules, hold: this.role !== "member" } : null;
   }
+  // The vault's private top-level folder from protection.json (`privateFolder`), on every device and role, or "" without
+  // a usable file: Orbit Sync moves the files that Git ignores into it (engine.js sortPrivate).
+  async privateFolder() {
+    if (!this.sync && !this.syncError) await this.readSync();
+    this.resolveRole();
+    const parsed = await this.protectionFile();
+    if (!parsed || parsed === READ_FAILED) return "";
+    if (parsed.privateFolderInvalid) { this.warnOnce("private.invalid", { path: this.teamPath("protection.json") }); return ""; }
+    return parsed.privateFolder || "";
+  }
   async protectionFile() {
     if (this.protectionCache !== undefined) return this.protectionCache;
     // A failed read is not tried again before its backoff ends.
@@ -8760,7 +8814,8 @@ class ConfigSync {
       this.warnOnce("protect.unreadable", { path, error: scrubText(messageOf(error), [[this.adapter?.getBasePath?.(), "<vault>"]]).slice(0, 200) });
       this.protectionFailures = (this.protectionFailures || 0) + 1;
       this.protectionRetryAt = Date.now() + PROTECTION_RETRY_MS[Math.min(this.protectionFailures, PROTECTION_RETRY_MS.length) - 1];
-      this.problems.set("protection", protectText(t, language, "The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.", { path }));
+      // Only members' changes wait; a maintainer's device reads the file for the private folder alone.
+      if (this.role !== "maintainer") this.problems.set("protection", protectText(t, language, "The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.", { path }));
       this.plugin.render?.();
       return READ_FAILED;
     }
@@ -9589,6 +9644,7 @@ const layoutModule = __orbitUse("orbit-collab-core/store-layout.js");
 const { storePath, place, inLayout, currentLayout } = layoutModule;
 const { AGENT_FOLDERS, agentFolderOf } = __orbitUse("orbit-collab-core/vault-paths.js");
 const { isProtected, topOf, keptFolder, KEPT_DIR } = __orbitUse("orbit-sync/src/protection.js");
+const { kindOf, isZip, topLevelNames, destination, candidateFolders, topmost, nfc, pathKey, KEYNOTE_MIN_BYTES, MOVES_LOG, RETRY_MS: PRIVATE_RETRY_MS, RETRY_STEPS: PRIVATE_RETRY_STEPS } = __orbitUse("orbit-sync/src/private-sort.js");
 const markerPath = () => (typeof layoutModule.markerPath === "function" ? layoutModule.markerPath() : layoutModule.MARKER);
 // The store root is collaboration/ in store layout 2 and becomes Collaboration/ in TeamHub (a case-only rename after every
 // device runs Orbit Collab 0.1.0); a device may keep either spelling on disk while Git has the other. Store rules compare
@@ -9611,7 +9667,7 @@ const DEBOUNCE = 3000, MAX_WAIT = 15000, MAX_BYTES = 50 * 1048576, CAP = 20480;
 // (changes Obsidian does not report, such as files under hidden folders written by other tools), and on request.
 const IDLE_FETCH_MS = 60000, FULL_CHECK_MS = 120000, PAUSE_POLL_MS = 60000;
 // Phases slower than this are recorded on their own in the diagnostics; faster ones only count in the summary.
-const SLOW = { fetch: 5000, push: 5000, merge: 2000, commit: 2000, integrate: 3000, protect: 1000, cycle: 15000 };
+const SLOW = { fetch: 5000, push: 5000, merge: 2000, commit: 2000, integrate: 3000, protect: 1000, private: 2000, cycle: 15000 };
 const SUMMARY_MS = 30 * 60000;
 // Reasons that always run a full status; MANUAL ones also commit waiting store-state changes at once.
 const FORCED = new Set(["startup", "manual", "resume", "lock removed"]), MANUAL = new Set(["manual", "resume"]);
@@ -9743,8 +9799,10 @@ class SyncEngine {
     this.clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id), random: Math.random, ...clock };
     // conflictFolder may be a function: the folder of the store layout active when a record is written.
     this.settings = { fetchMs: 10000, conflictFolder: () => place("conflicts"), maxBytes: MAX_BYTES, derived: DERIVED, ...settings };
-    this.state = { state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], kept: null, paused: null, next: 0, branch: "", upstream: "", staleLock: false };
+    this.state = { state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], kept: null, privateSort: null, paused: null, next: 0, branch: "", upstream: "", staleLock: false };
     this.held = new Set();
+    // The private sort (sortPrivate): due at startup; `privateSeen` is the folder of the last run ("" while it is off).
+    this.privateDue = true; this.privateSeen = ""; this.privateRetryAt = 0; this.privateFailures = 0; this.privateLogged = new Set();
     this.failures = 0; this.running = null; this.again = false; this.stopped = true; this.timer = null; this.touchTimer = null; this.firstTouch = 0;
     // Work avoided while nothing happened: `dirty` is set by every vault event (touch, markDirty) and cleared by a status
     // that found nothing left to commit; the counts are reused while HEAD and the remote branch stay the same.
@@ -9970,6 +10028,7 @@ class SyncEngine {
         }
       }
       if (pushed) counts = await this.counts(repo);
+      if (reason !== "hot") await this.sortPrivateStep(reason, repo);
       this.failures = 0; this.lastFailure = "";
       this.set({ state: "synced", message: "", detail: "", at: this.clock.now(), ...counts });
       return this.settings.fetchMs;
@@ -10535,6 +10594,206 @@ class SyncEngine {
     }
   }
 
+  // ---- Ignored files into the private folder (private-sort.js) ----
+
+  // Runs at the end of a cycle that synced, never a hot one, while protection.json names a private folder: at startup,
+  // after a pull that deleted tracked paths, when the folder setting changes and on a manual sync. Files open in a tab
+  // are tried again after PRIVATE_RETRY_MS; a run that failed waits longer each time (PRIVATE_RETRY_STEPS), and each kind
+  // of failure reaches the diagnostics once per session. Never stops the cycle, except for a pause or a branch change.
+  async sortPrivateStep(reason, repo = null) {
+    let folder = "";
+    try { folder = String((await this.hooks.privateFolder?.()) || ""); } catch { folder = ""; }
+    if (!folder) { this.privateDue = false; this.privateSeen = ""; this.privateFailures = 0; return null; }
+    const forced = reason === "manual";
+    if (folder !== this.privateSeen) { this.privateDue = true; this.privateRetryAt = 0; this.privateFailures = 0; }
+    if (!forced && (!this.privateDue || this.clock.now() < this.privateRetryAt)) return null;
+    await this.checkPause();
+    if (repo) await this.onBranch(repo);
+    let result;
+    try { result = await this.step("private", () => this.sortPrivate(folder)); }
+    catch (error) {
+      const code = String(error?.code || error?.name || "error").slice(0, 40);
+      result = { at: this.clock.now(), folder, moved: 0, removed: 0, secrets: 0, waiting: 0, failed: 1, errors: { [code]: 1 } };
+      this.set({ privateSort: { ...result, errors: undefined, error: code } });
+    }
+    this.privateSeen = folder;
+    if (result.failed) {
+      this.privateFailures += 1;
+      this.privateDue = true;
+      this.privateRetryAt = this.clock.now() + PRIVATE_RETRY_STEPS[Math.min(this.privateFailures, PRIVATE_RETRY_STEPS.length) - 1];
+      // A file that waits only for its tab to close keeps the short retry, whatever the backoff of the failures.
+      if (result.waiting) this.privateRetryAt = Math.min(this.privateRetryAt, this.clock.now() + PRIVATE_RETRY_MS);
+      // These files are private: diagnostics get error codes and counts, never names.
+      const signature = Object.keys(result.errors || {}).sort().join(",");
+      if (!this.privateLogged.has(signature)) {
+        this.privateLogged.add(signature);
+        try { this.log?.warn?.("private.failed", { failed: result.failed, errors: result.errors || {}, moved: result.moved, removed: result.removed, retryMinutes: Math.round((this.privateRetryAt - this.clock.now()) / 60000) }); } catch { /* Diagnostics only. */ }
+      }
+    } else {
+      this.privateFailures = 0;
+      this.privateDue = Boolean(result.waiting);
+      this.privateRetryAt = result.waiting ? this.clock.now() + PRIVATE_RETRY_MS : 0;
+    }
+    return result;
+  }
+  // Moves each member file that Git ignores outside the hidden top-level entries, Archive/ and the private folder to
+  // <folder>/<its path> by a rename on the vault's volume (never overwriting: a taken name gets " (2)" and so on), only
+  // where Git ignores the destination, then deletes the system files of each folder that holds nothing else and removes
+  // it, up to the top level. Credentials, tool state, editor files, dependency trees, nested repositories, files on
+  // another volume and open files stay. Moves and removals are listed in .git/orbit-sync/private-moves.jsonl on this
+  // device only; status and the notice get counts. Returns the counts and the error codes.
+  async sortPrivate(folder) {
+    const started = this.clock.now();
+    // The private folder must be a real folder (or not exist yet): a file, or a symbolic link, which Git's folder rule
+    // does not ignore, stops the run before anything moves.
+    try {
+      const stat = await this.fs.lstat(this.workFile(folder));
+      if (!stat.isDirectory()) throw Object.assign(new Error("not a folder"), { code: "PRIVATE_NOT_FOLDER" });
+    } catch (error) { if (error?.code !== "ENOENT") throw error; }
+    const rootDevice = (await this.fs.stat(this.root)).dev;
+    const tops = topLevelNames(await this.fs.readdir(this.root), folder);
+    const listed = tops.length ? await this.git.fields(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...tops]) : [];
+    const kinds = new Map();
+    for (const path of new Set(listed)) {
+      let kind = kindOf(path);
+      if (kind === "secret" && /\.key$/i.test(path) && await this.keynoteFile(path)) kind = "move";
+      kinds.set(path, kind);
+    }
+    let open = new Set();
+    try { open = new Set(((await this.hooks.openPaths?.()) || []).map(pathKey)); } catch { open = new Set(); }
+    const isOpen = path => { const key = pathKey(path); return open.has(key) || [...open].some(item => item.startsWith(`${key}/`)); };
+    const moved = [], errors = {}, planned = new Set(), plan = [];
+    let waiting = 0, failed = 0;
+    const fail = error => { failed += 1; const code = String(error?.code || "error").slice(0, 40); errors[code] = (errors[code] || 0) + 1; };
+    const taken = async candidate => planned.has(pathKey(candidate)) || this.lexists(candidate);
+    for (const [path, kind] of kinds) {
+      if (kind !== "move") continue;
+      if (isOpen(path)) { waiting += 1; continue; }
+      // A file on another volume (a share or a cloud drive mounted inside the vault) stays where it is: a move off that
+      // volume would be a copy and a deletion there.
+      let stat;
+      try { stat = await this.fs.lstat(this.workFile(path)); } catch (error) { fail(error); continue; }
+      if (stat.dev !== rootDevice) { kinds.set(path, "stay"); continue; }
+      try { const target = await destination(path, folder, taken); planned.add(pathKey(target)); plan.push({ path, target }); }
+      catch (error) { fail(error); }
+    }
+    // Only a destination that Git ignores is safe: a private folder that Git shares (a wrong setting, a negated rule)
+    // would put these files into the next commit. One check for all of them; the others stay where they are.
+    const ignoredTargets = plan.length ? await this.ignoredPaths(plan.map(item => item.target)) : new Set();
+    for (const { path, target } of plan) {
+      try {
+        if (!ignoredTargets.has(nfc(target))) throw Object.assign(new Error("not ignored"), { code: "UNIGNORED" });
+        await this.fs.mkdir(nodePath.dirname(this.workFile(target)), { recursive: true });
+        if (await this.lexists(target)) throw Object.assign(new Error("taken"), { code: "EEXIST" });
+        await this.fs.rename(this.workFile(path), this.workFile(target));
+        moved.push({ from: path, to: target });
+      } catch (error) { fail(error); }
+    }
+    // Folders that only system files keep once the member files left (a file that stays or waits keeps its folder).
+    const byName = new Map([...kinds].map(([path, kind]) => [nfc(path.replace(/\/$/, "")), kind]));
+    const order = candidateFolders([...kinds.keys()]), verdict = new Map();
+    for (const item of order) {
+      let entries;
+      try {
+        // A folder on another volume (a mount point and everything below it) is never cleaned up.
+        if ((await this.fs.lstat(this.workFile(item))).dev !== rootDevice) { verdict.set(nfc(item), false); continue; }
+        entries = await this.fs.readdir(this.workFile(item), { withFileTypes: true });
+      } catch { verdict.set(nfc(item), false); continue; }
+      let empty = true;
+      for (const entry of entries) {
+        const rel = nfc(`${item}/${entry.name}`);
+        empty = entry.isDirectory() ? verdict.get(rel) === true : byName.get(rel) === "system";
+        if (!empty) break;
+      }
+      verdict.set(nfc(item), empty);
+    }
+    const removable = order.filter(item => verdict.get(nfc(item)) === true), refused = [];
+    for (const item of removable) {
+      if (refused.some(other => other.startsWith(`${item}/`))) { refused.push(item); continue; }
+      try {
+        for (const entry of await this.fs.readdir(this.workFile(item), { withFileTypes: true })) {
+          if (entry.isDirectory()) continue;
+          if (byName.get(nfc(`${item}/${entry.name}`)) !== "system") throw Object.assign(new Error("changed"), { code: "ENOTEMPTY" });
+          await this.fs.unlink(nodePath.join(this.workFile(item), entry.name));
+        }
+        await this.fs.rmdir(this.workFile(item));
+      } catch (error) { refused.push(item); fail(error); }
+    }
+    const removed = topmost(removable.filter(item => !refused.includes(item)));
+    const secrets = [...kinds.values()].filter(kind => kind === "secret").length;
+    const result = { at: started, folder, moved: moved.length, removed: removed.length, secrets, waiting, failed };
+    this.set({ privateSort: result });
+    if (moved.length || removed.length) {
+      await this.recordPrivate(started, moved, removed);
+      try { this.log?.info?.("private.sorted", { moved: moved.length, removed: removed.length, secrets, waiting, failed }, { keep: true }); } catch { /* Diagnostics only. */ }
+    }
+    if (moved.length || removed.length || secrets) { try { this.hooks.onPrivateSorted?.({ ...result }); } catch { /* The notice is a courtesy. */ } }
+    return { ...result, errors };
+  }
+  async lexists(path) {
+    try { await this.fs.lstat(this.workFile(path)); return true; }
+    catch (error) { return !["ENOENT", "ENOTDIR"].includes(error?.code); }
+  }
+  // The paths of `paths` (NFC) that Git ignores (git check-ignore, which counts a tracked path as not ignored).
+  // check-ignore refuses --literal-pathspecs, and a name that starts with ":" would read as pathspec magic: each path goes
+  // in as "./<path>", which Git echoes back as given. One path that Git cannot judge (for example one behind a symbolic
+  // link) fails the whole batch; then each path is asked about alone, and such a path counts as not ignored.
+  async ignoredPaths(paths) {
+    const batch = async list => {
+      if (!list.length) return new Set();
+      const result = await this.git.run(["check-ignore", "-z", "--stdin"], { input: list.map(path => `./${path}\0`).join(""), ok: [0, 1], literal: false });
+      return new Set(result.stdout.toString("utf8").split("\0").filter(Boolean).map(path => nfc(path.replace(/^\.\//, ""))));
+    };
+    try { return await batch(paths); }
+    catch (error) { if (error?.code !== 128) throw error; }
+    // A destination behind a symbolic link counts as not ignored without asking Git; the rest goes in one batch again.
+    const linked = new Map();
+    const throughLink = async path => {
+      const parts = path.split("/");
+      for (let depth = 1; depth < parts.length; depth += 1) {
+        const folder = parts.slice(0, depth).join("/");
+        if (!linked.has(folder)) { let link = false; try { link = (await this.fs.lstat(this.workFile(folder))).isSymbolicLink(); } catch { link = false; } linked.set(folder, link); }
+        if (linked.get(folder)) return true;
+      }
+      return false;
+    };
+    const rest = [];
+    for (const path of paths) if (!(await throughLink(path))) rest.push(path);
+    try { return await batch(rest); }
+    catch (error) { if (error?.code !== 128) throw error; }
+    const ignored = new Set();
+    for (const path of rest) {
+      const result = await this.git.run(["check-ignore", "-q", "--", `./${path}`], { ok: [0, 1, 128], literal: false });
+      if (result.code === 0) ignored.add(nfc(path));
+    }
+    return ignored;
+  }
+  // Whether a *.key file is a Keynote document: a large one is, without reading it (an evicted cloud copy stays evicted);
+  // a small one is when it starts like a ZIP archive, not a private key.
+  async keynoteFile(path) {
+    let handle = null;
+    try {
+      const stat = await this.fs.lstat(this.workFile(path));
+      if (!stat.isFile()) return false;
+      if (stat.size >= KEYNOTE_MIN_BYTES) return true;
+      handle = await this.fs.open(this.workFile(path), "r");
+      const bytes = Buffer.alloc(4), { bytesRead } = await handle.read(bytes, 0, 4, 0);
+      return isZip(bytes.subarray(0, bytesRead));
+    } catch { return false; }
+    finally { try { await handle?.close(); } catch { /* Closed already. */ } }
+  }
+  // The local record of a sort's moves and removals (.git/orbit-sync/private-moves.jsonl), one JSON line each.
+  async recordPrivate(at, moved, removed) {
+    if (!this.gitDir) return;
+    const when = new Date(at).toISOString();
+    const lines = [...moved.map(item => JSON.stringify({ at: when, from: item.from, to: item.to })), ...removed.map(folder => JSON.stringify({ at: when, removed: folder }))];
+    try {
+      const file = this.gitFile(MOVES_LOG.split("/").join(nodePath.sep));
+      await this.fs.mkdir(nodePath.dirname(file), { recursive: true });
+      await this.fs.appendFile(file, `${lines.join("\n")}\n`, "utf8");
+    } catch { /* The files are in place already; the record is a convenience. */ }
+  }
+
   // Fast-forward, or a merge computed in Git's object database (git merge-tree, Git 2.38+): conflicts are resolved in a
   // private temporary index and only the finished, checked merge commit reaches the working tree, through a fast-forward.
   // Open notes never see conflict markers, and Obsidian merges the new file into an editor that has unsaved text
@@ -10549,6 +10808,14 @@ class SyncEngine {
     this.stats.pulls += 1;
     const changed = await this.git.fields(["diff", "--name-only", "-z", before, "HEAD"]);
     if (changed.length) {
+      // A pull that deleted or moved tracked paths can leave folders that only ignored files keep: the private sort runs
+      // after this cycle (only while a private folder is set), also when files that wait for a retry made it due already.
+      if (this.privateSeen && (!this.privateDue || this.privateRetryAt)) {
+        let deleted = true;
+        try { deleted = (await this.git.fields(["diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", before, "HEAD"])).length > 0; }
+        catch { deleted = true; }
+        if (deleted) { this.privateDue = true; this.privateRetryAt = 0; }
+      }
       await this.hooks.afterIntegrate?.({ changed, before, git: this.git });
       if (changed.some(path => [1, 2].some(layout => within(path, storePath(layout, "conflicts"))))) this.hooks.onConflicts?.();
     }
@@ -10730,6 +10997,107 @@ class SyncEngine {
 }
 
 module.exports = { scrubText, SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, loginOf, versionAtLeast, PAUSE, HOT_MS, DERIVED, unsharedName };
+
+},
+"orbit-sync/src/private-sort.js": (module, exports) => {
+"use strict";
+
+// Ignored files into the vault's private folder (Orbit Collab 0.1.0, TeamHub Feature 10). Git moves only the files that it
+// tracks: when the team moves or renames a folder, a file that a device ignores stays at its old path and keeps the old
+// folder on that device, also at the top level (a Finder .DS_Store alone is enough). protection.json names the vault's
+// private top-level folder (`privateFolder`; TeamHub: 私有), which Git ignores as a whole and no Orbit plugin scans. The
+// engine (engine.js sortPrivate) moves a member's ignored files there under their old paths and removes the folders that
+// only system files kept.
+//
+// The rules mirror TeamHub's `python3 Tools/teamhub.py private` (Tools/teamhub/commands/private.py); change both together.
+// Pure rules here: no Obsidian imports, no Git, no file system.
+
+// System files: deleted only together with a folder that holds nothing else (compared in lower case).
+const SYSTEM_NAMES = new Set([".ds_store", "thumbs.db", "desktop.ini", "icon\r"]);
+const SYSTEM_FOLDER = "__pycache__";
+// Editor swap and temp files and Office lock files stay where they are.
+const EDITOR = /^(?:~\$.*|.*\.(?:swp|swo|swx|tmp))$/i;
+// Credentials are reported, never moved: they do not belong in the vault at all.
+const SECRET = /^(?:\.env(?:\..+)?|.+\.(?:pem|key))$/i;
+const SECRET_EXAMPLE = ".env.example";
+// Hidden folders that hold a member's private originals move like other files; every other hidden folder is tool state.
+const PRIVATE_HIDDEN = new Set([".private-originals"]);
+// Dependency trees stay: moving one breaks the project that installed it, and it can hold tens of thousands of files.
+const DEPENDENCIES = new Set(["node_modules", "bower_components"]);
+// A *.key file at least this large is a Keynote document; a smaller one is read to tell a key from a document, so an
+// evicted cloud copy of a large file is never downloaded for the check.
+const KEYNOTE_MIN_BYTES = 65536;
+// Obsidian Git's list of conflicted files, at the vault root.
+const CONFLICT_LIST = "conflict-files-obsidian-git.md";
+const ARCHIVE = "archive";
+// The local record of every move and removal, inside the Git folder, so it never syncs.
+const MOVES_LOG = "orbit-sync/private-moves.jsonl";
+// Files open in a tab wait this long before the next try; runs that failed wait longer each time (RETRY_STEPS), so a
+// file that can never move (locked, read-only, on another volume) costs one run a day, not one every few minutes.
+const RETRY_MS = 5 * 60000;
+const RETRY_STEPS = [5 * 60000, 15 * 60000, 60 * 60000, 24 * 60 * 60000];
+
+const nfc = value => String(value).normalize("NFC");
+// The key that identifies a path on any disk: NFC (macOS may keep NFD names) and lower case (macOS and Windows ignore it).
+const pathKey = value => nfc(value).toLowerCase();
+
+// move, secret, system or stay for an ignored path. A trailing / marks a folder that Git lists as a whole: a nested
+// repository or a linked worktree, which stays (moving it would break its Git data and the tools that use it).
+function kindOf(path) {
+  if (String(path).endsWith("/")) return "stay";
+  const parts = String(path).split("/"), name = parts.pop(), folders = parts;
+  const lower = name.toLowerCase();
+  if (folders.includes(SYSTEM_FOLDER) || SYSTEM_NAMES.has(lower) || lower.endsWith(".pyc")) return "system";
+  if (folders.some(part => DEPENDENCIES.has(part))) return "stay";
+  if (folders.some(part => part.startsWith(".") && !PRIVATE_HIDDEN.has(part))) return "stay";
+  if (path === CONFLICT_LIST || EDITOR.test(name)) return "stay";
+  if (SECRET.test(name) && lower !== SECRET_EXAMPLE) return "secret";
+  if (name.startsWith(".") && !PRIVATE_HIDDEN.has(name)) return "stay";
+  return "move";
+}
+
+// The first bytes of a *.key file that make it a Keynote document (a ZIP archive), not a private key.
+function isZip(bytes) { return Boolean(bytes) && bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04; }
+
+// The top-level entries that Git is asked about: not hidden, not Archive (any case), not the private folder itself.
+function topLevelNames(names, privateFolder) {
+  const own = pathKey(privateFolder);
+  return names.filter(name => typeof name === "string" && name && !name.startsWith(".") && name.toLowerCase() !== ARCHIVE && pathKey(name) !== own);
+}
+
+// <privateFolder>/<path>, or "<stem> (n)<suffix>" beside it for n = 2, 3, …; `taken(candidate)` (may be async) says
+// whether a path is in use on disk or already planned.
+async function destination(path, privateFolder, taken) {
+  const rel = String(path).replace(/\/$/, ""), cut = rel.lastIndexOf("/");
+  const folder = cut >= 0 ? rel.slice(0, cut) : "", name = rel.slice(cut + 1), dot = name.lastIndexOf(".");
+  const [stem, suffix] = path.endsWith("/") || name.startsWith(".") || dot <= 0 ? [name, ""] : [name.slice(0, dot), name.slice(dot)];
+  const base = folder ? `${privateFolder}/${folder}/` : `${privateFolder}/`;
+  for (let number = 1; number < 10000; number += 1) {
+    const candidate = base + (number === 1 ? name : `${stem} (${number})${suffix}`);
+    if (!(await taken(candidate))) return candidate;
+  }
+  throw Object.assign(new Error("no free name"), { code: "ENAMES" });
+}
+
+// Every folder that holds an ignored path (each ancestor, the top level included), deepest first.
+function candidateFolders(paths) {
+  const folders = new Set();
+  for (const path of paths) {
+    const parts = String(path).replace(/\/$/, "").split("/");
+    if (!String(path).endsWith("/")) parts.pop();
+    for (let depth = 1; depth <= parts.length; depth += 1) folders.add(parts.slice(0, depth).join("/"));
+  }
+  const depth = folder => folder.split("/").length;
+  return [...folders].sort((a, b) => depth(b) - depth(a) || (a < b ? -1 : a > b ? 1 : 0));
+}
+
+// The folders of `folders` whose parent is not among them, in name order.
+function topmost(folders) {
+  const chosen = new Set(folders);
+  return folders.filter(folder => !chosen.has(folder.slice(0, Math.max(0, folder.lastIndexOf("/"))))).sort();
+}
+
+module.exports = { SYSTEM_NAMES, SYSTEM_FOLDER, KEYNOTE_MIN_BYTES, MOVES_LOG, RETRY_MS, RETRY_STEPS, nfc, pathKey, kindOf, isZip, topLevelNames, destination, candidateFolders, topmost };
 
 },
 "orbit-sync/src/merge.js": (module, exports) => {
