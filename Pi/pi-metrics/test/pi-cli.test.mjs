@@ -150,6 +150,19 @@ function terminal(f, mode, sessionFile, noFooter = false, oneRun = false) {
       const column = lines[row].indexOf(label) + 2;
       tmux("send-keys", "-t", "fixture:0.0", "-l", `\x1b[<0;${column};${row + 1}M\x1b[<0;${column};${row + 1}m`);
     },
+    async clickToggleAfterStartup(label) {
+      // Right after startup the host can call invalidate() and render again. The footer ignores a click
+      // that lands in between: its click area is empty for those few milliseconds (seen on Pi 1.5.1).
+      // Click once; if the toggle still shows the same label a second later, click once more. Later
+      // clicks use clickToggle, so a footer that ignores clicks at other times still fails.
+      this.clickToggle(label);
+      const until = Date.now() + 1000;
+      while (Date.now() < until) {
+        if (!screen().includes(label)) return;
+        await delay(50);
+      }
+      this.clickToggle(label);
+    },
     async exit() {
       tmux("send-keys", "-t", "fixture:0.0", "C-d");
       const until = Date.now() + 5000;
@@ -243,7 +256,7 @@ for (const mode of ["fullscreen", "regular"]) test(`real ${mode} terminal: strea
   const ui = terminal(f, mode, sessionFile);
   const initial = await ui.wait(view => ui.hasFooter(view) && view.includes("COST") && view.includes("Other extension active"), "initial three-row footer with another extension's status");
   assert.doesNotMatch(initial, /LSP: idle/, "known idle state is hidden by default");
-  if (mode === "fullscreen") ui.clickToggle("[▾ Collapse]");
+  if (mode === "fullscreen") await ui.clickToggleAfterStartup("[▾ Collapse]");
   else ui.send("/metrics footer collapse");
   await ui.wait(view => view.includes("[▸ Expand]") && !ui.hasFooter(view) && view.includes("Other extension active"), "one-row collapsed footer retains active status");
   if (mode === "fullscreen") ui.clickToggle("[▸ Expand]");

@@ -96,7 +96,11 @@ test("real Pi loader + local SSE: tool turns, reported usage, JSONL, resume, and
     for (const { data } of records) {
       const assistant = entries.find(e => e.id === data.messageEntryId);
       assert.equal(assistant.message.role, "assistant");
-      assert.deepEqual(data.usage, assistant.message.usage);
+      // Records keep Pi's numeric usage only. Pi 1.5 adds cost.totalFromProvider, an optional boolean that
+      // is true when cost.total is the provider's billed cost; every other field must still match exactly.
+      const { totalFromProvider, ...numericCost } = assistant.message.usage.cost;
+      assert.ok(totalFromProvider === undefined || typeof totalFromProvider === "boolean");
+      assert.deepEqual(data.usage, { ...assistant.message.usage, cost: numericCost });
       assert.equal(data.model, "model");
       assert.equal(data.responseModel, "resolved-model", "keep both the requested alias and actual responder");
       assert.equal(data.usage.output, 24);

@@ -245,6 +245,8 @@ test("context and usage snapshots preserve unknown values and discard arbitrary 
   assert.equal(snapshotContext(undefined), null); assert.equal(snapshotContext({ contextWindow: 0 }), null);
   const source = { ...usage(), secret: "no", cost: { ...usage().cost, secret: "no" } };
   assert.ok(!JSON.stringify(snapshotUsage(source)).includes("secret"));
+  const billed = { ...usage(), cost: { ...usage().cost, totalFromProvider: true } };
+  assert.deepEqual(snapshotUsage(billed), usage(), "Pi 1.5's boolean cost.totalFromProvider is not a number and is not retained");
   assert.equal(snapshotUsage({ output: Infinity, input: -1 }).output, 0);
 });
 
