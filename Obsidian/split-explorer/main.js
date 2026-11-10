@@ -31,17 +31,20 @@
  * across top-level folders. Only the team's maintainers (<Tools>/obsidian/sync.json) create, rename,
  * move or delete top-level folders, or put items at the vault root, through the lists.
  *
- * Every change made through the plugin is recorded in `.split-explorer-history/`, one JSON
- * Lines file per random device ID and month to reduce Git conflicts. Any device can undo
- * a supported recorded change, go back to before it, or
- * restore a split that was saved.
+ * Every change made through the plugin is recorded in the history, one JSON Lines file per
+ * random device ID and month to reduce Git conflicts: in the Orbit collaboration store
+ * (`<store>/log/explorer/`) when the vault has one in layout 2, else in `.split-explorer-history/`.
+ * Each device keeps its own files for three months. Any device can undo a supported recorded
+ * change, go back to before it, or restore a split that was saved.
  *
  * Obsidian has no public API for filtering the file explorer. The plugin wraps five
  * methods of the core explorer view (getSortedFolderItems, onFileOpen, revealActiveFile,
  * revealInFolder, afterCreate), checked against Obsidian 1.14.4, and stays off when they
- * are missing; a sixth, createAbstractFile, is wrapped when present so that a section's
- * New note and New folder buttons create in the folder picked there, and each list's
- * tree.setSearchFilter, so that its filter box also finds records and audits. In the Two lists
+ * are missing; a sixth, createAbstractFile, is wrapped when present so that a pane's
+ * New note and New folder create in the folder chosen there, and each list's tree.setFocusedItem
+ * (the keyboard's choice) and tree.setSearchFilter, so that its filter box also finds records and
+ * audits. The file manager's getNewFileParent, createNewFile and createNewFolder are wrapped so
+ * that Obsidian's own commands and other plugins create in the focused pane. In the Two lists
  * layout, closing the Agent section turns the split off: Files then lists everything again. A
  * folder chosen in a pane becomes the list's root because getSortedFolderItems returns its
  * items for the vault root (Obsidian 1.15.0 re-parents them there) and nothing for the folder.
@@ -93,8 +96,12 @@ const PENDING_TIMEOUT = 10e3;                // how long a note's new section wa
 const MENU_SOURCES = new Set(['file-explorer-context-menu', 'more-options', 'tab-header']);
 const UNDOABLE = new Set(['move', 'create', 'rules', 'share', 'resolve', 'restore', 'drop', 'fold']);
 const FS_KINDS = new Set(['path', 'mkdir', 'rmdir']);  // history changes that move items or add and remove folders
-const PATH_TIMEOUT = 10e3;
-const PICK_TIMEOUT = 5 * 60e3;               // how long a row clicked in a section stays the place for new items                   // how long a move waits for the vault to report the new path
+const PATH_TIMEOUT = 10e3;                   // how long a move waits for the vault to report the new path
+// With the suite's store in layout 2, the history lives in <store>/log/explorer/<YYYY-MM>/<device>.jsonl.
+const HISTORY_PLACE = 'log/explorer';
+const HISTORY_KEEP_MONTHS = 3;               // each device removes its own month files older than this at startup
+const HISTORY_MOVED_KEY = 'split-explorer-history-moved'; // per device and vault: the old place got this device's `moved` entry
+const HISTORY_MOVE_BUILD = '0.0.9+2026.11.11-dev.5';     // the first suite build that reads the history in the store
 const PLUGIN_ID = 'orbit-split-explorer';
 const IDENTITY_PLUGIN = 'orbit-identity';    // Orbit Identity: the suite's language and the member's GitHub login
 const SYNC_PLUGIN = 'orbit-sync';            // Orbit Sync: applies the team's plugin settings on every device
@@ -258,6 +265,9 @@ const STRINGS = {
     actionNewNote: 'New note',
     actionNewFolder: 'New folder',
     actionMore: 'More',
+    newNoteHere: 'New note here',
+    newFolderHere: 'New folder here',
+    createPlaceholder: 'Choose the folder to create in…',
     sortOrder: {
       alphabetical: 'File name (A to Z)', alphabeticalReverse: 'File name (Z to A)',
       byModifiedTime: 'Modified time (new to old)', byModifiedTimeReverse: 'Modified time (old to new)',
@@ -283,7 +293,7 @@ const STRINGS = {
     unsupported: 'Orbit Split View could not find the file explorer methods it needs in this version of Obsidian, so it stays off and Files is unchanged.',
     coreDisabled: 'Turn on the core Files plugin to use the Agent section.',
     vaultWriteFailed: "Orbit Split View couldn't save .split-explorer at the vault root.",
-    historyWriteFailed: "Orbit Split View couldn't save its change history in .split-explorer-history. The change may have applied without an undo record; check disk permissions and save a restore point after fixing them.",
+    historyWriteFailed: "Orbit Split View couldn't save its change history. The change may have applied without an undo record; check disk permissions and save a restore point after fixing them.",
     settingsWriteFailed: "Orbit Split View couldn't save this device’s settings. Check disk permissions and try again.",
     historyBlocked: 'This history is unreadable, contains an incomplete or unsupported record, or uses a different note property. Nothing was restored.',
     stalePlan: 'The split changed after the preview. Nothing from this preview was applied; open Restore again to review the current changes.',
@@ -441,15 +451,15 @@ const STRINGS = {
     hiddenUnsupported: 'This version of Obsidian does not let Orbit Split View show hidden items.',
     groupHistory: 'History',
     history: 'Keep a change history',
-    historyDesc: 'On: every move, rules edit, undo and restore is saved in .split-explorer-history, so any device can undo it; off: nothing new is recorded, and undo and restore are unavailable.',
-    historyIntro: 'Changes are recorded in .split-explorer-history at the vault root, one file per device and month. Git shares it like any other file, so every device can undo a change or restore an earlier split.',
+    historyDesc: 'On: every move, rules edit, undo and restore is saved in the history, so any device can undo it; off: nothing new is recorded, and undo and restore are unavailable.',
+    historyIntro: 'Changes are recorded one file per device and month: in the Orbit collaboration store (log/explorer) when the vault has one, else in .split-explorer-history at the vault root. Git shares them like any other file, so every device can undo a change or restore an earlier split. Each device removes its own files older than three months; saved splits with a name are kept.',
     author: 'Your name in the history',
     authorDesc: (id) => `Shown next to the changes made on this device, for example your GitHub account. Without a name, the history shows this device’s ID, ${id}.`,
     historyOpen: 'Show the history',
     historyOpenDesc: 'Every recorded change, from every device that shares this vault.',
     recent: 'Recent changes',
     recentNone: 'No changes have been recorded yet.',
-    saveSplitDesc: 'Saves both rule lists and the property (or its absence) of notes whose metadata is available. Unobserved notes and notes created later are left untouched when restoring.',
+    saveSplitDesc: 'Saves both rule lists and the property of every note that has one. Notes without it, and notes created later, are left untouched when restoring.',
     save: 'Save',
     show: 'Show',
     groupGit: 'Git',
@@ -551,6 +561,9 @@ const STRINGS = {
     actionNewNote: '新建笔记',
     actionNewFolder: '新建文件夹',
     actionMore: '更多',
+    newNoteHere: '在此新建笔记',
+    newFolderHere: '在此新建文件夹',
+    createPlaceholder: '选择要在其中新建的文件夹…',
     sortOrder: {
       alphabetical: '文件名（A 到 Z）', alphabeticalReverse: '文件名（Z 到 A）',
       byModifiedTime: '修改时间（从新到旧）', byModifiedTimeReverse: '修改时间（从旧到新）',
@@ -576,7 +589,7 @@ const STRINGS = {
     unsupported: 'Orbit Split View 在当前版本的 Obsidian 中找不到所需的文件列表方法，因此保持关闭，文件列表不受影响。',
     coreDisabled: '请先启用核心插件“文件列表”，才能使用智能体区。',
     vaultWriteFailed: 'Orbit Split View 无法保存仓库根目录的 .split-explorer。',
-    historyWriteFailed: 'Orbit Split View 无法把更改历史保存到 .split-explorer-history。更改可能已生效，但没有撤销记录；请检查磁盘权限，修复后保存恢复点。',
+    historyWriteFailed: 'Orbit Split View 无法保存更改历史。更改可能已生效，但没有撤销记录；请检查磁盘权限，修复后保存恢复点。',
     settingsWriteFailed: 'Orbit Split View 无法保存本设备的设置。请检查磁盘权限后重试。',
     historyBlocked: '历史无法读取、包含不完整或不支持的记录，或使用不同的笔记属性。本次未恢复任何内容。',
     stalePlan: '预览后分区已发生变化。本次预览未应用任何更改；请重新打开“恢复”查看最新变化。',
@@ -734,15 +747,15 @@ const STRINGS = {
     hiddenUnsupported: '当前版本的 Obsidian 不允许 Orbit Split View 显示隐藏项。',
     groupHistory: '历史',
     history: '记录更改历史',
-    historyDesc: '开启：每次移动、规则编辑、撤销和恢复都保存在 .split-explorer-history 中，任何设备都能撤销；关闭：不再记录新的更改，也无法撤销或恢复。',
-    historyIntro: '更改记录在仓库根目录的 .split-explorer-history 中，每台设备每月一个文件。Git 会像对待其他文件一样同步它，因此每台设备都能撤销更改或恢复以前的分区。',
+    historyDesc: '开启：每次移动、规则编辑、撤销和恢复都保存在历史中，任何设备都能撤销；关闭：不再记录新的更改，也无法撤销或恢复。',
+    historyIntro: '更改按设备和月份各记一个文件：仓库有 Orbit 协作存储时记在其中的 log/explorer，否则记在仓库根目录的 .split-explorer-history。Git 会像对待其他文件一样同步它们，因此每台设备都能撤销更改或恢复以前的分区。每台设备会删除自己三个月前的文件，有名称的已保存分区会保留。',
     author: '你在历史中的名字',
     authorDesc: (id) => `显示在本设备所做的更改旁，例如你的 GitHub 账号。不填写时，历史中显示本设备的 ID：${id}。`,
     historyOpen: '查看历史',
     historyOpenDesc: '共享此仓库的所有设备记录下的每次更改。',
     recent: '最近的更改',
     recentNone: '还没有记录任何更改。',
-    saveSplitDesc: '保存两个规则列表和元数据已可用笔记的属性（包括没有属性的状态）。恢复时不会改动未观察到的笔记或之后新建的笔记。',
+    saveSplitDesc: '保存两个规则列表和每篇有该属性的笔记的属性。恢复时不会改动没有该属性的笔记或之后新建的笔记。',
     save: '保存',
     show: '显示',
     groupGit: 'Git',
@@ -1584,8 +1597,67 @@ function teamSharing(info) {
 // note's property, where a value is { key, value } or null when the note had none. Renames
 // are recorded so that older paths can be followed to the present.
 
-function historyFile(entry) {
-  return `${HISTORY_DIR}/${entry.time.slice(0, 7)}-${entry.device}.jsonl`;
+// The file an entry goes to: <store>/log/explorer/<YYYY-MM>/<device>.jsonl with the suite's store in layout 2 (`store`
+// is its root), else .split-explorer-history/<YYYY-MM>-<device>.jsonl.
+function historyFile(entry, store = null) {
+  const month = entry.time.slice(0, 7);
+  return store ? `${store}/${HISTORY_PLACE}/${month}/${entry.device}.jsonl` : `${HISTORY_DIR}/${month}-${entry.device}.jsonl`;
+}
+
+// The month and device a history file is for, in either place, or null for another file.
+function historyFileInfo(path) {
+  const match = /(?:^|\/)(?:(\d{4}-\d{2})-([0-9a-f]{6,16})|(\d{4}-\d{2})\/([0-9a-f]{6,16}))\.jsonl$/.exec(String(path));
+  return match ? { month: match[1] ?? match[3], device: match[2] ?? match[4] } : null;
+}
+
+// The first month (UTC, as entries are timed) that pruning keeps: HISTORY_KEEP_MONTHS before the month of `date`.
+function keptSince(date = new Date()) {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - HISTORY_KEEP_MONTHS, 1)).toISOString().slice(0, 7);
+}
+
+// The vault paths that entries name, in lower case: items moved or created, changed properties and folders, renames and
+// the notes a snapshot recorded a property for (its nulls name nothing). A rename is recorded only when one of them, or
+// something inside a renamed folder, is named, because only then does a kept entry need to follow it.
+function namedPaths(entries, names = new Set()) {
+  const add = (path) => { if (typeof path === 'string' && path) names.add(path.toLowerCase()); };
+  for (const entry of entries) {
+    add(entry?.from);
+    add(entry?.to);
+    for (const item of Array.isArray(entry?.items) ? entry.items : []) { add(item?.path); add(item?.to); }
+    for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
+      add(change?.path); add(change?.from); add(change?.to); add(change?.into);
+    }
+    const properties = entry?.state?.properties;
+    if (properties && typeof properties === 'object') {
+      for (const [path, value] of Object.entries(properties)) if (value !== null) add(path);
+    }
+  }
+  return names;
+}
+
+// Whether `names` holds `path` or a path inside it.
+function namesPath(names, path) {
+  const lower = String(path).toLowerCase();
+  if (names.has(lower)) return true;
+  for (const name of names) if (name.startsWith(`${lower}/`)) return true;
+  return false;
+}
+
+// A suite build such as 0.0.9+2026.11.11-dev.5 as numbers in the order they compare: the version, the date, a release
+// above its development builds, then the development number. Null for anything else.
+function buildKey(build) {
+  const match = /^(\d+)\.(\d+)\.(\d+)\+(\d{4})\.(\d{2})\.(\d{2})(?:-dev\.(\d+))?$/.exec(String(build ?? '').trim());
+  if (!match) return null;
+  const release = match[7] === undefined;
+  return [...match.slice(1, 7).map(Number), release ? 1 : 0, release ? 0 : Number(match[7])];
+}
+
+// Whether a build is `minimum` or later; a build that cannot be read is not.
+function buildAtLeast(build, minimum) {
+  const a = buildKey(build), b = buildKey(minimum);
+  if (!a || !b) return false;
+  for (let index = 0; index < a.length; index++) if (a[index] !== b[index]) return a[index] > b[index];
+  return true;
 }
 
 function safeVaultPath(path) {
@@ -1992,6 +2064,14 @@ function placeProperty(frontmatter, key, value) {
   for (const [name, item] of entries) frontmatter[name] = item;
 }
 
+// The kind one tag names: 'record' for orbit/log and its child tags, 'audit' for orbit/agent and its, else null.
+function kindOfTag(value) {
+  if (typeof value !== 'string') return null;
+  const tag = value.trim().replace(/^#+/, '').toLowerCase();
+  for (const [name, kind] of TAG_KINDS) if (tag === name || tag.startsWith(`${name}/`)) return kind;
+  return null;
+}
+
 // The kind a note's front matter tags give it: 'record' for orbit/log, 'audit' for orbit/agent, or null. Reads `tags`
 // or `tag` (any case), as a list or as text separated by commas or spaces, with or without '#'; inline tags never count.
 function tagKindOf(frontmatter) {
@@ -1999,11 +2079,28 @@ function tagKindOf(frontmatter) {
   const raw = propertyValue(frontmatter, 'tags') ?? propertyValue(frontmatter, 'tag');
   const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,\s]+/) : [];
   for (const value of list) {
-    if (typeof value !== 'string') continue;
-    const tag = value.trim().replace(/^#+/, '').toLowerCase();
-    for (const [name, kind] of TAG_KINDS) if (tag === name || tag.startsWith(`${name}/`)) return kind;
+    const kind = kindOfTag(value);
+    if (kind) return kind;
   }
   return null;
+}
+
+// Sets a note's kind by its tags, in place: `set` true adds the kind's tag (orbit/log or orbit/agent) unless one of its
+// tags is there and drops the other kind's tags; false drops the kind's tags. Other tags stay. The list goes to the
+// note's own `tags` or `tag` key (any case, `tags` when it has neither); an empty list removes the key.
+function setKindTag(frontmatter, kind, set) {
+  const keys = Object.keys(frontmatter);
+  const key = keys.find((name) => name.toLowerCase() === 'tags') ?? keys.find((name) => name.toLowerCase() === 'tag') ?? 'tags';
+  const raw = frontmatter[key];
+  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,\s]+/).filter(Boolean) : raw == null ? [] : [raw];
+  const kept = list.filter((value) => {
+    const own = kindOfTag(value);
+    return !own || (set ? own === kind : own !== kind);
+  });
+  if (set && !kept.some((value) => kindOfTag(value) === kind)) kept.push(TAG_KINDS.find(([, each]) => each === kind)[0]);
+  if (kept.length) frontmatter[key] = kept;
+  else delete frontmatter[key];
+  return frontmatter;
 }
 
 function toSection(value) {
@@ -2027,7 +2124,6 @@ class Classifier {
     this.pending = new Map();             // item => { section, expect, value, timer }, until the note's property is read back
     this.properties = new WeakMap();      // note => the section its property named when last read
     this.sections = new Map();
-    this.masks = new Map();
     this.kindStates = new Map();          // item => 'record', 'audit' or null
     this.kindMasks = new Map();           // folder => { none, record, audit }: the sections it holds items of each kind for
     this.generation = 0;                  // counts invalidations, so that totals worked out elsewhere know when to redo them
@@ -2041,9 +2137,23 @@ class Classifier {
 
   invalidate() {
     this.sections.clear();
-    this.masks.clear();
     this.kindStates.clear();
     this.kindMasks.clear();
+    this.generation += 1;
+  }
+
+  // Forgets only what one item's creation, deletion or rename can change: what is known about the item (and everything
+  // inside it, whose paths changed with it) and the masks of `folders` (its folder now and before) and the folders above
+  // them. Rules match paths, so nothing else changes.
+  forget(item, folders = []) {
+    const drop = (each) => {
+      this.sections.delete(each);
+      this.kindStates.delete(each);
+      this.kindMasks.delete(each);
+      if (each instanceof TFolder) for (const child of each.children) drop(child);
+    };
+    if (item) drop(item);
+    for (const start of folders) for (let folder = start; folder; folder = folder.parent) this.kindMasks.delete(folder);
     this.generation += 1;
   }
 
@@ -2113,26 +2223,10 @@ class Classifier {
     return { section, by: 'default' };
   }
 
-  // Bit 1: the folder has something for Agent; bit 2: for Human. A folder with nothing
-  // to show stays in the section it belongs to, so empty folders do not disappear.
+  // Bit 1: the folder has something for Agent; bit 2: for Human, of any kind (see masksOf).
   maskOf(folder) {
-    let mask = this.masks.get(folder);
-    if (mask === undefined) {
-      mask = 0;
-      let shown = false;
-      for (const child of folder.children) {
-        if (child instanceof TFolder) {
-          mask |= this.maskOf(child);
-          shown = true;
-        } else if (this.isDisplayable(child)) {
-          mask |= BIT[this.sectionOf(child)];
-          shown = true;
-        }
-      }
-      if (!shown) mask = BIT[this.sectionOf(folder)];
-      this.masks.set(folder, mask);
-    }
-    return mask;
+    const masks = this.masksOf(folder);
+    return masks.none | masks.record | masks.audit;
   }
 
   shows(item, section) {
@@ -2177,24 +2271,22 @@ class Classifier {
     return this.kindOf(item) === 'record';
   }
 
-  // For each kind (`none` for ordinary items), bit 1: the folder holds such an item for Agent; bit 2: for Human. A
-  // folder with nothing to show counts for its own section and kind, so empty folders do not disappear.
+  // For each kind (`none` for ordinary items), bit 1: the folder holds such an item for Agent; bit 2: for Human. An empty
+  // folder counts for its own section and kind, so empty folders do not disappear; a folder that holds only files no
+  // list shows (hidden file types, unsupported files) counts for nothing and is not listed.
   masksOf(folder) {
     let masks = this.kindMasks.get(folder);
     if (masks === undefined) {
       masks = { none: 0, record: 0, audit: 0 };
-      let shown = false;
       for (const child of folder.children) {
         if (child instanceof TFolder) {
           const inner = this.masksOf(child);
           for (const key of Object.keys(masks)) masks[key] |= inner[key];
-          shown = true;
         } else if (this.isDisplayable(child)) {
           masks[this.kindOf(child) ?? 'none'] |= BIT[this.sectionOf(child)];
-          shown = true;
         }
       }
-      if (!shown) masks[this.kindOf(folder) ?? 'none'] = BIT[this.sectionOf(folder)];
+      if (folder.children.length === 0) masks[this.kindOf(folder) ?? 'none'] = BIT[this.sectionOf(folder)];
       this.kindMasks.set(folder, masks);
     }
     return masks;
@@ -2444,16 +2536,22 @@ class SplitExplorerPlugin extends Plugin {
     this.ownMoves = new Set();           // moves this plugin is making: their rule lines follow in the same change
     this.dropping = false;               // a drop, undo or restore that moves items is running
     this.moveQueue = Promise.resolve();  // drops, section moves, undos and restores run one after another
-    this.picked = new WeakMap();         // explorer view => { path, at }: the row last clicked in it
+    // Per pane ('upper', 'middle', 'agent'): the path of the folder new items go into, the folder of the row last clicked,
+    // right-clicked or focused there ('' for the vault root, which only maintainers can choose). Kept until the pane
+    // shows another folder, the folder goes or leaves the pane, or the pane's empty area is right-clicked.
+    this.targets = {};
     this.headerViews = new WeakSet();    // explorer views whose header buttons are watched
     this.headerClick = null;             // the explorer view whose header button is being clicked
-    this.opened = null;                  // { path, at }: the file opened last
+    this.created = new WeakMap();        // item => the pane view that lists it, for items the file manager created (claimCreated)
     this.app.saveLocalStorage(LEGACY_RECORDS_KEY, null);   // 0.1.0 development builds kept unfolded folders here
     this.scopes = this.loadScopes();     // { upper, middle }: the folder each pane shows, '' for all of its folders
     this.splitOff = this.app.loadLocalStorage(SPLIT_OFF_KEY) === '1';   // the split is off in Panes
     this.modes = { upper: {}, middle: {}, agent: {} };   // per pane: { record, audit }, which kinds it shows in place
     this.reveals = this.loadReveals();   // 'record:<folder>' and 'audit:<folder>': folders that show their own records or audits
-    this.agentFolded = this.app.loadLocalStorage(AGENT_FOLD_KEY) === '1';   // the Agent pane shows only its row
+    // The Agent pane shows only its row. A device that never used the robot (neither key stored) starts folded; '0' is
+    // unfolded, which builds before this one read as unfolded too.
+    const folded = this.app.loadLocalStorage(AGENT_FOLD_KEY);
+    this.agentFolded = folded === '1' || (folded == null && this.app.loadLocalStorage(AGENT_HEIGHT_KEY) == null);
     this.foldGuards = new Map();         // Agent tab group => uninstaller of the guard that keeps its stored height
     this.lastPane = 'upper';             // the pane focused last, for the commands
     this.rows = new Map();               // explorer view => its pane row: folder icons and actions
@@ -2465,9 +2563,9 @@ class SplitExplorerPlugin extends Plugin {
     this.dirtyFolders = new Map();       // explorer view => folder paths to list again on the next frame (vault events)
     this.dirtyFrame = null;
     this.carried = [];                   // { from, to } of folder renames whose contents' rename events follow at once
-    this.maintainers = null;             // logins from <Tools>/obsidian/sync.json, lower case; null until read
+    this.maintainers = undefined;        // logins from <Tools>/obsidian/sync.json, lower case; undefined until read, null without a team
     this.login = null;                   // the member's login from Orbit Identity, lower case; null while unknown
-    this.paneCache = null;               // { key, upper, middle, tops }: the panes' folders for one classification
+    this.paneCache = null;               // { generation, switcher, upper, middle, tops }: the panes' folders for one classification
     this.hover = null;                   // { el, folder, timer }: the closed folder a drag hovers over
     this.diagnostics = this.app.orbitDiagnostics?.version === 1 ? this.app.orbitDiagnostics : null;
     this.diagnostics?.attach?.(PLUGIN_ID);
@@ -2488,7 +2586,10 @@ class SplitExplorerPlugin extends Plugin {
     });
 
     this.historyCache = null;            // the entries of every history file, newest first, until one changes
-    this.historyExists = (await this.loadHistory()).length > 0;
+    this.historyNames = null;            // the paths kept entries name (namedPaths), once the history was read
+    this.historyTails = new Map();       // history file => its size after this device's last append (it ends with a line break)
+    this.historyStore = await this.findStore();   // the suite store's root in layout 2, where the history goes, or null
+    this.historyExists = await this.hasHistory();
     this.historyWrite = Promise.resolve();
     this.historyViews = new Set();       // redraws for the open history window and settings
     this.sequence = 0;
@@ -2499,6 +2600,7 @@ class SplitExplorerPlugin extends Plugin {
       for (const redraw of this.historyViews) redraw();
     }, 200, true);
     this.notifyGit = debounce(() => this.nudgeGit(), 1000, true);
+    this.moveHistorySoon = debounce(() => { void this.moveHistory(); }, 2000, true);
     this.gitTimerAway = false;           // a change was made while another window was active
 
     this.installHidden();
@@ -2568,13 +2670,14 @@ class SplitExplorerPlugin extends Plugin {
     this.stopHover();
     this.topSwitch?.remove();
     document.body?.removeClass?.('split-explorer-unified');
-    for (const el of document.querySelectorAll?.('.split-explorer-unified-hidden') ?? []) el.removeClass('split-explorer-unified-hidden');
+    for (const el of this.unifiedHidden ?? []) el.removeClass?.('split-explorer-unified-hidden');
     this.diagnostics?.detach?.(PLUGIN_ID);
     this.settingTab?.cancelSaves();
     this.reloadVaultRules?.cancel?.();
     this.repairPanes?.cancel?.();
     this.historyChanged?.cancel?.();
     this.notifyGit?.cancel?.();
+    this.moveHistorySoon?.cancel?.();
     for (const { observer } of this.iconicWatches.values()) observer.disconnect();
     this.unwrapIconic?.();
     for (const { timer } of this.classifier.pending.values()) window.clearTimeout(timer);
@@ -2606,11 +2709,13 @@ class SplitExplorerPlugin extends Plugin {
     const view = this.explorerViews()[0];
     if (view) this.patchExplorer(Object.getPrototypeOf(view));
     this.patchRevealCommand();
+    this.watchCreation();
     this.updateSplit(true);
     this.showMemberFolders();
     if (this.vaultConflict) new Notice(T.conflictNotice, 10e3);
     this.syncHidden();
-    void this.loadMaintainers();
+    this.tidying = this.tidyHistory();
+    void this.loadMaintainers().then(() => this.moveHistorySoon());
     void this.loadProtection();
     void this.refreshLogin();
     // Iconic sets up its explorer support only once the layout is ready, after this runs, and may be turned on later.
@@ -2676,15 +2781,15 @@ class SplitExplorerPlugin extends Plugin {
 
   registerEvents() {
     const { vault, metadataCache, workspace } = this.app;
-    const invalidate = () => this.classifier.invalidate();
     // Files re-sorts itself after these; the caches only have to be fresh by then.
-    this.registerEvent(vault.on('create', invalidate));
-    this.registerEvent(vault.on('delete', invalidate));
+    this.registerEvent(vault.on('create', (file) => this.onVaultChange(file, 'create')));
+    this.registerEvent(vault.on('delete', (file) => this.onVaultChange(file, 'delete')));
     this.registerEvent(vault.on('rename', (file, oldPath) => this.onRename(file, oldPath)));
     // Obsidian leaves dotfiles out of the vault, but reports every change on disk as "raw".
     this.registerEvent(vault.on('raw', (path) => {
       if (path === VAULT_RULES_FILE) this.reloadVaultRules();
-      else if (path === HISTORY_DIR || path.startsWith(`${HISTORY_DIR}/`)) this.historyChanged();
+      else if (path === HISTORY_DIR || path.startsWith(`${HISTORY_DIR}/`) || this.isHistoryPath(path)) this.historyChanged();
+      else if (this.isDeviceRecord(path)) this.moveHistorySoon();
     }));
     this.registerEvent(metadataCache.on('changed', (file) => this.onMetadataChanged(file)));
     // Once the metadata cache has read every changed note, what it changed is listed again at once.
@@ -2700,21 +2805,18 @@ class SplitExplorerPlugin extends Plugin {
     }));
     this.registerEvent(this.app.viewRegistry.on('extensions-updated', () => this.refresh()));
     this.registerEvent(workspace.on('layout-change', () => this.updateSplit()));
-    // A row picked in a section stops being the place for new items once another pane takes the focus.
     this.registerEvent(workspace.on('active-leaf-change', (leaf) => {
       if (leaf?.view && this.explorerViews().includes(leaf.view)) this.lastPane = this.paneOf(leaf.view);
-      for (const view of this.explorerViews()) if (leaf?.view !== view) this.picked?.delete(view);
     }));
     this.registerEvent(workspace.on('window-close', () => this.settleGit()));
-    // A view that loaded before the patch still calls the original onFileOpen; calling it
-    // again through the patch drops its hold on the other section's files.
+    // A view that loaded before the patch still calls the original onFileOpen; calling it again through the patch drops
+    // its hold on the other section's files. Views that loaded after it already call the patched one.
     this.registerEvent(workspace.on('file-open', (file) => {
-      if (file) this.opened = { path: file.path, at: Date.now() };
       if (!this.splitActive) return;
-      for (const view of this.explorerViews()) view.onFileOpen(file);
+      for (const view of this.explorerViews()) if (this.earlyViews?.has(view)) view.onFileOpen(file);
     }));
     this.registerEvent(workspace.on('file-menu', (menu, file, source) => {
-      if (MENU_SOURCES.has(source)) this.addMenuItems(menu, [file]);
+      if (MENU_SOURCES.has(source)) this.addMenuItems(menu, [file], source);
     }));
     this.registerEvent(workspace.on('files-menu', (menu, files, source) => {
       if (MENU_SOURCES.has(source)) this.addMenuItems(menu, files);
@@ -2836,12 +2938,18 @@ class SplitExplorerPlugin extends Plugin {
     document.body?.toggleClass?.('split-explorer-unified', on);
     const leaves = this.paneLeaves();
     const groups = new Set(leaves.map((leaf) => leaf.parent).filter(Boolean));
-    for (const el of document.querySelectorAll?.('.split-explorer-unified-hidden') ?? []) {
-      if (![...groups].some((group) => group.containerEl === el)) el.removeClass('split-explorer-unified-hidden');
+    // The elements this plugin hid, instead of a search of the whole document on every layout change.
+    this.unifiedHidden = this.unifiedHidden ?? new Set();
+    const keep = new Set([...groups].map((group) => group.containerEl));
+    for (const el of this.unifiedHidden) {
+      if (keep.has(el)) continue;
+      el.removeClass?.('split-explorer-unified-hidden');
+      this.unifiedHidden.delete(el);
     }
     for (const group of groups) {
-      const only = (group.children ?? []).every((child) => leaves.includes(child));
-      group.containerEl?.toggleClass?.('split-explorer-unified-hidden', on && only);
+      const hide = on && (group.children ?? []).every((child) => leaves.includes(child));
+      group.containerEl?.toggleClass?.('split-explorer-unified-hidden', hide);
+      if (hide && group.containerEl) this.unifiedHidden.add(group.containerEl);
     }
     this.paintTopSwitch();
   }
@@ -3143,8 +3251,8 @@ class SplitExplorerPlugin extends Plugin {
     }));
   }
 
-  // Holds a view's requestSort while the vault reports an event (see watchVaultEvents), and keeps members from
-  // deleting a top-level folder with the Delete key.
+  // Holds a view's requestSort while the vault reports an event (see watchVaultEvents), keeps members from deleting a
+  // top-level folder with the Delete key, and makes the row focused with the keyboard or the menu the pane's target.
   watchEvents(view) {
     this.eventViews = this.eventViews ?? new WeakSet();
     if (this.eventViews.has(view) || typeof view.requestSort !== 'function') return;
@@ -3162,19 +3270,23 @@ class SplitExplorerPlugin extends Plugin {
     const tree = view.tree;
     if (typeof tree?.handleDeleteSelectedItems === 'function') {
       this.register(wrapMethod(tree, 'handleDeleteSelectedItems', (remove) => function (event, ...rest) {
-        const files = [...(this.selectedDoms ?? [])].map((dom) => dom?.file);
+        const files = [...(this.selectedDoms ?? [])].map((dom) => dom?.file).filter(Boolean);
         if (files.length === 0 && this.focusedItem?.file) files.push(this.focusedItem.file);
-        if (!plugin.isMaintainer() && files.some((file) => plugin.isTopFolder(file))) {
+        const refusal = plugin.refusalOf('delete', files);
+        if (refusal === 'top' || (refusal && plugin.splitActive)) {
           event?.preventDefault?.();
-          plugin.noticeTop();
-          return undefined;
-        }
-        if (plugin.splitActive && files.some((file) => plugin.protects(file?.path))) {
-          event?.preventDefault?.();
-          plugin.noticeRefusal('protected');
+          plugin.noticeRefusal(refusal);
           return undefined;
         }
         return remove.call(this, event, ...rest);
+      }));
+    }
+    // Obsidian focuses a row when it is navigated to with the keyboard, right-clicked or selected; the start of a rename
+    // and reveals of the open file focus rows too, but choose nothing.
+    if (typeof tree?.setFocusedItem === 'function') {
+      this.register(wrapMethod(tree, 'setFocusedItem', (original) => function (item, ...rest) {
+        if (item?.file && !view.fileBeingRenamed && !plugin.revealing) plugin.setTarget(view, item.file);
+        return original.call(this, item, ...rest);
       }));
     }
   }
@@ -3185,10 +3297,12 @@ class SplitExplorerPlugin extends Plugin {
       && Boolean(view.navFileContainerEl) && view.containerEl?.isShown?.() !== false;
   }
 
-  // Notes the folders a vault event touches in a view; false when the view has to sort as Obsidian does.
+  // Notes the folders a vault event touches in a view; false when the view has to sort as Obsidian does. An event for a
+  // file that no list shows (the store's JSON records arrive by the thousand) lists nothing again.
   noteEvent(view, { name, data }) {
-    if (!this.canRelist(view)) return false;
     const [file, oldPath] = data;
+    if (this.unseen(file, name, oldPath)) return true;
+    if (!this.canRelist(view)) return false;
     if (typeof file?.path !== 'string') return false;
     let paths = this.dirtyFolders.get(view);
     if (!paths) this.dirtyFolders.set(view, (paths = new Set()));
@@ -3458,11 +3572,18 @@ class SplitExplorerPlugin extends Plugin {
     this.registerDomEvent(container, 'dragstart', () => {
       this.dragSection = this.handlesDrops(view) ? this.viewSection(view) ?? 'all' : null;
     });
-    // The row clicked last is where "New folder" and "New note" of this section create their item.
-    this.registerDomEvent(container, 'click', (event) => {
-      const row = event.target instanceof Element ? event.target.closest('.nav-folder-title[data-path], .nav-file-title[data-path]') : null;
-      if (row && view.navFileContainerEl?.contains(row)) this.picked?.set(view, { path: row.dataset.path, at: Date.now() });
-    }, true);
+    // The row clicked or right-clicked last is where the pane's new items go (its target); a right-click on the list's
+    // empty area makes that the pane's root folder again.
+    const choose = (event) => {
+      const list = view.navFileContainerEl;
+      if (!(event.target instanceof Element) || !list?.contains(event.target)) return;
+      const row = event.target.closest('.nav-folder-title[data-path], .nav-file-title[data-path]');
+      if (row && list.contains(row)) this.setTarget(view, this.vaultItem(row.dataset.path));
+      // Obsidian opens the empty area's menu only for the list element itself.
+      else if (event.type === 'contextmenu' && event.target === list && this.viewSection(view)) delete this.targets[this.paneOf(view)];
+    };
+    this.registerDomEvent(container, 'click', choose, true);
+    this.registerDomEvent(container, 'contextmenu', choose, true);
     // Capturing runs before Obsidian's own handlers on the rows and the list: what is decided here wins, and a
     // dragover marked as handled (preventDefault) is skipped by Obsidian's drag manager.
     const over = (event) => {
@@ -3537,7 +3658,7 @@ class SplitExplorerPlugin extends Plugin {
     const file = path === undefined ? null : items[path]?.file;
     if (file?.parent) return { folder: file.parent, el: list, area: false };
     if (!this.viewSection(view)) return { folder: this.app.vault.getRoot(), el: list, area: true };
-    return { folder: this.scopeFolder(view), el: list, area: true };
+    return { folder: this.targetFolder(this.paneOf(view)), el: list, area: true };
   }
 
   // What dropping the dragged items at `node` does, or null to leave the drag to Obsidian: { items, target, section,
@@ -3551,11 +3672,17 @@ class SplitExplorerPlugin extends Plugin {
       const files = Array.from(event?.dataTransfer?.types ?? []).includes('Files');
       if (!files || !place.area || this.app.dragManager?.draggable) return null;
       if (place.folder && !isRoot(place.folder)) return null;
-      return this.viewSection(view) ? { refuse: T.dropOnFolder } : this.mayPlaceAtRoot() ? null : { refuse: this.topText(), top: true };
+      return this.viewSection(view) ? { refuse: T.dropOnFolder } : this.mayChange('create', null, '') ? { refuse: this.topText(), top: true } : null;
     }
     const section = this.viewSection(view);
     const from = this.dragSection && this.dragSection !== 'all' ? this.dragSection : null;
     const cross = Boolean(section) && (from ? from !== section : items.some((item) => this.classifier.sectionOf(item) !== section));
+    // A folder or a file that is not a note keeps the other section where it lands only by a rule line, which this
+    // device may not write: such a drop is refused, and nothing is written.
+    if (cross && !this.mayWriteRules() && items.some((item) => !isNote(item) && this.classifier.sectionOf(item) !== section
+      && (!place.folder || this.classifier.sectionOf(place.folder) !== section))) {
+      return { refuse: this.protectedText(), top: true, reason: 'protected' };
+    }
     if (!place.folder) {
       // The empty area of a list that shows no single folder: the other section's items change section there.
       if (cross) return { items, section, sectionOnly: true, action: T.moveTo[section], hoverEl: place.el };
@@ -3597,17 +3724,6 @@ class SplitExplorerPlugin extends Plugin {
   stopHover() {
     if (this.hover) window.clearTimeout(this.hover.timer);
     this.hover = null;
-  }
-
-  // What Obsidian is dragging: a file, a folder or a selection of them.
-  draggedItems() {
-    return this.itemsOf(this.app.dragManager?.draggable);
-  }
-
-  itemsOf(draggable) {
-    if (draggable?.type === 'file' || draggable?.type === 'folder') return draggable.file ? [draggable.file] : [];
-    if (draggable?.type === 'files') return draggable.files ?? [];
-    return [];
   }
 
   // Whether items dropped into `target` go to the archive with their folder paths: the target is the archive
@@ -3677,13 +3793,36 @@ class SplitExplorerPlugin extends Plugin {
   // Why moving `items` into `target` (as an archive drop when `archive`) is refused for this member: 'top' for a
   // top-level folder or the vault root, 'protected' for a protected path where an item is or would land, else null.
   moveRefusal(items, target, archive = false) {
-    if (!this.mayChangeTop(items, target)) return 'top';
     const root = archive ? this.archivePath() : null;
-    for (const item of items) {
-      const to = root && !inside(item.path, root) ? `${root}/${item.path}` : joinPath(target, item.name);
-      if (this.protects(item.path) || this.protects(to)) return 'protected';
-    }
+    return this.refusalOf('move', items, (item) => (root && !inside(item.path, root) ? `${root}/${item.path}` : joinPath(target, item.name)));
+  }
+
+  // Why this device's member may not make a change, or null when they may: 'top' for a change to a top-level folder or
+  // an item put at the vault root, 'protected' for a protected path (protection.json). `op` is 'create' (`to`: the folder
+  // the new item goes into, '' for the vault root), 'move' (`from` the item, `to` its path afterwards, or left out to ask
+  // about the item alone), 'rename' (the same, at its place) or 'delete'. Maintainers, and everyone in a vault without a
+  // team, may. The one place for these checks: drops, Move to…, Archive, renames, the Delete key, menus and new items.
+  mayChange(op, from = null, to = null) {
+    if (this.isMaintainer()) return null;
+    const at = op === 'create' ? to : op === 'move' && typeof to === 'string' ? parentOf(to) : null;
+    if ((from && this.isTopFolder(from)) || at === '') return 'top';
+    if ((from && this.protects(from.path)) || (typeof to === 'string' && to && this.protects(to))) return 'protected';
     return null;
+  }
+
+  // The refusal for a change to several items: 'top' when any is refused for that, else the first other reason, or null.
+  // `toOf(item)` gives each item's `to` (mayChange).
+  refusalOf(op, items, toOf = () => null) {
+    const reasons = items.map((item) => this.mayChange(op, item, toOf(item)));
+    return reasons.includes('top') ? 'top' : reasons.find(Boolean) ?? null;
+  }
+
+  // Whether this device may write rule lines (.split-explorer or the plugin's rules): not on a member's device where
+  // .split-explorer is protected or the team shares the rules, because Orbit Sync would undo them there. Notes change
+  // section and kind by their properties and tags, which every member may write.
+  mayWriteRules() {
+    if (this.isMaintainer()) return true;
+    return !this.protects(VAULT_RULES_FILE) && !this.teamSettings()?.shared?.includes('rules');
   }
 
   protectedText() {
@@ -3741,9 +3880,11 @@ class SplitExplorerPlugin extends Plugin {
   }
 
   // Whether this device's member may change top-level folders and the vault root: a maintainer, or anyone in a vault
-  // without a team. A member whose login is not known yet counts as a member.
+  // without a team (no sync.json and no Orbit Sync). While the maintainers are still being read, or the login is not
+  // known yet, the device counts as a member.
   isMaintainer() {
-    if (!this.maintainers) return true;
+    if (this.maintainers === null) return true;
+    if (!this.maintainers) return false;
     const login = this.identityActor()?.toLowerCase() ?? this.login;
     return Boolean(login) && this.maintainers.includes(login);
   }
@@ -3752,28 +3893,13 @@ class SplitExplorerPlugin extends Plugin {
     return item instanceof TFolder && !isRoot(item) && Boolean(item.parent) && isRoot(item.parent);
   }
 
-  // Whether moving `items` into `target` keeps to the guardrail: only maintainers move a top-level folder or put items
-  // at the vault root.
-  mayChangeTop(items, target) {
-    if (this.isMaintainer() || items.length === 0) return true;
-    return target !== '' && !items.some((item) => this.isTopFolder(item));
-  }
-
-  mayPlaceAtRoot() {
-    return this.isMaintainer();
-  }
-
   topText() {
     return T.topOnly(this.maintainerHandles());
   }
 
-  noticeTop() {
-    new Notice(this.topText(), 6e3);
-  }
-
   // Native menu entries that would rename, delete, copy or move a top-level folder are disabled for members.
   guardMenu(menu, items) {
-    if (this.isMaintainer() || !items.some((item) => this.isTopFolder(item) || this.protects(item.path))) return;
+    if (!this.refusalOf('move', items)) return;
     const risky = ['lucide-edit-3', 'lucide-pencil', 'lucide-trash-2', 'lucide-trash', 'lucide-files', 'lucide-copy',
       'lucide-folder-input', 'lucide-folder-tree', 'lucide-folder-symlink', 'lucide-folder-output'];
     const disable = () => {
@@ -3796,17 +3922,11 @@ class SplitExplorerPlugin extends Plugin {
   pickFolder(files) {
     const items = outermostItems(files.filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item)));
     if (items.length === 0) return;
-    if (!this.isMaintainer() && items.some((item) => this.isTopFolder(item))) {
-      this.noticeTop();
+    const refusal = this.refusalOf('move', items);
+    if (refusal) {
+      this.noticeRefusal(refusal);
       return;
     }
-    if (items.some((item) => this.protects(item.path))) {
-      this.noticeRefusal('protected');
-      return;
-    }
-    const Picker = folderPicker();
-    if (!Picker) return;
-    const root = this.app.vault.getRoot();
     const folders = [];
     for (const item of this.app.vault.getAllLoadedFiles()) {
       if (!(item instanceof TFolder) || isRoot(item)) continue;
@@ -3815,14 +3935,21 @@ class SplitExplorerPlugin extends Plugin {
       if (this.protects(item.path)) continue;
       folders.push(item);
     }
+    this.openPicker(folders, T.movePlaceholder, (folder) => { void this.moveToFolder(items, folder); });
+  }
+
+  // Obsidian's fuzzy picker over `folders`, top-level folders first, with full paths; maintainers also get the vault root.
+  openPicker(folders, placeholder, choose) {
+    const Picker = folderPicker();
+    if (!Picker) return;
     const depth = (folder) => folder.path.split('/').length;
-    folders.sort((a, b) => (depth(a) === 1) !== (depth(b) === 1) ? (depth(a) === 1 ? -1 : 1) : a.path.localeCompare(b.path));
-    if (this.isMaintainer()) folders.unshift(root);
+    const sorted = [...folders].sort((a, b) => (depth(a) === 1) !== (depth(b) === 1) ? (depth(a) === 1 ? -1 : 1) : a.path.localeCompare(b.path));
+    if (this.isMaintainer()) sorted.unshift(this.app.vault.getRoot());
     new Picker(this.app, {
-      folders,
+      folders: sorted,
       text: (folder) => (isRoot(folder) ? `/ (${T.moveRootName})` : folder.path),
-      placeholder: T.movePlaceholder,
-      choose: (folder) => { void this.moveToFolder(items, folder); },
+      placeholder,
+      choose,
     }).open();
   }
 
@@ -3852,6 +3979,8 @@ class SplitExplorerPlugin extends Plugin {
       return;
     }
     this.patched = true;
+    // The views that loaded before this patch keep calling the original onFileOpen from their event handler.
+    this.earlyViews = new WeakSet(this.explorerViews());
     const plugin = this;
     // Items of the other section, outside the pane's folders or not shown in the mode are not in a list.
     const outside = (view, item) => Boolean(plugin.viewSection(view) && item && !plugin.listed(view, item));
@@ -3867,6 +3996,8 @@ class SplitExplorerPlugin extends Plugin {
       const scope = plugin.scopeFolder(this);
       if (scope && folder === scope) return [];
       const root = isRoot(folder);
+      // Obsidian's full sort sorts every folder of the vault: one that this list never shows sorts nothing.
+      if (!root && !plugin.mayList(this, folder, section, scope)) return [];
       const items = original.call(this, scope && root ? scope : folder);
       const shown = items.filter((item) => !plugin.hidesExtension(item.file) && plugin.listed(this, item.file, section, scope));
       // Records and audits listed in place are quieter, so they are easy to tell apart from the folder's other items.
@@ -3884,38 +4015,46 @@ class SplitExplorerPlugin extends Plugin {
     this.register(wrapMethod(proto, 'onFileOpen', (original) => function (file) {
       return original.call(this, outside(this, file) ? null : file);
     }));
+    // Revealing the open file focuses its row, which does not choose the pane's folder for new items (setTarget).
+    const revealing = (original) => function (...args) {
+      const before = plugin.revealing;
+      plugin.revealing = true;
+      try {
+        return original.apply(this, args);
+      } finally {
+        plugin.revealing = before;
+      }
+    };
     this.register(wrapMethod(proto, 'revealActiveFile', (original) => function () {
       if (outside(this, this.activeDom?.file)) return undefined;
-      return original.call(this);
+      return revealing(original).call(this);
     }));
     this.register(wrapMethod(proto, 'revealInFolder', (original) => function (file) {
       if (outside(this, file)) return undefined;
-      return original.call(this, file);
+      return revealing(original).call(this, file);
     }));
     // A note or folder created from a section stays in that section.
-    // It is listed at once: the records or audit mode ends unless the new item belongs to it.
+    // It is listed at once: the records or audit mode ends unless the new item belongs to it. An item that the file
+    // manager created while another pane had the focus (Obsidian's New folder command asks Files) is shown and renamed
+    // in the pane that lists it, which shows its top-level folder if needed.
     this.register(wrapMethod(proto, 'afterCreate', (original) => function (file, newLeaf) {
+      const owner = file ? plugin.created.get(file) : null;
+      if (owner && owner !== this && plugin.explorerViews().includes(owner)) return owner.afterCreate(file, newLeaf);
       const section = plugin.viewSection(this);
       if (section && file) {
-        plugin.assignCreated(file, section);
+        if (owner !== this) plugin.assignCreated(file, section);
+        if (plugin.isPanes() && plugin.paneOf(this) !== 'agent') plugin.scopeTo(this, file);
         plugin.uncover(this, file, section);
       }
       return original.call(this, file, newLeaf);
     }));
-    // The header's "New folder" always creates at the vault root, and "New note" where the settings say; from a
-    // section they create in the folder picked there last instead. The buttons are bound when a view is built,
-    // possibly before this patch, so the click is noted on its way down (watchHeader) and the item's folder is
-    // changed here. Optional: without this method Obsidian decides. While the split or the unified view is on, only
-    // maintainers create a folder or a note at the vault root from a list.
-    // Renaming a top-level folder in place (menu, F2) is for maintainers too. Optional, like the others below.
+    // Renaming a top-level folder in place (menu, F2) is for maintainers, and nothing in a protected path is renamed
+    // by a member. Optional, like the others below.
     if (typeof proto.startRenameFile === 'function') {
       this.register(wrapMethod(proto, 'startRenameFile', (original) => function (file, ...rest) {
-        if (plugin.splitActive && plugin.isTopFolder(file) && !plugin.isMaintainer()) {
-          plugin.noticeTop();
-          return Promise.resolve();
-        }
-        if (plugin.splitActive && plugin.protects(file?.path)) {
-          plugin.noticeRefusal('protected');
+        const refusal = plugin.splitActive && file ? plugin.mayChange('rename', file) : null;
+        if (refusal) {
+          plugin.noticeRefusal(refusal);
           return Promise.resolve();
         }
         return original.call(this, file, ...rest);
@@ -3929,23 +4068,39 @@ class SplitExplorerPlugin extends Plugin {
         const name = item?.innerEl?.getText?.()?.trim?.();
         if (plugin.splitActive && file && name && typeof file.getNewPathAfterRename === 'function') {
           const to = file.getNewPathAfterRename(name);
-          if (to !== file.path && plugin.protects(to)) {
-            if (typeof this.displayError === 'function') this.displayError(plugin.protectedText(), item);
-            else plugin.noticeRefusal('protected');
+          const refusal = to === file.path ? null : plugin.mayChange('rename', file, to);
+          if (refusal) {
+            if (typeof this.displayError === 'function') this.displayError(refusal === 'protected' ? plugin.protectedText() : plugin.topText(), item);
+            else plugin.noticeRefusal(refusal);
             return false;
           }
         }
         return original.apply(this, args);
       }));
     }
+    // New note and New folder. From a pane an item goes into the pane's target (targetFolder): the header buttons, which
+    // Obsidian points at the vault root or its default location (the click is noted on its way down, watchHeader), and
+    // the empty area's menu (the vault root) ask the pane; a pane without a target that lists several folders, and the
+    // Agent pane, offer its folders to pick from. A row menu's folder is kept and becomes the pane's target. Members never
+    // create at the vault root or in a protected path. Optional: without this method Obsidian decides.
     if (typeof proto.createAbstractFile !== 'function') return;
     this.register(wrapMethod(proto, 'createAbstractFile', (original) => function (kind, parent, ...rest) {
-      if (plugin.headerClick === this && (kind === 'folder' || kind === 'file')) parent = plugin.newItemParent(this, kind) ?? parent;
-      if (plugin.splitActive && (kind === 'folder' || kind === 'file') && (!parent || isRoot(parent)) && !plugin.isMaintainer()) {
-        plugin.noticeTop();
-        return Promise.resolve();
-      }
-      return original.call(this, kind, parent, ...rest);
+      if (kind !== 'folder' && kind !== 'file') return original.call(this, kind, parent, ...rest);
+      const section = plugin.splitActive ? plugin.viewSection(this) : null;
+      const create = (folder) => {
+        const refusal = plugin.createRefusal(kind, folder, section);
+        if (refusal) {
+          plugin.noticeRefusal(refusal);
+          return Promise.resolve();
+        }
+        return original.call(this, kind, folder, ...rest);
+      };
+      if (!section) return create(parent);
+      if (plugin.headerClick === this || !parent || isRoot(parent)) parent = plugin.targetFolder(plugin.paneOf(this), { picked: true });
+      else plugin.setTarget(this, parent);
+      if (parent) return create(parent);
+      plugin.choosePaneFolder(this, kind, create);
+      return Promise.resolve();
     }));
   }
 
@@ -3960,35 +4115,6 @@ class SplitExplorerPlugin extends Plugin {
       this.headerClick = view;
       window.setTimeout(() => { if (this.headerClick === view) this.headerClick = null; }, 0);
     }, true);
-  }
-
-  // The folder that "New folder" or "New note" in a section creates in: the folder of the row clicked last in that
-  // section (in the last 5 minutes, while that section kept the focus, never inside the archive), unless a file opened
-  // since is the active one; for a folder, else the active file's folder when that file is listed in the section; else
-  // the folder the pane shows. Null leaves the choice to Obsidian (its default location for new notes).
-  newItemParent(view, kind) {
-    const section = this.splitActive ? this.viewSection(view) : null;
-    if (!section) return null;
-    const archive = this.archivePath();
-    const scope = this.scopeFolder(view);
-    const usable = (folder) => folder && (scope ? folder === scope || inside(folder.path, scope.path) : true)
-      && (isRoot(folder) || folder === scope || (this.classifier.shows(folder, section) && !(archive && inside(folder.path, archive))));
-    const folderOf = (path) => {
-      const item = path === undefined ? null : this.vaultItem(path);
-      const folder = item instanceof TFolder ? item : item?.parent;
-      return usable(folder) ? folder : null;
-    };
-    let picked = this.picked?.get(view);
-    if (picked && Date.now() - picked.at > PICK_TIMEOUT) picked = null;
-    const opened = this.opened;
-    const active = this.app.workspace.getActiveFile();
-    const listed = active && this.classifier.sectionOf(active) === section ? active : null;
-    if (picked && !(opened && listed && opened.at > picked.at && opened.path === listed.path)) {
-      const folder = folderOf(picked.path);
-      if (folder) return folder;
-    }
-    if (kind === 'folder' && listed && usable(listed.parent)) return listed.parent;
-    return scope;
   }
 
   // "Reveal file in navigation", breadcrumbs and bookmarks go through the core plugin, which knows only the first
@@ -4050,11 +4176,11 @@ class SplitExplorerPlugin extends Plugin {
   // asks for them for every item it lists.
   paneFolders(pane) {
     if (pane === 'agent') return [];
-    const key = `${this.classifier.generation}\u0000${this.settings.switcher}`;
-    if (this.paneCache?.key !== key) {
+    const { generation } = this.classifier, { switcher } = this.settings;
+    if (this.paneCache?.generation !== generation || this.paneCache.switcher !== switcher) {
       const upper = this.computePaneFolders('upper'), middle = this.computePaneFolders('middle');
       this.paneCache = {
-        key, upper, middle,
+        generation, switcher, upper, middle,
         tops: { upper: new Set(upper.map(({ folder }) => folder.path)), middle: new Set(middle.map(({ folder }) => folder.path)) },
       };
     }
@@ -4096,17 +4222,165 @@ class SplitExplorerPlugin extends Plugin {
     return this.paneTops('middle').has(top) ? 'middle' : 'upper';
   }
 
-  // The top-level folder a view lists as its root, or null: in Panes, the upper or middle pane's chosen folder; null
-  // while it shows all of its folders.
+  // The top-level folder a view lists as its root, or null (targetFolder).
   scopeFolder(view = null) {
-    if (!view || !this.isPanes() || !this.splitActive) return null;
-    const pane = this.paneOf(view);
-    if (pane === 'agent' || (pane === 'upper' && this.isUnified())) return null;
+    return view ? this.targetFolder(this.paneOf(view)) : null;
+  }
+
+  // The folder that a pane means by "here", for drops on its empty area, its listing and new items. With `picked`, first
+  // the pane's target (the folder chosen last in it) while new items may still go there; then the pane's root folder:
+  // the top-level folder an upper or middle pane lists in Panes, or null while it lists several folders, for the Agent
+  // pane, in the unified view's upper pane and while the split is off.
+  targetFolder(pane, { picked = false } = {}) {
+    if (picked && Object.hasOwn(this.targets, pane)) {
+      const path = this.targets[pane];
+      const folder = path === '' ? this.app.vault.getRoot() : this.vaultItem(path);
+      if (this.usableTarget(pane, folder)) return folder;
+      delete this.targets[pane];   // gone, renamed away or no longer listed in the pane
+    }
+    if (!this.isPanes() || !this.splitActive || pane === 'agent' || (pane === 'upper' && this.isUnified())) return null;
     let path = this.scopes[pane];
     if (path === undefined) path = this.paneFolders(pane)[0]?.folder.path ?? '';
     if (!path) return null;
     const folder = this.vaultItem(path);
     return folder instanceof TFolder && folder.parent && isRoot(folder.parent) ? folder : null;
+  }
+
+  // Makes the folder of a row (a folder itself, a file its folder) the target of the view's pane.
+  setTarget(view, item) {
+    if (!item || !this.viewSection(view)) return;
+    const folder = item instanceof TFolder ? item : item.parent;
+    if (folder instanceof TFolder) this.targets[this.paneOf(view)] = isRoot(folder) ? '' : folder.path;
+  }
+
+  // Whether new items of a pane may go into `folder`: the pane's root folder or a folder it lists, outside the archive;
+  // the vault root only for maintainers.
+  usableTarget(pane, folder) {
+    if (!(folder instanceof TFolder)) return false;
+    if (isRoot(folder)) return this.isMaintainer();
+    const view = this.paneView(pane), section = view ? this.viewSection(view) : null;
+    const archive = this.archivePath();
+    if (!section || (archive && inside(folder.path, archive))) return false;
+    return folder === this.targetFolder(pane) || this.listed(view, folder, section);
+  }
+
+  // Whether a view may list anything inside `folder`: it is inside the pane's folders and holds something of the view's
+  // section, of any kind.
+  mayList(view, folder, section, scope = this.scopeFolder(view)) {
+    if (scope) {
+      if (!inside(folder.path, scope.path)) return false;
+    } else if (this.isPanes() && this.paneOf(view) !== 'agent' && !this.paneTops(this.paneOf(view)).has(folder.path.split('/')[0])) {
+      return false;
+    }
+    return (this.classifier.maskOf(folder) & BIT[section]) !== 0;
+  }
+
+  // The pane whose list has the focus, or null: a note or another view has it, or the split is off.
+  activePane() {
+    const view = this.app.workspace.activeLeaf?.view;
+    return this.splitActive && view && this.explorerViews().includes(view) && this.viewSection(view) ? this.paneOf(view) : null;
+  }
+
+  // New items of a pane without a target that lists several folders, and of the Agent pane: Obsidian's fuzzy picker over
+  // the folders new items of the pane may go into (top-level folders first; the vault root for maintainers), without the
+  // ones this member may not create in; `create(folder)` runs with the choice, which becomes the pane's target.
+  choosePaneFolder(view, kind, create) {
+    const pane = this.paneOf(view), section = this.viewSection(view);
+    const folders = this.app.vault.getAllLoadedFiles().filter((item) => item instanceof TFolder && !isRoot(item)
+      && this.usableTarget(pane, item) && !this.createRefusal(kind, item, section));
+    this.openPicker(folders, T.createPlaceholder, (folder) => {
+      this.targets[pane] = isRoot(folder) ? '' : folder.path;
+      void create(folder);
+    });
+  }
+
+  // Why a new item of `kind` ('file' for a note, 'folder', or another file's extension) may not go into `folder` (the
+  // vault root when null) from a list of `section`, or null: for members, 'top' at the vault root and 'protected' in a
+  // protected path, and 'protected' as well where a folder or a file that is not a note would need a rule line to stay
+  // in that section and this device may not write rule lines.
+  createRefusal(kind, folder, section = null) {
+    const parent = folder ?? this.app.vault.getRoot();
+    const refusal = this.mayChange('create', null, isRoot(parent) ? '' : parent.path);
+    if (refusal) return refusal;
+    const note = kind === 'file' || kind === 'md';
+    return section && !note && !this.mayWriteRules() && this.classifier.sectionOf(parent) !== section ? 'protected' : null;
+  }
+
+  // Where a new item goes instead of `folder` (the vault root when null) when this member may not create there: the upper
+  // pane's target, else the member's own folder; else `folder` stays, and creating there is refused.
+  allowedParent(folder) {
+    const parent = folder ?? this.app.vault.getRoot();
+    const allowed = (each) => each && !this.mayChange('create', null, isRoot(each) ? '' : each.path);
+    if (allowed(parent)) return parent;
+    return [this.targetFolder('upper', { picked: true }), this.memberFolder()].find(allowed) ?? parent;
+  }
+
+  // The member's own folder below the member root: one Orbit Collab binds to the member's login (as found when the
+  // member root was last opened) or one named "alias (@login)", or null.
+  memberFolder() {
+    const login = this.identityActor()?.toLowerCase() ?? this.login;
+    const root = this.settings.memberRoot ? this.vaultItem(this.settings.memberRoot) : null;
+    if (!login || !(root instanceof TFolder)) return null;
+    for (const path of this.ownFolders ?? []) {
+      const folder = this.vaultItem(path);
+      if (folder instanceof TFolder) return folder;
+    }
+    const queue = [root];
+    while (queue.length) {
+      for (const child of queue.shift().children) {
+        if (!(child instanceof TFolder)) continue;
+        if (child.name.toLowerCase().endsWith(`(@${login})`)) return child;
+        queue.push(child);
+      }
+    }
+    return null;
+  }
+
+  // Obsidian's own commands and other plugins create through the file manager: New note (Mod+N) and its variants, the
+  // New folder command, New folder with the selected items, Templater, new canvases and bases. While a pane has the focus
+  // their item goes into the pane's target and takes the pane's section, and the pane shows it; with the focus in a
+  // note, Obsidian's default location stays. A member's new item never lands at the vault root or in a protected path
+  // (allowedParent; else the creation is refused with the reason).
+  watchCreation() {
+    const manager = this.app.fileManager, plugin = this;
+    if (!manager) return;
+    if (typeof manager.getNewFileParent === 'function') {
+      this.register(wrapMethod(manager, 'getNewFileParent', (original) => function (...args) {
+        const pane = plugin.activePane();
+        return plugin.allowedParent((pane && plugin.targetFolder(pane, { picked: true })) || original.apply(this, args));
+      }));
+    }
+    const watch = (name, kindOf) => {
+      if (typeof manager[name] !== 'function') return;
+      this.register(wrapMethod(manager, name, (original) => async function (parent, ...rest) {
+        const pane = plugin.activePane(), view = pane ? plugin.paneView(pane) : null, section = view ? plugin.viewSection(view) : null;
+        // Without a folder (the New folder command) the pane's target; a folder given, the vault root too, is kept.
+        const folder = plugin.allowedParent(parent ?? (pane && plugin.targetFolder(pane, { picked: true })) ?? null);
+        const refusal = plugin.createRefusal(kindOf(rest), folder, section);
+        if (refusal) {
+          plugin.noticeRefusal(refusal);
+          throw new Error(refusal === 'protected' ? plugin.protectedText() : plugin.topText());
+        }
+        const item = await original.call(this, folder, ...rest);
+        if (item instanceof TFile || item instanceof TFolder) plugin.claimCreated(item, view, section);
+        return item;
+      }));
+    };
+    watch('createNewFile', ([name, extension]) => String(extension || (String(name ?? '').includes('.') ? String(name).split('.').pop() : '') || 'md').toLowerCase());
+    watch('createNewFolder', () => 'folder');
+  }
+
+  // An item the file manager created: with a pane's focus (`view`) it takes the pane's section. Either way the pane that
+  // lists it shows it and starts its rename when Obsidian asks Files to (afterCreate), without changing its section.
+  claimCreated(item, view, section) {
+    if (view && section) {
+      this.assignCreated(item, section);
+      this.uncover(view, item, section);
+    }
+    const listedIn = section ?? this.classifier.sectionOf(item);
+    const panes = this.isPanes() && this.splitActive && !this.isUnified();
+    const owner = listedIn === AGENT ? view ?? this.paneView('agent') : panes ? this.paneView(this.paneOfPath(item.path)) : view;
+    if (owner) this.created.set(item, owner);
   }
 
   // The kinds a view's pane shows in place: { record, audit }, each true or false.
@@ -4138,9 +4412,13 @@ class SplitExplorerPlugin extends Plugin {
     if (view.tree?.filter || (this.isPanes() && pane === 'agent')) return this.classifier.shows(item, section);
     if (this.classifier.visible(item, section)) return true;
     // A record or audit item is listed in place while its pane shows that kind, or while the folder it is folded into
-    // shows its own (per device).
-    const home = this.homeOf(item, section), shown = this.modeOf(view);
-    return KINDS.some((kind) => (shown[kind] || this.reveals.has(`${kind}:${home}`)) && this.classifier.visible(item, section, kind));
+    // shows its own (per device). The folder it is folded into is looked for only for an item of such a kind.
+    const kinds = KINDS.filter((kind) => this.classifier.visible(item, section, kind));
+    if (kinds.length === 0) return false;
+    const shown = this.modeOf(view);
+    if (kinds.some((kind) => shown[kind])) return true;
+    const home = this.homeOf(item, section);
+    return kinds.some((kind) => this.reveals.has(`${kind}:${home}`));
   }
 
   // Shows another folder in a view's pane; choosing the shown folder again shows all of the pane's folders. Other panes
@@ -4151,6 +4429,7 @@ class SplitExplorerPlugin extends Plugin {
     const current = this.scopeFolder(view)?.path ?? '';
     this.scopes[pane] = toggle && current === path ? '' : path;
     this.saveScopes();
+    delete this.targets[pane];   // new items go to the pane's new folder until a row is chosen there
     this.memberShown.delete(view);
     this.decorate(view);
     view.sort?.();
@@ -4272,7 +4551,8 @@ class SplitExplorerPlugin extends Plugin {
   // tab group only stops growing (its saved height is kept for unfolding) and its list is hidden.
   setAgentFolded(folded) {
     this.agentFolded = Boolean(folded);
-    this.app.saveLocalStorage(AGENT_FOLD_KEY, this.agentFolded ? '1' : null);
+    // '0' records an unfold, so that the default fold (onload) no longer applies; older builds read it as unfolded.
+    this.app.saveLocalStorage(AGENT_FOLD_KEY, this.agentFolded ? '1' : '0');
     // The height to come back to: the Agent tab group's stored dimension before folding.
     if (this.agentFolded) {
       const dimension = this.agentLeaves()[0]?.parent?.dimension;
@@ -4290,15 +4570,28 @@ class SplitExplorerPlugin extends Plugin {
       const group = leaf.parent, el = group?.containerEl;
       if (!el?.toggleClass) continue;
       const folded = fold && (group.children?.length ?? 1) === 1;
-      if (folded) {
+      // The row is measured when the group folds, not on every layout change; a row not drawn yet is measured again.
+      if (folded && el.dataset.foldMeasured !== '1') {
         const row = leaf.view ? this.rows.get(leaf.view) : null;
         const measured = Math.ceil(row?.getBoundingClientRect?.().height || 0);
         const height = measured >= 20 ? measured + 2 : FOLDED_ROW_HEIGHT;
         el.style.setProperty('--split-explorer-folded-height', `${height}px`);
-      } else el.style.removeProperty?.('--split-explorer-folded-height');
+        el.dataset.foldMeasured = measured >= 20 ? '1' : '';
+      } else if (!folded && el.dataset.foldMeasured !== undefined) {
+        el.style.removeProperty?.('--split-explorer-folded-height');
+        delete el.dataset.foldMeasured;
+      }
       el.toggleClass('split-explorer-pane-folded', folded);
-      if (folded) this.guardFold(group);
-      else if (this.foldGuards.has(group)) this.unguardFold(group, this.foldGuards.get(group));
+      if (folded) {
+        // The fold keeps the group's dimension at the height remembered for unfolding. A device folded by default has
+        // none yet: the group's own dimension is remembered first (with the fold, so that it stays folded), so neither
+        // this device's pane sizes nor the team layout that a maintainer's device shares change.
+        if (this.app.loadLocalStorage(AGENT_HEIGHT_KEY) == null && Number.isFinite(group.dimension) && group.dimension >= 5 && group.dimension < 100) {
+          this.app.saveLocalStorage(AGENT_HEIGHT_KEY, String(group.dimension));
+          if (this.app.loadLocalStorage(AGENT_FOLD_KEY) == null) this.app.saveLocalStorage(AGENT_FOLD_KEY, '1');
+        }
+        this.guardFold(group);
+      } else if (this.foldGuards.has(group)) this.unguardFold(group, this.foldGuards.get(group));
     }
     // Groups replaced by a new layout lose their guard.
     const groups = new Set(this.agentLeaves().map((leaf) => leaf.parent));
@@ -4371,17 +4664,13 @@ class SplitExplorerPlugin extends Plugin {
     this.containerOf(view)?.removeClass('split-explorer-pane');
   }
 
-  // New note or New folder from a pane's row: Obsidian's own handlers, in the folder the pane picks (newItemParent).
+  // New note or New folder from a pane's row: Obsidian's own handlers, in the pane's target (createAbstractFile).
   createItem(view, kind, event) {
     this.headerClick = view;
     window.setTimeout(() => { if (this.headerClick === view) this.headerClick = null; }, 0);
     const handler = kind === 'folder' ? view.onCreateNewFolderClick : view.onCreateNewNoteClick;
-    if (typeof handler === 'function') {
-      handler.call(view, event ?? new MouseEvent('click'));
-      return;
-    }
-    const parent = this.newItemParent(view, kind) ?? this.app.vault.getRoot();
-    view.createAbstractFile?.(kind, parent, 'tab');
+    if (typeof handler === 'function') handler.call(view, event ?? new MouseEvent('click'));
+    else view.createAbstractFile?.(kind, null, 'tab');
   }
 
   // The New button's menu: New note and New folder.
@@ -4441,10 +4730,12 @@ class SplitExplorerPlugin extends Plugin {
     return T.dropInto(folder.name);
   }
 
-  // Whether the setting hiddenExtensions keeps a file out of every list. Search and the quick switcher still find it.
+  // Whether a file is kept out of every list: a type the setting hiddenExtensions names, or this plugin's history in the
+  // store. Search and the quick switcher still find it.
   hidesExtension(file) {
+    if (!(file instanceof TFile)) return false;
     const list = this.settings?.hiddenExtensions;
-    return Boolean(list?.length) && file instanceof TFile && list.includes(String(file.extension).toLowerCase());
+    return (Boolean(list?.length) && list.includes(String(file.extension).toLowerCase())) || this.isHistoryPath(file.path);
   }
 
   // The top-level folders of each pane, for other plugins; Agent lists the top-level folders whose own section is Agent.
@@ -4670,13 +4961,22 @@ class SplitExplorerPlugin extends Plugin {
     return { kind: null };
   }
 
-  // Marks items as `kind` (`set` true) or as ordinary items again, with a record or audit line each where moves are
-  // saved. The change is recorded in the history as a `fold` entry; `as: 'audit'` marks audits.
+  // Marks items as `kind` (`set` true) or as ordinary items again. A note gets or loses the kind's tag in its front
+  // matter, on every device (setKindTag; not in the history). Folders and other files get a record or audit line each
+  // where moves are saved, recorded in the history as a `fold` entry (`as: 'audit'` marks audits); where this device may
+  // not write rule lines, nothing is changed and the member is told why.
   async markItems(items, kind, set) {
+    const notes = items.filter(isNote), others = items.filter((item) => !isNote(item));
+    if (others.length && !this.mayWriteRules()) {
+      this.noticeRefusal('protected');
+      return null;
+    }
+    await Promise.all(notes.map((note) => this.writeKindTag(note, kind, set)));
+    if (others.length === 0) return null;
     const change = this.beginChange();
     const rules = { vault: false, device: false };
     const target = this.settings.moves === 'device' ? 'device' : 'vault';
-    for (const item of items) {
+    for (const item of others) {
       const next = kindRulesFor(this.vaultText, this.settings.rules, describe(item), kind, set,
         this.classifier.kindOf(item.parent), target);
       if (next.text !== this.vaultText) {
@@ -4690,11 +4990,23 @@ class SplitExplorerPlugin extends Plugin {
       // Later items read the lines this one added.
       this.classifier.setRules(this.allRules());
     }
-    this.saveRuleChanges(change, rules, items);
+    this.saveRuleChanges(change, rules, others);
     return this.endChange(change, {
       type: 'fold', record: set, ...(kind === 'audit' ? { as: 'audit' } : {}),
-      items: items.map((item) => ({ path: item.path, kind: kindOf(item) })),
+      items: others.map((item) => ({ path: item.path, kind: kindOf(item) })),
     });
+  }
+
+  // Adds or removes a note's kind tag (setKindTag). The metadata cache then reports the change, which lists it again.
+  async writeKindTag(file, kind, set) {
+    this.watchWindow();
+    try {
+      await this.app.fileManager.processFrontMatter(file, (frontmatter) => { setKindTag(frontmatter, kind, set); });
+    } catch (error) {
+      console.error('Orbit Split View: could not update the tags of', file.path, error);
+      this.report('error', 'tag.write', undefined, { path: file.path, error: errorInfo(error) });
+      new Notice(T.writeFailed(file.path));
+    }
   }
 
   /* ----- The member's own folders ----- */
@@ -4730,6 +5042,7 @@ class SplitExplorerPlugin extends Plugin {
     };
     await walk(root);
     for (const folder of own) others.delete(folder);
+    this.ownFolders = [...own].map((folder) => folder.path).sort((a, b) => a.localeCompare(b));   // memberFolder
     for (const view of views) {
       const items = view.fileItems ?? {};
       for (const folder of others) await items[folder.path]?.setCollapsed?.(true);
@@ -4927,13 +5240,21 @@ class SplitExplorerPlugin extends Plugin {
 
   /* ----- Moving between sections ----- */
 
-  addMenuItems(menu, files) {
+  addMenuItems(menu, files, source = null) {
     const items = files.filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item));
-    const member = !this.isMaintainer();
     const own = (menuItem) => { menuItem.splitExplorerOwn = true; return menuItem; };
     if (this.splitActive) this.guardMenu(menu, items);
+    // A file's row in a list creates next to the file, as a folder's row creates in the folder.
+    const view = source === 'file-explorer-context-menu' ? this.app.workspace.activeLeaf?.view : null;
+    if (items.length === 1 && items[0] instanceof TFile && items[0].parent && view && this.explorerViews().includes(view)) {
+      const parent = items[0].parent;
+      menu.addItem((menuItem) => own(menuItem).setSection('action-primary').setTitle(T.newNoteHere).setIcon('square-pen')
+        .onClick(() => view.createAbstractFile?.('file', parent, false)));
+      menu.addItem((menuItem) => own(menuItem).setSection('action-primary').setTitle(T.newFolderHere).setIcon('folder-plus')
+        .onClick(() => view.createAbstractFile?.('folder', parent, false)));
+    }
     // Moving a top-level folder is for maintainers; their menus offer neither Move to… nor Archive to members.
-    const tops = member && items.some((item) => this.isTopFolder(item) || this.protects(item.path));
+    const tops = Boolean(this.refusalOf('move', items));
     if (items.length && !tops) {
       menu.addItem((menuItem) => own(menuItem)
         .setSection('action')
@@ -4974,11 +5295,16 @@ class SplitExplorerPlugin extends Plugin {
           .onClick(() => this.revealIn(folder, kind, !on)));
       }
     }
-    // Records and audits keep their section: a record or audit line marks them, or makes them ordinary items again. A
-    // note whose tags name its kind keeps it: tags win over lines, so only its tags change it.
-    const tagged = (item) => isNote(item) && this.classifier.kindOf(item) !== null && this.classifier.tagKinds.get(item) === this.classifier.kindOf(item);
+    // Records and audits keep their section. A note is marked by its tag (orbit/log, orbit/agent), which wins over lines,
+    // and is offered "No longer …" only while its tag alone makes it one; folders and other files by a record or audit
+    // line, which also makes them ordinary items again.
+    const { classifier } = this;
+    const untagged = (item) => {
+      const line = ruleKind(classifier.kinds, describe(item));
+      return line === undefined ? classifier.kindOf(item.parent) : line;
+    };
     for (const kind of KINDS) {
-      const settable = items.filter((item) => this.classifier.kindOf(item) !== kind && !tagged(item));
+      const settable = items.filter((item) => classifier.kindOf(item) !== kind);
       if (settable.length) {
         menu.addItem((menuItem) => menuItem
           .setSection('action')
@@ -4986,7 +5312,8 @@ class SplitExplorerPlugin extends Plugin {
           .setIcon(KIND_ICONS[kind])
           .onClick(() => this.markItems(settable, kind, true)));
       }
-      const clearable = items.filter((item) => this.classifier.kindOf(item) === kind && !tagged(item));
+      const clearable = items.filter((item) => classifier.kindOf(item) === kind
+        && (!isNote(item) || (classifier.tagKinds.get(item) === kind && untagged(item) !== kind)));
       if (clearable.length) {
         menu.addItem((menuItem) => menuItem
           .setSection('action')
@@ -5000,6 +5327,11 @@ class SplitExplorerPlugin extends Plugin {
   // Notes move by their property; folders and other files by a rule line, in this vault's
   // rules or this device's, as the settings say. The move is recorded in the history.
   async moveItems(items, section, type = 'move') {
+    // A folder or a file that is not a note changes section by a rule line, which this device may not write.
+    if (items.some((item) => !isNote(item)) && !this.mayWriteRules()) {
+      this.noticeRefusal('protected');
+      return null;
+    }
     const change = this.beginChange();
     const moved = items.map((item) => ({ path: item.path, kind: kindOf(item), from: this.classifier.sectionOf(item) }));
     const writes = [];
@@ -5129,8 +5461,9 @@ class SplitExplorerPlugin extends Plugin {
   // Runs while Files is still about to sort the new item, so it never shows up in the
   // other section first.
   assignCreated(file, section) {
-    this.classifier.invalidate();
+    this.classifier.forget(file, [file.parent]);
     if (this.classifier.sectionOf(file) === section) return;
+    if (!isNote(file) && !this.mayWriteRules()) return;   // refused before creating (createRefusal) where it matters
     const change = this.beginChange();
     const moved = [{ path: file.path, kind: kindOf(file), from: this.classifier.sectionOf(file) }];
     let write = Promise.resolve();
@@ -5140,6 +5473,34 @@ class SplitExplorerPlugin extends Plugin {
       this.saveRuleChanges(change, rules, [file]);
     }
     write.then(() => this.endChange(change, { type: 'create', section, items: moved }));
+  }
+
+  // A file or folder was created or deleted: only what it can change is forgotten (Classifier.forget), and nothing for a
+  // file that no list shows. A deleted folder or one that held the deleted item stops being a pane's target.
+  onVaultChange(file, name) {
+    if (name === 'delete') {
+      for (const pane of Object.keys(this.targets)) if (inside(this.targets[pane], file.path)) delete this.targets[pane];
+    }
+    if (this.unseen(file, name)) return;
+    this.classifier.forget(file, [this.parentFolder(file.path)]);
+  }
+
+  // Whether a vault event for `file` changes no list: a file that no list shows, unless it is the first item to arrive in
+  // a folder or the last to leave one, which turns an empty folder (listed) into one that is not listed, or back.
+  unseen(file, name, oldPath = null) {
+    if (!(file instanceof TFile) || this.classifier.isDisplayable(file)) return false;
+    const count = (path) => this.parentFolder(path)?.children?.length ?? 0;
+    if (name === 'create') return count(file.path) > 1;
+    if (name === 'delete') return count(file.path) > 0;
+    if (name === 'rename') return count(file.path) > 1 && (typeof oldPath !== 'string' || count(oldPath) > 0);
+    return true;
+  }
+
+  // The folder that holds a path, the vault root for a top-level item, or null when it is gone.
+  parentFolder(path) {
+    const parent = parentOf(path);
+    const folder = parent ? this.vaultItem(parent) : this.app.vault.getRoot?.();
+    return folder instanceof TFolder ? folder : null;
   }
 
   // A note's section property or its log and agent-document tags changed: only that note's folders are listed again,
@@ -5175,8 +5536,16 @@ class SplitExplorerPlugin extends Plugin {
     if (typeof oldPath !== 'string') return;
     const carried = this.carriedRename(file, oldPath);
     if (file instanceof TFolder) this.noteCarry(oldPath, file.path);
+    // A pane's target follows its folder.
+    for (const pane of Object.keys(this.targets ?? {})) {
+      const path = this.targets[pane];
+      if (path && inside(path, oldPath)) this.targets[pane] = file.path + path.slice(oldPath.length);
+    }
+    const forget = () => {
+      if (!this.unseen(file, 'rename', oldPath)) this.classifier.forget(file, [file.parent, this.parentFolder(oldPath)]);
+    };
     if (carried) {
-      this.classifier.invalidate();
+      forget();
       return;
     }
     if (oldPath.toLowerCase() === file.path.toLowerCase()) {
@@ -5186,7 +5555,7 @@ class SplitExplorerPlugin extends Plugin {
         if (changed) this.saveScopes();
       }
       if (file instanceof TFolder && this.reveals) this.renameReveals(oldPath, file.path);
-      this.classifier.invalidate();
+      forget();
       return;
     }
     if (file instanceof TFolder && this.reveals) this.renameReveals(oldPath, file.path);
@@ -5201,7 +5570,9 @@ class SplitExplorerPlugin extends Plugin {
       if (changed) this.saveScopes();
     }
     const own = [...(this.ownMoves ?? [])].some(({ from, to }) => inside(oldPath, from) && renamedPath(oldPath, from, to) === file.path);
-    const next = own ? null : renameInRules(this.settings.rules, oldPath, file.path);
+    // Where this device may not write rule lines, Orbit Sync would undo them: they stay as they are.
+    const locked = !this.mayWriteRules();
+    const next = own || locked ? null : renameInRules(this.settings.rules, oldPath, file.path);
     const hidden = renameInRules(this.settings.hidden, oldPath, file.path);
     if (next) this.settings.rules = next;
     if (hidden) {
@@ -5210,20 +5581,20 @@ class SplitExplorerPlugin extends Plugin {
     }
     if (own) {
       if (hidden) this.persistSettings();
-      this.classifier.invalidate();
+      forget();
       return;
     }
     if (next || hidden) this.persistSettings();
-    const text = this.vaultText === null ? null : renameInRuleText(this.vaultText, oldPath, file.path);
+    const text = locked || this.vaultText === null ? null : renameInRuleText(this.vaultText, oldPath, file.path);
     if (text !== null) this.writeVaultRules(text, this.vaultText);
     if (next) this.classifier.setRules(this.allRules());
-    this.classifier.invalidate();
-    // Without earlier entries there is nothing to follow a rename for. Record note
-    // renames even after their property was removed, so old paths cannot hit a new note.
+    forget();
+    // Without earlier entries there is nothing to follow a rename for. A rename is recorded when its rule lines moved, or
+    // when a kept entry names the path or something inside it (also a note whose property was removed since, so old
+    // paths cannot hit a new note); until the history was read, every rename of a folder or a note is.
     if (!this.historyExists) return;
-    if (next || text !== null || file instanceof TFolder || isNote(file)) {
-      this.record({ type: 'rename', from: oldPath, to: file.path });
-    }
+    const named = this.historyNames ? namesPath(this.historyNames, oldPath) : file instanceof TFolder || isNote(file);
+    if (next || text !== null || named) this.record({ type: 'rename', from: oldPath, to: file.path });
   }
 
   // Remembers a folder rename until the current task ends, while its contents' rename events arrive.
@@ -5336,6 +5707,10 @@ class SplitExplorerPlugin extends Plugin {
   // Moves this device's rules into the vault's, where Git shares them.
   async shareDeviceRules() {
     if (this.settings.rules.length === 0) return;
+    if (!this.mayWriteRules()) {
+      this.noticeRefusal('protected');
+      return false;
+    }
     const change = this.beginChange();
     const items = this.app.vault.getAllLoadedFiles().filter((item) => !isRoot(item)).map(describe);
     const text = shareLines(this.vaultText, this.settings.rules, items);
@@ -5359,6 +5734,13 @@ class SplitExplorerPlugin extends Plugin {
   // `items`: the items the change is about; only their folders (and what is inside a folder among them) are listed
   // again. Without it every list is.
   saveRuleChanges(change, { vault = false, device = false } = {}, items = null) {
+    if ((vault || device) && !this.mayWriteRules()) {
+      // Orbit Sync would undo rule lines written on this device: none are written and nothing is recorded.
+      this.vaultText = change.vault;
+      this.settings.rules = [...change.device];
+      vault = device = false;
+      this.noticeRefusal('protected');
+    }
     let destination = Promise.resolve(true);
     if (vault && (change.vault ?? '') !== (this.vaultText ?? '')) {
       const after = this.vaultText;
@@ -5514,12 +5896,13 @@ class SplitExplorerPlugin extends Plugin {
     return recorded;
   }
 
-  // The split as observed here: explicit absence requires available metadata.
+  // The split as observed here: the property of every note that has one. Notes without it are left out, so a restore
+  // leaves them alone, like notes created later.
   captureState() {
     const properties = {};
     for (const file of this.app.vault.getMarkdownFiles()) {
       const value = this.currentProperty(file);
-      if (value !== undefined) properties[file.path] = value;
+      if (value !== undefined && value !== null) properties[file.path] = value;
     }
     return { vault: this.vaultText, device: [...this.settings.rules], property: this.settings.property, properties };
   }
@@ -5555,23 +5938,20 @@ class SplitExplorerPlugin extends Plugin {
       ...(this.historyAuthor() ? { author: this.historyAuthor() } : {}),
       ...entry,
     };
-    const { adapter } = this.app.vault;
     this.historyWrite = this.historyWrite
       .then(async () => {
         if (entry.auto === 'first' && this.historyExists) return false;
-        if (!(await adapter.exists(HISTORY_DIR))) await adapter.mkdir(HISTORY_DIR);
-        const path = historyFile(full);
-        const previous = await adapter.exists(path) ? await adapter.read(path) : '';
-        const separator = previous && !previous.endsWith('\n') ? '\n' : '';
-        await adapter.append(path, `${separator}${JSON.stringify(full)}\n`);
+        await this.appendHistory(historyFile(full, this.historyStore), [JSON.stringify(full)]);
         this.historyExists = true;
         this.historyCache = null;
+        if (this.historyNames) namedPaths([full], this.historyNames);
         this.notifyGit();
         return true;
       })
       .catch((error) => {
         console.error('Orbit Split View: could not write the history', error);
         new Notice(T.historyWriteFailed);
+        this.historyFolder = null;   // check the folders again next time: one may have gone
         return false;
       });
     const saved = await this.historyWrite;
@@ -5579,30 +5959,203 @@ class SplitExplorerPlugin extends Plugin {
     return saved ? full : null;
   }
 
-  // Every entry in the history folder, newest first.
+  // Appends lines to a history file, creating its folders, on a line of their own: the file is read first only when its
+  // size is not the one this device's last append left (an append cut short may have left no line break).
+  async appendHistory(path, lines) {
+    const { adapter } = this.app.vault;
+    this.historyTails = this.historyTails ?? new Map();
+    const folder = parentOf(path);
+    if (this.historyFolder !== folder) {
+      const parts = folder.split('/');
+      for (let index = 1; index <= parts.length; index++) {
+        const each = parts.slice(0, index).join('/');
+        if (!(await adapter.exists(each))) await adapter.mkdir(each);
+      }
+      this.historyFolder = folder;   // the month's folder exists: the next append skips these checks
+    }
+    const stat = await adapter.stat(path);
+    let separator = '';
+    if (stat && !(Number.isFinite(stat.size) && stat.size === this.historyTails.get(path))) {
+      const previous = await adapter.read(path);
+      separator = previous && !previous.endsWith('\n') ? '\n' : '';
+    }
+    await adapter.append(path, `${separator}${lines.join('\n')}\n`);
+    this.historyTails.set(path, (await adapter.stat(path))?.size);
+  }
+
+  // The suite store's root in layout 2: a folder at the vault root named collaboration in any letter case that holds
+  // store.json; null without one.
+  async findStore() {
+    const { adapter } = this.app.vault;
+    try {
+      for (const path of (await adapter.list('/')).folders ?? []) {
+        const name = path.split('/').pop();
+        if (name.toLowerCase() === 'collaboration' && await adapter.exists(`${name}/store.json`)) return name;
+      }
+    } catch (error) {
+      this.report('warn', 'history.store', undefined, { error: errorInfo(error) });
+    }
+    return null;
+  }
+
+  // Whether a path is in the history's place in the store. No list shows it, and its events list nothing again.
+  isHistoryPath(path) {
+    return Boolean(this.historyStore) && typeof path === 'string' && inside(path, `${this.historyStore}/${HISTORY_PLACE}`);
+  }
+
+  // Whether a path is a device record of the store (state/devices/*.json), which decides when the history moves.
+  isDeviceRecord(path) {
+    const store = this.historyStore;
+    return Boolean(store) && typeof path === 'string' && path.endsWith('.json')
+      && path.toLowerCase().startsWith(`${store.toLowerCase()}/state/devices/`);
+  }
+
+  // Every history file: .split-explorer-history/*.jsonl and, with the store, <store>/log/explorer/<YYYY-MM>/*.jsonl.
+  async historyFiles() {
+    const { adapter } = this.app.vault;
+    const files = [];
+    const list = async (path) => ((await adapter.exists(path)) ? adapter.list(path) : { files: [], folders: [] });
+    files.push(...(await list(HISTORY_DIR)).files);
+    if (this.historyStore) {
+      for (const month of (await list(`${this.historyStore}/${HISTORY_PLACE}`)).folders ?? []) files.push(...(await list(month)).files);
+    }
+    return files.filter((path) => path.endsWith('.jsonl'));
+  }
+
+  // Whether any history file exists, from the folder listings alone.
+  async hasHistory() {
+    try {
+      return (await this.historyFiles()).length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  // Every entry of the history, in both places, newest first. Builds before the store left a `moved` entry in the old
+  // place: it only keeps them from restoring across entries they cannot see, so it is left out here.
   async loadHistory() {
     if (this.historyCache) return this.historyCache;
     const { adapter } = this.app.vault;
     const entries = [];
     this.historyReadFailed = false;
     try {
-      if (await adapter.exists(HISTORY_DIR)) {
-        const { files } = await adapter.list(HISTORY_DIR);
-        for (const path of files.filter((name) => name.endsWith('.jsonl'))) {
-          const text = await adapter.read(path);
-          const parsed = parseHistory(text);
-          entries.push(...parsed);
-          // Display readable entries, but do not restore across missing/corrupt events.
-          if (parsed.length !== splitText(text).filter((line) => line.trim()).length) this.historyReadFailed = true;
-        }
+      for (const path of await this.historyFiles()) {
+        const text = await adapter.read(path);
+        const parsed = parseHistory(text);
+        entries.push(...parsed);
+        // Display readable entries, but do not restore across missing/corrupt events.
+        if (parsed.length !== splitText(text).filter((line) => line.trim()).length) this.historyReadFailed = true;
       }
     } catch (error) {
       console.error('Orbit Split View: could not read the history', error);
       this.historyReadFailed = true;
     }
-    const sorted = sortEntries(entries);
+    const sorted = sortEntries(entries.filter((entry) => entry.type !== 'moved'));
+    this.historyNames = namedPaths(sorted);
     if (!this.historyReadFailed) this.historyCache = sorted;
     return sorted;
+  }
+
+  // At startup: this device's month files older than HISTORY_KEEP_MONTHS go, the old place gets this device's `moved`
+  // entry once the history lives in the store, and the paths that kept entries name are read (for renames).
+  async tidyHistory() {
+    try {
+      await this.timed('history.tidy', async () => {
+        await this.historyWrite;
+        await this.pruneHistory();
+        await this.markMoved();
+        await this.loadHistory();
+      });
+    } catch (error) {
+      console.error('Orbit Split View: could not tidy the history', error);
+      this.report('warn', 'history.tidy', undefined, { error: errorInfo(error) });
+    }
+  }
+
+  // Removes this device's month files from before keptSince(), in either place. Their named snapshots move into this
+  // device's newest file where the history is written, so a split saved by name stays restorable.
+  async pruneHistory() {
+    const { adapter } = this.app.vault;
+    const since = keptSince();
+    const own = (await this.historyFiles()).map((path) => ({ path, ...historyFileInfo(path) }))
+      .filter((file) => file.device === this.deviceId);
+    const old = own.filter((file) => file.month < since);
+    if (old.length === 0) return;
+    const named = [];
+    for (const file of old) {
+      named.push(...parseHistory(await adapter.read(file.path)).filter((entry) => entry.type === 'snapshot' && entry.name));
+    }
+    const newest = own.filter((file) => file.month >= since && (!this.historyStore || this.isHistoryPath(file.path)))
+      .sort((a, b) => a.month.localeCompare(b.month)).pop()?.path
+      ?? historyFile({ time: new Date().toISOString(), device: this.deviceId }, this.historyStore);
+    if (named.length) await this.appendHistory(newest, named.map((entry) => JSON.stringify(entry)));
+    for (const file of old) await adapter.remove(file.path);
+    this.historyCache = null;
+    this.report('info', 'history.pruned', undefined, { files: old.length, snapshots: named.length });
+  }
+
+  // Once per device, when the history lives in the store: a `v: 2` entry of type `moved` at the end of this device's
+  // newest file in .split-explorer-history/ (a new one when it has none there). Builds before the store read an unknown
+  // version as a barrier and never undo or restore across it, so never across the entries they cannot see.
+  async markMoved() {
+    if (!this.historyStore || this.app.loadLocalStorage(HISTORY_MOVED_KEY) === '1') return;
+    const { adapter } = this.app.vault;
+    if (await adapter.exists(HISTORY_DIR)) {
+      const time = Date.now();
+      const entry = {
+        v: HISTORY_VERSION + 1, id: `${time.toString(36)}-${this.deviceId}-moved`, time: new Date(time).toISOString(),
+        device: this.deviceId, type: 'moved', to: `${this.historyStore}/${HISTORY_PLACE}`,
+      };
+      const own = (await adapter.list(HISTORY_DIR)).files.filter((path) => historyFileInfo(path)?.device === this.deviceId).sort();
+      await this.appendHistory(own.pop() ?? historyFile(entry), [JSON.stringify(entry)]);
+    }
+    this.app.saveLocalStorage(HISTORY_MOVED_KEY, '1');
+  }
+
+  // On a maintainer's device, once every device record of the store names HISTORY_MOVE_BUILD or later: every file of
+  // .split-explorer-history/ moves to the store (the entries a store file already has are not repeated) and the folder
+  // goes. Runs at startup and after a device record changes.
+  async moveHistory() {
+    if (!this.historyStore || !this.isMaintainer() || this.movingHistory || this.unloading) return;
+    const { adapter } = this.app.vault;
+    const devices = `${this.historyStore}/state/devices`;
+    try {
+      await this.tidying;
+      if (!(await adapter.exists(HISTORY_DIR)) || !(await adapter.exists(devices))) return;
+      const records = (await adapter.list(devices)).files.filter((path) => path.endsWith('.json'));
+      if (records.length === 0) return;
+      for (const path of records) {
+        let build = null;
+        try { build = JSON.parse(await adapter.read(path))?.build; } catch { return; }
+        if (!buildAtLeast(build, HISTORY_MOVE_BUILD)) return;
+      }
+      this.movingHistory = true;
+      await this.historyWrite;
+      let moved = 0;
+      for (const path of (await adapter.list(HISTORY_DIR)).files) {
+        const info = historyFileInfo(path);
+        if (!info || !path.endsWith('.jsonl')) continue;
+        const to = historyFile({ time: `${info.month}-01T00:00:00.000Z`, device: info.device }, this.historyStore);
+        const present = (await adapter.exists(to)) ? new Set(parseHistory(await adapter.read(to)).map((entry) => entry.id)) : new Set();
+        const lines = splitText(await adapter.read(path)).filter((line) => {
+          if (!line.trim()) return false;
+          try { return !present.has(JSON.parse(line)?.id); } catch { return true; }
+        });
+        if (lines.length) await this.appendHistory(to, lines);
+        await adapter.remove(path);
+        moved += 1;
+      }
+      const rest = await adapter.list(HISTORY_DIR);
+      if (!rest.files.length && !rest.folders.length) await adapter.rmdir(HISTORY_DIR, false);
+      this.historyCache = null;
+      this.historyChanged?.();
+      this.report('info', 'history.moved', undefined, { files: moved });
+    } catch (error) {
+      console.error('Orbit Split View: could not move the history into the store', error);
+      this.report('warn', 'history.move', undefined, { error: errorInfo(error) });
+    } finally {
+      this.movingHistory = false;
+    }
   }
 
   canUndo(entry) {
@@ -5695,6 +6248,11 @@ class SplitExplorerPlugin extends Plugin {
   // then the moves back, then the rules. A plan whose moves no longer fit the vault is refused whole.
   async applyPlan(plan, entry) {
     if (plan.blocked) { new Notice(T.historyBlocked); return false; }
+    // Rule lines this device may not write are not restored in part: nothing is.
+    if (plan.changes.some((item) => item.kind === 'vault' || item.kind === 'device') && !this.mayWriteRules()) {
+      this.noticeRefusal('protected');
+      return false;
+    }
     return this.exclusive(async () => {
       await this.vaultWrite;
       await this.loadVaultRules();
@@ -5789,9 +6347,11 @@ class SplitExplorerPlugin extends Plugin {
     change.pathsFirst = true;
     const { kept } = await this.applyOps(plan.ops, change);
     await this.relinkMoves(change.paths);
-    const rules = this.followMoves(change.paths);
+    // Rule lines follow the moved items, unless this device may not write them (a maintainer's device follows them).
+    const locked = !this.mayWriteRules();
+    const rules = locked ? { vault: false, device: false } : this.followMoves(change.paths);
     this.classifier.invalidate();
-    this.pruneLines(change.paths, rules);
+    if (!locked) this.pruneLines(change.paths, rules);
     this.classifier.invalidate();
     const writes = [];
     const placed = plan.placed.map((item) => ({ ...item, file: this.vaultItem(item.to) }))
@@ -5800,7 +6360,7 @@ class SplitExplorerPlugin extends Plugin {
       for (const { file } of placed) {
         if (this.classifier.sectionOf(file) === section) continue;
         if (isNote(file)) writes.push(this.moveNote(file, section, change));
-        else this.moveByRule(file, section, rules);
+        else if (!locked) this.moveByRule(file, section, rules);
       }
     }
     // A moved note keeps its section property only where its new place would list it elsewhere: one that only

@@ -105,9 +105,9 @@ test("empty folders stay in their own section", () => {
   assert.deepEqual(shown("human"), ["Notes/", "Notes/a.md"]);
 });
 
-test("a folder whose only files are hidden counts as empty", () => {
+test("a folder that holds only files no list shows is not listed", () => {
   const { shown } = setup(["Logs/run.log"], { rules: ["/Logs"] });
-  assert.deepEqual(shown("agent"), ["Logs/"]);
+  assert.deepEqual(shown("agent"), []);
   assert.deepEqual(shown("human"), []);
   const all = setup(["Logs/run.log"], { rules: ["/Logs"], all: true });
   assert.deepEqual(all.shown("agent"), ["Logs/", "Logs/run.log"]);

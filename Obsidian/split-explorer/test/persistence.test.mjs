@@ -175,7 +175,7 @@ test("overlapping note and folder moves own separate deltas and share the true i
   assert.deepEqual(folder.changes.map((change) => change.kind), ["vault"]);
   const baseline = all.filter((entry) => entry.auto === "first");
   assert.equal(baseline.length, 1);
-  assert.equal(baseline[0].state.properties["a.md"], null);
+  assert.equal(Object.hasOwn(baseline[0].state.properties, "a.md"), false, "notes without the property are left out");
   assert.equal(baseline[0].state.vault, null);
   await plugin.undo(note);
   assert.equal(plugin.classifier.sectionOf(tree.get("X")), "agent");
@@ -195,17 +195,18 @@ test("the first explicit rules save captures a baseline; stale drafts and disk p
   assert.equal((await plugin.loadHistory()).length, 2);
 });
 
-test("a snapshot covers property absence without erasing unobserved hidden notes", () => {
-  const { plugin } = fixture();
+test("a snapshot records only the notes that have the property, and a restore leaves the others alone", () => {
+  const { plugin } = fixture({ paths: ["a.md", "b.md"], frontmatter: { "b.md": { workspace: "agent" } } });
   const captured = plugin.captureState();
-  assert.equal(captured.properties["a.md"], null);
+  assert.equal(Object.hasOwn(captured.properties, "a.md"), false);
+  assert.deepEqual(captured.properties["b.md"], { key: "workspace", value: "agent" });
   assert.equal(captured.property, "workspace");
-  const withHidden = fixture({ paths: ["a.md", ".claude/task.md"], frontmatter: {
-    "a.md": { workspace: "agent" }, ".claude/task.md": { workspace: "agent" },
+  const later = fixture({ paths: ["a.md", "b.md", ".claude/task.md"], frontmatter: {
+    "a.md": { workspace: "agent" }, "b.md": { workspace: "human" }, ".claude/task.md": { workspace: "agent" },
   } });
   const snapshot = { v: 1, id: "saved", time: "2026-10-18T10:00:00.000Z", device: "aaaaaa", type: "snapshot", state: captured };
-  const plan = planSnapshot(snapshot, [], withHidden.plugin.currentState(), { device: "aaaaaa" });
-  assert.deepEqual(plan.changes.map((change) => change.path), ["a.md"]);
+  const plan = planSnapshot(snapshot, [], later.plugin.currentState(), { device: "aaaaaa" });
+  assert.deepEqual(plan.changes.map((change) => change.path), ["b.md"]);
 });
 
 test("snapshots omit notes with unavailable metadata instead of recording property absence", async () => {
@@ -215,7 +216,7 @@ test("snapshots omit notes with unavailable metadata instead of recording proper
   assert.equal(await plugin.saveSnapshot("Metadata still loading"), true);
   const snapshot = (await plugin.loadHistory())[0];
   assert.equal(Object.hasOwn(snapshot.state.properties, "a.md"), false);
-  assert.equal(snapshot.state.properties["b.md"], null);
+  assert.equal(Object.hasOwn(snapshot.state.properties, "b.md"), false);
   plugin.app.metadataCache.getFileCache = cached;
   const plan = planSnapshot(snapshot, [], plugin.currentState(), { device: "aaaaaa" });
   assert.deepEqual(plan.changes, []);
