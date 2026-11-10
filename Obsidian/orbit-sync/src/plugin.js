@@ -378,6 +378,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         afterRevert: paths => this.configSync?.afterRevert?.(paths),
         keepsLocal: path => this.configSync?.keepsLocal?.(path) || false,
         members: () => this.identity()?.getMembers?.() || [],
+        // This device's IDs, for the files that one device writes (whiteboard positions under Identity's ID, Orbit Split
+        // View's history under its own): a merge keeps this device's version of its own file and the other side's of others'.
+        devices: () => [this.identity()?.deviceId?.(), this.app.plugins?.plugins?.["orbit-split-explorer"]?.deviceId].filter(id => typeof id === "string" && id),
         onConflicts: () => this.queueConflicts(0),
         commitTrailer: staged => trailerBlock(this.tracker.sessionsFor(staged, Date.now())),
         afterCommit: staged => this.tracker.committed(staged),

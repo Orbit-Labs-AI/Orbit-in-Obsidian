@@ -9,9 +9,15 @@ const hiddenShown = host => host.eval(() => { const view = window.app.workspace.
 const pending = host => host.eval(() => window.app.plugins.plugins['orbit-sync']?.api?.status()?.teamLayoutPending ?? null);
 const rightTypes = host => host.eval(() => { const types = []; const walk = node => { if (!node) return; if (node.type === 'leaf') types.push(node.state?.type); (node.children || []).forEach(walk); }; walk(window.app.workspace.getLayout().right); return types; });
 
+// The Agent pane starts folded since 0.1.0-dev.5 (members asked for it). The checks of this scenario read its rows,
+// so the pane is unfolded first, the way a member does with the bot mark.
+const unfoldAgent = host => host.eval(async () => { const plugin = window.app.plugins.plugins['orbit-split-explorer']; if (plugin?.agentFolded && typeof plugin.setAgentFolded === 'function') { plugin.setAgentFolded(false); await new Promise(resolve => setTimeout(resolve, 600)); } return plugin?.agentFolded === false || plugin?.agentFolded === undefined; });
+
 export default {
   name: 'team-config', title: 'Maintainer changes Split Explorer showHidden and the sidebar layout → member applies both', devices: ['maint', 'bob1'], timeout: 240000,
   async run(ctx) {
+    await unfoldAgent(ctx.hosts.maint);
+    await unfoldAgent(ctx.hosts.bob1);
     const maint = ctx.hosts.maint, bob = ctx.hosts.bob1;
     ctx.check('before: bob1 shows the hidden .agents folder', await hiddenShown(bob));
     // localgraph is not in Obsidian's default right sidebar, so finding it on bob1 later proves the layout arrived.

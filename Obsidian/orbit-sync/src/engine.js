@@ -98,9 +98,16 @@ const DERIVED = (path, base = undefined) => {
 // Store files that only say what a device or an account knows (read marks, open tabs, device records, anchors, index
 // snapshots, observation history, diagnostics). Plugins rewrite them after every pull, which made a third of TeamHub's
 // commits (2,933 in two days, 815 of them only such files). A change to nothing but these waits up to LAZY_MS and then
-// goes into one commit, or rides along with the next change of a note. Nothing else waits.
-const LAZY = /^(?:collaboration\/(?:state\/(?:accounts|devices|anchors|index)|log\/(?:history|diagnostics))|Agent\/collaboration\/(?:accounts|devices|anchors|index|history))\//;
+// goes into one commit, or rides along with the next change of a note. Nothing else waits. Whiteboard positions
+// (boards/, rewritten seconds after every drag) and Orbit Split View's history (explorer/) wait the same way.
+const LAZY = /^(?:collaboration\/(?:state\/(?:accounts|devices|anchors|index|boards)|log\/(?:history|diagnostics|explorer))|Agent\/collaboration\/(?:accounts|devices|anchors|index|history|boards|explorer-history))\//;
 const lazyPath = path => LAZY.test(storeCanon(path));
+// Files that one device writes and nobody else: whiteboard positions, <store>/state/boards/<board>/<login>--<device>.jsonl
+// (Identity's device ID), and Orbit Split View's history, <store>/log/explorer/<YYYY-MM>/<device>.jsonl (Split View's own
+// device ID); layout 1 keeps them in boards/ and explorer-history/. A merge never writes a conflict record, a copy or a
+// mixture for one: the writer's version stays whole (resolve). deviceFile gives the device part of the name, or "".
+const DEVICE_FILE = /^(?:collaboration\/(?:state\/boards|log\/explorer)|Agent\/collaboration\/(?:boards|explorer-history))\/(?:[^/]+\/)*(?:[^/]*--)?([0-9a-f][0-9a-f-]{5,35})\.jsonl$/i;
+const deviceFile = path => (DEVICE_FILE.exec(storeCanon(path))?.[1] || "").toLowerCase();
 const LAZY_MS = 60000;
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 // Executable binaries (and macOS .app bundles) are never committed when new: they are tool output, not team content.
@@ -1291,9 +1298,26 @@ class SyncEngine {
         }
       }
     };
+    // Which side of a per-device file stays whole: ours when this device writes the file, theirs when another device
+    // does. hooks.devices() names this device's IDs (Identity's and Split View's). While the ID of that kind is not known
+    // (the plugin is not loaded), the side with the newer commit of the file stays, as for derived files.
+    let ids = null;
+    const deviceSide = async (path, device) => {
+      if (!ids) { try { ids = new Set(((await this.hooks.devices?.()) || []).filter(id => typeof id === "string" && id).map(id => id.toLowerCase())); } catch { ids = new Set(); } }
+      if (ids.has(device)) return "ours";
+      return [...ids].some(id => (id.length === 36) === (device.length === 36)) ? "theirs" : newerSide(path);
+    };
     const blob = async entry => (entry ? (await this.git.run(["cat-file", "blob", entry.sha])).stdout : null);
     for (const [path, entry] of stages) {
       const [base, mine, other] = [entry[1], entry[2], entry[3]];
+      // A per-device file (deviceFile) changed, added or deleted on both sides: the writer's side as it is, also when
+      // that side deleted the file. No record.
+      const device = deviceFile(path);
+      if (device && ![base, mine, other].some(item => item && SPECIAL.has(item.mode))) {
+        const keep = (await deviceSide(path, device)) === "ours" ? mine : other;
+        if (keep) await putEntry(path, fileMode(keep.mode), keep.sha); else await drop(path);
+        continue;
+      }
       // Symbolic links and submodules are never rewritten as files: ours stays (theirs when ours is gone).
       if ([base, mine, other].some(item => item && SPECIAL.has(item.mode))) {
         const keep = mine || other;
@@ -1330,6 +1354,13 @@ class SyncEngine {
     diffs.theirs = await this.git.fields(["diff", "--name-only", "--no-renames", "-z", mergeBase, theirs]);
     for (const path of diffs.theirs) {
       if (!changedHere.has(path) || stages.has(path)) continue;
+      // A per-device file that Git merged line by line would be a mixture of two devices' lines: the writer's side whole.
+      const device = deviceFile(path);
+      if (device) {
+        const keep = await this.blobAt(`${(await deviceSide(path, device)) === "ours" ? ours : theirs}:${path}`);
+        if (keep === null) await drop(path); else await put(path, keep, "100644");
+        continue;
+      }
       const ext = extension(path);
       if (!["json", "canvas", "excalidraw.md"].includes(ext)) continue;
       const merged = await read(path);
@@ -1357,4 +1388,4 @@ for (const part of [ProtectPart, PrivatePart, LocalPart]) {
   for (const name of Object.getOwnPropertyNames(part.prototype)) if (name !== "constructor") Object.defineProperty(SyncEngine.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
 }
 
-module.exports = { scrubText, scrubCredentials, SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, collapseSkipped, loginOf, versionAtLeast, PAUSE, HOT_MS, DERIVED, MASS_DELETE, unsharedName };
+module.exports = { deviceFile, lazyPath, scrubText, scrubCredentials, SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, collapseSkipped, loginOf, versionAtLeast, PAUSE, HOT_MS, DERIVED, MASS_DELETE, unsharedName };

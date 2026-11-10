@@ -52,9 +52,14 @@ const listedIn = (host, path) => host.eval((path, humanTypes) => {
 }, path, HUMAN_VIEWS);
 const folders = host => host.eval(() => window.app.vault.getAllFolders ? window.app.vault.getAllFolders().map(f => f.path) : window.app.vault.getAllLoadedFiles().filter(f => f.children).map(f => f.path));
 
+// The Agent pane starts folded since 0.1.0-dev.5 (members asked for it). The checks of this scenario read its rows,
+// so the pane is unfolded first, the way a member does with the bot mark.
+const unfoldAgent = host => host.eval(async () => { const plugin = window.app.plugins.plugins['orbit-split-explorer']; if (plugin?.agentFolded && typeof plugin.setAgentFolded === 'function') { plugin.setAgentFolded(false); await new Promise(resolve => setTimeout(resolve, 600)); } return plugin?.agentFolded === false || plugin?.agentFolded === undefined; });
+
 export default {
   name: 'split-drag', title: 'Cross-section drop into a folder, drop into Archive → Archive/<path>, undo', devices: ['maint'], timeout: 180000,
   async run(ctx) {
+    await unfoldAgent(ctx.hosts.maint);
     const host = ctx.hosts.maint, device = ctx.device('maint');
     const before = await folders(host);
     // In the Panes layout an upper or middle pane without a saved choice lists only its first top-level folder (here

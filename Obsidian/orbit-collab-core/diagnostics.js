@@ -23,6 +23,8 @@
 // error names, messages and stacks are allowed. Strings are cut to 300 characters (messages 500, stacks 2000).
 // Before a record is kept, the sink redacts local details that error messages and stacks carry: the vault's absolute path
 // becomes `<vault>` (configure's `base`), the home directory `~`, and anything shaped like an e-mail address `<email>`.
+// Credentials go too, which a Git error message can carry: the user part of a URL (`https://user:token@host/…`,
+// `https://token@host/…`) becomes `<credentials>`, and a GitHub token (`ghp_…`, `gho_…`, `github_pat_…`) `<token>`.
 
 const SINK_VERSION = 1;
 const LEVELS = Object.freeze(["error", "warn", "perf", "info"]);
@@ -44,12 +46,16 @@ const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
 const now = () => Date.now();
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+// The user part of a URL's authority (everything between `scheme://` and `@`), and GitHub's token shapes (personal,
+// OAuth, user, server and refresh tokens, and fine-grained personal tokens), also when a cut string holds only a part.
+const URL_USER = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/gi, TOKEN = /\b(?:gh[pousr]_[A-Za-z0-9]{4,}|github_pat_[A-Za-z0-9_]{4,})/g;
 function homeDirectory() {
   try { const home = require("os").homedir(); if (typeof home === "string" && home.length > 1) return home; } catch { /* No os module. */ }
   try { const home = typeof process !== "undefined" ? process.env?.HOME || process.env?.USERPROFILE : ""; if (typeof home === "string" && home.length > 1) return home; } catch { /* No process. */ }
   return "";
 }
-// A redactor for strings: each local path (and its forward-slash form) by its placeholder, longest first, then e-mails.
+// A redactor for strings: each local path (and its forward-slash form) by its placeholder, longest first, then the
+// credentials of URLs (before e-mails, which would take `token@host` and the host with it), tokens and e-mails.
 function redactor(base, home) {
   const pairs = [];
   for (const [path, mark] of [[base, "<vault>"], [home, "~"]]) {
@@ -61,6 +67,8 @@ function redactor(base, home) {
   return text => {
     let out = text;
     for (const [path, mark] of pairs) if (out.includes(path)) out = out.split(path).join(mark);
+    if (out.includes("@")) out = out.replace(URL_USER, "$1<credentials>@");
+    if (out.includes("_")) out = out.replace(TOKEN, "<token>");
     return out.includes("@") ? out.replace(EMAIL, "<email>") : out;
   };
 }
