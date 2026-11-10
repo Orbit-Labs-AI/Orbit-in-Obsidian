@@ -3,7 +3,124 @@
 [English](CHANGELOG.md) | 简体中文
 
 ## Unreleased
-面向 Orbit Collab 0.1.0（尚未发布；以开发版 0.1.0-dev.4 安装在 TeamHub）。管理员无需等待成员更新即可使用全部管理权限；Orbit Identity 增加正文宽度滑块。开发版 0.1.0-dev.4 增加智能体可读的诊断记录和存储目录，空闲时做更少的工作，并保护只由维护者修改的文件夹。
+面向 Orbit Collab 0.1.0（尚未发布；以开发版 0.1.0-dev.4 安装在 TeamHub）。管理员无需等待成员更新即可使用全部管理权限；Orbit Identity 增加正文宽度滑块。开发版 0.1.0-dev.4 增加智能体可读的诊断记录和存储目录，空闲时做更少的工作，并保护只由维护者修改的文件夹。开发版 0.1.0-dev.5 新增 Orbit Projects（把项目文件夹绑定到 GitHub 仓库），把 Tweet Card 改名为 Orbit Cards 并纳入套件构建，并带来文件夹负责人与权限、新手指南、团队动态、任务关系与白板、无法索引的笔记单独搁置，以及每次同步、扫描和重绘更少的工作。
+
+### 开发版 0.1.0-dev.5
+
+#### 共享核心
+
+- **日志从本机缓存加载。** 每个存储文件夹的已解析日志文件保存在 `<config>/plugins/orbit-identity/journal-cache/`，每个文件夹一个文件（一个月的事件是一个文件，只有该月有变化时才重写）。启动时，大小和修改时间未变的文件不再读取；缓存中的值通过与文件相同的检查，损坏的缓存被忽略，启动约 15 秒后在后台把每个取自缓存的文件再读一遍并比对。`Journal.resetCache()` 删除缓存并重新读取全部文件；`Journal.dispose()` 停止后台工作。
+- **每次加载和写入的文件操作更少。** 列出一个文件夹只读一次目录，不再对每个条目取一次 stat；新增和变化的文件每批 32 个并行读取；物理路径检查按文件夹进行（符号链接仍逐个检查）；索引尚未见到的文件保留适配器的 stat，不会读两遍；没有变化的加载不改变 `revision()`；`mutate` 写入的事件直接并入此前的加载，不再重新列目录。
+- **共享的冻结副本。** `list()` 和 `get()` 在记录变化之前向每个调用方返回同一个冻结副本，不再每次深拷贝。
+- **诊断记录有上限。** 每次写入时每个事件只写最慢的三条 perf 记录，其余计入 `perf.summary`；当月文件的 perf 记录写到 3 MiB 为止，错误写到 4 MiB 为止；设备删除自己三个月以前的月份文件；跨越设备睡眠的 perf 记录被丢弃。
+- **诊断记录屏蔽凭据。** 记录保存前，URL 中的用户信息部分替换为 `<credentials>`，GitHub 令牌替换为 `<token>`，Git 的错误信息不会把令牌带进共享日志。
+- **文档生命周期记录只写 Git 无法给出的事实。** Identity 只记录这一种情况：被删除页面的 `orbit_document_id` 仍在另一页面中，即页面移到了那里；删除、恢复和相同文件的移动由 Git 推导，不再写入，批量删除不再产生记录。已有记录照常读取，每批 32 个。
+- **账号状态。** 写入失败后自动重试；`forever` 指定永不过期、永不裁剪的键和前缀；一次写入只合并它改动的键，设备不再回读自己刚写的文件。
+- **决策格式 2 下的投票结果。** 截止后有两分钟宽限期（`counting`）才确定结果，投票最多顺延三次，之后等待发起人处理，“其他”不会作为一个答案胜出。格式 1 不变。
+- **存储位置。** 存储布局和目录新增 `explorer`（Orbit Split View 的历史）和 `boards`（白板位置）。
+- **一篇出错的笔记不再让整个看板停住。** 无法索引的笔记（冲突标记、无效日期、文件过大、重复的任务 ID）会被单独搁置：它上一次正确的条目保留，`workspace.quarantined()` 会列出它，只有这篇笔记拒绝写入。
+- **没有变化的扫描不再有开销。** 只有条目、文档或诊断确实变化时，`workspace.revision` 才增加、`orbit-workspace:changed` 才触发；扫描不再复制条目；新增 `workspace.has(id)` 和 `workspace.recordsRevision`。
+- **“与我相关”只有一个定义。** 新增 `relevance.js`；条目带有 `ownMentions` 和 `broadcast`；`@name.md` 不再算作提及；`workspace.query` 的 `member` 使用同一规则。
+- **不再读取共享的索引文件。** 已归档和已删除的 ID 改从历史记录恢复；设备本地的快照只保留基线需要的内容；新设备第一次扫描不写任何记录。
+- **任务历史保持精简。** 较长的记录文本改存摘要，记录使用紧凑 JSON，意图记录只带补丁；`workspace.compactHistory({dryRun})` 可把旧记录一次性整理进历史包。
+- **成员任务文件自动分卷。** 关闭超过 30 天的任务连同子任务移到任务文件旁的 `已完成任务 <YYYY> Q<n>.md`；重新打开的任务会回到原文件。
+- **`document.create` 按笔记类型写属性。** Agent 文件只写日期，不再写人员字段。
+- **创建任务时可指定关联任务和子任务。** 任务保存 `related`（文档任务为 `orbit_related`），每条记录带有 `relatedIds`；`task.create` 接受 `children` 并逐个报告结果；关系检查只针对本次新增的连线，已有环的旧任务仍可编辑。
+- **白板位置。** 新增 `board-layout.js`、`workspace.boardLayout()` 和 `setBoardLayout()`；每台设备在 `state/boards/default/` 下有自己的位置文件，并提供事件 `orbit-board-layout:changed`。
+- **看板写入的属性使用规范格式。** 成员任务页、分卷页、存储说明页、`document.create` 和属性修改都按 `properties.js` 的规范格式写入。
+- **没有零散记录文件夹时也能读取历史包。** 压缩会留下一条 `history-compacted` 记录，旧版本因此仍能读到历史包。
+- **任务关系模块。** 新增核心模块 `task-graph.js`（关系连线、新连线检查、循环连线、分层布局），供看板的关系和白板使用。
+- **导航（`reveal.js`）。** `newLeaf` 接受打开方式（`reuse`、`current`、`tab`、`split`、`window`）；复用尚未载入的后台标签页；目标所在的折叠标题和折叠标注块会展开；下一帧再确认滚动位置；新增 `clickMode` 和 `openPlace`。
+- **修改高亮（`changes.js`）。** `revealChange` 在笔记当前的对应段落打开，接受 `path`（已移动的笔记）、`newLeaf` 和调用方的 `git` 读取器；没有留下任何修改行时返回 `false`。
+- **Git 读取（`git-history.js`）。** 长期使用的读取器保留回答（`remember`）；`log` 可限定路径；`graph` 让可达性计算不必逐对调用 Git；`folderHistory` 一次遍历读取多个文件的历史。
+- **动态分析（`activity.js`）。** 只含协作事件的批次只比较事件文件夹；提及行文本函数改名为 `mentionText`。
+- **投递（`notifications.js`）。** 刷新只复制当前读者的数据，保存时只校验并复制一次；删除不再使用的 `setRead`、`markRead`、`markUnread` 和 `markAllRead`。
+- **摘录。** `excerpt.js` 导出 `lineStarts` 和 `lineAt`，供导航、动态来源和 Notify 的摘录共用。
+- **字段控件。** `pickers.js` 删除未使用的 `relationList` 和 `dateTimeField`，并导出统一的 `PRIORITY_TONES`；日期选择器把“周天”识别为星期日；Bases 视图在指派失败时提示错误，并检查指派是否仍是打开选择器时的成员。
+- **构建与测试环境。** `build.mjs` 打包所有带 `src/plugin.js` 的插件，现在也包括 Orbit Projects 和 Orbit Cards，`--out` 按插件 ID 命名各自的文件夹；新的 `windowed-list.js` 让长列表每次显示 30 行；端到端测试环境新增与 TeamHub 当前结构一致的测试库、从旧版本升级用的 `--from <ref>`、本地的 GitHub API 替身和八个场景（[测试指南](docs/testing.md)）。
+
+#### Orbit Identity
+
+- 修复：存储事件和 Git 头变化再次即时刷新日志，队友的记录在一秒内出现，不再等 60 秒轮询（一个重名的 `storeChanged` 方法曾让它们失效）。
+- 启动更快：首次读取日志等到布局就绪；窗口获得焦点时只读取 Git 身份；距上次刷新不到两秒的写入不再额外刷新；成员列表每个日志版本只算一次；提及装饰只观察属性区和笔记标题；Orbit Notify 运行时备用提醒计数不再计算。
+- 所有 Identity 写入者使用同一种规范的 front matter 形式（即 Obsidian 自己的写法，`properties.plan`、`serialize`），`created` 排在 `updated` 之后，黄金用例与 TeamHub 工具共用。
+- 新增：规范全部文档属性（`document.normalizeAll`），由维护者以一次提交应用；`api.properties.plan(text, { path })` 供 Orbit Sync 使用；维护者的设备把缺少的属性类型补进 `.obsidian/types.json`。
+- 新增：重建缓存并清理（`maintenance.status`、`maintenance.clean`），以及供维护者使用的 `history.compact`。
+- 审阅的一步把属性和横幅一次写入；定位辅助函数接受定位选项（`newLeaf`、`leaf`）。
+- 新增：负责人与权限：维护者在 `<Tools>/obsidian/access.json` 中设置文件夹的负责人、编辑者和职责；成员没有编辑权限的笔记显示负责人和“申请编辑”，启用后为只读；按编辑会话显示历史；实时块 ` ```orbit-access `；`api.access` 和 `access.*` 请求。
+- 新增：新手指南（新成员自动看到一次）和命令“打开新手指南”；团队设置 `guidePage`。
+- 变更：任务和提及的提醒采用统一的“与我相关”定义；“其他”领先的投票请发起人决定，宽限期内不发送提醒；被搁置的笔记在状态栏中指出；新增请求 `board.layout.get`、`board.layout.set`；新增属性 `orbit_related`、`orbit_published`，排在顺序末尾。
+
+#### Orbit Board
+
+- 看板的“与我相关”对任务和提及采用 `relevance.js`，审阅、决策和讨论各有明确规则；已转为任务或已关联的提及不再出现在“提及”页；**含 @all**（按设备保存）可加入面向所有人的提及。
+- 看板列表每次显示 30 行（`windowed-list.js`），折叠的提及分组在第一次展开时才生成，页签只在其数据或视图变化时重绘（每个数据版本只读取一次快照）。
+- 配合 Identity 的隔离功能，看板保持可写，并在一行警告中列出无法读取的笔记。
+- 创建和编辑任务时新增“关系”区（父任务、子任务、关联任务、前置任务），“任务”页新增白板布局，位置按设备保存并通过存储区共享。
+
+#### Orbit Decisions
+
+- Decisions 能识别列表项、引用、标注块和 `~~~` 围栏中的决策块；已归档页面中的决策块会让决策保持有效（不按推导归档）。
+- 多选选票在停顿 1.5 秒、离开选项或关闭对话框时只保存一次；保存过程中的点击不再丢失；保存选票时核对被替换的版本。
+- Agent 以 `insert.line: 0` 插入以及斜杠菜单都能识别字节顺序标记后的属性区。
+- 决策卡片只在显示内容变化时重绘；卡片、对话框和列表在每个日志版本共用一份选票、评论和决策列表（`trajectory.js` 的 `journalListing`、`decisionRecords`）。
+- 审阅轨迹和决策变更历史只在自己的记录变化时重新加载，不再随每次日志变化重新加载。
+- Decisions 的打包文件从 `delete-button.js` 取用删除按钮，不再打包评论服务。
+- Decisions 在决策格式 2 下把截止后的宽限期显示为“计票中”（不可投票，结束时刷新），延长最多三次，“其他”领先时由发起人选择结果；格式 1 不变。
+- 变更历史中计算得出的延长最多三次，每一步在宽限期后判定，并显示“计票中”和“「其他」领先，等待发起人决定”。
+
+#### Orbit Comments
+
+- **评论服务增量刷新。** `CommentsService` 每次协作日志变化只列出一次评论和回应，只在笔记、锚点、位置提示或成员名单变化时重新定位讨论，通过 Obsidian 的缓存读取笔记，服务异常期间保留上次的位置，并新增 `document(path)`、`topicsOn(path)` 和 `index()`。
+- **移动的段落保留锚点。** `resolveAnchor` 不再让旧位置前后文字相接的点胜过在别处原样找到的引用。
+- **位置提示文件更少。** 已存依据能重现的提示会被删除而不是重写；只确认偏移时保留 `at`；`at` 晚于该讨论最新的提示；任何设备都会删除早于最新手动选定范围的提示、已解决或已打包讨论的提示（检查时不载入包），以及设备记录中已不存在的设备留下的旧提示。提示的设备 ID 改为取自 Identity 的设备 ID。
+- **更小的打包和纯函数主题工具。** `deleteButton` 移到 `delete-button.js`，主题工具移到 `comment-topics.js`（原处仍导出）；`discussion.js` 不再引入评论服务。移除了 `panel` 占位、`maxVisible` 和 `onOpen` 选项以及 `startReattach`。
+- **讨论开销更小。** 输入框在首次使用时才创建，讨论只因自身的评论和回应重绘，事件刷新合并处理，长评论的折叠一次排版完成。
+- **渲染的 Markdown 不再闪空。** `liveMarkdown` 在下一次渲染发布前保留当前内容。
+
+#### Orbit Notify
+
+- **团队动态。** Notify（使用 `git-history.js` 的 `markdownLog`）在打开视图时只读取一次 Markdown 改动的 Git 记录，不写入；上次访问保存在账号状态中（`visit:head`、`visit:at`，永不过期）。
+- **收件箱。** 各栏随滚动加载，点击会落到卡片所说的位置，每台设备可以选择通知在哪里打开，每次同步的开销更小（见 [Orbit Notify 的更新日志](../orbit-notify/CHANGELOG.zh-CN.md)）。
+
+#### Orbit Sync
+
+- **拉取不再和打开的编辑器抢写。** 每次拉取之后，合并被替换的版本、拉取到的版本以及编辑器当前和期间保存过的内容，并通过编辑器写入；重叠处保留输入并写入冲突记录。
+- **大量删除要等确认。** 一次删除超过 100 个已跟踪的文件且内容没有在同一次修改中再出现时，要等用户确认或恢复；`sync.deletions`。
+- **私有文件夹和符号链接从不提交**，无论忽略规则怎么写。
+- **远程历史被改写、上游被改指向别处、暂存区有未合并的文件时周期会停下**，并各有说明；残留的锁文件要求没有 Git 进程在运行，也可以是引用上的锁；会修改仓库的本地命令不再有超时中断。
+- **更稳妥的合并。** 同一行两处修改的间隔规则、围栏代码块只按行合并、重复的属性键、相同的新增行只出现一次、带引号的列表项。
+- **Obsidian Git 不会和它同时运行**；无法加载的插件更新会回退到上一版构建。
+- **按非合并提交判断信任**；无法确定账号的设备只暂留修改。
+- **更快。** 先推送、周期结束后再应用团队设置、空闲间隔逐步变长、从文件读取引用、每天一次维护和提交图，暂留的文件、输入、合并和重新加载检查的开销更小。
+- **`.gitignore` 区块以 `<配置文件夹>/*` 开头**，丢了 END 行时会被修复；共享的配置文件只有一份清单。
+- **`sync.cleanup` 和命令「清理同步的本机文件」**；没有结束时间、已超过一天的暂停会提醒。
+- **白板位置和 Split View 的历史** 和其他存储状态一样合并提交，并且从不产生冲突记录：每台设备的文件以那台设备的版本为准。
+- **语言文件。** Orbit Sync 的保护规则和私有文件夹文案从 `orbit-sync/src/protection.js` 移到 `locales/sync.js`。
+
+#### Orbit Split View
+
+- Orbit Split View 在每一栏最近选中的文件夹中新建笔记和文件夹（焦点在某一栏时，通过 Obsidian 自带命令、Templater、白板和 Base 新建也一样），成员新建的项目不会落在仓库根目录或受保护路径中；栏中没有唯一文件夹时弹出文件夹选择框。
+- 在 `.split-explorer` 受保护或规则为团队设置的成员设备上，Orbit Split View 不再写会被 Orbit Sync 撤回的规则行；日志和 Agent 文档在每台设备上都通过笔记标签设置。
+- Orbit Split View 的历史移入协作存储（`log/explorer/`），每台设备保留三个月，并减少重命名记录；从未使用过智能体栏的设备默认收起它；任何列表都不显示的文件的仓库事件不再触发重新分类或排序。
+- Orbit Split View 在上栏和中栏新增“待审阅”开关，在原处列出与 Board 审阅页签计数一致、等你处理的日志和 Agent 文档，显示数量，并提供命令“显示待我审阅的页面”。
+- Orbit Split View 在新建、移动、重命名和删除前先询问 Orbit Identity 的文件夹负责人与权限，右键菜单提供“负责人与权限…”和“打开项目工作区”，在文件夹那一行的提示中显示负责人，并按标准顺序写入新属性。
+
+#### Diagrams
+
+- Diagrams 的团队设置遵循 Orbit Sync 的 `policy: keys`；使用 Pele 时全尺寸按钮由每次绘制添加，不再监视整个页面；Mermaid 图表的排布减少了重排；文件夹图不再一直空白，Mermaid 下弹出窗口中的热力图也能绘制。
+
+#### Orbit Cards
+
+- Tweet Card 改名为 Orbit Cards，并纳入套件构建（源码在 `tweet-card/src/`，打包为 `main.js`）；插件 ID、设置和 X 卡片保持不变。
+- 标题为 "card" 的链接可显示为 GitHub Issue、PR、仓库和提交卡片（启用 Orbit Projects 时由它提供）以及其他 https 网页卡片；粘贴网址时生成短链接，在空行粘贴时成为卡片链接；每张卡片的菜单都能把它切换回链接。
+- 只在卡片接近可见区域时请求，网页只请求公开的 https 地址；新增仅限本设备的开关可停止所有请求；卡片缓存从 `data.json` 移到独立的 `cache.json`；减少重复获取和重绘。
+
+#### Orbit Projects
+
+- 新插件 Orbit Projects 把项目文件夹绑定到 GitHub 仓库（`Tools/obsidian/projects.json`，由维护者维护）：成员在项目视图中查看议题和拉取请求，内容来自 GitHub 的 HTML 并只保留文字，用自己的 GitHub 账号审阅，并把最终页面以拉取请求发布；GitHub 的内容不会写入库（[套件中的 Orbit Projects](CONTRACT.md#orbit-projects-in-the-suite)）。
+
+### 截至开发版 0.1.0-dev.4
 
 - **仓库结构（TeamHub 重组）。** 成员文件夹无论在哪里都按绑定找到，缺少时由 Identity 的 `memberRoot` 和 `weeklyFolder` 决定位置；任何 `<别名> (@<账号>)` 文件夹中的成员任务列表和个人看板都能识别；看板的 `projectRoot` 取代固定的 `项目`（[member folder layout](CONTRACT.md#identity-and-member-controls)，英文）。
 - **新的在前与任务时间（Feature 8）。** 成员任务元数据新增 `createdAt`、`createdBy`、`updatedAt` 和 `updatedBy`（旧版本保留但不读取）；新任务块和状态变更放在所在分组的最上方；桥接接口的默认顺序值为 `−Date.now()`；`workspace.query` 新的在前；看板“任务”页的排序 `created`（最新在前）成为默认值，决策列表和备用提醒也是新的在前（[Member task documents](CONTRACT.md#member-task-documents)，英文）。

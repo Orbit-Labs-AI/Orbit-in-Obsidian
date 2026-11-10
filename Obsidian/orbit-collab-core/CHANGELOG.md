@@ -3,7 +3,124 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development build 0.1.0-dev.4). Admins get every admin permission without waiting for members' updates, and Orbit Identity gains a text width slider. Development build 0.1.0-dev.4 adds diagnostics and a store catalog that agents can read, does less work while idle, and guards the folders that only maintainers change.
+Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development build 0.1.0-dev.4). Admins get every admin permission without waiting for members' updates, and Orbit Identity gains a text width slider. Development build 0.1.0-dev.4 adds diagnostics and a store catalog that agents can read, does less work while idle, and guards the folders that only maintainers change. Development build 0.1.0-dev.5 adds Orbit Projects, which binds project folders to GitHub repositories, renames Tweet Card to Orbit Cards and builds it with the suite, and brings folder owners and permissions, a getting started guide, a team activity board, task relations with a whiteboard, the quarantine of a note that cannot be indexed, and less work per sync, scan and redraw.
+
+### Development build 0.1.0-dev.5
+
+#### Shared core
+
+- **A journal that loads from a device-local cache.** The parsed journal files of each store folder are kept in `<config>/plugins/orbit-identity/journal-cache/`, one file per folder (a month of events is one file that is rewritten only when that month changes). A start reads no file whose size and modification time are unchanged; cached values pass the same checks as files, a damaged cache is ignored, and about 15 s after the start every cached file is read once more in the background and compared. `Journal.resetCache()` removes the cache and reads everything again; `Journal.dispose()` stops the background work.
+- **Fewer file operations per load and per write.** A folder is listed with one directory read instead of a stat per entry, new and changed files are read 32 at a time, the physical-path check runs per folder (a symbolic link is still checked on its own), a file the index has not seen keeps the adapter's stat so it is not read twice, a load that finds nothing changed keeps `revision()`, and the event that `mutate` wrote joins the load before it instead of a second listing.
+- **Shared frozen copies.** `list()` and `get()` hand every caller the same frozen copy of a record until the record changes, instead of a deep copy per call.
+- **Bounded diagnostics.** Per flush only the three slowest perf records of an event are written and the rest is counted in `perf.summary`; a month file takes perf records up to 3 MiB and errors up to 4 MiB; a device removes its own files of months that ended over three months ago; a perf record that spans a sleep of the device is dropped.
+- **Diagnostics redact credentials.** The user part of a URL becomes `<credentials>` and a GitHub token `<token>` before a record is kept, so a Git error message cannot carry a token into the shared log.
+- **Document lifecycle records only where Git does not tell.** Identity records only the move of a deleted page whose `orbit_document_id` lives on elsewhere; deletions, restorations and moves of identical files are derived from Git and no longer written, so a bulk deletion writes nothing. Existing records are still read, 32 at a time.
+- **Account state.** A failed write is tried again by itself; `forever` names keys and prefixes that never expire and are never trimmed; a write merges only the keys it touched and a device does not read its own file back.
+- **Vote results under decision format 2.** A deadline settles after a two-minute grace period (`counting`), a vote steps at most three times and then waits for its owner, and `Other` never wins as one answer. Format 1 is unchanged.
+- **Store places.** `explorer` (Orbit Split View's history) and `boards` (whiteboard positions) join the store layout and the catalog.
+- **One bad note no longer freezes the Board.** A note that cannot be indexed (conflict markers, an invalid date, an oversized file, a duplicated task ID) is set aside alone: its last good items stay, `workspace.quarantined()` names it, and only that note refuses writes.
+- **Scans that change nothing cost nothing.** `workspace.revision` rises, and `orbit-workspace:changed` fires, only when records, documents or diagnostics changed; a scan copies no record; `workspace.has(id)` and `workspace.recordsRevision` are new.
+- **"Related to me" has one definition.** `relevance.js`; records carry `ownMentions` and `broadcast`; `@name.md` is no longer a mention; `workspace.query` with `member` uses the same rule.
+- **The shared index files are no longer read.** Archived and deleted IDs come from the history records; the device-local snapshot keeps only what the baseline needs; a new device records nothing on its first scan.
+- **Task history stays small.** Long recorded text is stored as a digest, records are compact JSON, intents carry only the patch, and `workspace.compactHistory({dryRun})` rewrites the old records into packs once.
+- **Member task files roll over.** Closed tasks untouched for 30 days move, with their subtasks, into `已完成任务 <YYYY> Q<n>.md` beside the task file; reopening a task brings it back.
+- **`document.create` respects the note's kind.** Agent files get dates only, never people fields.
+- **Related tasks and subtasks at creation.** Tasks store `related` (`orbit_related` on document tasks) and every record carries `relatedIds`; `task.create` accepts `children` and reports each child; relation checks apply to the edges a write adds, so a task with an old cycle stays editable.
+- **Whiteboard positions.** `board-layout.js`, `workspace.boardLayout()` and `setBoardLayout()`, one positions file per device under `state/boards/default/`, and the event `orbit-board-layout:changed`.
+- **Canonical front matter from Board's writes.** Member task pages, period pages, store pages, `document.create` and property patches write the canonical form of `properties.js`.
+- **History packs are read without a loose folder.** A compaction leaves one `history-compacted` record, so older builds keep reading the packs.
+- **Task relations module.** New core module `task-graph.js` (relation edges, new-edge checks, cycle edges, layered layout) for Board's relations and whiteboard.
+- **Navigation (`reveal.js`).** `newLeaf` takes a mode (`reuse`, `current`, `tab`, `split`, `window`); deferred background tabs are reused; folded headings and collapsed callouts around the target open; the scroll is checked again a frame later; `clickMode` and `openPlace` added.
+- **Change highlights (`changes.js`).** `revealChange` opens at the changed passage as the note reads now, takes `path` (a moved note), `newLeaf` and a caller's `git` reader, and resolves `false` when no changed line is left.
+- **Git reads (`git-history.js`).** Kept answers for a long-lived reader (`remember`), path-limited `log`, `graph` for reachability without Git calls per pair, and `folderHistory` for many files in one walk.
+- **Activity analysis (`activity.js`).** A batch of journal events only diffs the event folders; the mention line text function is now `mentionText`.
+- **Delivery (`notifications.js`).** A refresh copies only the reader's bucket, a save validates and copies once, and the unused `setRead`, `markRead`, `markUnread` and `markAllRead` are removed.
+- **Excerpts.** `excerpt.js` exports `lineStarts` and `lineAt`, shared by navigation, the activity feed and Notify's excerpts.
+- **Field controls.** `pickers.js` drops the unused `relationList` and `dateTimeField` and exports one `PRIORITY_TONES`; the date picker reads 周天 as Sunday; the Bases view reports assignment errors and checks the assignees it started from.
+- **Build and test harness.** `build.mjs` bundles every plugin that has a `src/plugin.js`, now also Orbit Projects and Orbit Cards, and `--out` names each folder after the plugin's ID; the new `windowed-list.js` draws long lists 30 rows at a time; the end-to-end harness gains a fixture in TeamHub's current shape, `--from <ref>` for the upgrade from an older build, a local stand-in for the GitHub API and eight scenarios ([testing guide](docs/testing.md)).
+
+#### Orbit Identity
+
+- Fixed: store events and Git head moves refresh the journal again, so teammates' records appear within a second instead of after the 60 s poll (a duplicate `storeChanged` method had disabled them).
+- Faster start: the first journal load waits for layout-ready; a window focus reads only the Git identity; writes skip a refresh younger than two seconds; the member list is computed once per journal revision; mention decorations watch only Properties and note headers; the fallback reminder count is idle while Orbit Notify runs.
+- One canonical front matter form, Obsidian's own, for every Identity writer (`properties.plan`, `serialize`), with `created` after `updated` and golden cases shared with TeamHub's tools.
+- New: 规范全部文档属性 (`document.normalizeAll`), applied by maintainers in one commit; `api.properties.plan(text, { path })` for Orbit Sync; maintainers' devices add missing property types to `.obsidian/types.json`.
+- New: 重建缓存并清理 (`maintenance.status`, `maintenance.clean`) and `history.compact` for maintainers.
+- A review step writes its properties and banner in one write; reveal helpers take reveal options (`newLeaf`, `leaf`).
+- New: owners and permissions: maintainers set folder owners, editors and duties in `<Tools>/obsidian/access.json`; notes a member may not edit show who is in charge and 申请编辑, read-only once enforced; history of editing sessions; live block ` ```orbit-access `; `api.access` and `access.*` requests.
+- New: the getting started guide, shown once to new members, and the command 打开新手指南; team setting `guidePage`.
+- Changed: reminders of tasks and mentions use the one definition of "related to me"; votes that Other leads ask the owner to decide and the grace period announces nothing; quarantined notes show in the status bar; requests `board.layout.get` and `board.layout.set`; new property keys `orbit_related` and `orbit_published` at the end of the order.
+
+#### Orbit Board
+
+- Board's "Related to me" uses `relevance.js` for tasks and mentions, with precise rules for Reviews, Decisions and Posts; converted and linked mentions leave the Mentions tab; **Include @all** (per device) adds broadcast mentions.
+- Board lists draw 30 rows at a time (`windowed-list.js`), folded Mentions groups build on first open, and a tab redraws only when its data or view changed (one snapshot per data revision).
+- With Identity's quarantine, Board stays writable and names the unreadable notes in one warning line.
+- A Relations section when creating and editing tasks (parent, subtasks, related tasks, prerequisites) and a whiteboard layout of the Tasks tab with per-device positions shared through the store.
+
+#### Orbit Decisions
+
+- Decisions finds decision blocks in list items, quotes, callouts and `~~~` fences, and a block in an archived page keeps its decision live (no derived archive).
+- A multiple-choice ballot saves once after a 1.5-second pause, on leaving the options or on closing the dialog; clicks during a save are no longer lost; ballot saves name the revision they replace.
+- Agent inserts with `insert.line: 0` and the slash menu recognize front matter after a byte order mark.
+- Decision cards redraw only when what they show changed; cards, the dialog and lists share one listing of ballots, comments and decisions per journal revision (`trajectory.js` `journalListing`, `decisionRecords`).
+- Review trajectories and decision change histories reload only when their own records change, not on every journal change.
+- The Decisions bundle takes the delete button from `delete-button.js` and no longer bundles the comment service.
+- Decisions shows decision format 2's grace period after a deadline as Counting (no vote, refresh when it ends), stops extensions after three, and lets the owner choose the result when Other leads; format 1 is unchanged.
+- Change histories cap computed extensions at three, read each step after its grace period and show Counting and "Other leads, waiting for the owner".
+
+#### Orbit Comments
+
+- **Comment service is incremental.** `CommentsService` lists comments and reactions once per journal revision, resolves a thread again only when its note, anchor, hints or roster changed, reads notes through Obsidian's cache, keeps the last places while unhealthy, and offers `document(path)`, `topicsOn(path)` and `index()`.
+- **Moved paragraphs keep their anchors.** `resolveAnchor` never lets the meeting point of a passage's old neighbours beat the quote found verbatim elsewhere.
+- **Fewer position-hint files.** Hints that the stored bases reproduce are removed rather than rewritten, an offsets-only confirmation keeps `at`, `at` is stamped after the thread's newest hint, and any device removes hints older than the newest hand-chosen one, hints of resolved or packed threads (never thawed for the check) and old hints of devices no device record names. Hint device IDs derive from Identity's device ID.
+- **Smaller bundles and pure topic helpers.** `deleteButton` moved to `delete-button.js` and the topic helpers to `comment-topics.js` (both still exported where they were); `discussion.js` no longer pulls in the comment service. Removed: the `panel` shim, the `maxVisible` and `onOpen` options and `startReattach`.
+- **Discussions cost less.** The composer is built on first use, a thread redraws only for its own comments and reactions, event refreshes are coalesced and long comments are clamped in one layout pass.
+- **Rendered Markdown no longer flashes empty.** `liveMarkdown` keeps the current render until the next one is published.
+
+#### Orbit Notify
+
+- **Team activity board.** Notify (with `git-history.js` `markdownLog`) reads Markdown changes from Git once, read-only, when the view opens; the last visit is kept in account state (`visit:head`, `visit:at`, never expiring).
+- **Inbox.** Panes load as you scroll, a click lands where the card says, a device setting chooses where notifications open, and each sync costs less (see [Orbit Notify's changelog](../orbit-notify/CHANGELOG.md)).
+
+#### Orbit Sync
+
+- **A pull no longer races the open editor.** After each pull the replaced version, the pulled version and what the editor holds or saved meanwhile are merged and written through the editor; an overlap keeps the typing and writes a conflict record.
+- **Mass deletions wait.** More than 100 deleted tracked files whose content does not reappear in the same change are held until the person confirms or restores them; `sync.deletions`.
+- **The private folder and symbolic links are never committed**, whatever the ignore rules say.
+- **A rewritten remote history, a repointed upstream and unmerged index entries stop the cycle** with their own messages; a stale lock needs no running Git process and may be a ref lock; local commands that change the repository have no kill timeout.
+- **Safer merges.** An anchor rule for two edits on one line, line-only merging inside fenced code blocks, repeated front matter keys, identical insertions once, quoted flow-list items.
+- **Obsidian Git cannot run beside it**, and a plugin update that does not load is rolled back to its previous build.
+- **Trust by non-merge commits**; a device whose account cannot be found only holds changes.
+- **Faster.** Push first, apply team settings after the cycle, a growing idle interval, refs from files, maintenance and a commit graph once a day, cheaper held paths, typing, merges and reload checks.
+- **The `.gitignore` block starts with `<config folder>/*`** and is repaired when its END line is lost; one list of shared configuration files.
+- **`sync.cleanup` and the command 「清理同步的本机文件」**; a warning for a pause without an end that is older than a day.
+- **Whiteboard positions and Split View's history** are batched like other store state and never raise a conflict record: each device's own file follows that device.
+- **Locales.** The protection and private-folder texts of Orbit Sync moved from `orbit-sync/src/protection.js` into `locales/sync.js`.
+
+#### Orbit Split View
+
+- Orbit Split View creates new notes and folders in the folder chosen last in each pane (also through Obsidian's commands, Templater, canvases and bases while a pane has the focus), never at the vault root or in a protected path for members, and offers a folder picker where a pane has no single folder.
+- On members' devices where `.split-explorer` is protected or rules are team settings, Orbit Split View no longer writes rule lines that Orbit Sync undoes; logs and agent docs are set by note tags on every device.
+- Orbit Split View's history moves into the collaboration store (`log/explorer/`), keeps three months per device and records fewer renames; the Agent pane starts folded on devices that never used it; vault events for files no list shows no longer reclassify or sort the lists.
+- Orbit Split View adds a 待审阅 (To review) switch to the upper and middle panes that lists, in place, the logs and agent docs that wait for you as Board's Reviews tab counts them, with a count and the command Show the pages waiting for my review.
+- Orbit Split View asks Orbit Identity's folder owners and permissions before creating, moving, renaming or deleting, offers Owners and permissions… and Open the project workspace in the menus, shows folder owners in row tooltips and writes new properties in the canonical order.
+
+#### Diagrams
+
+- Diagrams follows Orbit Sync's `policy: keys` for team settings, adds its full-size button from each Pele drawing instead of a page-wide observer, and lays out Mermaid diagrams with fewer reflows; folder maps no longer stay blank and Mermaid heatmaps draw in popout windows.
+
+#### Orbit Cards
+
+- Tweet Card is renamed Orbit Cards and moves into the suite build (`tweet-card/src/`, bundled into `main.js`); its ID, settings and X cards are unchanged.
+- Links titled "card" show as cards for GitHub issues, pull requests, repositories and commits (through Orbit Projects when it is enabled) and for other https pages; a pasted URL becomes a short link, a card link on an empty line; each card's menu switches it back to a link.
+- Requests only near the view and only to public https hosts for web pages; a device-only switch stops all requests; the card cache moves from `data.json` to its own `cache.json`; fewer repeated fetches and less redrawing.
+
+#### Orbit Projects
+
+- New plugin Orbit Projects binds project folders to GitHub repositories (`Tools/obsidian/projects.json`, maintainers): members see issues and pull requests in a projects view, read them from GitHub's HTML reduced to text, review with their own GitHub account, and publish final pages as pull requests; nothing from GitHub is written into the vault ([Orbit Projects in the suite](CONTRACT.md#orbit-projects-in-the-suite)).
+
+### Up to development build 0.1.0-dev.4
 
 - **Vault layout (TeamHub restructure).** Member folders are found by their bindings wherever they sit, and Identity's `memberRoot` and `weeklyFolder` place missing ones; member task lists and boards are recognized in any `<alias> (@<login>)` folder; Board's `projectRoot` replaces the fixed `项目` ([member folder layout](CONTRACT.md#identity-and-member-controls)).
 - **Newest first and task times (Feature 8).** Member task metadata gains `createdAt`, `createdBy`, `updatedAt` and `updatedBy` (older builds keep them unread); new blocks and status moves go to the top of their section; the bridge's default rank is `−Date.now()`; `workspace.query` lists newest first; Board's Tasks sort `created` (Newest first) is the default, and Decisions and the fallback reminders list newer items first ([Member task documents](CONTRACT.md#member-task-documents)).

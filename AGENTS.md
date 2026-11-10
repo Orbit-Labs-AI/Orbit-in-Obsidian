@@ -31,10 +31,11 @@ working-tree changes.
   small pull requests made of focused commits, merged with merge commits.
 - Use independent long-lived branches: `translator`,
   `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, and
-  `orbit-collab` (the Orbit collaboration suite: its core and nine plugins, Split
-  Explorer included from suite 0.0.3, Diagrams from suite 0.0.5 and Tweet Card
-  from suite 0.0.6; their former `split-explorer`, `diagrams` and `tweet-card`
-  branches were deleted on 2026-10-29). Keep exactly these long-lived branches and
+  `orbit-collab` (the Orbit collaboration suite: its core and ten plugins, Split
+  Explorer included from suite 0.0.3, Diagrams from suite 0.0.5, Tweet Card
+  (renamed Orbit Cards in the 0.1.0 development builds) from suite 0.0.6 and
+  Orbit Projects from the 0.1.0 development builds; the former `split-explorer`,
+  `diagrams` and `tweet-card` branches were deleted on 2026-10-29). Keep exactly these long-lived branches and
   delete a short-lived branch once it is merged into `main`. Commit focused
   improvements frequently; never mix unpublished
   changes from different tools. Only tested version-release PRs enter `main`.
@@ -79,7 +80,7 @@ working-tree changes.
 - For the Orbit collaboration suite: `pnpm --dir Obsidian/orbit-collab-core test`
   (includes `build.mjs --check`), `node --test Obsidian/orbit-notify/test/*.test.cjs`
   and the `npm test` of Split Explorer (`Obsidian/split-explorer`), Diagrams
-  (`Obsidian/diagrams`) and Tweet Card (`Obsidian/tweet-card`); end-to-end scenarios run only in the isolated
+  (`Obsidian/diagrams`) and Orbit Cards (`Obsidian/tweet-card`); end-to-end scenarios run only in the isolated
   harness described in `Obsidian/orbit-collab-core/docs/testing.md`.
 - For Rich Markdown: `cd Pi/rich-markdown && npm ci --ignore-scripts --legacy-peer-deps && npm run check && npm test && npm audit --omit=dev`.
   Full tests require macOS/Linux and the selected Pi SDK's own TUI. Check Pi

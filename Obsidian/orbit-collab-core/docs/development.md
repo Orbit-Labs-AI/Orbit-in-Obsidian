@@ -1,11 +1,14 @@
 # Orbit collaboration suite: development conventions
 
 How the suite is developed, debugged, fixed and upgraded. These rules apply to every agent and person who changes the
-shared core (`Obsidian/orbit-collab-core`) or a suite plugin: Orbit Identity, Board, Decisions, Comments, Notify, Sync,
-from suite 0.0.3 Split Explorer (`Obsidian/split-explorer`), from suite 0.0.5 Diagrams (`Obsidian/diagrams`) and, from
-suite 0.0.6, Tweet Card (`Obsidian/tweet-card`). The `main.js` of Split Explorer, Diagrams and Tweet Card is their source;
-`build.mjs` does not bundle them. The [testing guide](testing.md) covers the isolated
-end-to-end harness; the [release workflow](../../../docs/releases.md) covers versions and publication.
+shared core (`Obsidian/orbit-collab-core`) or one of the ten suite plugins: Orbit Identity, Board, Decisions, Comments,
+Notify, Sync, from suite 0.0.3 Orbit Split View (`Obsidian/split-explorer`, called Split Explorer before 0.1.0), from
+suite 0.0.5 Diagrams (`Obsidian/diagrams`), from suite 0.0.6 Orbit Cards (`Obsidian/tweet-card`, plugin ID
+`orbit-tweet-card`, called Tweet Card up to 0.0.5) and, from the 0.1.0 development builds, Orbit Projects
+(`Obsidian/orbit-projects`). `build.mjs` bundles every plugin that has a `src/plugin.js`: the first six and, from
+0.1.0-dev.5, Orbit Projects and Orbit Cards. Only Orbit Split View and Diagrams keep a hand-written `main.js`, which is
+their source. The [testing guide](testing.md) covers the isolated end-to-end harness; the
+[release workflow](../../../docs/releases.md) covers versions and publication.
 
 ## Why these rules exist
 
@@ -33,8 +36,12 @@ are the authority for where a TeamHub page lives and what shape it has.
    moved to [layout 2](../CONTRACT.md#store-layouts) on 2026-10-29), device records in `collaboration/state/devices/`,
    [diagnostics](../CONTRACT.md#diagnostics) in `collaboration/log/diagnostics/<YYYY-MM>/` (from 0.1.0-dev.4), the
    [store catalog](../CONTRACT.md#store-catalog) `collaboration/catalog.json`, and the shared settings in
-   `Tools/obsidian/` (`tools/obsidian/` before TeamHub's 2026-11-09 restructure). After stage 2 of that restructure the
-   store root is `Collaboration/`; code accepts either spelling. Never write to TeamHub to reproduce a problem; reproduce
+   `Tools/obsidian/` (`tools/obsidian/` before TeamHub's 2026-11-09 restructure). From 0.1.0-dev.5 Orbit Split View's
+   change history is in `collaboration/log/explorer/<YYYY-MM>/` (`.split-explorer-history/` before), whiteboard
+   positions are in `collaboration/state/boards/`, and the folder owners and project bindings are in
+   `Tools/obsidian/access.json` and `Tools/obsidian/projects.json`; the shared index snapshots in
+   `collaboration/state/index/` are no longer read. After stage 2 of that restructure the store root is
+   `Collaboration/`; code accepts either spelling. Never write to TeamHub to reproduce a problem; reproduce
    it in the e2e environment.
 3. **Contracts first.** Before parallel work, the planner fixes the shared contracts in code (core modules, record
    formats, API names) and writes one brief. Workers own disjoint files; nobody edits another worker's files.
@@ -73,8 +80,10 @@ are the authority for where a TeamHub page lives and what shape it has.
   `Agent/collaboration/devices/` in layout 1) shows the new build.
 - Migrations run once per device and account, keep the old data in place and never notify about old items.
 - Shared state that several devices of one account write lives in per-device files (`accounts/`, `anchors/`, `devices/`,
-  `log/diagnostics/`), never in one file that two devices rewrite. Derived files must never raise conflict to-dos. State
-  that only one device needs stays on that device (Identity's index snapshot and history cache from 0.1.0), never in Git.
+  `log/diagnostics/` and, from 0.1.0-dev.5, `state/boards/` and `log/explorer/`), never in one file that two devices
+  rewrite. Derived files must never raise conflict to-dos. State that only one device needs stays on that device
+  (Identity's index snapshot and history cache from 0.1.0, the journal cache from 0.1.0-dev.5, Orbit Cards' and Orbit
+  Projects' caches), never in Git.
 - Paths that people may rename take any spelling: agent folders through `vault-paths.js`, the store root through
   `store-layout.js` ([agent folder names](../CONTRACT.md#agent-folder-names)). Never compare such a path's first segment
   exactly, and never rename a team folder from code.
@@ -109,12 +118,16 @@ are the authority for where a TeamHub page lives and what shape it has.
 ## Testing rules
 
 - Offline suites: `pnpm --dir Obsidian/orbit-collab-core test` (it runs `build.mjs --check`), `node --test
-  Obsidian/orbit-notify/test/*.test.cjs`, `cd Obsidian/split-explorer && npm test`, `cd Obsidian/diagrams && npm test`, `cd Obsidian/tweet-card && npm test`, `node --test
-  scripts/release-policy.test.mjs`. Add tests only on the maintainer's request; update existing tests when behavior
-  changes on purpose.
+  Obsidian/orbit-notify/test/*.test.cjs`, `cd Obsidian/split-explorer && npm test`, `cd Obsidian/diagrams && npm test`,
+  `cd Obsidian/tweet-card && npm test`, `node --test scripts/release-policy.test.mjs`. Orbit Projects has no offline
+  suite; `cd Obsidian/orbit-projects && npm run check` checks its syntax. Add tests only on the maintainer's request;
+  update existing tests when behavior changes on purpose.
 - End-to-end checks run only in the isolated harness: its own temporary Git remote, device clones, Obsidian HOME,
-  `--user-data-dir`, `--use-mock-keychain` and debug port. Run each scenario once per round, after integration; do not
-  repeat a full pass after small changes.
+  `--user-data-dir`, `--use-mock-keychain` and debug port, and for Orbit Projects a local stand-in for the GitHub API on
+  `127.0.0.1`; never a real GitHub repository, account or token. Each scenario runs in the fixture it was written for
+  (`--fixture classic` or `--fixture teamhub`, the vault in TeamHub's current shape), and the `upgrade` scenario with
+  `--from <the previous build's commit>`. Run each scenario once per round, after integration; do not repeat a full
+  pass after small changes.
 - Never open `obsidian://` URLs for unknown folders, never use the user's running Obsidian or its CLI socket for tests,
   and confirm after every run that the test instances exited.
 
@@ -124,9 +137,12 @@ On the maintainer's device, with the TeamHub rules (`Guides/04-git-sync.md`, the
 
 1. Build from a committed state of `orbit-collab`, run the checks and record the commit.
 2. Pause Orbit Sync (`sync.pause`), wait until it reports `paused`, and check that no `.git/index.lock` exists.
-3. Copy each plugin's `main.js`, `manifest.json` and `styles.css` into `.obsidian/plugins/<id>/`; update
-   `Tools/obsidian/collaboration-plugins.json` (its `suite` entry from the release policy's `suite` object, the source
-   commit and the hashes) and shared settings in `Tools/obsidian/` (`tools/obsidian/` before TeamHub's restructure).
+3. Copy each plugin's `main.js`, `manifest.json` and `styles.css` into `.obsidian/plugins/<id>/` (Orbit Cards:
+   `orbit-tweet-card/`); update `Tools/obsidian/collaboration-plugins.json` (its `suite` entry from the release policy's
+   `suite` object, the source commit and the hashes) and shared settings in `Tools/obsidian/` (`tools/obsidian/` before
+   TeamHub's restructure). A plugin that the vault did not run before (Orbit Projects from the 0.1.0 development builds)
+   also joins `community-plugins.json`, and its policy joins `sync.json` (Orbit Projects: `policy: shared` with
+   `local: ["source", "openIn", "lastProject"]`, [CONTRACT](../CONTRACT.md#orbit-projects-in-the-suite)).
 4. Commit once with a maintainer as author (`feat(obsidian): install Orbit Collab <suite version>`), resume the sync
    and let it push.
 5. Reload the plugins on this device, then read back: plugin versions, the device record (it must name the suite build

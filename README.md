@@ -17,7 +17,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 | Tool | What it does | Works with | Documentation |
 |---|---|---|---|
 | [Translator](Hooks/translator/) | Write prompts in Chinese and send English to the model; optionally read each answer in Chinese. Original prompts and display translations stay out of model context | Pi, Claude Code | [English](Hooks/translator/README.md) · [简体中文](Hooks/translator/README.zh-CN.md) |
-| [Tweet Card](Obsidian/tweet-card/) | Paste an X post link on its own line and see the post as a card with its text, uncropped media, quoted post, link preview, poll, article or Community Note. Part of the Orbit collaboration suite from 0.0.6 on | Obsidian | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
+| [Orbit Cards](Obsidian/tweet-card/) | Paste a link on its own line and see it as a card: an X post with its text, uncropped media, quoted post, link preview, poll, article or Community Note, and, for links titled "card", GitHub issues, pull requests, repositories and commits and other web pages. Formerly Tweet Card; part of the Orbit collaboration suite from 0.0.6 on | Obsidian | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
 | [Diagrams](Obsidian/diagrams/) | Mermaid diagrams in calm colours read from the current theme, natively in light and dark mode, sized to their space, with a full-size view with zoom and pan and a heatmap diagram type. Part of the Orbit collaboration suite from 0.0.5 on | Obsidian 1.14+ | [English](Obsidian/diagrams/README.md) · [简体中文](Obsidian/diagrams/README.zh-CN.md) |
 | [Orbit Split View](Obsidian/split-explorer/) | Split the file explorer into Human and Agent with the same folders and no new ones, in three sidebar panes, two tiers of top-level folders each chosen by one row of icons and Agent below (formerly Split Explorer); records and AI audits have views of their own, dated names list newest first; notes are sorted by a property, other files and folders by rules; drops move items into the folder under the pointer, archiving keeps the folder path, hidden items such as `.claude` are shown in the Agent section by default, and Git-syncable history undoes every drop and keeps saved restore points. Part of the Orbit collaboration suite from 0.0.3 on | Obsidian (desktop) | [English](Obsidian/split-explorer/README.md) · [简体中文](Obsidian/split-explorer/README.zh-CN.md) |
 | [Orbit Identity](Obsidian/orbit-identity/) | Git identity, aliases and colored mentions, managed member folders, guarded attribution and structural Markdown indexes | Obsidian (desktop) | [English](Obsidian/orbit-identity/README.md) · [简体中文](Obsidian/orbit-identity/README.zh-CN.md) |
@@ -26,6 +26,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 | [Orbit Comments](Obsidian/orbit-comments/) | Sticky-note comments in a margin beside the text with live Markdown/LaTeX, selection comments, member-colored stacked underlines, like/dislike, and the comment service behind Board and Decisions threads | Obsidian + Orbit Identity | [English](Obsidian/orbit-comments/README.md) · [简体中文](Obsidian/orbit-comments/README.zh-CN.md) |
 | [Orbit Notify](Obsidian/orbit-notify/) | Native macOS/Windows banners from read-only Git activity (mentions including `@all`, comments, edits, decision results), Orbit reminders and agent review requests; a two-section inbox, folding, snooze and local deduplication | Obsidian desktop + Orbit Identity | [English](Obsidian/orbit-notify/README.md) · [简体中文](Obsidian/orbit-notify/README.zh-CN.md) |
 | [Orbit Sync](Obsidian/orbit-sync/) | Desktop Git sync for a shared vault: commit, fetch, merge simultaneous edits without conflict markers and push in one cycle, with conflict records and the team's shared plugin settings | Obsidian desktop + Orbit Identity | [English](Obsidian/orbit-sync/README.md) · [简体中文](Obsidian/orbit-sync/README.zh-CN.md) |
+| [Orbit Projects](Obsidian/orbit-projects/) | Project folders of a team vault bound to GitHub repositories: issues and pull requests in Obsidian, reviews with your own GitHub account, and final pages published as pull requests; nothing from GitHub is written into the vault. Part of the Orbit collaboration suite from the 0.1.0 development builds on | Obsidian desktop + Orbit Identity | [English](Obsidian/orbit-projects/README.md) · [简体中文](Obsidian/orbit-projects/README.zh-CN.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | Owner-only WeChat access to Pi, with Pi's configured tools, durable parallel tasks, bidirectional media, quoted follow-ups, shared preferences/goals, bounded task/daily memory, opt-in hourly feedback, scoped reviews, contextual reminders and quiet numbered results | Pi, WeChat ClawBot; macOS service | [English](Gateways/wechat-gateway/README.md) · [简体中文](Gateways/wechat-gateway/README.zh-CN.md) |
 | [Pi Metrics](Pi/pi-metrics/README.md) | Activity TTFT/TPS and a performance-first single-line footer; opt-in child/other-agent observations, native usage and separate Translator receipt subtotals | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
 | [pi-notify](Pi/pi-notify/README.md) | Native macOS banners by default, optional sound/bell, a Pi adapter and the shared native module used by Orbit Notify; OS permissions govern visibility | macOS 12+, Python 3.10+; Pi 1.4.0 verified; desktop JS adapter | [English](Pi/pi-notify/README.md) · [简体中文](Pi/pi-notify/README.zh-CN.md) |
@@ -57,23 +58,25 @@ Then restart your agent and see the [Translator guide](Hooks/translator/README.m
 
 > Isolated does not mean offline: the text being translated is sent to your configured model provider, and originals and translations are stored on your machine in plain text. See [Data and privacy](Hooks/translator/README.md#data-and-privacy).
 
-### Tweet Card
+### Orbit Cards
 
-An Obsidian plugin for notes that cite posts on X. Paste a post link on its own line and it becomes a card, in Live Preview and in Reading view.
+An Obsidian plugin for notes that cite posts and pages, formerly Tweet Card (the plugin ID stays `orbit-tweet-card`). Paste a link on its own line and it becomes a card, in Live Preview and in Reading view.
 
-- **Cards only where you want them.** A link that stands alone becomes a card; links inside sentences, links with their own text and links in code stay ordinary links.
+- **Cards only where you want them.** An X post link that stands alone becomes a card, and so does any link titled `card`; links inside sentences and links in code stay ordinary links, and each card's menu turns it back into a link.
 - **The whole post, uncropped.** Author, text with links, photos, videos and GIFs shown whole in their own proportions, quoted posts, link previews, polls, X Articles and Community Notes.
+- **GitHub and web pages too.** Issues, pull requests, repositories and commits (through Orbit Projects when it is enabled), and other https pages with their title and description. A pasted URL becomes a short link.
 - **Yours to adjust.** A settings page with a live preview controls width, media height, colours, density, language, what each card shows and how much is cached.
-- **Light and local.** No dependencies or build step. Data comes from X's public embed endpoint and is cached only on your device.
+- **Light and local.** No dependencies; the suite's builder bundles its sources from `src/`. Requests go out only for cards near the view, and the cache stays on your device.
 
 Quick start:
 
 ```sh
+node "Orbit Tools/Obsidian/orbit-collab-core/build.mjs"
 cd "Orbit Tools/Obsidian/tweet-card"
 ./install.sh /path/to/vault
 ```
 
-Then turn on **Tweet Card** in **Settings → Community plugins**. In a team vault that runs the Orbit collaboration suite, such as TeamHub, the suite installs and updates it instead. The [Tweet Card guide](Obsidian/tweet-card/README.md) covers usage and settings, and the [changelog](Obsidian/tweet-card/CHANGELOG.md) lists what changed in each version.
+Then turn on **Orbit Cards** in **Settings → Community plugins**. In a team vault that runs the Orbit collaboration suite, such as TeamHub, the suite installs and updates it instead. The [Orbit Cards guide](Obsidian/tweet-card/README.md) covers usage and settings, and the [changelog](Obsidian/tweet-card/CHANGELOG.md) lists what changed in each version.
 
 ### Orbit Split View
 
@@ -100,13 +103,13 @@ Then turn on **Orbit Split View** in **Settings → Community plugins**. The [Or
 
 ### Orbit collaboration plugins
 
-Nine separate plugins work together, six of them on one versioned identity/journal protocol. Identity supplies attribution and reminders, Board supplies coordination, Decisions supplies voting, Comments supplies the comment service and every discussion thread, Notify turns Git activity and the existing inbox into native system banners, Sync commits, merges and pushes the vault through Git and shares the team's configuration, Orbit Split View splits the file explorer into Human and Agent sections, Diagrams draws Mermaid diagrams in the theme's colours, sized to their space, and Tweet Card shows X post links as cards. Git distributes immutable event files and the three built files per plugin. Identity, device bindings and delivery receipts stay on each device; what one GitHub account must see the same everywhere (read marks, archived to-dos, reminder receipts, open tabs) follows the account to each of its devices as account state.
+Ten separate plugins work together, six of them on one versioned identity/journal protocol. Identity supplies attribution and reminders, Board supplies coordination, Decisions supplies voting, Comments supplies the comment service and every discussion thread, Notify turns Git activity and the existing inbox into native system banners, Sync commits, merges and pushes the vault through Git and shares the team's configuration, Orbit Split View splits the file explorer into Human and Agent sections, Diagrams draws Mermaid diagrams in the theme's colours, sized to their space, Orbit Cards (formerly Tweet Card) shows X posts, GitHub items and web pages as cards, and Orbit Projects binds project folders to GitHub repositories. Git distributes immutable event files and the three built files per plugin. Identity, device bindings and delivery receipts stay on each device; what one GitHub account must see the same everywhere (read marks, archived to-dos, reminder receipts, open tabs) follows the account to each of its devices as account state.
 
 Comments shows threads as sticky notes in a margin beside the text, with selection actions without right-click, live Markdown/LaTeX, identity-colored underlines that stack for overlapping authors, and shared like/dislike, replies and resolution across document/task/decision threads. Suggested shortcut: **Mod+Shift+M**. Uncertain source mappings are refused, not guessed. Notify reads Git history without writing it and raises one grouped native banner when other members mention you (including `@all`), comment on or edit your text or pages, reply to you or record a decision result; it also delivers reminders and agent review requests, folds bursts, supports snooze and never falls back to a centered dialog. Permission and Focus settings still govern visibility. Every device of one account shows the same activity history, and a new device loads the last 30 days quietly. While a member is still editing a section, the text syncs within seconds but the notification waits until the edit is finished, and others see "@x is editing" on the note. Plugin settings are team settings shared from the maintainers' devices and applied live, the maintainers' sidebars become the team layout at startup, and conflicts show as one concise card from your side (**Keep mine** · **Use @x's** · **Keep both**). When a release is installed, every member gets an update to-do with a copyable agent prompt. **Acceptance is incomplete:** an isolated Obsidian check passed on 2026-10-20, but visible OS banners, Windows and real two-device sync remain unverified; see the [verification record](docs/orbit-upgrade-verification.md).
 
-All nine plugins default to Simplified Chinese, with English selectable in Identity. New formal tasks preserve their source content and live in personal Markdown documents; permissions are local collaboration guards, not repository ACLs.
+All ten plugins default to Simplified Chinese, with English selectable in Identity. New formal tasks preserve their source content and live in personal Markdown documents; permissions are local collaboration guards, not repository ACLs.
 
-The plugins are released together as the suite **Orbit Collab**, currently [**0.0.5**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.5): Identity, Board and Decisions 0.0.5; Comments, Notify and Sync 0.0.4; Orbit Split View 0.0.6; Diagrams 0.0.2, its eighth plugin. Tweet Card (0.0.4, released on its own until then) joins as the ninth plugin with suite 0.0.6. The suite version and the plugin versions of each release are in [`suite.json`](Obsidian/orbit-collab-core/suite.json); a plugin's version rises only when its shipped files change ([version rules](docs/releases.md#orbit-collab-versions)). This implementation adapts Linear/Notion patterns, not their complete feature sets. Git identity is not authentication, sync is not real-time, and outcomes are explicit owner decisions. See the [shared design, references, build, checks and trust limits](Obsidian/orbit-collab-core/README.md). Build and check without dependency downloads:
+The plugins are released together as the suite **Orbit Collab**, currently [**0.0.5**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.5): Identity, Board and Decisions 0.0.5; Comments, Notify and Sync 0.0.4; Orbit Split View 0.0.6; Diagrams 0.0.2, its eighth plugin. Tweet Card (0.0.4, released on its own until then) joins as the ninth plugin with suite 0.0.6, and the 0.1.0 development builds rename it Orbit Cards and add Orbit Projects as the tenth. The suite version and the plugin versions of each release are in [`suite.json`](Obsidian/orbit-collab-core/suite.json); a plugin's version rises only when its shipped files change ([version rules](docs/releases.md#orbit-collab-versions)). This implementation adapts Linear/Notion patterns, not their complete feature sets. Git identity is not authentication, sync is not real-time, and outcomes are explicit owner decisions. See the [shared design, references, build, checks and trust limits](Obsidian/orbit-collab-core/README.md). Build and check without dependency downloads:
 
 ```sh
 pnpm --dir Obsidian/orbit-collab-core run build
@@ -175,10 +178,11 @@ Orbit Tools/
 │   ├── orbit-comments/          # Margin notes, discussion threads, reactions and source underlines
 │   ├── orbit-notify/            # Git activity, native desktop banners and a notification inbox
 │   ├── orbit-sync/              # Desktop Git sync, merging and shared plugin settings
+│   ├── orbit-projects/          # Orbit Projects: project folders bound to GitHub repositories
 │   ├── orbit-collab-core/       # Shared protocol, builder and offline checks (not a plugin)
 │   ├── diagrams/                # Diagrams (an Orbit Collab plugin): Obsidian plugin, installer and documentation
 │   ├── split-explorer/          # Orbit Split View: Obsidian plugin, installer, documentation and tests
-│   └── tweet-card/              # Tweet Card (an Orbit Collab plugin): Obsidian plugin, installer, documentation and tests
+│   └── tweet-card/              # Orbit Cards, formerly Tweet Card (an Orbit Collab plugin): sources, installer, documentation and tests
 ├── Gateways/
 │   └── wechat-gateway/          # Independent WeChat gateway, tests and guides
 ├── Pi/
@@ -202,7 +206,7 @@ npm run test:all
 
 The tests use local model fixtures and never make paid model calls. Integration tests run the real Pi and Claude Code installed on your machine; when one is missing, its tests are skipped and reported as skipped, not passed. The [testing guide](Hooks/translator/docs/testing.md) covers the full matrix and the results recorded for the current release.
 
-Tweet Card's tests also need Node.js 22.19 or newer; they use synthetic fixtures and never contact X:
+Orbit Cards' tests also need Node.js 22.19 or newer; they load its source modules, use synthetic fixtures and never contact a network:
 
 ```sh
 cd Obsidian/tweet-card
@@ -257,7 +261,7 @@ Repository release-policy tests: `node --test scripts/release-policy.test.mjs`.
 
 ## Branches and releases
 
-Use separate long-lived branches: `translator`, `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, and `orbit-collab` (the nine Orbit collaboration plugins with their core; Orbit Split View is released here from suite 0.0.3 on, Diagrams from suite 0.0.5 on and Tweet Card from suite 0.0.6 on; their former `split-explorer`, `diagrams` and `tweet-card` branches were deleted on 2026-10-29). Delete a short-lived branch once it is merged into `main`. Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
+Use separate long-lived branches: `translator`, `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, and `orbit-collab` (the ten Orbit collaboration plugins with their core; Orbit Split View is released here from suite 0.0.3 on, Diagrams from suite 0.0.5 on, Tweet Card, now Orbit Cards, from suite 0.0.6 on and Orbit Projects from the 0.1.0 development builds on; the former `split-explorer`, `diagrams` and `tweet-card` branches were deleted on 2026-10-29). Delete a short-lived branch once it is merged into `main`. Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
 
 ## Contributing
 
