@@ -115,4 +115,6 @@ module.exports = {
   "Prerequisite": "前置任务",
   "This relation is part of a cycle of subtasks and prerequisites.": "这条关系处在子任务和前置任务的循环中。",
   "Remove relation": "删除关系",
+  "Moved to {name}": "归入了“{name}”",
+  "Moved back to the task list": "移回了任务列表",
 };

@@ -14,6 +14,8 @@ const ACTIVITY = {
   "create-task-completed": "Created the task", "accept-candidate-completed": "Accepted it as a task", "task-update-completed": "Updated the task",
   "tasks-api-toggle-completed": "Changed completion", "source-edit-completed": "Edited the source text", "native-bases-reconcile-completed": "Changed completion",
   "apply-decision-completed": "Applied a decision outcome", "pin-source-completed": "Pinned the source block",
+  // Closed tasks rolled into a quarterly page of the member's folder (`to`), and a reopened one moved back (0.1.0-dev.5).
+  "tasks-rolled": "Moved to {name}", "tasks-returned": "Moved back to the task list",
 };
 // Observations are described from what changed for this task (observedChange); old records carry whole documents.
 const OBSERVATIONS = new Set(["source-observation", "initial-index"]);
@@ -121,7 +123,7 @@ async function activityEntries(plugin, app, id) {
   const audit = typeof api?.workspace?.history === "function" ? await api.workspace.history(id, 200) : [];
   const intents = new Map(audit.map(entry => [entry.id, entry]));
   let entries = [...audit.filter(entry => ACTIVITY[entry.action]).map(entry => ({ at: entry.at, actor: entry.actor || entry.observedBy || "", text: ACTIVITY[entry.action],
-    fields: Object.keys(intents.get(entry.intent)?.patch || {}) })), ...observedRows(audit, id)].sort((a, b) => b.at.localeCompare(a.at));
+    fields: Object.keys(intents.get(entry.intent)?.patch || {}), name: typeof entry.to === "string" ? noteName(entry.to) : "" })), ...observedRows(audit, id)].sort((a, b) => b.at.localeCompare(a.at));
   // An admin's change in the owner's name names the admin (`by`, from the journal's admin receipts), as a marked
   // 0.0.9 event does with its actor; both carry the Admin chip.
   if (!entries.length) entries = (record?.history || []).map((event, index) => ({ at: event.at, actor: event.by || event.actor, admin: Boolean(event.by) || event.admin === true,
