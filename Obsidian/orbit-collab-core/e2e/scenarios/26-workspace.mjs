@@ -7,6 +7,7 @@
 // checks that they exist and reports BLOCKED otherwise, never a false pass.
 import { randomUUID } from 'node:crypto';
 import { readdir, stat } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { syncNow, waitSynced, writeNote, sleep, diskPath, readDisk, git, commitOld, Blocked } from '../lib.mjs';
 
@@ -63,7 +64,8 @@ async function folderBytes(device, rel) {
 const head = async device => (await git(device, ['rev-parse', 'HEAD'])).trim();
 // The commits after `base` that touch the given paths, and the files of one commit.
 const commitsOf = async (device, base, paths) => (await git(device, ['log', '--format=%H', `${base}..HEAD`, '--', ...paths])).split('\n').map(line => line.trim()).filter(Boolean);
-const filesOf = async (device, sha) => (await git(device, ['-c', 'core.quotepath=false', 'show', '--name-status', '--format=', sha])).split('\n').map(line => line.trim()).filter(Boolean);
+// Without rename detection: a removed record and an added one count as what they are, however alike their text is.
+const filesOf = async (device, sha) => (await git(device, ['-c', 'core.quotepath=false', 'show', '--name-status', '--no-renames', '--format=', sha])).split('\n').map(line => line.trim()).filter(Boolean);
 
 // An index item as builds of October 2026 stored it in every observation: whole, with hashes, lines and derived fields.
 const fullItem = (id, { title = '合成任务', status = 'todo', churn = 0 } = {}) => ({
@@ -74,8 +76,10 @@ const fullItem = (id, { title = '合成任务', status = 'todo', churn = 0 } = {
     text: `- [${status === 'done' ? 'x' : ' '}] ${title} @bob`, hash: String(churn).padStart(64, 'c'), checkbox: status === 'done' ? 'x' : ' ', managed: false, stable: true, checkStatus: status === 'done' ? 'done' : 'todo',
     structure: 'list', headings: ['合成'], headingLink: '合成' } });
 // Synthetic history in the old shape: four real changes of one task, each recorded by maint's device with thirty items
-// that only moved a line, and again by bob's device ten minutes later; two explicit updates with their intents.
-function oldHistory() {
+// that only moved a line, and again by bob's device ten minutes later; two explicit updates with their intents. Settled
+// updates of other tasks (`filler` records at least) make the pass remove more loose files than Orbit Sync holds back as
+// a mass deletion, as a store of many records does.
+function oldHistory(filler) {
   const target = randomUUID(), others = Array.from({ length: 30 }, () => randomUUID()), files = {};
   const put = (observedBy, at, data) => {
     const id = randomUUID();
@@ -95,6 +99,11 @@ function oldHistory() {
   for (const at of ['2026-10-21T01:00:00.000Z', '2026-10-22T01:00:00.000Z']) {
     const intent = put('maint', at, { action: 'source-edit-intent', actor: 'maint', taskId: target, before: fullItem(target).values, patch: { title: '合成任务' }, path: OLD_NOTE });
     put('maint', new Date(Date.parse(at) + 1000).toISOString(), { action: 'source-edit-completed', actor: 'maint', taskId: target, intent, path: OLD_NOTE });
+  }
+  for (let index = 0; index * 2 < filler; index++) {
+    const taskId = randomUUID(), at = Date.parse('2026-10-05T00:00:00.000Z') + index * 3600000;
+    const intent = put('maint', new Date(at).toISOString(), { action: 'source-edit-intent', actor: 'maint', taskId, before: fullItem(taskId).values, patch: { status: 'done' }, path: OLD_NOTE });
+    put('maint', new Date(at + 1000).toISOString(), { action: 'source-edit-completed', actor: 'maint', taskId, intent, path: OLD_NOTE });
   }
   return { target, files, expected: steps.map(([from, to]) => `status: ${from} → ${to}`).sort() };
 }
@@ -165,8 +174,12 @@ export default {
     ctx.check('an idle minute of sync cycles and scans raises workspace.revision on neither device', after.maint === before.maint && after.bob === before.bob, { before, after });
     ctx.check('the Board draws its list on neither device in that minute', drawn.maint === 0 && drawn.bob === 0, drawn);
 
-    // 3. History compaction. The old records arrive as an older build wrote them, in one commit of maint's.
-    const old = oldHistory();
+    // 3. History compaction. The old records arrive as an older build wrote them, in one commit of maint's. Orbit Sync
+    // holds back a change that deletes more than MASS_DELETE tracked files until a person confirms it; it must not hold
+    // the store's own removals, so the old history holds more records than that.
+    const limit = createRequire(import.meta.url)('../../../orbit-sync/src/engine.js').MASS_DELETE;
+    ctx.require(Number.isInteger(limit) && limit > 0, 'Orbit Sync exports no MASS_DELETE limit');
+    const old = oldHistory(limit + 1);
     await commitOld(maint, maintDevice, old.files, 'docs(sync): synthetic task history of an older build', 20 * DAY);
     await syncNow(maint); await syncNow(bob); await syncNow(maint);
     const told = await until(async () => { const history = await historyOf(bob, old.target); return history.changes.length === old.expected.length ? history : null; });
@@ -187,16 +200,24 @@ export default {
     ctx.check('maint applies the compaction with Orbit Sync paused for the pass', applied.ok && applied.value?.removed === applied.value?.records.loose && applied.value.packs.length >= 1 && applied.value.sync === 'paused',
       applied.ok ? { records: applied.value.records, bytes: applied.value.bytes, packs: applied.value.packs.length, sync: applied.value.sync } : applied.error);
     await syncNow(maint);
+    // One commit adds both files of every pack and the history-compacted record, and removes every loose record that Git
+    // held before the pass: more files than Orbit Sync's limit, so a held mass deletion shows here.
     const commits = await commitsOf(maintDevice, base, [HISTORY, PACKS]), changed = commits.length === 1 ? await filesOf(maintDevice, commits[0]) : [];
-    ctx.check('the packs and the removals land in one commit', commits.length === 1 && changed.some(line => line.startsWith('A') && line.includes(`${PACKS}/`)) && changed.some(line => line.startsWith('D') && line.includes(`${HISTORY}/`)),
-      { commits: commits.length, added: changed.filter(line => line.startsWith('A')).length, deleted: changed.filter(line => line.startsWith('D')).length });
+    const under = (status, folder) => changed.filter(line => line.startsWith(`${status}\t${folder}/`)).map(line => line.slice(2)), record = file => /\/[0-9a-f-]{36}\.json$/.test(file);
+    const tracked = (await git(maintDevice, ['-c', 'core.quotepath=false', 'ls-tree', '-r', '--name-only', base, '--', HISTORY])).split('\n').filter(record);
+    const removed = new Set(under('D', HISTORY)), packed = new Set(under('A', PACKS)), written = [];
+    for (const file of under('A', HISTORY).filter(record)) written.push(JSON.parse(await git(maintDevice, ['show', `${commits[0]}:${file}`])).action);
+    const left = tracked.filter(file => !removed.has(file)), unpacked = (applied.value?.packs || []).filter(id => !packed.has(`${PACKS}/${id}.json`) || !packed.has(`${PACKS}/${id}.index.json`));
+    ctx.check('the packs, the history-compacted record and every removal land in one commit', commits.length === 1 && applied.ok && !unpacked.length && written.includes('history-compacted') && !left.length && removed.size > limit,
+      { commits: commits.length, packFiles: packed.size, written, removed: removed.size, left: left.length, limit });
     size.after = (await folderBytes(maintDevice, HISTORY)) + (await folderBytes(maintDevice, PACKS));
     ctx.check('the history takes less room than before', size.after < size.before / 4, size);
     await syncNow(bob);
     const retold = await until(async () => { const history = await historyOf(bob, old.target); return history.records < told.records ? history : null; }, 10, 1500) || await historyOf(bob, old.target);
     ctx.check('bob1, one sync later, lists the same changes and actions for the task', JSON.stringify(retold.changes) === JSON.stringify(told.changes) && JSON.stringify(retold.actions) === JSON.stringify(told.actions),
       { before: told, after: retold });
-    ctx.check('bob1 reads them from fewer records (the repeats of the second device are gone)', retold.records < told.records, { before: told.records, after: retold.records });
+    ctx.check('bob1 reads them from fewer records, one per change and per action (the repeats of the second device are gone)', retold.records < told.records && retold.records === retold.changes.length + retold.actions.length,
+      { before: told.records, after: retold.records, changes: retold.changes.length, actions: retold.actions.length });
     ctx.check('bob1 reports no workspace diagnostic after the compaction arrived', (await state(bob)).diagnostics === 0, await state(bob));
 
     // 4. Rollover. bob's task file is padded with closed tasks of 45 days ago until it passes the size limit.
