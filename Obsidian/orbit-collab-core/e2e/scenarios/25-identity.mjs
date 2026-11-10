@@ -21,6 +21,7 @@ const request = (host, input) => host.eval(async input => {
   catch (error) { return { ok: false, error: String(error?.message || error) }; }
 }, input);
 const until = async (fn, tries = 20, wait = 1500) => { for (let i = 0; i < tries; i++) { const value = await fn(); if (value) return value; await sleep(wait); } return null; };
+// The text after the closing `---` of the front matter, starting with that line's line break.
 const bodyOf = text => { const match = /^---\r?\n[\s\S]*?\r?\n---(?=\r?\n|$)/.exec(text || ''); return match ? text.slice(match[0].length) : text; };
 // The open editor of a note on a device: { readOnly, bar, text } after opening it in the main area.
 const editorState = (host, path) => host.eval(async path => {
@@ -64,7 +65,10 @@ export default {
     await syncNow(maint);
     const after = await readDisk(ctx.device('maint'), NOTE);
     ctx.check('the note\'s front matter is canonical', /^---\nadded: 2026-11-01\nupdated: 2026-11-02\nAuthor:\n {2}- maint\ntags:\n {2}- orbit\/log\n---\n/.test(after || ''), after?.slice(0, 160));
-    ctx.check('the body is byte for byte the same', bodyOf(after) === BODY);
+    // Everything after the closing `---` (its line break included) before and after the apply.
+    const was = Buffer.from(bodyOf(RAW), 'utf8'), now = Buffer.from(bodyOf(after) ?? '', 'utf8');
+    let differs = 0; while (differs < Math.min(was.length, now.length) && was[differs] === now[differs]) differs++;
+    ctx.check('the body is byte for byte the same', was.equals(now), { before: was.length, after: now.length, firstDifference: was.equals(now) ? null : differs });
     const written = (applied.value?.rows || []).filter(item => item.written).map(item => item.path);
     const commits = (await git(ctx.device('maint'), ['log', '--no-merges', '--format=%H', `${headBefore}..HEAD`, '--', ...written])).split('\n').filter(Boolean);
     ctx.check('the apply landed as one commit', commits.length === 1, { commits: commits.length, written: written.length });

@@ -7,7 +7,7 @@
 // nothing new; the board writes no file other than bob1's Notify account-state file.
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { syncNow, commitOld, notifyList, notifyRefresh, openInbox, writeNote, git, sleep } from '../lib.mjs';
+import { syncNow, commitOld, notifyList, notifyRefresh, openInbox, writeNote, readNote, pauseSync, resumeSync, git, sleep } from '../lib.mjs';
 
 const { STALE_MS } = createRequire(import.meta.url)('../../editing.js');
 
@@ -62,17 +62,29 @@ export default {
     await ctx.shot(bob1, 'read-pane');
 
     // ---------- Part A: a click on an edit row of a note renamed afterwards ----------
-    const editDate = await commitOld(maint, ctx.device('maint'), { [OWNED]: '---\nadded: 2026-11-01\nupdated: 2026-11-01\nAuthor:\n  - bob\n---\n\n## 接口\n\n第一版接口说明。maint 补充了错误码。\n' },
-      'docs: maint edits bob\'s page', STALE_MS + 5 * 60000);
+    // The fixture's seed commit is maint's, so Git attributes every fixture line to maint. bob writes a paragraph of his
+    // own first (through bob1's vault and a sync), and maint then changes that paragraph in the note as it synced, so the
+    // row stands on bob's own text as well as on the page's Author.
+    const PARAGRAPH = 'bob 写的段落：返回值说明。';
+    const owned = await readNote(bob1, OWNED);
+    ctx.require(typeof owned === 'string', `bob1 cannot read ${OWNED}`);
+    await writeNote(bob1, OWNED, `${owned.replace(/\n*$/, '\n')}\n${PARAGRAPH}\n`);
+    await syncNow(bob1); await syncNow(maint);
+    const synced = await readNote(maint, OWNED);
+    ctx.require(synced?.includes(PARAGRAPH), 'maint did not receive bob\'s paragraph');
+    const editDate = await commitOld(maint, ctx.device('maint'), { [OWNED]: synced.replace(PARAGRAPH, 'bob 写的段落：返回值说明，maint 补充了错误码。') },
+      'docs: maint edits bob\'s paragraph', STALE_MS + 5 * 60000);
     ctx.note(`edit commit dated ${editDate}`);
     await syncNow(maint); await syncNow(bob1);
-    let edit = null;
+    let edit = null, list = null;
     for (let i = 0; i < 30 && !edit; i++) {
       await notifyRefresh(bob1);
-      edit = ((await notifyList(bob1))?.activity || []).find(row => row.kind === 'edit' && row.path === OWNED && row.change);
+      list = await notifyList(bob1);
+      edit = (list?.activity || []).find(row => row.kind === 'edit' && row.sender === 'maint' && (row.path === OWNED || row.change?.path === OWNED) && row.change);
       if (!edit) await sleep(2000);
     }
-    ctx.require(edit, 'bob1 has no edit row for maint\'s change of the owned page');
+    const near = (list?.activity || []).filter(row => row.path === OWNED || row.change?.path === OWNED).map(row => ({ kind: row.kind, reason: row.reason, sender: row.sender, change: Boolean(row.change) }));
+    ctx.require(edit, `bob1 has no edit row for maint's change of bob's paragraph (feed ${JSON.stringify(list?.feed || list?.error || null)}; rows of the page ${JSON.stringify(near.slice(0, 5))})`);
     const renamed = await maint.eval(async (from, to) => { const file = window.app.vault.getAbstractFileByPath(from); if (!file) return false; await window.app.fileManager.renameFile(file, to); return true; }, OWNED, RENAMED);
     ctx.require(renamed, 'maint could not rename the page');
     await syncNow(maint); await syncNow(bob1); await sleep(3000);
@@ -116,6 +128,8 @@ export default {
     await syncNow(maint);
     await writeNote(bob1, OWN, '---\nadded: 2026-11-01\nupdated: 2026-11-01\nAuthor:\n  - maint\n---\n\n- @maint：维护者\n- @bob：成员（bob 自己改的）\n');
     await syncNow(bob1); await syncNow(bob2);
+    // bob1's sync waits while the board is used, so whatever it writes stays visible in the working tree.
+    await pauseSync(bob1);
     const dirtyBefore = await dirty(ctx.device('bob1'));
     const board = await bob1.eval(async () => {
       const plugin = window.app.plugins.plugins['orbit-notify'];
@@ -143,6 +157,7 @@ export default {
     await sleep(2500); // the account state writes after its debounce
     const written = (await dirty(ctx.device('bob1'))).filter(path => !dirtyBefore.includes(path) && !/^Collaboration\/log\/diagnostics\//i.test(path));
     ctx.check('the board wrote no file other than bob1\'s Notify account state', written.every(path => /^Collaboration\/state\/accounts\/bob\/notify--[^/]+\.json$/i.test(path)), written);
+    await resumeSync(bob1);
     await syncNow(bob1); await syncNow(bob2); await sleep(3000);
     const other = await bob2.eval(async () => {
       const plugin = window.app.plugins.plugins['orbit-notify'];
