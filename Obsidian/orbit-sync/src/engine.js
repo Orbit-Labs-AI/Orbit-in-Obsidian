@@ -36,6 +36,8 @@ const REWRITTEN = "The remote history was rewritten. Orbit Sync does not merge t
 // More deletions of tracked files than this in one change, whose content does not come back under another name in the
 // same change, wait for the person (a folder removed by accident, a cloud drive that evicted its files).
 const MASS_DELETE = 100;
+// The store's own record folders (both layouts), whose files the suite packs and removes itself.
+const STORE_RECORD = /^(?:collaboration\/(?:log|state)|Agent\/collaboration\/(?:events|history|packs|purged|flags|admin|documents|accounts|devices|anchors|index|conflicts|diagnostics|boards|explorer-history))\//;
 // One cycle per vault at a time, across engine instances and plugin reloads in this window.
 const LOCKS = Symbol.for("orbit-sync.locks");
 const BACKOFF = [10000, 30000, 60000, 300000], AUTH_RETRY = 300000, ERROR_RETRY = 60000, PUSH_TRIES = 6;
@@ -955,7 +957,10 @@ class SyncEngine {
   // Returns the paths to stage. The verdict is reused while Git's status text stays the same.
   async holdDeletions(stage, candidates, tracked, raw) {
     const deletedOf = item => item.y === "D" || (item.x === "D" && item.y === " ");
-    const gone = stage.filter(path => tracked.has(path) && deletedOf(candidates.get(path)));
+    // Records inside the collaboration store are not counted: the suite itself moves settled events and history into
+    // packs and removes the loose files in the same step, by the thousand, and holding those removals would publish the
+    // packs beside the files they replace.
+    const gone = stage.filter(path => tracked.has(path) && deletedOf(candidates.get(path)) && !STORE_RECORD.test(storeCanon(path)));
     let lost = [];
     if (gone.length > MASS_DELETE) {
       if (this.deleteCheck?.raw === raw) lost = this.deleteCheck.lost;
