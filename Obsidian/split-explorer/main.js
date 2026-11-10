@@ -112,6 +112,9 @@ const VAULT_RULES_HEADER = '# Orbit Split View: Agent rules for this vault, writ
 const KIND_LINE = /^(record|audit):\s*(.*)$/i; // a line that marks what its pattern matches as records or audits
 const KINDS = Object.freeze(['record', 'audit']);
 const KIND_ICONS = Object.freeze({ record: 'history', audit: 'scan-search' });
+const REVIEW_ICON = 'inbox';                   // the switch that lists the pages waiting for the member's review
+const ACCESS_NOTICE_MS = 5e3;                  // the same "only a reminder" notice is not repeated within this time
+const PROJECTS_PLUGIN = 'orbit-projects';      // Orbit Projects: a folder bound to a project opens its workspace
 const LEGACY_RECORDS_KEY = 'split-explorer-records'; // the folders that listed their records in 0.1.0 development builds
 const FOLDED_ROW_HEIGHT = 36;                    // the folded Agent pane's height when its row cannot be measured yet
 const AGENT_FOLD_KEY = 'split-explorer-agent-folded'; // per device and vault: the Agent pane is folded to its row
@@ -268,6 +271,13 @@ const STRINGS = {
     newNoteHere: 'New note here',
     newFolderHere: 'New folder here',
     createPlaceholder: 'Choose the folder to create in…',
+    reviewButton: (n) => (n ? `To review: ${n} ${n === 1 ? 'page waits' : 'pages wait'} for you` : 'To review: no page waits for you'),
+    reviewCommand: 'Show the pages waiting for my review',
+    accessOnly: (who) => `${who} ${who.includes(',') ? 'are' : 'is'} in charge here; please contact ${who}`,
+    accessNotice: (who) => `${who} ${who.includes(',') ? 'are' : 'is'} in charge here. The team's permissions only remind for now.`,
+    ownersTip: (who, duty) => `Owners: ${who}${duty ? ` · ${duty}` : ''}`,
+    accessMenu: 'Owners and permissions…',
+    projectMenu: 'Open the project workspace',
     sortOrder: {
       alphabetical: 'File name (A to Z)', alphabeticalReverse: 'File name (Z to A)',
       byModifiedTime: 'Modified time (new to old)', byModifiedTimeReverse: 'Modified time (old to new)',
@@ -564,6 +574,13 @@ const STRINGS = {
     newNoteHere: '在此新建笔记',
     newFolderHere: '在此新建文件夹',
     createPlaceholder: '选择要在其中新建的文件夹…',
+    reviewButton: (n) => (n ? `待审阅：${n} 个页面等你审阅` : '待审阅：没有等你审阅的页面'),
+    reviewCommand: '显示待我审阅的页面',
+    accessOnly: (who) => `这里由 ${who} 负责，请联系 ${who}`,
+    accessNotice: (who) => `这里由 ${who} 负责（当前仅提示）。`,
+    ownersTip: (who, duty) => `负责人：${who}${duty ? ` · ${duty}` : ''}`,
+    accessMenu: '负责人与权限…',
+    projectMenu: '打开项目工作区',
     sortOrder: {
       alphabetical: '文件名（A 到 Z）', alphabeticalReverse: '文件名（Z 到 A）',
       byModifiedTime: '修改时间（从新到旧）', byModifiedTimeReverse: '修改时间（从旧到新）',
@@ -2052,13 +2069,18 @@ const KEYS_BEFORE_SECTION = new Set(['added', 'updated', 'author', 'agent', 'ori
   'orbit_folder_token', 'orbit_permission', 'orbit_editors', 'orbit_assignees', 'orbit_status', 'orbit_priority',
   'orbit_due', 'orbit_decision', 'orbit_document_id']);
 
-// Sets the section property in front matter: in place when the key is there, else right after the last key that
-// comes before it in the canonical order (first when there is none). Other keys keep their order.
-function placeProperty(frontmatter, key, value) {
+// Sets a property in front matter: in place when the key is there, else right after the last key that comes before it
+// in the canonical order (first when there is none). Other keys keep their order. `order` is Orbit Identity's canonical
+// order (api.properties.order, lower-case keys) when it runs; a key it does not list goes last. Without it, the keys
+// that this file knows to come before the section property.
+function placeProperty(frontmatter, key, value, order = null) {
   if (Object.hasOwn(frontmatter, key)) { frontmatter[key] = value; return; }
   const entries = Object.entries(frontmatter);
+  const rank = (name) => { const index = order.indexOf(name.toLowerCase()); return index < 0 ? order.length : index; };
+  const before = !order ? (name) => KEYS_BEFORE_SECTION.has(name.toLowerCase())
+    : rank(key) === order.length ? () => true : (name) => rank(name) < rank(key);
   let at = 0;
-  entries.forEach(([name], index) => { if (KEYS_BEFORE_SECTION.has(name.toLowerCase())) at = index + 1; });
+  entries.forEach(([name], index) => { if (before(name)) at = index + 1; });
   entries.splice(at, 0, [key, value]);
   for (const [name] of entries) delete frontmatter[name];
   for (const [name, item] of entries) frontmatter[name] = item;
@@ -2087,8 +2109,9 @@ function tagKindOf(frontmatter) {
 
 // Sets a note's kind by its tags, in place: `set` true adds the kind's tag (orbit/log or orbit/agent) unless one of its
 // tags is there and drops the other kind's tags; false drops the kind's tags. Other tags stay. The list goes to the
-// note's own `tags` or `tag` key (any case, `tags` when it has neither); an empty list removes the key.
-function setKindTag(frontmatter, kind, set) {
+// note's own `tags` or `tag` key (any case, `tags` when it has neither, placed by `order` as placeProperty places keys);
+// an empty list removes the key.
+function setKindTag(frontmatter, kind, set, order = null) {
   const keys = Object.keys(frontmatter);
   const key = keys.find((name) => name.toLowerCase() === 'tags') ?? keys.find((name) => name.toLowerCase() === 'tag') ?? 'tags';
   const raw = frontmatter[key];
@@ -2098,9 +2121,47 @@ function setKindTag(frontmatter, kind, set) {
     return !own || (set ? own === kind : own !== kind);
   });
   if (set && !kept.some((value) => kindOfTag(value) === kind)) kept.push(TAG_KINDS.find(([, each]) => each === kind)[0]);
-  if (kept.length) frontmatter[key] = kept;
+  if (kept.length) placeProperty(frontmatter, key, kept, order);
   else delete frontmatter[key];
   return frontmatter;
+}
+
+// A GitHub login as the suite writes it (orbit-collab-core's LOGIN), and the broadcast words that never name one.
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const BROADCAST_WORDS = new Set(['all', '所有人', 'everyone']);
+
+// The logins a front matter list holds: a list or text separated by commas or spaces, '@' and case ignored, broadcast
+// words and anything that is not a login left out, each once (orbit-collab-core/markdown.js loginList).
+function loginsOf(value) {
+  const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[\s,]+/) : [];
+  return [...new Set(list.filter((item) => typeof item === 'string').map((item) => item.replace(/^@/, '').toLowerCase())
+    .filter((item) => LOGIN.test(item) && !BROADCAST_WORDS.has(item)))];
+}
+
+// The authors of a page: its `Author` list (present, even empty, it decides), else a legacy `orbit_author` text
+// (orbit-collab-core/document-metadata.js documentAuthors).
+function authorsOf(frontmatter) {
+  const value = Object.hasOwn(frontmatter, 'Author') ? frontmatter.Author : typeof frontmatter.orbit_author === 'string' ? frontmatter.orbit_author : [];
+  const logins = (Array.isArray(value) ? value : [value]).map((item) => (typeof item === 'string' ? item.trim().replace(/^@/, '').toLowerCase() : ''));
+  return [...new Set(logins.filter((item) => LOGIN.test(item)))];
+}
+
+// Whether a page waits for `login`, as Orbit Board's Reviews tab and Notify's to-dos count it. Split View cannot require
+// the suite's modules, so this repeats two of them exactly: reviewState (orbit-collab-core/review-state.js) and Board's
+// waitingFor (orbit-board/src/reviews-panel.js). A page is under review only with `origin: agent` and at least one login
+// in `orbit_reviewers`; with `status: review` its state is the declared `orbit_review` when that is pending, revised or
+// changes-requested, else pending; without `status: review` it is approved or not under review and never waits. It
+// waits for the reviewers it names while pending or revised, and for its authors while changes are requested.
+function waitsForReview(frontmatter, login) {
+  if (!login || !frontmatter || typeof frontmatter !== 'object') return false;
+  if (frontmatter.origin !== 'agent' || !Object.hasOwn(frontmatter, 'orbit_reviewers') || frontmatter.status !== 'review') return false;
+  const reviewers = loginsOf(frontmatter.orbit_reviewers);
+  if (reviewers.length === 0) return false;
+  const declared = frontmatter.orbit_review;
+  const state = ['pending', 'revised', 'changes-requested'].includes(declared) ? declared : 'pending';
+  const actor = String(login).toLowerCase();
+  if (state === 'changes-requested') return authorsOf(frontmatter).includes(actor);
+  return reviewers.includes(actor);
 }
 
 function toSection(value) {
@@ -2546,7 +2607,13 @@ class SplitExplorerPlugin extends Plugin {
     this.app.saveLocalStorage(LEGACY_RECORDS_KEY, null);   // 0.1.0 development builds kept unfolded folders here
     this.scopes = this.loadScopes();     // { upper, middle }: the folder each pane shows, '' for all of its folders
     this.splitOff = this.app.loadLocalStorage(SPLIT_OFF_KEY) === '1';   // the split is off in Panes
-    this.modes = { upper: {}, middle: {}, agent: {} };   // per pane: { record, audit }, which kinds it shows in place
+    this.modes = { upper: {}, middle: {}, agent: {} };   // per pane: { record, audit, review }, which switches are on
+    // The pages waiting for this member's review (waitsForReview), from the metadata cache: read once when the login is
+    // known, then per note on `changed` for notes that have or had orbit_reviewers, never by a vault walk per event.
+    this.waiting = new Set();
+    this.waitingLogin = null;
+    this.waitingVersion = 0;               // counts changes of the waiting pages, for reviewFolders
+    this.reviewOpened = new WeakMap();     // explorer view => folder paths the 待审阅 switch opened, closed again when it ends
     this.reveals = this.loadReveals();   // 'record:<folder>' and 'audit:<folder>': folders that show their own records or audits
     // The Agent pane shows only its row. A device that never used the robot (neither key stored) starts folded; '0' is
     // unfolded, which builds before this one read as unfolded too.
@@ -2637,6 +2704,18 @@ class SplitExplorerPlugin extends Plugin {
       });
     }
     this.addCommand({
+      id: 'show-review',
+      name: T.reviewCommand,
+      checkCallback: (checking) => {
+        if (!this.splitActive) return false;
+        if (!checking) {
+          const view = this.paneView(this.lastPane === 'agent' ? 'upper' : this.lastPane) ?? this.paneView('upper');
+          if (view) this.setReview(view, !this.modeOf(view).review);
+        }
+        return true;
+      },
+    });
+    this.addCommand({
       id: 'toggle-unified-view',
       name: T.viewSwitchCommand,
       checkCallback: (checking) => {
@@ -2717,7 +2796,7 @@ class SplitExplorerPlugin extends Plugin {
     this.tidying = this.tidyHistory();
     void this.loadMaintainers().then(() => this.moveHistorySoon());
     void this.loadProtection();
-    void this.refreshLogin();
+    void this.refreshLogin().then(() => this.loadWaiting());
     // Iconic sets up its explorer support only once the layout is ready, after this runs, and may be turned on later.
     // Instead of a timer that runs all the time, the panes look for it a few times after startup, after every layout
     // change (decorate) and whenever a plugin is turned on.
@@ -2829,13 +2908,16 @@ class SplitExplorerPlugin extends Plugin {
         for (const leaf of this.paneLeaves()) leaf.updateHeader?.();
         this.paintTopSwitch();
       }
-      void this.refreshLogin();
+      void this.refreshLogin().then(() => this.loadWaiting());
       this.showMemberFolders();
       this.redrawSettings();
+      this.paintOwners();   // Identity may have just loaded its access rules
     };
     for (const name of ['orbit-identity:preferences', 'orbit-language:changed', 'orbit-identity:loaded', 'orbit-identity:changed', 'orbit-sync:team-settings']) {
       this.registerEvent(workspace.on(name, suite));
     }
+    // Identity's folder owners and permissions changed: the folder rows' tooltips follow.
+    this.registerEvent(workspace.on('orbit-access:changed', () => this.paintOwners()));
   }
 
   /* ----- Views and layout ----- */
@@ -3696,8 +3778,9 @@ class SplitExplorerPlugin extends Plugin {
     const archive = this.isArchiveDrop(items, target);
     const moves = items.filter((item) => archive || parentOf(item.path).toLowerCase() !== target.toLowerCase());
     if (!cross && moves.length === 0) return { refuse: T.dropHere };
-    const refusal = this.moveRefusal(moves, target, archive);
-    if (refusal) return { refuse: refusal === 'protected' ? this.protectedText() : this.topText(), top: true, reason: refusal };
+    // While dragging, the question is asked again and again: only the drop itself may show a reminder.
+    const refusal = this.moveRefusal(moves, target, archive, { quiet: event?.type !== 'drop' });
+    if (refusal) return { refuse: this.refusalText(refusal), top: true, reason: refusal };
     const name = target ? folder.name : T.moveRootName;
     const item = target ? view.fileItems?.[target] : null;
     return {
@@ -3792,28 +3875,73 @@ class SplitExplorerPlugin extends Plugin {
 
   // Why moving `items` into `target` (as an archive drop when `archive`) is refused for this member: 'top' for a
   // top-level folder or the vault root, 'protected' for a protected path where an item is or would land, else null.
-  moveRefusal(items, target, archive = false) {
+  moveRefusal(items, target, archive = false, options = {}) {
     const root = archive ? this.archivePath() : null;
-    return this.refusalOf('move', items, (item) => (root && !inside(item.path, root) ? `${root}/${item.path}` : joinPath(target, item.name)));
+    return this.refusalOf('move', items, (item) => (root && !inside(item.path, root) ? `${root}/${item.path}` : joinPath(target, item.name)), options);
   }
 
   // Why this device's member may not make a change, or null when they may: 'top' for a change to a top-level folder or
-  // an item put at the vault root, 'protected' for a protected path (protection.json). `op` is 'create' (`to`: the folder
-  // the new item goes into, '' for the vault root), 'move' (`from` the item, `to` its path afterwards, or left out to ask
-  // about the item alone), 'rename' (the same, at its place) or 'delete'. Maintainers, and everyone in a vault without a
-  // team, may. The one place for these checks: drops, Move to…, Archive, renames, the Delete key, menus and new items.
-  mayChange(op, from = null, to = null) {
+  // an item put at the vault root, 'protected' for a protected path (protection.json), 'access:<owners>' where Orbit
+  // Identity's folder rules refuse it. `op` is 'create' (`to`: the folder the new item goes into, '' for the vault
+  // root), 'move' (`from` the item, `to` its path afterwards, or left out to ask about the item alone), 'rename' (the
+  // same, at its place) or 'delete'. Maintainers, and everyone in a vault without a team, may. The one place for these
+  // checks: drops, Move to…, Archive, renames, the Delete key, menus and new items.
+  // The top-level guard is this plugin's own. Then Identity's api.access.can answers when it runs (it also knows the
+  // protected paths): a refusal that its rules enforce refuses, one they only show (enforce off) lets the change go on
+  // with one notice, unless `quiet` (the question is asked to draw a menu, a highlight or a list, not to act). Without
+  // it, or when it cannot answer (no actor yet, an error), this plugin's own protected-path check applies.
+  mayChange(op, from = null, to = null, { quiet = false } = {}) {
     if (this.isMaintainer()) return null;
     const at = op === 'create' ? to : op === 'move' && typeof to === 'string' ? parentOf(to) : null;
     if ((from && this.isTopFolder(from)) || at === '') return 'top';
+    const answer = this.askAccess(op, op === 'create' ? to : from?.path, op === 'create' ? null : to);
+    if (answer) {
+      if (answer.ok !== false) return null;
+      if (answer.reason === 'protected') return 'protected';
+      const owners = Array.isArray(answer.owners) ? answer.owners.filter((login) => typeof login === 'string' && /^[\w-]+$/.test(login)) : [];
+      if (answer.enforced) return `access:${owners.join(',')}`;
+      if (!quiet) this.noticeAccess(owners);
+      return null;
+    }
     if ((from && this.protects(from.path)) || (typeof to === 'string' && to && this.protects(to))) return 'protected';
     return null;
   }
 
+  // Orbit Identity's folder rules (api.access, version 1), or null while Identity is off or older.
+  accessApi() {
+    const access = this.identity()?.access;
+    return access && typeof access === 'object' && access.version === 1 && typeof access.can === 'function' ? access : null;
+  }
+
+  // Identity's answer { ok, reason, owners, enforced } for `action` on `path` (with `to` for a move or rename), or null
+  // when it cannot give one: no API, no path, no actor yet, an error or an answer that is not synchronous.
+  askAccess(action, path, to = null) {
+    const access = this.accessApi();
+    if (!access || typeof path !== 'string' || !path) return null;
+    try {
+      const answer = access.can(action, path, typeof to === 'string' && to ? { to } : undefined);
+      if (!answer || typeof answer !== 'object' || typeof answer.then === 'function' || answer.reason === 'unknown') return null;
+      return answer;
+    } catch (error) {
+      this.report('warn', 'access.can', undefined, { action, path, error: errorInfo(error) });
+      return null;
+    }
+  }
+
+  // The one notice for a change that the team's rules would refuse once they are enforced; repeated at most every
+  // ACCESS_NOTICE_MS.
+  noticeAccess(owners) {
+    const text = T.accessNotice(owners.length ? this.handles(owners) : this.maintainerHandles());
+    const now = Date.now();
+    if (this.accessNoticed?.text === text && now - this.accessNoticed.at < ACCESS_NOTICE_MS) return;
+    this.accessNoticed = { text, at: now };
+    new Notice(text, 6e3);
+  }
+
   // The refusal for a change to several items: 'top' when any is refused for that, else the first other reason, or null.
-  // `toOf(item)` gives each item's `to` (mayChange).
-  refusalOf(op, items, toOf = () => null) {
-    const reasons = items.map((item) => this.mayChange(op, item, toOf(item)));
+  // `toOf(item)` gives each item's `to` (mayChange); `options` go to mayChange.
+  refusalOf(op, items, toOf = () => null, options = {}) {
+    const reasons = items.map((item) => this.mayChange(op, item, toOf(item), options));
     return reasons.includes('top') ? 'top' : reasons.find(Boolean) ?? null;
   }
 
@@ -3830,13 +3958,26 @@ class SplitExplorerPlugin extends Plugin {
   }
 
   maintainerHandles() {
-    const list = this.maintainers?.length ? this.maintainers : DEFAULT_MAINTAINERS;
-    return list.map((login) => `@${login}`).join(T === STRINGS.zh ? '、' : ', ');
+    return this.handles(this.maintainers?.length ? this.maintainers : DEFAULT_MAINTAINERS);
   }
 
-  // The Notice for a refusal ('top' or 'protected').
+  handles(logins) {
+    return logins.map((login) => `@${login}`).join(T === STRINGS.zh ? '、' : ', ');
+  }
+
+  // What a refusal says: 'top', 'protected', or 'access:<owners>' (Identity's folder owners, comma-separated logins).
+  refusalText(reason) {
+    if (reason === 'protected') return this.protectedText();
+    if (String(reason).startsWith('access:')) {
+      const owners = reason.slice('access:'.length).split(',').filter(Boolean);
+      return T.accessOnly(owners.length ? this.handles(owners) : this.maintainerHandles());
+    }
+    return this.topText();
+  }
+
+  // The Notice for a refusal (refusalText).
   noticeRefusal(reason) {
-    new Notice(reason === 'protected' ? this.protectedText() : this.topText(), 6e3);
+    new Notice(this.refusalText(reason), 6e3);
   }
 
   // The team's maintainers: `maintainers` in <Tools>/obsidian/sync.json (Orbit Sync's default when the key is missing),
@@ -3899,7 +4040,7 @@ class SplitExplorerPlugin extends Plugin {
 
   // Native menu entries that would rename, delete, copy or move a top-level folder are disabled for members.
   guardMenu(menu, items) {
-    if (!this.refusalOf('move', items)) return;
+    if (!this.refusalOf('move', items, undefined, { quiet: true })) return;
     const risky = ['lucide-edit-3', 'lucide-pencil', 'lucide-trash-2', 'lucide-trash', 'lucide-files', 'lucide-copy',
       'lucide-folder-input', 'lucide-folder-tree', 'lucide-folder-symlink', 'lucide-folder-output'];
     const disable = () => {
@@ -4001,7 +4142,11 @@ class SplitExplorerPlugin extends Plugin {
       const items = original.call(this, scope && root ? scope : folder);
       const shown = items.filter((item) => !plugin.hidesExtension(item.file) && plugin.listed(this, item.file, section, scope));
       // Records and audits listed in place are quieter, so they are easy to tell apart from the folder's other items.
-      for (const item of shown) plugin.markKind(item, section);
+      // A folder with an owners rule of its own says who is in charge in its tooltip.
+      for (const item of shown) {
+        plugin.markKind(item, section);
+        if (item.file instanceof TFolder) plugin.paintOwner(item);
+      }
       if (section === AGENT && root) {
         plugin.containerOf(this)?.toggleClass('split-explorer-is-empty', shown.length === 0 && !this.tree?.filter);
       }
@@ -4070,7 +4215,7 @@ class SplitExplorerPlugin extends Plugin {
           const to = file.getNewPathAfterRename(name);
           const refusal = to === file.path ? null : plugin.mayChange('rename', file, to);
           if (refusal) {
-            if (typeof this.displayError === 'function') this.displayError(refusal === 'protected' ? plugin.protectedText() : plugin.topText(), item);
+            if (typeof this.displayError === 'function') this.displayError(plugin.refusalText(refusal), item);
             else plugin.noticeRefusal(refusal);
             return false;
           }
@@ -4287,7 +4432,7 @@ class SplitExplorerPlugin extends Plugin {
   choosePaneFolder(view, kind, create) {
     const pane = this.paneOf(view), section = this.viewSection(view);
     const folders = this.app.vault.getAllLoadedFiles().filter((item) => item instanceof TFolder && !isRoot(item)
-      && this.usableTarget(pane, item) && !this.createRefusal(kind, item, section));
+      && this.usableTarget(pane, item) && !this.createRefusal(kind, item, section, { quiet: true }));
     this.openPicker(folders, T.createPlaceholder, (folder) => {
       this.targets[pane] = isRoot(folder) ? '' : folder.path;
       void create(folder);
@@ -4298,9 +4443,9 @@ class SplitExplorerPlugin extends Plugin {
   // vault root when null) from a list of `section`, or null: for members, 'top' at the vault root and 'protected' in a
   // protected path, and 'protected' as well where a folder or a file that is not a note would need a rule line to stay
   // in that section and this device may not write rule lines.
-  createRefusal(kind, folder, section = null) {
+  createRefusal(kind, folder, section = null, options = {}) {
     const parent = folder ?? this.app.vault.getRoot();
-    const refusal = this.mayChange('create', null, isRoot(parent) ? '' : parent.path);
+    const refusal = this.mayChange('create', null, isRoot(parent) ? '' : parent.path, options);
     if (refusal) return refusal;
     const note = kind === 'file' || kind === 'md';
     return section && !note && !this.mayWriteRules() && this.classifier.sectionOf(parent) !== section ? 'protected' : null;
@@ -4310,7 +4455,7 @@ class SplitExplorerPlugin extends Plugin {
   // pane's target, else the member's own folder; else `folder` stays, and creating there is refused.
   allowedParent(folder) {
     const parent = folder ?? this.app.vault.getRoot();
-    const allowed = (each) => each && !this.mayChange('create', null, isRoot(each) ? '' : each.path);
+    const allowed = (each) => each && !this.mayChange('create', null, isRoot(each) ? '' : each.path, { quiet: true });
     if (allowed(parent)) return parent;
     return [this.targetFolder('upper', { picked: true }), this.memberFolder()].find(allowed) ?? parent;
   }
@@ -4359,7 +4504,7 @@ class SplitExplorerPlugin extends Plugin {
         const refusal = plugin.createRefusal(kindOf(rest), folder, section);
         if (refusal) {
           plugin.noticeRefusal(refusal);
-          throw new Error(refusal === 'protected' ? plugin.protectedText() : plugin.topText());
+          throw new Error(plugin.refusalText(refusal));
         }
         const item = await original.call(this, folder, ...rest);
         if (item instanceof TFile || item instanceof TFolder) plugin.claimCreated(item, view, section);
@@ -4397,28 +4542,131 @@ class SplitExplorerPlugin extends Plugin {
   // kind. The Agent pane, which has no mode buttons, lists every kind, and so does a list whose filter box has text.
   // `scope`, when given, is the view's scopeFolder(), worked out once for a whole folder's items.
   listed(view, item, section = this.viewSection(view), scope = undefined) {
-    if (!section || !item) return false;
-    const pane = this.paneOf(view);
-    if (this.isPanes() && pane !== 'agent') {
-      if (scope === undefined) scope = this.scopeFolder(view);
-      if (scope) {
-        if (item === scope || !inside(item.path, scope.path)) return false;
-      } else if (!isRoot(item)) {
-        const top = item.path.split('/')[0];
-        const atRoot = !item.path.includes('/') && !(item instanceof TFolder);
-        if (!(atRoot && pane === 'upper') && !this.paneTops(pane).has(top)) return false;
-      }
-    }
-    if (view.tree?.filter || (this.isPanes() && pane === 'agent')) return this.classifier.shows(item, section);
+    if (!section || !item || !this.inPane(view, item, scope)) return false;
+    if (view.tree?.filter || (this.isPanes() && this.paneOf(view) === 'agent')) return this.classifier.shows(item, section);
     if (this.classifier.visible(item, section)) return true;
-    // A record or audit item is listed in place while its pane shows that kind, or while the folder it is folded into
-    // shows its own (per device). The folder it is folded into is looked for only for an item of such a kind.
+    // A record or audit item is listed in place while its pane shows that kind, while the folder it is folded into shows
+    // its own (per device), or, with the 待审阅 switch on, while it waits for the member's review. The folder it is folded
+    // into is looked for only for an item of such a kind.
     const kinds = KINDS.filter((kind) => this.classifier.visible(item, section, kind));
     if (kinds.length === 0) return false;
     const shown = this.modeOf(view);
     if (kinds.some((kind) => shown[kind])) return true;
+    if (shown.review && this.waitsIn(item, section)) return true;
     const home = this.homeOf(item, section);
     return kinds.some((kind) => this.reveals.has(`${kind}:${home}`));
+  }
+
+  // Whether an item is inside a view's pane: in Panes inside the upper or middle pane's chosen folder, or, while the pane
+  // shows all of its folders, inside one of them (the upper pane also lists the files at the vault root). `scope`, when
+  // given, is the view's scopeFolder().
+  inPane(view, item, scope = undefined) {
+    const pane = this.paneOf(view);
+    if (!this.isPanes() || pane === 'agent') return true;
+    if (scope === undefined) scope = this.scopeFolder(view);
+    if (scope) return item !== scope && inside(item.path, scope.path);
+    if (isRoot(item)) return true;
+    const atRoot = !item.path.includes('/') && !(item instanceof TFolder);
+    return (atRoot && pane === 'upper') || this.paneTops(pane).has(item.path.split('/')[0]);
+  }
+
+  /* ----- Pages waiting for my review (the 待审阅 switch) ----- */
+
+  // Reads which pages wait for the member's review, once per login: one pass over the notes' cached front matter.
+  loadWaiting() {
+    const login = this.identityActor()?.toLowerCase() ?? this.login ?? null;
+    if (login === this.waitingLogin) return;
+    this.waitingLogin = login;
+    this.waiting.clear();
+    if (login) {
+      for (const file of this.app.vault.getMarkdownFiles()) {
+        if (waitsForReview(this.app.metadataCache.getFileCache(file)?.frontmatter, login)) this.waiting.add(file);
+      }
+    }
+    this.waitingChanged([]);
+  }
+
+  // A note's front matter changed: it starts or stops waiting for the member's review. Only notes that have or had
+  // orbit_reviewers are looked at.
+  noteWaiting(file) {
+    const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
+    const had = this.waiting.has(file);
+    if (!had && propertyValue(frontmatter, 'orbit_reviewers') === undefined) return;
+    const now = waitsForReview(frontmatter, this.waitingLogin);
+    if (now === had) return;
+    if (now) this.waiting.add(file);
+    else this.waiting.delete(file);
+    this.waitingChanged([file]);
+  }
+
+  // The waiting pages changed: the panes' counts follow, and a pane whose 待审阅 switch is on lists the items again.
+  waitingChanged(items) {
+    this.waitingVersion += 1;
+    for (const view of this.explorerViews()) if (this.rows.has(view)) this.paintRow(view);
+    if (items.length && Object.values(this.modes).some((mode) => mode.review)) this.relist(items);
+  }
+
+  // Whether an item waits for the member's review in a section, as a log or agent doc, or is a folder that holds one.
+  waitsIn(item, section) {
+    if (item instanceof TFolder) return this.reviewFolders(section).has(item.path);
+    return this.waiting.has(item) && this.classifier.sectionOf(item) === section && this.classifier.kindOf(item) !== null;
+  }
+
+  // The waiting logs and agent docs of a section.
+  waitingPages(section) {
+    return [...this.waiting].filter((file) => this.waitsIn(file, section));
+  }
+
+  // The paths of the folders that hold a waiting log or agent doc of a section, worked out once per change.
+  reviewFolders(section) {
+    const key = `${this.waitingVersion}:${this.classifier.generation}`;
+    if (this.reviewCache?.key !== key) this.reviewCache = { key };
+    if (!this.reviewCache[section]) {
+      const folders = new Set();
+      for (const file of this.waitingPages(section)) {
+        for (let folder = file.parent; folder && !isRoot(folder); folder = folder.parent) folders.add(folder.path);
+      }
+      this.reviewCache[section] = folders;
+    }
+    return this.reviewCache[section];
+  }
+
+  // How many waiting pages a view's pane holds.
+  reviewCount(view) {
+    const section = this.viewSection(view);
+    return section ? this.waitingPages(section).filter((file) => this.inPane(view, file)).length : 0;
+  }
+
+  // Turns a pane's 待审阅 switch on or off. On, it lists the waiting pages in place, with the other switches as they are,
+  // and opens the folders on the way; off, it closes the folders it opened and lists only what the other switches show.
+  // Only the folders that hold such pages are listed again, and the first visible row stays.
+  setReview(view, on) {
+    const pane = this.modePane(view), section = this.viewSection(view);
+    if (!section || (this.isPanes() && pane === 'agent')) return;
+    this.modes[pane] = { ...this.modes[pane], review: Boolean(on) };
+    this.decorate(view);
+    const pages = this.waitingPages(section).filter((file) => this.inPane(view, file));
+    const root = this.scopeFolder(view) ?? this.app.vault.getRoot();
+    const folders = new Set([root]);
+    for (const file of pages) for (let folder = file.parent; folder && !isRoot(folder) && folder !== root; folder = folder.parent) folders.add(folder);
+    this.refreshFolders(view, [...folders]);
+    const items = view.fileItems ?? {};
+    if (on) {
+      const opened = new Set();
+      const paths = [...folders].filter((folder) => !isRoot(folder) && folder !== root).map((folder) => folder.path)
+        .sort((a, b) => a.split('/').length - b.split('/').length);
+      for (const path of paths) {
+        const item = items[path];
+        if (item?.collapsed && typeof item.setCollapsed === 'function') {
+          item.setCollapsed(false);
+          opened.add(path);
+        }
+      }
+      this.reviewOpened.set(view, opened);
+    } else {
+      for (const path of this.reviewOpened.get(view) ?? []) if (items[path] && !items[path].collapsed) items[path].setCollapsed?.(true);
+      this.reviewOpened.delete(view);
+    }
   }
 
   // Shows another folder in a view's pane; choosing the shown folder again shows all of the pane's folders. Other panes
@@ -4515,6 +4763,10 @@ class SplitExplorerPlugin extends Plugin {
         this.newMenu(view, event);
       });
       if (pane !== 'agent') {
+        // 待审阅, left of the Logs and Agent docs switches: the pages waiting for the member's review.
+        const review = action(REVIEW_ICON, T.reviewButton(0), () => this.setReview(view, !this.modeOf(view).review), 'split-explorer-mode-button split-explorer-review-button');
+        review.dataset.kind = 'review';
+        if (!review.querySelector('svg')) setIcon(review, 'mail');
         for (const kind of KINDS) {
           const el = action(KIND_ICONS[kind], T.modeButton[kind], () => this.setMode(view, kind, !this.modeOf(view)[kind]), 'split-explorer-mode-button');
           el.dataset.kind = kind;
@@ -4544,6 +4796,20 @@ class SplitExplorerPlugin extends Plugin {
       const active = Boolean(this.modeOf(view)[el.dataset.kind]);
       el.toggleClass('is-active', active);
       el.setAttribute('aria-pressed', String(active));
+    }
+    // The 待审阅 switch shows how many pages wait in this pane, and is dimmed while none does.
+    const review = row.querySelector('.split-explorer-review-button');
+    if (review) {
+      const count = this.reviewCount(view);
+      const text = count ? String(count > 99 ? '99+' : count) : '';
+      if (review.dataset.count !== text) review.dataset.count = text;
+      review.toggleClass('is-empty', !count);
+      const tip = T.reviewButton(count);
+      if (review.dataset.tip !== tip) {
+        review.dataset.tip = tip;
+        review.setAttribute('aria-label', tip);
+        setTooltip?.(review, tip, { placement: 'bottom' });
+      }
     }
   }
 
@@ -4717,7 +4983,7 @@ class SplitExplorerPlugin extends Plugin {
     const from = this.dragSection && this.dragSection !== 'all' ? this.dragSection : null;
     const cross = from ? from !== HUMAN : items.some((item) => this.classifier.sectionOf(item) !== HUMAN);
     if (moves.length === 0 && !cross) return null;
-    const refusal = this.moveRefusal(moves, path, this.isArchiveDrop(items, path));
+    const refusal = this.moveRefusal(moves, path, this.isArchiveDrop(items, path), { quiet: over });
     if (refusal) {
       if (!over) this.noticeRefusal(refusal);
       return null;
@@ -4746,6 +5012,64 @@ class SplitExplorerPlugin extends Plugin {
       .filter((item) => item instanceof TFolder && !isHiddenPath(item.path) && this.classifier.sectionOf(item) === AGENT)
       .map((folder) => folder.path).sort((a, b) => a.localeCompare(b));
     return { upper: paths('upper'), middle: paths('middle'), agent };
+  }
+
+  // Orbit Identity's canonical property order (api.properties.order: an array of keys, or a function that returns one),
+  // in lower case, or null while Identity is off or older.
+  propertyOrder() {
+    try {
+      const raw = this.identity()?.properties?.order;
+      const order = typeof raw === 'function' ? raw() : raw;
+      return Array.isArray(order) ? order.filter((key) => typeof key === 'string').map((key) => key.toLowerCase()) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // The owners and duty of the folders that have a rule of their own in Identity's access rules (api.access.rules()),
+  // by lower-case folder path, read once per change of the rules (orbit-access:changed).
+  ownerRules() {
+    if (this.owners !== undefined) return this.owners;
+    this.owners = null;
+    try {
+      const rules = this.accessApi()?.rules?.();
+      if (rules && typeof rules === 'object') {
+        this.owners = new Map();
+        for (const [key, rule] of Object.entries(rules)) {
+          if (!key.endsWith('/') || !rule || typeof rule !== 'object') continue;
+          const owners = Array.isArray(rule.owners) ? rule.owners.filter((login) => typeof login === 'string' && login) : [];
+          const duty = typeof rule.duty === 'string' ? rule.duty.trim().slice(0, 200) : '';
+          if (owners.length || duty) this.owners.set(key.slice(0, -1).toLowerCase(), { owners, duty });
+        }
+      }
+    } catch (error) {
+      this.report('warn', 'access.rules', undefined, { error: errorInfo(error) });
+    }
+    return this.owners;
+  }
+
+  // A folder row's tooltip names its owners and duty when the folder has a rule of its own: once per row and rules.
+  paintOwner(item) {
+    const el = item?.selfEl ?? item?.el?.querySelector?.(':scope > .tree-item-self');
+    const rules = this.ownerRules();
+    if (!el || (!rules && !el.dataset.ownersTip)) return;
+    const rule = rules?.get(item.file.path.toLowerCase());
+    const tip = rule ? T.ownersTip(this.handles(rule.owners), rule.duty) : '';
+    if ((el.dataset.ownersTip ?? '') === tip) return;
+    el.dataset.ownersTip = tip;
+    if (tip) setTooltip?.(el, tip, { placement: 'right' });
+    else {
+      el.removeAttribute('aria-label');
+      setTooltip?.(el, '');
+    }
+  }
+
+  // The access rules changed: every folder row of every list says the new owners.
+  paintOwners() {
+    this.owners = undefined;
+    for (const view of this.explorerViews()) {
+      for (const item of Object.values(view.fileItems ?? {})) if (item?.file instanceof TFolder) this.paintOwner(item);
+    }
   }
 
   // Marks a listed row that is a record or an audit item (or a folder of them), and unmarks an ordinary one.
@@ -5001,7 +5325,7 @@ class SplitExplorerPlugin extends Plugin {
   async writeKindTag(file, kind, set) {
     this.watchWindow();
     try {
-      await this.app.fileManager.processFrontMatter(file, (frontmatter) => { setKindTag(frontmatter, kind, set); });
+      await this.app.fileManager.processFrontMatter(file, (frontmatter) => { setKindTag(frontmatter, kind, set, this.propertyOrder()); });
     } catch (error) {
       console.error('Orbit Split View: could not update the tags of', file.path, error);
       this.report('error', 'tag.write', undefined, { path: file.path, error: errorInfo(error) });
@@ -5253,8 +5577,21 @@ class SplitExplorerPlugin extends Plugin {
       menu.addItem((menuItem) => own(menuItem).setSection('action-primary').setTitle(T.newFolderHere).setIcon('folder-plus')
         .onClick(() => view.createAbstractFile?.('folder', parent, false)));
     }
+    // Orbit Identity's owners and permissions of one item, and the workspace of the project a folder is bound to.
+    if (items.length === 1) {
+      const item = items[0], access = this.accessApi();
+      if (typeof access?.openDialog === 'function') {
+        menu.addItem((menuItem) => own(menuItem).setSection('info').setTitle(T.accessMenu).setIcon('shield')
+          .onClick(() => this.openAccess(item.path)));
+      }
+      const bound = item instanceof TFolder ? this.projectAt(item) : null;
+      if (bound) {
+        menu.addItem((menuItem) => own(menuItem).setSection('info').setTitle(T.projectMenu).setIcon('folder-kanban')
+          .onClick(() => this.openProject(bound)));
+      }
+    }
     // Moving a top-level folder is for maintainers; their menus offer neither Move to… nor Archive to members.
-    const tops = Boolean(this.refusalOf('move', items));
+    const tops = Boolean(this.refusalOf('move', items, undefined, { quiet: true }));
     if (items.length && !tops) {
       menu.addItem((menuItem) => own(menuItem)
         .setSection('action')
@@ -5321,6 +5658,39 @@ class SplitExplorerPlugin extends Plugin {
           .setIcon('list-restart')
           .onClick(() => this.markItems(clearable, kind, false)));
       }
+    }
+  }
+
+  // Identity's dialog 「负责人与权限」 for a path.
+  openAccess(path) {
+    try {
+      const result = this.accessApi()?.openDialog?.(path);
+      if (typeof result?.catch === 'function') result.catch((error) => this.report('warn', 'access.dialog', undefined, { path, error: errorInfo(error) }));
+    } catch (error) {
+      this.report('warn', 'access.dialog', undefined, { path, error: errorInfo(error) });
+    }
+  }
+
+  // The project that Orbit Projects binds to exactly this folder (its `folder` is the folder's path), as { api, project },
+  // or null without the plugin, without a binding, or for a folder inside a project's folder.
+  projectAt(folder) {
+    const api = this.app.plugins?.plugins?.[PROJECTS_PLUGIN]?.api;
+    if (typeof api?.projectOf !== 'function' || typeof api.open !== 'function') return null;
+    try {
+      const project = api.projectOf(folder.path);
+      return project && typeof project.folder === 'string' && project.folder.toLowerCase() === folder.path.toLowerCase() ? { api, project } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Opens the project's workspace in Orbit Projects (api.open({ project }), by the project's id).
+  openProject({ api, project }) {
+    try {
+      const result = api.open({ project: typeof project.id === 'string' ? project.id : project });
+      if (typeof result?.catch === 'function') result.catch((error) => this.report('warn', 'projects.open', undefined, { error: errorInfo(error) }));
+    } catch (error) {
+      this.report('warn', 'projects.open', undefined, { error: errorInfo(error) });
     }
   }
 
@@ -5409,7 +5779,7 @@ class SplitExplorerPlugin extends Plugin {
         if (expected !== undefined && !sameValue(before, expected)) throw new Error('The section property changed after the preview.');
         if (value && !compatibleProperty({ before: null, after: value }, property)) throw new Error('The section property name differs.');
         if (before && (!value || before.key !== value.key)) delete frontmatter[before.key];
-        if (value) placeProperty(frontmatter, value.key, value.value);
+        if (value) placeProperty(frontmatter, value.key, value.value, this.propertyOrder());
       }))
       .then(() => {
         if (!sameValue(before, value)) change?.properties.push({ kind: 'property', path: file.path, before, after: value });
@@ -5479,6 +5849,7 @@ class SplitExplorerPlugin extends Plugin {
   // file that no list shows. A deleted folder or one that held the deleted item stops being a pane's target.
   onVaultChange(file, name) {
     if (name === 'delete') {
+      if (this.waiting.delete(file)) this.waitingChanged([]);
       for (const pane of Object.keys(this.targets)) if (inside(this.targets[pane], file.path)) delete this.targets[pane];
     }
     if (this.unseen(file, name)) return;
@@ -5507,6 +5878,7 @@ class SplitExplorerPlugin extends Plugin {
   // together with other notes that change at the same time.
   onMetadataChanged(file) {
     if (!isNote(file)) return;
+    this.noteWaiting(file);
     const { classifier } = this;
     const known = classifier.properties.has(file);
     const before = classifier.properties.get(file);
@@ -5536,6 +5908,8 @@ class SplitExplorerPlugin extends Plugin {
     if (typeof oldPath !== 'string') return;
     const carried = this.carriedRename(file, oldPath);
     if (file instanceof TFolder) this.noteCarry(oldPath, file.path);
+    // The folders that hold waiting pages are worked out again (reviewFolders).
+    if (file instanceof TFolder || this.waiting?.has(file)) this.waitingVersion += 1;
     // A pane's target follows its folder.
     for (const pane of Object.keys(this.targets ?? {})) {
       const path = this.targets[pane];
