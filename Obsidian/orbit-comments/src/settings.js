@@ -2,12 +2,12 @@
 const { t } = require("../../orbit-collab-core/i18n");
 // Preferences in this plugin's data.json, never written to the journal. Orbit Sync can share them as team settings
 // (tools/obsidian/sync.json); a change it writes applies live through the plugin's onExternalSettingsChange.
-// The margin's 未解决/全部 toggle is showResolved. listFilter/listSort belonged to the retired comments sidebar: still read
-// and kept so data.json stays as it was, but nothing uses them.
 // marginAutoFold folds the margin to markers at the right edge while it is not in use (off: always open, as before).
-const LIST_FILTERS = Object.freeze(["open", "resolved", "all"]), LIST_SORTS = Object.freeze(["position", "recent"]);
-const DEFAULT_SETTINGS = Object.freeze({ margin: true, marginAutoFold: true, marginWidth: 280, showResolved: false, listFilter: "open", listSort: "position" });
+// The margin's 未解决/全部 switch (showResolved) is this device's own choice, kept in local storage, so viewing resolved
+// threads never changes a team setting; a value an older build left in data.json is its first default.
+const DEFAULT_SETTINGS = Object.freeze({ margin: true, marginAutoFold: true, marginWidth: 280, showResolved: false });
 const MARGIN_WIDTH = Object.freeze({ min: 220, max: 400, step: 10 });
+const SHOW_RESOLVED = "orbit-comments-show-resolved";
 // Each missing or invalid value falls back to its default; unknown keys are dropped.
 function settingsFrom(data) {
   const source = data && typeof data === "object" && !Array.isArray(data) ? data : {}, width = source.marginWidth;
@@ -16,9 +16,21 @@ function settingsFrom(data) {
     marginAutoFold: typeof source.marginAutoFold === "boolean" ? source.marginAutoFold : DEFAULT_SETTINGS.marginAutoFold,
     marginWidth: Number.isInteger(width) && width >= MARGIN_WIDTH.min && width <= MARGIN_WIDTH.max ? width : DEFAULT_SETTINGS.marginWidth,
     showResolved: typeof source.showResolved === "boolean" ? source.showResolved : DEFAULT_SETTINGS.showResolved,
-    listFilter: LIST_FILTERS.includes(source.listFilter) ? source.listFilter : DEFAULT_SETTINGS.listFilter,
-    listSort: LIST_SORTS.includes(source.listSort) ? source.listSort : DEFAULT_SETTINGS.listSort,
   };
+}
+// The settings that live in data.json (and so may be the team's).
+function teamValues(settings) { const { showResolved, ...team } = settings; return team; }
+// This device's own settings: { showResolved } from local storage, else from `data` (an older build's data.json).
+function deviceSettings(app, data) {
+  let stored = null;
+  try { stored = app?.loadLocalStorage?.(SHOW_RESOLVED); } catch { stored = null; }
+  return { showResolved: typeof stored === "boolean" ? stored : settingsFrom(data).showResolved };
+}
+// Keeps this device's own settings from `settings` in local storage and returns them.
+function saveDeviceSettings(app, settings) {
+  const showResolved = Boolean(settings?.showResolved);
+  try { app?.saveLocalStorage?.(SHOW_RESOLVED, showResolved); } catch { /* This session keeps it. */ }
+  return { showResolved };
 }
 // Orbit Sync's view of a plugin's team settings ({managed, editable, maintainers, local}), or null without Orbit Sync.
 function teamSettings(app, id) {
@@ -49,9 +61,10 @@ function addSettingsTab(plugin) {
       new Setting(el).setName(t("Margin width"))
         .setDesc(t("Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.", { min: MARGIN_WIDTH.min, max: MARGIN_WIDTH.max }))
         .addSlider(slider => lock("marginWidth", slider.setLimits(MARGIN_WIDTH.min, MARGIN_WIDTH.max, MARGIN_WIDTH.step).setValue(settings.marginWidth).setDynamicTooltip().onChange(value => save({ marginWidth: value }))));
+      // This device's own choice: never locked, never shared.
       new Setting(el).setName(t("Show resolved threads"))
-        .setDesc(t("Keep resolved threads as notes in the margin. Board's Posts lists them either way."))
-        .addToggle(toggle => lock("showResolved", toggle.setValue(settings.showResolved).onChange(value => save({ showResolved: value }))));
+        .setDesc(t("Keep resolved threads as notes in the margin on this device. Board's Posts lists them either way."))
+        .addToggle(toggle => toggle.setValue(settings.showResolved).onChange(value => save({ showResolved: value })));
       el.createEl?.("p", { cls: "setting-item-description", text: t("Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own; otherwise these settings stay on this device.") });
     }
   }
@@ -59,4 +72,4 @@ function addSettingsTab(plugin) {
   plugin.addSettingTab(tab);
   return tab;
 }
-module.exports = { DEFAULT_SETTINGS, MARGIN_WIDTH, LIST_FILTERS, LIST_SORTS, settingsFrom, addSettingsTab };
+module.exports = { DEFAULT_SETTINGS, MARGIN_WIDTH, settingsFrom, teamValues, deviceSettings, saveDeviceSettings, addSettingsTab };

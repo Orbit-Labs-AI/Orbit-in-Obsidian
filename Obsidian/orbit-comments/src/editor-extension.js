@@ -1,6 +1,6 @@
 "use strict";
-const { normalized } = require("../../orbit-collab-core/comment-anchor");
-const { stackedRanges, documentAnchors, threadOwners, underlineStyle } = require("../../orbit-collab-core/comment-ranges");
+const { normalized, commonPrefix, commonSuffix } = require("../../orbit-collab-core/comment-anchor");
+const { stackedRanges, documentAnchors, threadOwners, underlineStyle, documentOf } = require("../../orbit-collab-core/comment-ranges");
 const { personColor } = require("../../orbit-collab-core/person-style");
 const { editorRail, pickThread } = require("./margin");
 // A replacement this much larger than the range, or inserting this much more, is a rewrite of the surrounding text (a
@@ -9,29 +9,35 @@ const SLACK = 64, GROWTH = 400, CONTEXT = 16, MIN_CONTEXT = 4;
 // Transactions that are the member's own typing in this editor (not a reload from disk or another plugin's edit).
 const USER_EVENTS = ["input", "delete", "undo", "redo", "move", "paste", "drop"];
 const localEdit = transactions => (transactions || []).some(tr => typeof tr.isUserEvent === "function" && USER_EVENTS.some(event => tr.isUserEvent(event)));
-function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
-function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
 // Follows one display range through a CodeMirror change set (R4). Typing inside extends it and typing at its edges
 // does not, except right after the range took inserted text (`grow`): then typing on at its end extends it, so a
 // retyped passage stays underlined. A change that replaces the whole range gives the range the inserted text; deleting
 // it leaves a point that remembers the deleted text, and inserting that text again (undo) restores exactly that range.
 // `mapped` marks a range this editor followed through the member's own edits (`local`); only such a range is ever kept
-// over the service's result and written as a hint. A reload from disk never counts as followed.
+// over the service's result and written as a hint. A reload from disk or another member's synced edit never counts as
+// followed, and a range followed before stops counting once such an edit reaches it.
 function mapRange(range, changes, before = null, after = null, local = true) {
-  const point = range.from === range.to;
+  const point = range.from === range.to, all = [];
   let whole = null, atEnd = true;
   changes.iterChanges((fromA, toA, fromB, toB) => {
-    if (!whole && (point ? fromA <= range.from && range.from <= toA : fromA <= range.from && toA >= range.to && toA > fromA)) whole = { fromA, toA, fromB, toB };
+    const change = { fromA, toA, fromB, toB };
+    all.push(change);
+    if (!whole && (point ? fromA <= range.from && range.from <= toA : fromA <= range.from && toA >= range.to && toA > fromA)) whole = change;
     if (toA !== range.to || fromA < range.from) atEnd = false;
   });
-  const mapped = Boolean(range.mapped) || local;
+  const mapped = local;
   if (whole) {
     const length = range.to - range.from, inserted = whole.toB - whole.fromB;
     const insertedText = after && inserted ? after.sliceString(whole.fromB, whole.toB) : "";
-    // The deleted passage comes back (undo, or the same paragraph pasted again): exactly its text, not the whole insert.
-    if (point && range.quote && insertedText) {
-      const at = insertedText.indexOf(range.quote);
-      if (at !== -1) return { from: whole.fromB + at, to: whole.fromB + at + range.quote.length, mapped, grow: false };
+    // The deleted passage comes back (undo, the same paragraph pasted again, or a drag that moved it in one transaction):
+    // exactly its text, not the whole insert. A drag-move deletes it in one change and inserts it in another.
+    const moving = point ? range.quote || "" : length >= 8 && before ? before.sliceString(range.from, range.to) : "";
+    if (moving && after && !(insertedText && !point && insertedText.includes(moving))) {
+      for (const change of [whole, ...all.filter(item => item !== whole)]) {
+        const text = change.toB > change.fromB ? (change === whole ? insertedText : after.sliceString(change.fromB, change.toB)) : "";
+        const at = text.indexOf(moving);
+        if (at !== -1 && text.indexOf(moving, at + 1) === -1) return { from: change.fromB + at, to: change.fromB + at + moving.length, mapped, grow: false };
+      }
     }
     if (whole.toA - whole.fromA <= length + SLACK && inserted <= 4 * length + GROWTH) {
       const quote = !inserted ? (point ? range.quote || "" : before ? before.sliceString(range.from, range.to) : "") : undefined;
@@ -79,7 +85,13 @@ function createCommentsExtension(plugin) {
   }
   const refresh = StateEffect.define(), hover = StateEffect.define(), flash = StateEffect.define();
   const instances = new Set();
-  plugin.refreshCommentEditors = () => { for (const instance of instances) instance.send(refresh.of(null)); };
+  // Refreshes the note editors that show `paths` (every one without it); composers inside discussions are never notes.
+  plugin.refreshCommentEditors = paths => {
+    for (const instance of instances) {
+      if (instance.view.dom.closest?.(".orbit-live-editor") || (paths && instance.ctx && !paths.has(instance.ctx.path))) continue;
+      instance.send(refresh.of(null));
+    }
+  };
   // "Show in the document": center the thread's passage and flash it once in every editor that shows it.
   plugin.flashCommentEditors = topicId => { for (const instance of instances) instance.flash(topicId); };
   // A thread's range was changed by hand: every editor drops the range it followed for it and shows the service's.
@@ -99,11 +111,14 @@ function createCommentsExtension(plugin) {
       if (this.view.dom.closest?.(".orbit-live-editor")) return null;
       const source = plugin.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).find(source => source.contentEl?.contains(this.view.dom));
       const path = source?.file?.path, api = plugin.provider();
-      if (!source || !api?.comments.documents().some(doc => doc.path === path)) return null;
+      // While Identity reports a passing problem, the note keeps its context, ranges and margin.
+      if (source && this.ctx?.source === source && this.ctx.file === source.file && this.unhealthy(api)) return this.ctx;
+      if (!source || !documentOf(api?.comments, path)) return null;
       // Only a leaf's own editor gets a margin: not embeds, hover popovers or Canvas nodes.
       const main = source.editor?.cm ? source.editor.cm === this.view : !this.view.dom.closest?.(".markdown-embed, .hover-popover, .canvas-node");
       return { source, path, api, file: source.file, main };
     }
+    unhealthy(api) { return Boolean(api?.comments) && typeof api.comments.healthy === "function" && !api.comments.healthy(); }
     // The cached context holds while the leaf keeps its file; keystrokes never rescan the document list.
     current() {
       const context = this.ctx;
@@ -111,13 +126,19 @@ function createCommentsExtension(plugin) {
       return this.ctx;
     }
     // The editor text equals the saved snapshot: offsets are proven. Null while text is unsaved.
+    // The answer is kept per (immutable) document and snapshot, so repeated refreshes compare the text once.
     validated(context) {
       const snapshot = context && plugin.sourceSnapshots.get(context.path), doc = this.view.state.doc;
       if (!snapshot || snapshot.file !== context.file) return null;
-      // Compare lengths first (a BOM adds one), so a keystroke does not compare whole notes.
-      if (Number.isInteger(doc.length) && doc.length !== snapshot.text.length && doc.length !== snapshot.text.length + 1) return null;
-      const text = doc.toString();
-      return snapshot.text === normalized(text) ? { snapshot, shift: text.startsWith("\uFEFF") ? 1 : 0 } : null;
+      if (this.proof?.doc === doc && this.proof.snapshot === snapshot && this.proof.text === snapshot.text) return this.proof.result;
+      // Compare lengths first (a BOM adds one), so a mismatch never compares whole notes.
+      let result = null;
+      if (!Number.isInteger(doc.length) || doc.length === snapshot.text.length || doc.length === snapshot.text.length + 1) {
+        const text = doc.toString();
+        result = snapshot.text === normalized(text) ? { snapshot, shift: text.startsWith("\uFEFF") ? 1 : 0 } : null;
+      }
+      this.proof = { doc, snapshot, text: snapshot.text, result };
+      return result;
     }
     // The editor text equals the saved file. An exact service result wins. Otherwise a range this editor followed
     // through the member's own edits stays (and becomes a shared hint, so Reading view, other members and reloads
@@ -129,7 +150,9 @@ function createCommentsExtension(plugin) {
         const id = anchor.topicId, held = this.anchors.get(id);
         owners.set(id, anchor.owners);
         const service = anchor.status === "attached" ? { from: anchor.from + shift, to: anchor.to + shift } : null;
-        const keep = held?.mapped && !held.loose && held.from >= shift && !anchor.resolved && (typeof comments.canHint !== "function" || comments.canHint(id));
+        // A followed point (the passage was cut) gives way to the passage found whole: it moved, it was not deleted.
+        const moved = held && held.from === held.to && service && service.to > service.from;
+        const keep = held?.mapped && !held.loose && !moved && held.from >= shift && !anchor.resolved && (typeof comments.canHint !== "function" || comments.canHint(id));
         if (anchor.status === "attached" && anchor.exact) next.set(id, service);
         else if (keep) {
           next.set(id, held);
@@ -159,18 +182,18 @@ function createCommentsExtension(plugin) {
     refresh() {
       const context = this.ctx = this.context();
       if (!context) { this.anchors = new Map(); this.owners = new Map(); }
+      else if (this.unhealthy(context.api)) { /* Ranges keep following edits until Identity is healthy again. */ }
       else {
         const valid = this.validated(context);
         if (valid) this.prove(context, valid); else this.reown(context.api);
       }
       this.syncRail(context); this.decorate(); this.selection();
     }
-    // A keystroke: anchors were mapped already; recompute only when the text matches the saved snapshot again.
+    // A keystroke: anchors were mapped already. The text is proven against the saved file only after a save (the
+    // refresh that follows it), never per keystroke.
     edited() {
       const before = this.ctx, context = this.current();
       if (context !== before) { this.refresh(); return; }
-      const valid = this.validated(context);
-      if (valid) this.prove(context, valid);
       this.decorate(); this.selection();
     }
     decorate() {
@@ -241,14 +264,16 @@ function createCommentsExtension(plugin) {
       const token = this.selectionToken = {}, context = this.current(), selection = this.view.state.selection;
       const toolbar = plugin.toolbar(this.view.dom.ownerDocument);
       if (!context || selection.ranges.length !== 1 || selection.main.empty || (!this.view.hasFocus && this.view.dom.ownerDocument.activeElement !== toolbar.control)) { toolbar.hide(this); return; }
-      const { from, to } = selection.main, raw = this.view.state.doc.toString();
+      // The document is immutable: the selection's text is the same while the state keeps this document object, so a
+      // scroll or a held selection never turns the note into a string again.
+      const { from, to } = selection.main, doc = this.view.state.doc;
       const file = context.source.file, path = context.path;
       // CM positions are LF-normalized; stripping a leading BOM shifts offsets.
-      const shift = raw.startsWith("\uFEFF") ? 1 : 0;
+      const shift = (typeof doc.sliceString === "function" ? doc.sliceString(0, 1) : doc.toString().slice(0, 1)) === "\uFEFF" ? 1 : 0;
       if (from < shift) { toolbar.hide(this); return; }
       let measuredRect = null, publishingMeasure = false;
       const anchor = () => {
-        if (!this.alive || context.source.file !== file || file.path !== path || this.view.state.doc.toString() !== raw) return null;
+        if (!this.alive || context.source.file !== file || file.path !== path || this.view.state.doc !== doc) return null;
         // CM forbids coordsAtPos during requestMeasure's write phase. Reuse the
         // read-phase geometry while publishing; later scroll placement can read.
         if (publishingMeasure) return measuredRect;
@@ -260,7 +285,7 @@ function createCommentsExtension(plugin) {
         if (!this.alive || this.selectionToken !== token) return;
         if (!rect) { toolbar.hide(this); return; }
         measuredRect = rect; publishingMeasure = true;
-        try { toolbar.show({ source: this, path, anchor, activate: () => { void plugin.run(() => plugin.captureOffsets(context.source, raw, from - shift, to - shift, anchor, { file, path })); } }); }
+        try { toolbar.show({ source: this, path, anchor, activate: () => { void plugin.run(() => plugin.captureOffsets(context.source, doc.toString(), from - shift, to - shift, anchor, { file, path })); } }); }
         finally { publishingMeasure = false; }
       } });
     }

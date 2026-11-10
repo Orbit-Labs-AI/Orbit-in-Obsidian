@@ -75,7 +75,9 @@ module.exports = {
   "Margin width": "页边宽度",
   "Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.": "评论页边的宽度（像素），范围为 {min} 至 {max}。窗格较窄时，正文会让出空间，或改为显示小标记。",
   "Show resolved threads": "显示已解决的讨论",
-  "Keep resolved threads as notes in the margin. Board's Posts lists them either way.": "在页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
+  "Keep resolved threads as notes in the margin on this device. Board's Posts lists them either way.": "在这台设备的页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
+  "Comments in the margin are turned off in the Orbit Comments settings.": "页边评论已在 Orbit Comments 设置中关闭。",
+  "Choose where to open the note: tab, split, window or current.": "请选择打开笔记的位置：tab、split、window 或 current。",
   "Comments settings were not saved.": "评论设置未保存。",
   // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost.
   "Enable Orbit Comments to open document comments.": "请启用 Orbit Comments 以打开文档评论。",

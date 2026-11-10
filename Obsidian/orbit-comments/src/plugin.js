@@ -3,8 +3,9 @@
 const { Plugin, MarkdownView, MarkdownRenderChild, Notice, setIcon } = require("obsidian");
 const { digest, archivedPath } = require("../../orbit-collab-core/markdown");
 const { normalized } = require("../../orbit-collab-core/comment-anchor");
+const { documentOf } = require("../../orbit-collab-core/comment-ranges");
 const { CommentsService } = require("../../orbit-collab-core/comments");
-const { renderDiscussion, openDiscussion } = require("../../orbit-collab-core/discussion");
+const { renderDiscussion, openDiscussion, node } = require("../../orbit-collab-core/discussion");
 const { quoteMarkdown } = require("../../orbit-collab-core/excerpt");
 const { revealInNote, flashElement } = require("../../orbit-collab-core/reveal");
 const { SelectionToolbar } = require("../../orbit-collab-core/comment-selection");
@@ -15,8 +16,8 @@ const { listChanges, movedPaths, openChanges, lastSeen, markSeen } = require("..
 const { watchHead, useGitLogger } = require("../../orbit-collab-core/git-history");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { CommentPopover } = require("./popover");
-const { settingsFrom, addSettingsTab } = require("./settings");
-const { t, configureI18n } = require("../../orbit-collab-core/i18n");
+const { settingsFrom, addSettingsTab, deviceSettings, saveDeviceSettings, teamValues } = require("./settings");
+const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
 const { followLayout } = require("../../orbit-collab-core/store-layout");
 // Admins (Identity 0.0.9) pass the bundle's edit checks; builds of the core before 0.0.9 have no resolver to configure.
 const permissions = require("../../orbit-collab-core/permissions");
@@ -26,11 +27,11 @@ const CHANGED = "Source or identity changed. Capture the passage again.";
 const FLASH_MS = 1700, SETTLE_MS = 1500;
 // A note's changes are read from Git again this long after HEAD moved (a pull or Orbit Sync's own commit).
 const CHANGES_DELAY = 3000;
+// Workspace, journal and comment events arrive in bursts (a save raises several): the views follow once they settle.
+const VIEWS_DELAY = 80;
+// How api.reveal may open a note: a new tab, a split beside the current pane, a new window, or the current pane.
+const LEAVES = Object.freeze(["tab", "split", "window", "current"]);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-function node(parent, tag, className, text) {
-  const el = parent.ownerDocument.createElement(tag); el.className = className;
-  if (text !== undefined) el.textContent = t(text); parent.appendChild(el); return el;
-}
 function button(parent, label, action, className = "") {
   const el = node(parent, "button", className, label); el.type = "button"; el.addEventListener("click", action); return el;
 }
@@ -56,12 +57,12 @@ class OrbitCommentsPlugin extends Plugin {
     // The floating composer or thread when the margin cannot show one; a thread waiting for its new passage (the
     // re-select tool, also used to attach a lost thread again).
     this.popover = new CommentPopover(this); this.reattaching = null;
-    this.settings = settingsFrom(null);
+    this.settings = { ...settingsFrom(null), ...deviceSettings(this.app, null) };
     if (typeof permissions.configurePermissions === "function") permissions.configurePermissions({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
     // Anchor hints live in the store layout's anchors folder: after a switch they are read again from there.
     await followLayout(this, () => { const hints = this.service?.hints; if (hints && !hints.disposed) { hints.loading = null; void hints.load(); } });
-    try { if (typeof this.loadData === "function") this.settings = settingsFrom(await this.loadData()); } catch { /* Unreadable local data keeps the defaults. */ }
+    try { if (typeof this.loadData === "function") { const data = await this.loadData(); this.settings = { ...settingsFrom(data), ...deviceSettings(this.app, data) }; } } catch { /* Unreadable local data keeps the defaults. */ }
     if (!this.active) return;
     this.registerEditorExtension(createCommentsExtension(this));
     this.settingsTab = addSettingsTab(this);
@@ -74,11 +75,11 @@ class OrbitCommentsPlugin extends Plugin {
       const doc = this.activeMarkdown()?.contentEl?.ownerDocument, toolbar = this.toolbars.get(doc);
       if (toolbar?.snapshot) toolbar.activate(); else void this.run(() => this.captureActive(true));
     } });
-    // Opens the margin and moves focus into it, or folds it again from inside. With the margin turned off this turns
-    // it on; a pane too narrow for it shows the thread at the cursor in a popover.
+    // Opens the margin and moves focus into it, or folds it again from inside; a pane too narrow for it shows the thread
+    // at the cursor in a popover. It never changes settings (they may be the team's): with the margin turned off it says so.
     this.addCommand({ id: "toggle-margin", name: t("Show comments in the margin"), callback: () => {
       const view = this.activeMarkdown(), rail = view && this.railOf(view);
-      if (rail) rail.toggle(); else if (!this.settings.margin) void this.updateSettings({ margin: true });
+      if (rail) rail.toggle(); else if (!this.settings.margin) new Notice(t("Comments in the margin are turned off in the Orbit Comments settings."));
     } });
     this.registerEvent(this.app.workspace.on("editor-menu", (menu, editor, view) => {
       if (archivedPath(view?.file?.path, this.app)) return; // Archived notes take no new comments.
@@ -86,12 +87,13 @@ class OrbitCommentsPlugin extends Plugin {
     }));
     // Identity (re)loads announce themselves; register the provider before the views refresh.
     for (const event of ["orbit-identity:loaded", "orbit-identity:changed"]) this.registerEvent(this.app.workspace.on(event, () => this.ensureProvider()));
-    for (const event of ["layout-change", "active-leaf-change", "orbit-comments:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed"]) this.registerEvent(this.app.workspace.on(event, () => this.updateBubbles()));
-    this.registerEvent(this.app.workspace.on("file-open", () => this.updateBubbles()));
+    for (const event of ["layout-change", "active-leaf-change", "file-open", "orbit-comments:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed"]) this.registerEvent(this.app.workspace.on(event, () => this.scheduleBubbles()));
+    // A popout window closed: its selection pill and Reading controller go with it.
+    this.registerEvent(this.app.workspace.on("window-close", (_win, window) => this.windowClosed(window?.document)));
     this.registerMarkdownPostProcessor((el, context) => {
       if (el.closest?.(".orbit-discussion, .orbit-live-editor, .orbit-comment-render, .orbit-comment-panel, .orbit-comments-popover, .orbit-comments-margin, .orbit-board-rich")) return;
       const info = context.getSectionInfo(el);
-      if (!info || !this.provider()?.comments.documents().some(doc => doc.path === context.sourcePath)) return;
+      if (!info || !documentOf(this.provider()?.comments, context.sourcePath)) return;
       context.addChild(new PassageBubble(el, this, context.sourcePath, { text: info.text, lineStart: info.lineStart, lineEnd: info.lineEnd }));
     });
     const comments = () => this.requireProvider().comments;
@@ -103,8 +105,9 @@ class OrbitCommentsPlugin extends Plugin {
       edit: (id, patch, options) => comments().edit(id, patch, options),
       // Deletes your own comment with its replies and reactions from every view; restorable (see Identity's restore).
       remove: (id, options) => comments().remove(id, options),
-      // Opens the note at a thread's passage, flashes it and opens its margin card: reveal({ topicId, commentId }) (a
-      // topic ID string still works) → { ok, status: "attached" | "moved" | "detached" }.
+      // Opens the note at a thread's passage, flashes it and opens its margin card: reveal({ topicId, commentId, leaf }) (a
+      // topic ID string still works) → { ok, status: "attached" | "moved" | "detached" }. `leaf` is "tab", "split",
+      // "window" or "current"; without it a pane that shows the note, else the most recent one, is used.
       reveal: request => { this.ensureProvider(); return this.reveal(request); },
       // Display Markdown of the thread's current passage.
       displayQuote: topicId => comments().displayQuote(topicId),
@@ -254,8 +257,13 @@ class OrbitCommentsPlugin extends Plugin {
     }
   }
   toolbar(doc) {
-    if (!this.toolbars.has(doc)) this.toolbars.set(doc, new SelectionToolbar(doc, this));
+    if (!this.toolbars.get(doc) || this.toolbars.get(doc).disposed) this.toolbars.set(doc, new SelectionToolbar(doc, this));
     return this.toolbars.get(doc);
+  }
+  windowClosed(doc) {
+    if (!doc) return;
+    this.readingMarks?.get(doc)?.dispose();
+    this.toolbars.get(doc)?.dispose(); this.toolbars.delete(doc);
   }
   // Older callers: a topic opens like reveal(); a path opens that note and its margin. Never a sidebar.
   async open({ path = "", topicId = "", commentId = "", focus = true } = {}) {
@@ -270,7 +278,8 @@ class OrbitCommentsPlugin extends Plugin {
   // found again by content; one that is gone opens the note where it was last seen. Resolves { ok, status }.
   async reveal(request = {}) {
     if (!this.active) throw new Error("Orbit Comments is disabled.");
-    const { topicId: given = "", commentId = "" } = typeof request === "string" ? { topicId: request } : request || {};
+    const { topicId: given = "", commentId = "", leaf = "" } = typeof request === "string" ? { topicId: request } : request || {};
+    if (leaf && !LEAVES.includes(leaf)) throw new Error("Choose where to open the note: tab, split, window or current.");
     const api = this.requireProvider();
     const topicId = given || api.get("comment", commentId)?.values.documentId || "";
     const root = topicId ? api.get("comment", topicId) : null;
@@ -283,9 +292,26 @@ class OrbitCommentsPlugin extends Plugin {
     const status = whole || (attached && location.exact) ? "attached" : attached ? "moved" : "detached";
     const target = whole ? { path, flash: false } : attached ? { path, from: location.from, to: location.to, quote: location.quote, line: location.line, flash: false }
       : { path, line: Number.isInteger(location.lastLine) ? location.lastLine : undefined, quote: anchor.quote, flash: true };
-    await revealInNote(this.app, target, { focus: true });
+    await this.openAt(target, leaf);
     await this.focusThread(topicId, { path, commentId, flash: attached });
     return { ok: true, status };
+  }
+  // revealInNote opens the note in a pane that shows it or the most recent one (a new tab when `newLeaf`). A split or a
+  // new window is opened here first; revealInNote then lands on the passage in the pane that is now active.
+  async openAt(target, leaf) {
+    if (leaf === "split" || leaf === "window") {
+      const file = this.app.vault.getAbstractFileByPath(target.path);
+      if (!file || file.children !== undefined) throw new Error("Document thread is unavailable.");
+      const pane = this.app.workspace.getLeaf(leaf);
+      await pane.openFile(file, { active: true, eState: Number.isInteger(target.line) ? { line: target.line } : undefined });
+      try { this.app.workspace.setActiveLeaf(pane, { focus: true }); } catch { /* Older host signature. */ }
+      return;
+    }
+    if (leaf === "current") {
+      const current = this.app.workspace.getMostRecentLeaf?.(), file = this.app.vault.getAbstractFileByPath(target.path);
+      if (current && file && current.view?.file !== file) await current.openFile(file, { active: true });
+    }
+    await revealInNote(this.app, target, { focus: true, newLeaf: leaf === "tab" });
   }
   // Once the note shows the thread (its editor or Reading view settles within about a second): flash the passage and
   // expand its margin card, or show the thread in a popover when no margin can.
@@ -370,7 +396,6 @@ class OrbitCommentsPlugin extends Plugin {
     new Notice(t("Select the new passage in the document, then click “Use as the new range”."));
     return true;
   }
-  startReattach(id, path) { return this.startRangeChange(id, path); }
   cancelRangeChange() { if (!this.reattaching) return; this.reattaching = null; this.rangeChanged(); }
   rangeChanged() {
     for (const rail of this.rails) rail.requestSync();
@@ -457,8 +482,7 @@ class OrbitCommentsPlugin extends Plugin {
       if (!current()) throw new Error(CHANGED);
       if (normalized(saved) !== normalized(raw)) throw new Error("Save the source before capturing a comment.");
     }
-    const doc = api.comments.documents().find(doc => doc.path === path);
-    if (!doc) throw new Error("Save and reindex the document before capturing a comment.");
+    if (!documentOf(api.comments, path)) throw new Error("Save and reindex the document before capturing a comment.");
     const anchor = await api.comments.capture({ path, expectedHash: digest(saved), from, to });
     if (!current()) throw new Error(CHANGED);
     await this.stageCapture(anchor, api, actor, { view, kind: "editor", ref: from + (raw.startsWith("\uFEFF") ? 1 : 0), geometry });
@@ -472,8 +496,7 @@ class OrbitCommentsPlugin extends Plugin {
   async captureDocument(view) {
     if (!view?.file) throw new Error("Open a Markdown document first.");
     const api = this.requireProvider(), file = view.file, path = file.path, actor = api.getActor();
-    const doc = api.comments.documents().find(doc => doc.path === path);
-    const anchor = await api.comments.capture({ path, expectedHash: doc?.documentHash });
+    const anchor = await api.comments.capture({ path, expectedHash: documentOf(api.comments, path)?.documentHash });
     if (this.provider() !== api || api.getActor() !== actor || view.file !== file || file.path !== path || this.app.vault.getAbstractFileByPath(path) !== file) throw new Error(CHANGED);
     await this.stageCapture(anchor, api, actor, { view, kind: "reading", geometry: view.contentEl });
   }
@@ -485,7 +508,7 @@ class OrbitCommentsPlugin extends Plugin {
   }
   async capturePassage(path, info, geometry = null, expectedFile = null) {
     const api = this.requireProvider(), actor = api.getActor();
-    const doc = api.comments.documents().find(doc => doc.path === path), file = this.app.vault.getAbstractFileByPath(path);
+    const doc = documentOf(api.comments, path), file = this.app.vault.getAbstractFileByPath(path);
     if (!doc || !file || (expectedFile && expectedFile !== file)) throw new Error("Source is unavailable or excluded.");
     const raw = await this.app.vault.read(file), text = normalized(raw), lines = text.split("\n");
     if (text !== normalized(info.text) || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd) || info.lineStart < 0 || info.lineEnd < info.lineStart || info.lineEnd >= lines.length) throw new Error("Rendered passage is stale. Reopen the source before commenting.");
@@ -518,7 +541,8 @@ class OrbitCommentsPlugin extends Plugin {
   sectionTop(entry, snapshot, from) { return sectionTop(entry.el, entry.info, snapshot, from); }
   // Reading views get a rail on comment documents and on any other note that other members changed (its changes button);
   // editing views have one on every note.
-  syncReadingRails(allowed = this.readingAllowed || new Set()) {
+  // Only rails of `dirty` notes (all when null) take a data refresh; new rails always do.
+  syncReadingRails(allowed = this.readingAllowed || new Set(), dirty = null) {
     this.readingAllowed = allowed;
     const wanted = new Set();
     if (this.active && this.settings.margin) for (const { view } of this.app.workspace.getLeavesOfType("markdown")) {
@@ -529,8 +553,8 @@ class OrbitCommentsPlugin extends Plugin {
       wanted.add(view);
       let rail = this.readingRails.get(view);
       if (rail && (!rail.alive || rail.adapter.scroller !== scroller)) { rail.destroy(); rail = null; }
-      if (!rail) { rail = readingRail(this, view, scroller); this.readingRails.set(view, rail); }
-      rail.requestSync();
+      if (!rail) { rail = readingRail(this, view, scroller); this.readingRails.set(view, rail); rail.requestSync(); }
+      else if (!dirty || dirty.has(path)) rail.requestSync();
     }
     for (const [view, rail] of this.readingRails) if (!wanted.has(view)) { rail.destroy(); this.readingRails.delete(view); }
   }
@@ -567,11 +591,14 @@ class OrbitCommentsPlugin extends Plugin {
   // keeps the bubble.
   railShown(view) { return Boolean(this.railOf(view)?.shown); }
   syncBubbles() { if (this.active) for (const [view, entry] of this.bubbles) entry.button.hidden = this.railShown(view); }
+  // Team settings go to data.json, which Orbit Sync may share; showResolved is this device's own choice (local storage),
+  // so the margin's Unresolved/All switch never writes a team setting.
   async updateSettings(patch) {
-    this.settings = settingsFrom({ ...this.settings, ...patch });
+    this.settings = { ...settingsFrom({ ...this.settings, ...patch }), ...saveDeviceSettings(this.app, { ...this.settings, ...patch }) };
     this.applySettings();
+    if (Object.keys(patch).every(key => !Object.hasOwn(teamValues(this.settings), key))) return this.saving;
     // Saves run in order and always write the newest values.
-    this.saving = (this.saving || Promise.resolve()).then(() => this.active && typeof this.saveData === "function" ? this.saveData(this.settings) : undefined)
+    this.saving = (this.saving || Promise.resolve()).then(() => this.active && typeof this.saveData === "function" ? this.saveData(teamValues(this.settings)) : undefined)
       .catch(() => { if (this.active) new Notice(t("{field}: {value}", { field: t("Document comments"), value: t("Comments settings were not saved.") })); });
     return this.saving;
   }
@@ -580,7 +607,7 @@ class OrbitCommentsPlugin extends Plugin {
   async onExternalSettingsChange() {
     if (!this.active || typeof this.loadData !== "function") return;
     let next;
-    try { next = settingsFrom(await this.loadData()); } catch { return; }
+    try { const data = await this.loadData(); next = { ...settingsFrom(data), ...deviceSettings(this.app, data) }; } catch { return; }
     if (!this.active || JSON.stringify(next) === JSON.stringify(this.settings)) return;
     this.settings = next;
     this.applySettings();
@@ -591,62 +618,85 @@ class OrbitCommentsPlugin extends Plugin {
     for (const rail of this.rails) { rail.requestSync(); rail.schedule(); }
     this.refreshCommentEditors?.(); this.updateBubbles();
   }
-  async updateSnapshots() {
-    const token = this.snapshotToken = {}, api = this.provider();
-    const allowed = new Map((api?.comments.documents() || []).map(doc => [doc.path, doc]));
-    const next = new Map();
+  // Snapshots of the saved text of the notes shown, for proving editor ranges and mapping Reading sections. A note is
+  // read only when its saved text changed since its snapshot; `dirty` notes then refresh their editors and margins.
+  async updateSnapshots(docs, dirty) {
+    const token = this.snapshotToken = {}, api = this.provider(), next = new Map();
     for (const { view } of this.app.workspace.getLeavesOfType("markdown")) {
-      const file = view.file, path = file?.path, doc = allowed.get(path); if (!doc) continue;
+      const file = view.file, path = file?.path, doc = docs.get(path); if (!doc || next.has(path)) continue;
+      const old = this.sourceSnapshots.get(path);
+      if (old?.file === file && old.hash === doc.documentHash) { next.set(path, old); continue; }
       try {
         const raw = await this.app.vault.read(file);
         if (this.active && this.provider() === api && view.file === file && file.path === path && this.app.vault.getAbstractFileByPath(path) === file && digest(raw) === doc.documentHash) {
-          const old = this.sourceSnapshots.get(path);
-          next.set(path, old?.file === file && old.hash === doc.documentHash ? old : { file, hash: doc.documentHash, text: normalized(raw) });
+          next.set(path, { file, hash: doc.documentHash, text: normalized(raw) });
         }
       } catch { /* Unavailable source has no selection marks. */ }
     }
     if (this.active && this.snapshotToken === token && this.provider() === api) {
-      this.sourceSnapshots = next; this.refreshCommentEditors?.();
+      this.sourceSnapshots = next; this.refreshCommentEditors?.(dirty);
       for (const refresh of this.readingRefresh || []) refresh();
-      for (const rail of this.rails) if (rail.adapter.kind === "reading") rail.place();
+      for (const rail of this.rails) if (rail.adapter.kind === "reading" && dirty.has(rail.path)) rail.place();
     }
   }
+  scheduleBubbles() {
+    if (!this.active) return;
+    clearTimeout(this.viewsTimer);
+    this.viewsTimer = setTimeout(() => { this.viewsTimer = null; this.updateBubbles(); }, VIEWS_DELAY);
+  }
+  // The notes on screen follow comment, journal, identity and workspace changes. Only notes whose saved text changed are
+  // refreshed, unless something every note shows changed (comments, their places, people, settings). While Identity
+  // reports a passing problem everything stays as it is.
   updateBubbles() {
     if (!this.active) return;
-    const api = this.provider(), allowed = new Set(api?.comments.documents().map(doc => doc.path) || []);
-    for (const path of this.sourceSnapshots.keys()) if (!allowed.has(path)) this.sourceSnapshots.delete(path);
-    for (const toolbar of this.toolbars.values()) toolbar.hide();
-    this.refreshCommentEditors?.(); void this.updateSnapshots();
-    this.syncReadingRails(allowed);
-    const leaves = this.app.workspace.getLeavesOfType("markdown"), live = new Set(leaves.map(leaf => leaf.view));
+    clearTimeout(this.viewsTimer); this.viewsTimer = null;
+    const api = this.provider(), comments = api?.comments;
+    if (comments && typeof comments.healthy === "function" && !comments.healthy()) return;
+    const leaves = this.app.workspace.getLeavesOfType("markdown"), docs = new Map();
+    for (const { view } of leaves) { const path = view?.file?.path; if (path && !docs.has(path)) { const doc = documentOf(comments, path); if (doc) docs.set(path, doc); } }
+    let members = [];
+    try { members = (api?.getMembers?.() || []).map(member => [member?.id, member?.label]); } catch { members = []; }
+    let shared = "";
+    try { shared = JSON.stringify([Boolean(api), comments?.index?.().signature ?? api?.journalRevision?.() ?? null, comments?.locationsVersion ?? null, api?.getActor?.() || "", api?.admins?.() || [], members, this.settings, language()]); }
+    catch { shared = String(Math.random()); }
+    const dirty = new Set(), keys = new Map();
+    for (const [path, doc] of docs) { keys.set(path, doc.documentHash); if (shared !== this.sharedKey || this.pathKeys?.get(path) !== doc.documentHash) dirty.add(path); }
+    this.sharedKey = shared; this.pathKeys = keys;
+    for (const path of this.sourceSnapshots.keys()) if (!docs.has(path)) this.sourceSnapshots.delete(path);
+    void this.updateSnapshots(docs, dirty);
+    this.syncReadingRails(new Set(docs.keys()), dirty);
+    const live = new Set(leaves.map(leaf => leaf.view));
     const current = this.app.workspace.getActiveViewOfType(MarkdownView); if (current?.file) this.lastMarkdown = current;
-    for (const [view, entry] of this.bubbles) if (!live.has(view) || !allowed.has(view.file?.path) || view.file?.path !== entry.path) { entry.button.remove(); entry.host.classList.remove("orbit-comments-source"); this.bubbles.delete(view); }
+    for (const [view, entry] of this.bubbles) if (!live.has(view) || !docs.has(view.file?.path) || view.file?.path !== entry.path) { entry.button.remove(); entry.host.classList.remove("orbit-comments-source"); this.bubbles.delete(view); }
     for (const { view } of leaves) {
-      if (!allowed.has(view.file?.path)) continue;
+      if (!docs.has(view.file?.path)) continue;
       let entry = this.bubbles.get(view);
       if (!entry) {
         const path = view.file.path, host = view.contentEl || view.containerEl;
         host.classList.add("orbit-comments-source");
         // Without a margin, the note's threads are listed in Board's Posts.
         const control = button(host, "Document comments", () => { void this.run(() => this.openBoard(path)); });
-        control.className = "orbit-comments-bubble"; entry = { path, host, button: control }; this.bubbles.set(view, entry);
+        control.className = "orbit-comments-bubble"; entry = { path, host, button: control, counted: false }; this.bubbles.set(view, entry);
       }
-      const count = api.comments.query({ path: entry.path }).filter(topic => topic.kind === "document" && !topic.resolved).length;
-      entry.button.textContent = t("Comments ({count})", { count }); entry.button.setAttribute("aria-label", entry.button.textContent);
+      if (!entry.counted || dirty.has(entry.path)) {
+        const count = api.comments.query({ path: entry.path }).filter(topic => topic.kind === "document" && !topic.resolved).length;
+        entry.counted = true; entry.button.textContent = t("Comments ({count})", { count }); entry.button.setAttribute("aria-label", entry.button.textContent);
+      }
       entry.button.hidden = this.railShown(view);
     }
   }
   onunload() {
     // Consumers lose the API first and re-render without comment controls; then every tracked thread,
     // margin and bubble is removed, and only then the provider leaves Identity's slot.
-    this.api = undefined; this.active = false; this.popover?.close();
+    this.api = undefined; this.active = false; this.popover?.close(); clearTimeout(this.viewsTimer);
     void this.logger?.dispose().catch(() => {});
     this.app.workspace.trigger("orbit-comments:unload");
     for (const cleanup of [...(this.discussions || [])]) { try { cleanup(); } catch { /* Its owner already removed it. */ } }
     this.discussions?.clear();
     for (const rail of [...(this.rails || [])]) rail.destroy();
     this.readingRails?.clear(); this.readingSections?.clear(); this.orbitDiscussion?.();
-    this.sourceSnapshots.clear(); for (const toolbar of this.toolbars.values()) toolbar.hide(); this.toolbars.clear(); this.drafts.clear(); this.composeDrafts?.clear();
+    for (const marks of [...(this.readingMarks?.values() || [])]) marks.dispose();
+    this.sourceSnapshots.clear(); for (const toolbar of this.toolbars.values()) toolbar.dispose(); this.toolbars.clear(); this.drafts.clear(); this.composeDrafts?.clear();
     for (const entry of this.bubbles.values()) { entry.button.remove(); entry.host.classList.remove("orbit-comments-source"); } this.bubbles.clear(); this.lastMarkdown = null;
     const unregister = this.unregister; this.unregister = null; this.registeredWith = null; this.service = null; this.announced = null;
     try { unregister?.(); } catch { /* Identity unloaded first and disposed the service. */ }

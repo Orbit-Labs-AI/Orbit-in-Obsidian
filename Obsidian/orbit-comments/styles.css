@@ -83,9 +83,9 @@ body .orbit-comments-margin-older button.orbit-ui-btn[aria-busy="true"] { cursor
 /* Reserve mode: the text column makes room for the rail. */
 .markdown-source-view.mod-cm6.orbit-comments-reserve .cm-scroller .cm-sizer,
 .markdown-reading-view .markdown-preview-view.orbit-comments-reserve .markdown-preview-sizer { margin-inline-end: var(--orbit-comments-reserve, 312px); }
-/* A folding rail in reserve mode: --orbit-comments-glide (0 folded, 1 open; animated) moves the sizer linearly between
-   its centered place and the reserve place above (its start margin taking the rest, its end margin the reserve
-   width), so the column glides and rewraps on the way and the open layout equals the reserve rule. */
+/* A folding rail in reserve mode: --orbit-comments-glide (0 folded, 1 open) moves the sizer between its centered place
+   and the reserve place above (its start margin taking the rest, its end margin the reserve width), so the open layout
+   equals the reserve rule. The change is instant: animating it reflowed the whole text column every frame. */
 @property --orbit-comments-glide { syntax: "<number>"; inherits: true; initial-value: 0; }
 .markdown-source-view.mod-cm6.orbit-comments-glide .cm-scroller .cm-sizer,
 .markdown-reading-view .markdown-preview-view.orbit-comments-glide .markdown-preview-sizer { margin-inline-end: calc(var(--orbit-comments-reserve, 312px) * var(--orbit-comments-glide)); }
@@ -94,9 +94,6 @@ body .orbit-comments-margin-older button.orbit-ui-btn[aria-busy="true"] { cursor
   --orbit-comments-center: max(0px, (100% - var(--file-line-width)) / 2);
   margin-inline-start: calc(var(--orbit-comments-center) * (1 - var(--orbit-comments-glide)) + max(0px, 100% - var(--file-line-width) - var(--orbit-comments-reserve, 312px)) * var(--orbit-comments-glide));
   margin-inline-end: calc(var(--orbit-comments-center) * (1 - var(--orbit-comments-glide)) + var(--orbit-comments-reserve, 312px) * var(--orbit-comments-glide));
-}
-@media (prefers-reduced-motion: no-preference) {
-  .orbit-comments-glide:not(.orbit-comments-glide-instant) { transition: --orbit-comments-glide 220ms ease-out; }
 }
 /* The cap: a sticky, zero-height strip at the rail top (the rail spans the whole document), so the header bar, the
    folded chip and the changes button stay at the top of the current view below the scroller's padding. In compact
@@ -123,7 +120,7 @@ body .orbit-comments-margin .orbit-comments-margin-attention { flex: 1 0 100%; j
 .orbit-comments-note.is-active, .orbit-comments-note.is-draft { border-color: hsla(var(--interactive-accent-hsl), .45); box-shadow: inset 3px 0 0 var(--interactive-accent), var(--shadow-l); }
 .orbit-comments-note.is-resolved:not(.is-expanded, :hover) { opacity: .68; }
 @media (prefers-reduced-motion: no-preference) { .orbit-comments-note { transition: top 140ms ease, box-shadow 120ms ease, border-color 120ms ease; } }
-/* While the text column glides, notes follow their rewrapping anchors frame by frame. */
+/* While the text column moves, notes jump with their anchors instead of easing after them. */
 .orbit-comments-margin.is-gliding .orbit-comments-note { transition: none; }
 .orbit-comments-note-head { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 20px; }
 .orbit-comments-note-author { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
@@ -225,10 +222,9 @@ body .orbit-comments-margin button.orbit-comments-margin-changes.has-unseen { co
 .orbit-comments-margin-older { position: absolute; inset-inline: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; pointer-events: auto; }
 .orbit-comments-margin-older > .orbit-discussion-error { padding-inline-start: 2px; }
 .orbit-comments-margin:is(.is-compact, .is-folded) .orbit-comments-margin-older { display: none; }
-/* Opening where the text glides aside: notes ride the same animated value, from just right of the moving text (so
-   they never cover it) to their place, fading in. Elsewhere they slide in from the right. */
-.orbit-comments-margin.is-sliding:not(.is-folded) .orbit-comments-note { animation: none; opacity: var(--orbit-comments-glide, 1); transform: translateX(calc((1 - var(--orbit-comments-glide, 1)) * var(--orbit-comments-slide, 0px))); }
-@keyframes orbit-comments-note-in { from { opacity: 0; transform: translateX(24px); } }
+/* Notes slide in from the right as the rail opens; where the text moved aside they start just right of where the text
+   was (so they never cover it). Only transform and opacity animate, which needs no layout. */
+@keyframes orbit-comments-note-in { from { opacity: 0; transform: translateX(var(--orbit-comments-slide, 24px)); } }
 @keyframes orbit-comments-fade-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) {
   .orbit-comments-margin.is-foldable:not(.is-folded) .orbit-comments-note { animation: orbit-comments-note-in 220ms ease-out; }
@@ -434,3 +430,6 @@ body .orbit-discussion button.orbit-ui-btn.orbit-discussion-start:hover .orbit-d
 .orbit-comment-panel[hidden], .orbit-comment-panel [hidden] { display: none !important; }
 .orbit-comment-panel-close { display: block; margin-inline-start: auto; margin-bottom: 8px; }
 /* ==== Orbit discussions: END ==== */
+
+/* The discussion's composer slot (built on first use) is transparent to the editor column's layout. */
+.orbit-discussion-composer { display: contents; }

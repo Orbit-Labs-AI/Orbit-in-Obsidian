@@ -5,17 +5,11 @@
 const { Component } = require("obsidian");
 const { anchoredPanel } = require("../../orbit-collab-core/comment-panel");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/live-editor");
-const { renderDiscussion } = require("../../orbit-collab-core/discussion");
+const { renderDiscussion, node } = require("../../orbit-collab-core/discussion");
 const { liveMarkdown } = require("../../orbit-collab-core/comment-render");
 const { t } = require("../../orbit-collab-core/i18n");
 
 const POST_ERRORS = ["Identity or view changed. Recapture the passage; your text is kept.", "Enter a comment first."];
-function node(parent, tag, className, text) {
-  const el = parent.ownerDocument.createElement(tag);
-  if (className) el.className = className;
-  if (text !== undefined) el.textContent = t(text);
-  parent.appendChild(el); return el;
-}
 function documentOf(anchor) {
   try { return (typeof anchor === "function" ? anchor.ownerDocument || anchor()?.ownerDocument : anchor?.ownerDocument) || null; } catch { return null; }
 }

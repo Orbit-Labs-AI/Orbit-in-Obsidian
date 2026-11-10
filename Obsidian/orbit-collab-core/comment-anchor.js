@@ -241,6 +241,9 @@ function locateBasis(text, basis, matterEnd, memo) {
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
     }
   }
+  // A moved paragraph leaves its old neighbours meeting where it was: that point must never read as "deleted" while the
+  // quote itself still occurs verbatim (and is long enough not to occur by chance).
+  if (!short && [...candidates.values()].some(item => item.exact)) for (const [key, item] of candidates) if (item.from === item.to) candidates.delete(key);
   // Text typed at a passage's edges never extends it: a recovered span that holds an exact occurrence of the quote with
   // only additions around it is that occurrence (which then carries the span's context score).
   for (const hit of [...candidates.values()].filter(item => item.exact)) for (const [key, item] of candidates) {
@@ -308,18 +311,23 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
   if (strict) return strictly(text, bases);
   const matterEnd = frontMatterEnd(text), memo = new Map();
-  let ambiguous = false, best = null;
+  let ambiguous = false, best = null, verbatim = null;
   for (const basis of bases) {
     const found = locateBasis(text, basis, matterEnd, memo);
     if (found?.ambiguous) ambiguous = true;
     // Bases are in tie order already, so only a strictly better score replaces the current best.
     else if (found && (!best || found.found.score > best.score)) best = found.found;
-    // A place where this basis's whole recorded context survived cannot be beaten in a meaningful way.
-    if (best && found?.found === best && best.score >= basis.prefix.length + basis.suffix.length + LIKENESS) break;
+    if (found?.found?.exact && found.found.to > found.found.from && (!verbatim || found.found.score > verbatim.score)) verbatim = found.found;
+    // A place where this basis's whole recorded context survived cannot be beaten in a meaningful way (a point can: the
+    // passage may have moved, see below).
+    if (best && found?.found === best && best.to > best.from && best.score >= basis.prefix.length + basis.suffix.length + LIKENESS) break;
   }
+  // The place of a deleted passage (a hint written after a cut, or the old neighbours meeting) never wins over the quote
+  // found verbatim elsewhere: the paragraph moved.
+  if (best && best.from === best.to && verbatim) best = verbatim;
   return best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
 }
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
 }
-module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash };
+module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };

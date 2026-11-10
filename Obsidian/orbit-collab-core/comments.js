@@ -1,20 +1,23 @@
 "use strict";
 
 const { newId, validateFields, validLogin } = require("./core");
-const { digest, mentions, archivedPath } = require("./markdown");
+const { digest, archivedPath } = require("./markdown");
 const { canEdit, assertCanEdit } = require("./permissions");
-const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash } = require("./comment-anchor");
+const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash, canonical } = require("./comment-anchor");
 const anchorHints = require("./anchor-hints");
 const { AnchorHints, makeHint } = anchorHints;
 const { quoteMarkdown } = require("./excerpt");
+const { reactionSummary } = require("./comment-reactions");
+const { place } = require("./store-layout");
+const { deviceIdOf } = require("./account-state");
+const { createLogger } = require("./diagnostics");
+const topics = require("./comment-topics");
+const { discussionTopics, recentDeletion, adminAccess, adminsOf, UNDO_MS } = topics;
 const clone = value => JSON.parse(JSON.stringify(value));
 const conflict = record => Object.keys(record?.conflicts || {}).length > 0;
-const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 const heads = (actual, expected) => Array.isArray(expected) && equal([...(actual || [])].sort(), [...expected].sort());
 const reviewedOptions = options => ({ ...options, ...Object.fromEntries(["expectedHeads", "expectedTopicHeads", "expectedParentHeads"].filter(key => Array.isArray(options[key])).map(key => [key, [...options[key]]])) });
-// How long a deletion stays undoable in place ("Deleted · Undo") before the row settles.
-const UNDO_MS = 8000;
 // What a thread may still change while its document is deleted, detached or ambiguous: its state, never its words,
 // replies or range (those need the located page).
 const LIFECYCLE_FIELDS = Object.freeze(["resolved", "deleted"]);
@@ -22,21 +25,12 @@ const LIFECYCLE_FIELDS = Object.freeze(["resolved", "deleted"]);
 // content match the owner's device saw on two refreshes is written too, re-checked after CONFIRM_MS, unless another
 // device wrote a hint for the thread within QUIET_MS (its editor may have followed the text; that hint is on its way).
 const HINT_DELAY = 2000, HINT_INTERVAL = 10000, CONFIRM_MS = 5000, QUIET_MS = 600000, DEVICE_KEY = "orbit-comments-device";
-// The actor's own deletion of one comment that is still undoable in place: a soft delete the actor wrote (the record
-// keeps `deleted: true`; its text stays in the journal; an admin's soft delete of another member's comment is written in
-// the owner's name and names the admin as `by`) or a deletion receipt hiding it (`hidden` from journal.hidden). Times
-// come from the actor's own events or receipt. Returns { mode, until, receipt? } or null.
-function recentDeletion(record, hidden, actor, now = Date.now()) {
-  if (!actor) return null;
-  if (record) {
-    if (!record.values?.deleted) return null;
-    const event = [...(record.history || [])].reverse().find(item => Object.hasOwn(item?.patch || {}, "deleted"));
-    const at = Date.parse(event?.at || ""), author = event?.by || event?.actor;
-    return event?.patch.deleted === true && author === actor && at + UNDO_MS > now && at <= now + UNDO_MS ? { mode: "soft", until: at + UNDO_MS } : null;
-  }
-  const at = Date.parse(hidden?.at || "");
-  return hidden?.receipt && hidden.actor === actor && at + UNDO_MS > now && at <= now + UNDO_MS ? { mode: "receipt", until: at + UNDO_MS, receipt: hidden.receipt } : null;
-}
+// A hint of a device that no device record names is removed only once it is this old: a device of a build before this
+// rule writes under a random ID that no record names, and its fresh hints must stay.
+const RETIRED_MS = 30 * 864e5, DAY = 864e5;
+// Device records are `<login>--<device UUID>.json`; a hint names a device by the first 8 hex digits of that UUID.
+const DEVICE_RECORD = /^([a-z0-9-]{1,39})--([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/;
+const published = cached => { const { anchor, key, ...result } = cached; return clone(result); };
 
 // One journal; this service owns only disposable source bindings/resolution caches.
 // A document topic UUID is its first comment ID, never a path-derived ID.
@@ -52,9 +46,33 @@ class CommentsService {
     this.chosen = new Map();
     // Comment IDs whose state change (LIFECYCLE_FIELDS) is being written without a located document (journalSource).
     this.lifecycleWrites = new Map();
+    // The threads each note holds (topicsOn), and a counter that moves whenever a thread's resolved place changes.
+    this.pathTopics = new Map(); this.locationsVersion = 0;
   }
   get workspace() { return this.plugin.workspaceService; }
   get journal() { return this.plugin.journal; }
+  // Comments and reactions listed once per journal revision: refreshes, margins, bubbles and reaction counts all read
+  // this instead of copying the journal per thread or per row. Callers must not modify the records.
+  index() {
+    let revision = null;
+    try { revision = typeof this.journal.revision === "function" ? this.journal.revision() : null; } catch { revision = null; }
+    if (revision !== null && this.listing?.revision === revision) return this.listing;
+    const comments = this.journal.list("comment"), reactions = this.journal.list("reaction"), records = new Map(), reactionsOf = new Map(), roots = [];
+    for (const record of comments) {
+      records.set(record.id, record);
+      if (record.values.documentId === record.id && !record.values.parentId && !conflict(record)) roots.push(record);
+    }
+    for (const record of reactions) {
+      const id = record.values?.commentId;
+      if (reactionsOf.has(id)) reactionsOf.get(id).push(record); else reactionsOf.set(id, [record]);
+    }
+    // Changes only when a comment or a reaction changes (the journal revision also moves for tasks and decisions).
+    const signature = [...comments, ...reactions].map(record => `${record.id}:${(record.heads || []).join(",")}`).join("|");
+    return (this.listing = { revision, signature, comments, reactions, records, reactionsOf, roots });
+  }
+  // Reads a note through Obsidian's cache (the vault's own copy of the file while it is unchanged on disk).
+  read(file) { const vault = this.app.vault; return typeof vault.cachedRead === "function" ? vault.cachedRead(file) : vault.read(file); }
+  log() { return (this.logger ||= createLogger(this.app, { plugin: "orbit-comments" })); }
   // Orbit Comments registers this service with Identity, which can replace it while the host stays loaded:
   // start once, never after dispose, and release the listeners on dispose (the host also drops them on unload).
   start() {
@@ -109,6 +127,13 @@ class CommentsService {
     }
     return null;
   }
+  // The service's facts about one note ({ path, documentHash, documentKey }), or null: documents() for a single path.
+  document(path) {
+    const doc = typeof path === "string" && this.healthy() ? this.workspace.documents.get(path) : null;
+    return doc && this.validDocument(doc) ? { path: doc.source.path, documentHash: doc.source.documentHash, documentKey: doc.documentKey } : null;
+  }
+  // The document threads the last refresh bound to note `path` (attached, lost or still being checked).
+  topicsOn(path) { return [...(this.pathTopics.get(path) || [])]; }
   healthy() { return !this.disposed && !this.plugin.disposed && !this.workspace.scopeError && !this.workspace.diagnostics.length && !this.journal.errors().length && this.plugin.settingsTrusted !== false; }
   locate(id, anchor) {
     if (!this.healthy() || !anchor) return { status: "detached" };
@@ -159,6 +184,9 @@ class CommentsService {
     return owner ? { id: values.documentId, values: { owner, permission: "owner" }, conflicts: {} } : null;
   }
   location(id) {
+    // While Identity reports a passing problem (a scan diagnostic, a merge in progress) the last answer stands, so margins
+    // and underlines do not vanish and come back.
+    if (!this.healthy()) { const cached = this.locations.get(id); return cached ? published(cached) : { status: "detached" }; }
     const root = this.journal.get("comment", id);
     const found = this.locate(id, root?.values.anchor);
     if (!found.doc) {
@@ -168,7 +196,7 @@ class CommentsService {
     }
     const cached = this.locations.get(id);
     if (!cached || cached.documentHash !== found.doc.source.documentHash || cached.path !== found.doc.source.path || cached.anchor !== JSON.stringify(root.values.anchor)) return { status: "pending", path: found.doc.source.path };
-    const { anchor, ...result } = cached; return clone(result);
+    return published(cached);
   }
   // Valid hints for a thread on its located document: for the same document identity, written by a member who may
   // edit the document. resolveAnchor drops hints of another anchor revision (`anchorHash`).
@@ -177,16 +205,18 @@ class CommentsService {
     return this.hints.get(root.id).filter(hint => (!key || !hint.documentKey || hint.documentKey === key)
       && (!members.length || members.some(member => member?.id === hint.writer)) && canEdit(doc, hint.writer));
   }
-  // A stable random ID for this device, kept only on this device: hint files are per device, so two devices of one
-  // member never write the same file.
+  // This device's ID in hint file names: hint files are per device, so two devices of one member never write the same
+  // file. It is the first 8 hex digits of Identity's device ID, so the device records (`<store>/state/devices/`) name it
+  // and any device can tell a retired device's hints (cleanHints). A random ID that an earlier build kept stays known as
+  // `formerDevice` until this device's own hint files moved to the new name. Without Identity's ID: a random local one.
   deviceId() {
     if (this.device) return this.device;
-    let id = "";
-    try { id = String(this.app.loadLocalStorage?.(DEVICE_KEY) || ""); } catch { id = ""; }
-    if (!/^[0-9a-f]{8}$/.test(id)) {
-      id = newId().replace(/-/g, "").slice(0, 8);
-      try { this.app.saveLocalStorage?.(DEVICE_KEY, id); } catch { /* This session keeps it. */ }
-    }
+    let stored = "";
+    try { stored = String(this.app.loadLocalStorage?.(DEVICE_KEY) || ""); } catch { stored = ""; }
+    if (!/^[0-9a-f]{8}$/.test(stored)) stored = "";
+    const identity = deviceIdOf(this.app), id = identity ? identity.replace(/-/g, "").slice(0, 8) : stored || newId().replace(/-/g, "").slice(0, 8);
+    if (stored && stored !== id) this.formerDevice = stored;
+    if (stored !== id) { try { this.app.saveLocalStorage?.(DEVICE_KEY, id); } catch { /* This session keeps it. */ } }
     return (this.device = id);
   }
   // Whether this member may record where a thread's passage is (members who may edit its document).
@@ -200,47 +230,116 @@ class CommentsService {
     this.running = (async () => {
       do {
         this.pending = false;
-        // Each note is read and hashed once per refresh, whatever its number of threads.
-        const next = new Map(), texts = new Map();
-        for (const root of this.journal.list("comment").filter(record => record.values.documentId === record.id && !record.values.parentId && !conflict(record))) {
+        // A passing problem keeps the last places (location() answers from them) until Identity is healthy again.
+        if (!this.healthy()) return;
+        // A thread is resolved again only when its note's text, its anchor, its hints or the roster changed; each note
+        // that needs it is read and hashed once per refresh, whatever its number of threads.
+        const { roots } = this.index(), members = (this.plugin.getMembers?.() || []).map(member => member?.id).join(","), started = Date.now();
+        const next = new Map(), texts = new Map(), paths = new Map();
+        let read = 0;
+        for (const root of roots) {
           if (this.disposed) return;
           const found = this.locate(root.id, root.values.anchor);
           if (!found.doc) continue;
-          const doc = found.doc;
-          if (!texts.has(doc.file)) { const raw = await this.app.vault.read(doc.file); texts.set(doc.file, { raw, hash: digest(raw) }); }
-          const { raw, hash } = texts.get(doc.file);
-          if (!this.healthy() || !this.validDocument(doc) || hash !== doc.source.documentHash) continue;
-          const anchor = root.values.anchor, result = resolveAnchor(anchor, raw, this.hintsFor(root, doc));
+          const doc = found.doc, path = doc.source.path, hash = doc.source.documentHash, anchor = root.values.anchor;
+          if (paths.has(path)) paths.get(path).push(root.id); else paths.set(path, [root.id]);
+          const key = `${this.hints.revision(root.id)}:${members}`, anchorText = JSON.stringify(anchor), cached = this.locations.get(root.id);
+          if (cached && cached.documentHash === hash && cached.path === path && cached.anchor === anchorText && cached.key === key) {
+            next.set(root.id, cached);
+            if (this.confirmations.has(root.id)) this.confirm(root, cached, doc, hash);
+            continue;
+          }
+          if (!texts.has(doc.file)) {
+            let raw = await this.read(doc.file);
+            // The cache may lag a write by a moment: the disk decides.
+            if (digest(raw) !== hash) raw = await this.app.vault.read(doc.file);
+            read++; texts.set(doc.file, { raw, hash: digest(raw) });
+          }
+          const { raw, hash: actual } = texts.get(doc.file);
+          if (!this.healthy() || !this.validDocument(doc) || actual !== doc.source.documentHash) continue;
+          const result = resolveAnchor(anchor, raw, this.hintsFor(root, doc));
           if (result.status === "attached") this.lastLines.set(root.id, result.line);
           // A thread that lost its passage opens where it was last seen, else where its anchor once started.
           else result.lastLine = this.lastLines.get(root.id) ?? lineAt(normalized(raw), anchor.from);
-          this.confirm(root, result, doc, hash);
-          next.set(root.id, { ...result, path: doc.source.path, documentHash: hash, anchor: JSON.stringify(anchor) });
+          this.confirm(root, result, doc, actual);
+          next.set(root.id, { ...result, path, documentHash: actual, anchor: anchorText, key });
         }
-        const changed = !equal([...next], [...this.locations]); this.locations = next;
-        if (changed && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
-        void this.cleanHints().catch(() => {});
+        if (this.disposed) return;
+        let changed = next.size !== this.locations.size;
+        for (const [id, entry] of next) {
+          if (changed) break;
+          const old = this.locations.get(id);
+          changed = !old || (old !== entry && JSON.stringify(published(old)) !== JSON.stringify(published(entry)));
+        }
+        this.locations = next; this.pathTopics = paths;
+        // Per-thread state of threads that are gone.
+        for (const map of [this.lastLines, this.confirmations, this.hintWritten, this.chosen]) for (const id of [...map.keys()]) if (!next.has(id)) map.delete(id);
+        if (read > 0) { const ms = Date.now() - started; if (ms >= 250) this.log().perf("comments.refresh", ms, { threads: roots.length, read }); }
+        if (changed) { this.locationsVersion++; this.app.workspace.trigger("orbit-comments:changed"); }
+        void this.cleanHints().catch(error => this.log().error("comments.hints-clean-failed", error));
       } while (this.pending && !this.disposed);
     })().finally(() => { this.running = null; });
     return this.running;
   }
-  // This device's own hint files that no longer serve: their thread is gone (deleted or purged) or was reattached since.
+  // Which hint files may go. This device's own files go when their thread is gone (deleted or purged, once its undo
+  // window closed), was reattached since (another anchor revision) or is not a range. Any device removes, from every
+  // writer: hints older than the thread's newest hand-chosen ("selected") hint, hints of resolved threads and of packed
+  // threads (found without loading the pack), and hints older than RETIRED_MS of a device that no device record names.
+  // A hint file of another device is removed only by these rules. This device's files first move to its current ID.
   async cleanHints() {
     const actor = this.plugin.getActor?.(), device = this.deviceId();
     if (this.cleaning || this.disposed || !this.healthy() || !validLogin(actor)) return;
     this.cleaning = true;
     try {
-      for (const [topicId, files] of [...this.hints.byTopic]) for (const hint of [...files.values()]) {
-        if (hint.writer !== actor || hint.device !== device) continue;
-        const root = this.journal.get("comment", topicId);
-        let hidden = null; if (!root) { try { hidden = this.journal.hidden?.("comment", topicId) || null; } catch { hidden = null; } }
+      if (this.formerDevice) await this.adoptHints(actor, device);
+      const { records } = this.index(), known = this.knownDevices(), now = Date.now();
+      for (const [topicId, files] of [...this.hints.byTopic]) {
+        const hints = [...files.values()], root = records.get(topicId) || null;
+        // A packed thread is recognised from the pack index; it is never loaded for this check.
+        let cold = false, hidden = null;
+        if (!root) { try { cold = this.journal.isCold?.("comment", topicId) === true; } catch { cold = false; } }
+        if (!root && !cold) { try { hidden = this.journal.hidden?.("comment", topicId) || null; } catch { hidden = null; } }
+        const revision = root?.values.anchor?.kind === "range" ? anchorHash(root.values.anchor) : "";
+        const chosen = hints.filter(hint => hint.source === "selected" && hint.anchorHash === revision).map(hint => hint.at).sort().at(-1);
         // A thread deleted a moment ago may still come back with Undo: its hint stays until the undo window ends (a later
         // restore finds the passage from its anchor).
-        const undoable = hidden && !(Date.parse(hidden.at || "") + UNDO_MS < Date.now());
-        const stale = root ? root.values.anchor?.kind !== "range" || anchorHash(root.values.anchor) !== hint.anchorHash : !undoable;
-        if (stale && !this.disposed) await this.hints.remove(topicId, actor, device);
+        const undoable = Boolean(hidden) && !(Date.parse(hidden.at || "") + UNDO_MS < now);
+        for (const hint of hints) {
+          const own = hint.writer === actor && hint.device === device;
+          const stale = own && (root ? !revision || revision !== hint.anchorHash : !cold && !undoable);
+          const settled = cold || Boolean(root?.values.resolved) || (chosen !== undefined && hint.anchorHash === revision && hint.at < chosen);
+          const retired = Boolean(known) && !known.has(`${hint.writer}\0${hint.device}`) && now - Date.parse(hint.at) > RETIRED_MS;
+          if ((stale || settled || retired) && !this.disposed) await this.hints.remove(topicId, hint.writer, hint.device);
+        }
       }
     } finally { this.cleaning = false; }
+  }
+  // The devices the device records name (`login\0device`), or null while there are none to go by.
+  knownDevices() {
+    let children = [];
+    try { children = this.app.vault.getAbstractFileByPath?.(place("devices"))?.children || []; } catch { children = []; }
+    const known = new Set();
+    for (const child of Array.isArray(children) ? children : []) { const match = DEVICE_RECORD.exec(child?.name || ""); if (match) known.add(`${match[1]}\0${match[2]}`); }
+    return known.size ? known : null;
+  }
+  // This device's hint files written under the ID of an earlier build move to its current ID, unchanged otherwise (a
+  // hand-chosen range keeps its time and so its rank).
+  async adoptHints(actor, device) {
+    const former = this.formerDevice;
+    for (const files of [...this.hints.byTopic.values()]) for (const hint of [...files.values()]) {
+      if (hint.writer !== actor || hint.device !== former || this.disposed) continue;
+      try {
+        await this.hints.write({ ...hint, device });
+        await this.hints.remove(hint.topicId, actor, former);
+      } catch (error) { this.log().error("comments.hints-adopt-failed", error, { topicId: hint.topicId }); return; }
+    }
+    this.formerDevice = "";
+  }
+  // A hint time after every hint of the thread this device has, so a device whose clock is behind still ranks its newer
+  // choice above older ones (never more than a day ahead of this clock, the limit every reader accepts).
+  stampAfter(topicId, now = Date.now()) {
+    const newest = Math.max(0, ...this.hints.get(topicId).map(hint => Date.parse(hint.at)).filter(Number.isFinite));
+    return new Date(Math.min(Math.max(now, newest + 1), now + DAY)).toISOString();
   }
   // The owner's device persists a passage that was found again by content once two refreshes agree on it, so drift
   // never accumulates on top of an old anchor. Only strong matches (both contexts, or a well-anchored quote) of unresolved
@@ -257,8 +356,8 @@ class CommentsService {
   }
   // A place the stored bases find again on their own: one of them quotes exactly this text (it only moved), so recording
   // it adds nothing.
-  reproducible(root, doc, result) {
-    return result.status === "attached" && (result.exact || [root.values.anchor, ...this.hintsFor(root, doc)].some(basis => basis.quote === result.quote));
+  reproducible(root, doc, result, hints = this.hintsFor(root, doc)) {
+    return result.status === "attached" && (result.exact || [root.values.anchor, ...hints].some(basis => basis.quote === result.quote));
   }
   // This device's editor followed a thread's passage through the member's own edits: `from`..`to` are offsets in the
   // LF-normalized, BOM-free text whose raw hash is `documentHash` (the saved file). Writes a hint unless the stored bases
@@ -290,16 +389,27 @@ class CommentsService {
     const raw = await this.app.vault.read(doc.file);
     // The text moved on since: a newer mapping follows.
     if (this.disposed || digest(raw) !== target.documentHash) return false;
-    const current = resolveAnchor(root.values.anchor, raw, this.hintsFor(root, doc));
-    // Nothing to record where the stored bases already find this very place on their own.
-    if (current.from === target.from && current.to === target.to && this.reproducible(root, doc, current)) return false;
+    const device = this.deviceId(), revision = anchorHash(root.values.anchor);
+    const own = this.hints.get(topicId).find(item => item.writer === actor && item.device === device && item.anchorHash === revision);
+    // Where the stored bases find this very place without this device's hint, the hint adds nothing: it is removed rather
+    // than rewritten (one file fewer for the team), or nothing is written.
+    const others = this.hintsFor(root, doc).filter(item => item !== own), current = resolveAnchor(root.values.anchor, raw, others);
+    if (current.from === target.from && current.to === target.to && this.reproducible(root, doc, current, others)) {
+      if (own) { await this.hints.remove(topicId, actor, device); this.schedule(); }
+      return false;
+    }
     // A range this device chose by hand stays "selected" while its editor follows it, so the choice keeps retiring the
     // older hints of other devices (see resolveAnchor).
-    const own = this.hints.get(topicId).find(item => item.writer === actor && item.device === this.deviceId() && item.anchorHash === anchorHash(root.values.anchor));
     const source = own?.source === "selected" ? "selected" : target.source === "confirmed" ? "confirmed" : "mapped";
-    const hint = makeHint({ topicId, writer: actor, device: this.deviceId(), source, anchor: root.values.anchor,
+    let hint = makeHint({ topicId, writer: actor, device, source, anchor: root.values.anchor, at: this.stampAfter(topicId),
       path: doc.source.path, documentKey: doc.documentKey || "", raw, from: target.from, to: target.to });
     if (!hint) return false;
+    // Only the offsets were confirmed again (the same passage, context and source): the hint keeps its time, so its rank
+    // stays and no device sees a newer choice.
+    if (own && ["source", "quote", "prefix", "suffix", "path", "documentKey"].every(key => own[key] === hint[key])) {
+      if (own.from === hint.from && own.to === hint.to && own.textHash === hint.textHash) return false;
+      hint = { ...hint, at: own.at };
+    }
     await this.hints.write(hint);
     this.hintWritten.set(topicId, Date.now()); this.schedule();
     return true;
@@ -321,10 +431,13 @@ class CommentsService {
     if (!this.healthy()) return [];
     return [...this.workspace.documents.values()].filter(doc => this.validDocument(doc)).map(doc => ({ path: doc.source.path, documentHash: doc.source.documentHash, documentKey: doc.documentKey }));
   }
+  // Posts, margins and bubbles. Comments come from the shared index; tasks and decisions are listed only when some
+  // comment is about one.
   query(filters = {}) {
     const api = this.plugin.api;
     if (!api || this.disposed) return [];
-    return discussionTopics({ tasks: api.list("task"), decisions: api.list("decision"), comments: api.list("comment"), actor: api.getActor(), members: api.getMembers(),
+    const { comments } = this.index(), about = new Set(comments.map(record => commentTopic(record.values).kind));
+    return discussionTopics({ tasks: about.has("task") ? api.list("task") : [], decisions: about.has("decision") ? api.list("decision") : [], comments, actor: api.getActor(), members: api.getMembers(),
       location: id => this.location(id), archived: (kind, id) => this.archived(kind, id), admins: adminsOf(api) }, filters);
   }
   // The actor's admin role for views: { admin, ready, waiting } (adminAccess).
@@ -577,7 +690,7 @@ class CommentsService {
     }
     const raw = await this.app.vault.read(doc.file);
     if (this.disposed || digest(raw) !== anchor.documentHash || !validLogin(actor)) throw new Error("Source revision changed. Refresh and review before commenting.");
-    const hint = makeHint({ topicId: id, writer: actor, device: this.deviceId(), source: "selected", anchor: root.values.anchor,
+    const hint = makeHint({ topicId: id, writer: actor, device: this.deviceId(), source: "selected", anchor: root.values.anchor, at: this.stampAfter(id),
       path: doc.source.path, documentKey: doc.documentKey || "", raw, from: anchor.from, to: anchor.to });
     if (!hint) throw new Error("This passage is too long to keep as a comment range.");
     await this.hints.write(hint);
@@ -589,10 +702,7 @@ class CommentsService {
     const root = this.journal.get("comment", id);
     return Boolean(root && !conflict(root) && root.values.documentId === id && !root.values.parentId && root.values.anchor?.kind === "range" && this.canHint(id));
   }
-  reactions(id) {
-    const { reactionSummary } = require("./comment-reactions");
-    return reactionSummary(this.journal.list("reaction"), id, this.plugin.getActor());
-  }
+  reactions(id) { return reactionSummary(this.index().reactionsOf.get(id) || [], id, this.plugin.getActor()); }
   async react(id, value, options = {}) {
     validateFields("reaction", { commentId: id, value }); options = reviewedOptions(options);
     const api = this.plugin.api, actor = this.plugin.getActor(), reactionId = `${id}--${actor}`;
@@ -663,96 +773,6 @@ class CommentsService {
   }
 }
 
-// Heading breadcrumb from the store's source record; accepts strings or {text|heading|title}.
-const headingsOf = source => (Array.isArray(source?.headings) ? source.headings : [])
-  .map(item => typeof item === "string" ? item : item?.text ?? item?.heading ?? item?.title ?? "").map(item => String(item).trim()).filter(Boolean);
-const createdAt = record => record?.history?.[0]?.at || "";
-const touchedAt = record => record?.history?.at(-1)?.at || "";
-// A topic's state for every kind: resolved when it has live root comments and every one of them is resolved. A
-// document thread has one root (its record, also when soft-deleted with live replies); task and decision topics have
-// one root per conversation started there. `roots` lists the live roots ({ id, owner, resolved, heads, at }) so a view
-// can offer Resolve or Reopen to the owners of the roots that would change (only a comment's owner writes it).
-// The person in charge of a task or decision topic (`responsible`: a task's owner and assignees, a decision's owner) may
-// also close the whole discussion (the maintainer's choice, 2026-10-29): the topic is resolved when its newest comment is
-// a resolved root that person wrote (`closedBy`), even while older conversations stay open; any newer comment, a reply
-// included, reopens it. Every write stays the comment owner's, so builds before 0.0.7 read the same records without errors.
-// Admins (Identity 0.0.9, `admins`) are in charge of every task and decision topic: their closing note is their own
-// record (older builds just keep the topic open).
-function topicState(kind, record, comments, { admins = [] } = {}) {
-  if (kind === "document") {
-    const root = record && !conflict(record) ? [{ id: record.id, owner: record.values.owner || "", resolved: Boolean(record.values.resolved), heads: [...(record.heads || [])], at: createdAt(record) }] : [];
-    return { resolved: Boolean(record?.values.resolved), roots: root, responsible: [], closedBy: "" };
-  }
-  const live = comments.filter(r => !r.values.deleted && !conflict(r));
-  const roots = live.filter(r => !r.values.parentId)
-    .map(r => ({ id: r.id, owner: r.values.owner || "", resolved: Boolean(r.values.resolved), heads: [...(r.heads || [])], at: createdAt(r) }));
-  const responsible = [...new Set([record?.values?.owner, ...(kind === "task" ? record?.assignees || (record?.values?.assignee ? [record.values.assignee] : []) : []),
-    ...(Array.isArray(admins) ? admins.filter(validLogin) : [])].filter(Boolean))];
-  const newest = [...roots].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).at(-1);
-  const latest = live.reduce((at, r) => createdAt(r) > at ? createdAt(r) : at, "");
-  const closedBy = newest?.resolved && responsible.includes(newest.owner) && newest.at >= latest && roots.some(root => !root.resolved) ? newest.owner : "";
-  return { resolved: roots.length > 0 && (roots.every(root => root.resolved) || Boolean(closedBy)), roots, responsible, closedBy };
-}
-
-// Posts data. `kind` is task | mention | request | decision | document; `topicKind` is the
-// comment topic (task | decision | document) that renderDiscussion and drafts use.
-// `archived(topicKind, id)` hides threads whose source moved into an archive. `admins` (Identity's admins()) join the people
-// in charge of task and decision topics, and an admin may resolve or reopen another member's document thread
-// (`adminResolve: { allowed: true, waiting: [] }`, else null; the shape of 0.0.9, when it could wait for members'
-// builds). `adminReadiness` is accepted and ignored.
-function discussionTopics({ tasks = [], decisions = [], comments = [], actor, members = [], location = () => ({ status: "detached" }), archived = () => false, admins = [] }, { member = "", text = "", path = "" } = {}) {
-  const groups = new Map(), who = member === "@me" ? actor : member, admin = Array.isArray(admins) && admins.includes(actor);
-  for (const comment of comments) {
-    const topic = commentTopic(comment.values); if (!topic.id) continue;
-    const key = `${topic.kind}:${topic.id}`;
-    if (!groups.has(key)) groups.set(key, { ...topic, comments: [] });
-    groups.get(key).comments.push(comment);
-  }
-  for (const [key, group] of groups) if (archived(group.kind, group.id)) groups.delete(key);
-  const query = text.trim().toLocaleLowerCase();
-  return [...groups.values()].map(group => {
-    const record = group.kind === "document" ? comments.find(r => r.id === group.id && !r.values.parentId) : (group.kind === "task" ? tasks : decisions).find(r => r.id === group.id);
-    const source = group.kind === "document" ? { ...location(group.id) } : record?.source || { path: record?.values.note || "" };
-    const originalPath = group.kind === "document" ? record?.values.anchor?.path || "" : source.path || "";
-    // A document thread is titled by its passage as it reads now (it follows edits and re-selections).
-    const title = group.kind === "document" ? (source.status === "attached" && !source.deleted && source.quote) || record?.values.anchor?.quote || originalPath : record?.values.title;
-    const participants = group.kind === "decision" ? [...(record?.values.eligible || []), ...(record?.values.editors || [])]
-      : record?.assignees || (record?.values.assignee ? [record.values.assignee] : []);
-    // Legacy tombstones (`deleted`) are not comments: they add no author, activity or count.
-    const valid = group.comments.filter(r => !conflict(r)), live = valid.filter(r => !r.values.deleted);
-    const authors = [...new Set(live.map(r => r.values.owner).filter(Boolean))], mentioned = new Set();
-    for (const comment of live) for (const login of mentions(comment.values.text || "", members)) mentioned.add(login);
-    if (group.kind !== "document") for (const login of mentions([record?.values.title, record?.source?.text].filter(value => typeof value === "string").join("\n"), members)) mentioned.add(login);
-    const people = new Set([record?.values.owner, ...participants, ...authors, ...mentioned].filter(Boolean));
-    const ordered = [...live].sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
-    const lastActivity = live.map(touchedAt).reduce((latest, at) => at > latest ? at : latest, "");
-    const target = who && who !== "@unassigned" ? who : actor;
-    const relevance = !target ? [] : [
-      authors.includes(target) && "author", record?.values.owner === target && "owner",
-      group.kind !== "decision" && participants.includes(target) && "assignee", group.kind === "decision" && participants.includes(target) && "eligible",
-      mentioned.has(target) && "mentioned",
-    ].filter(Boolean);
-    const kind = group.kind === "task" && ["mention", "request"].includes(record?.nativeKind) ? record.nativeKind : group.kind;
-    const adminResolve = group.kind === "document" && actor && admin && record && record.values.owner !== actor
-      ? { allowed: true, waiting: [] } : null;
-    return { ...group, kind, topicKind: group.kind, record, source, originalPath, path: source.path || originalPath || "", headings: headingsOf(group.kind === "document" ? null : record?.source),
-      title: title || "Unavailable topic", people: [...people], participants, authors, mentioned: [...mentioned],
-      commentCount: live.length, lastActivity, latest: ordered.at(-1) || null, relevance, relevantTo: target || "", adminResolve, ...topicState(group.kind, record, group.comments, { admins }) };
-  }).filter(group => (!path || (group.source.path || group.originalPath) === path)
-    && (!member || (who && (member === "@unassigned" ? !group.participants.length : group.people.includes(who))))
-    && (!query || [group.title, group.source.path, group.originalPath, ...group.comments.filter(r => !r.values.deleted && !conflict(r)).map(r => r.values.text)].some(value => (value || "").toLocaleLowerCase().includes(query))));
-}
-// The admin role (Identity API 0.0.9, the team's maintainers; older Identity builds name none). An admin closes any task
-// or decision discussion with a closing note and changes another member's comment in everything but its words: the
-// journal writes such a change in the owner's name with an admin receipt, a form every build reads, so nothing waits
-// for members' builds (`ready` is true for every admin, `waiting` stays empty). Never throws.
-function adminsOf(api) {
-  try { const list = typeof api?.admins === "function" ? api.admins() : []; return Array.isArray(list) ? list.filter(validLogin) : []; } catch { return []; }
-}
-function adminAccess(api, actor) {
-  let admin = false;
-  try { actor = actor === undefined ? api?.getActor?.() : actor; admin = Boolean(actor) && typeof api?.isAdmin === "function" && api.isAdmin(actor) === true; } catch { admin = false; }
-  return { admin, ready: admin, waiting: [], readiness: admin ? { ready: true, waiting: [] } : null };
-}
-module.exports = { CommentsService, discussionTopics, topicState, recentDeletion, adminAccess, adminsOf, UNDO_MS };
+// The topic helpers live in comment-topics.js; they stay exported here for existing callers.
+module.exports = { CommentsService, ...topics };
 Object.defineProperty(module.exports, "HINTS_ROOT", { get: () => anchorHints.HINTS_ROOT, enumerable: true });

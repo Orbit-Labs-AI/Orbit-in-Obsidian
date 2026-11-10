@@ -25,12 +25,25 @@ class SelectionToolbar {
     this.control.addEventListener("mousedown", event => event.preventDefault());
     this.control.addEventListener("click", () => this.activate());
     this.control.addEventListener("keydown", event => { if (event.key === "Escape") { this.hide(); } });
-    const reposition = () => this.place();
+    // Scrolling moves the pill at most once per frame, and only while it shows.
+    const win = doc.defaultView;
+    let frame = null;
+    const reposition = () => {
+      if (!this.snapshot || frame !== null) return;
+      if (typeof win?.requestAnimationFrame !== "function") { this.place(); return; }
+      frame = win.requestAnimationFrame(() => { frame = null; this.place(); });
+    };
     // A context menu opened over the selection takes over: the pill steps aside instead of covering the menu's items.
     const menu = () => { this.snapshot = null; this.control.hidden = true; this.extra.hidden = true; };
-    doc.addEventListener?.("scroll", reposition, true); doc.defaultView?.addEventListener("resize", reposition); doc.addEventListener?.("contextmenu", menu, true);
-    owner.register(() => { this.disposed = true; this.control.remove(); this.extra.remove(); doc.removeEventListener?.("scroll", reposition, true); doc.defaultView?.removeEventListener("resize", reposition); doc.removeEventListener?.("contextmenu", menu, true); this.snapshot = null; });
+    doc.addEventListener?.("scroll", reposition, true); win?.addEventListener("resize", reposition); doc.addEventListener?.("contextmenu", menu, true);
+    this.release = () => {
+      if (frame !== null) win?.cancelAnimationFrame?.(frame);
+      this.control.remove(); this.extra.remove(); doc.removeEventListener?.("scroll", reposition, true); win?.removeEventListener("resize", reposition); doc.removeEventListener?.("contextmenu", menu, true); this.snapshot = null;
+    };
+    owner.register(() => this.dispose());
   }
+  // Removes the pill and its listeners: on unload, or when its window (a popout) closes.
+  dispose() { if (this.disposed) return; this.disposed = true; this.release(); }
   show(snapshot) {
     if (this.disposed) return;
     this.snapshot = snapshot; this.control.hidden = false;

@@ -59,20 +59,25 @@ class AnchorHints {
     this.app = app; this.onChange = onChange; this.byTopic = new Map(); this.loading = null; this.disposed = false;
     // Reads of one file may finish out of order: only the newest started read may store its result.
     this.generations = new Map();
+    // A counter per thread that moves whenever one of its hints changes, so the service re-resolves only those threads.
+    this.revisions = new Map();
   }
   get adapter() { return this.app.vault.adapter; }
   // Hints of one thread (resolveAnchor orders them).
   get(topicId) { return [...(this.byTopic.get(topicId)?.values() || [])]; }
+  revision(topicId) { return this.revisions.get(topicId) || 0; }
+  bump(topicId) { this.revisions.set(topicId, this.revision(topicId) + 1); }
   set(name, hint) {
     if (!this.byTopic.has(hint.topicId)) this.byTopic.set(hint.topicId, new Map());
     const files = this.byTopic.get(hint.topicId), old = files.get(name);
     if (old && JSON.stringify(old) === JSON.stringify(hint)) return false;
-    files.set(name, hint); return true;
+    files.set(name, hint); this.bump(hint.topicId); return true;
   }
   drop(name) {
     const match = FILE.exec(name), files = match && this.byTopic.get(match[1]);
     if (!files?.delete(name)) return false;
     if (!files.size) this.byTopic.delete(match[1]);
+    this.bump(match[1]);
     return true;
   }
   // Reads every hint once, a few files at a time; later changes arrive through `changed`.
@@ -135,7 +140,8 @@ class AnchorHints {
     this.set(name, hint);
     return path;
   }
-  // Removes one of this device's own hint files (a deleted thread, or a hint for an older anchor revision).
+  // Removes one hint file: this device's own when it no longer serves, or any device's under the service's clean-up rules
+  // (comments.js cleanHints).
   async remove(topicId, writer, device) {
     const path = hintPath(topicId, writer, device), name = fileName(path);
     assertPhysicalPath(this.adapter.getBasePath?.(), path);
@@ -143,7 +149,7 @@ class AnchorHints {
     if (await this.adapter.exists(path)) await this.adapter.remove(path);
     if (this.drop(name)) this.onChange();
   }
-  dispose() { this.disposed = true; this.byTopic.clear(); }
+  dispose() { this.disposed = true; this.byTopic.clear(); this.revisions.clear(); }
 }
 module.exports = { AnchorHints, hintPath, validateHint, makeHint, canonicalTime };
 // Read at access time: the place follows the vault's store layout.

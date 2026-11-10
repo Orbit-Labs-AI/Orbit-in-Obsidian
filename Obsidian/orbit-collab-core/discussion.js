@@ -5,29 +5,31 @@ const { liveMarkdown } = require("./comment-render");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("./live-editor");
 const { moveNode, reveal } = require("./comment-panel");
 const { flashElement } = require("./reveal");
-const { recentDeletion, topicState, adminAccess, adminsOf } = require("./comments");
+const { recentDeletion, topicState, adminAccess, adminsOf } = require("./comment-topics");
 const { newId } = require("./core");
 const { canEdit } = require("./permissions");
 const { commentTopic } = require("./comment-anchor");
 const { personColor } = require("./person-style");
 const { t, language, configureI18n } = require("./i18n");
 const { boundDecision } = require("./notifications");
+const { deleteButton } = require("./delete-button");
 // Only catalogued messages reach the UI: provider diagnostics may carry raw record identifiers.
 const catalogs = [require("./locales/board"), require("./locales/discussion"), require("./locales/comments"), require("./locales/store"), require("./locales/common")];
 
 // Posts rows may pass mention/request topics: they are task discussions.
 const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: "decision", document: "document" };
 // Each reply level indents by one avatar column up to MAX_DEPTH; deeper answers name the comment they answer. A root's
-// replies beyond REPLY_PEEK fold behind one control; an armed delete (deleteButton) waits ARM_MS for the second click.
-const MAX_DEPTH = 2, REPLY_PEEK = 2, ARM_MS = 4000;
+// replies beyond REPLY_PEEK fold behind one control.
+const MAX_DEPTH = 2, REPLY_PEEK = 2;
 const FOLD_STYLES = ["summary", "link", "none"];
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
 const revision = record => JSON.stringify(record?.heads || []);
 const known = message => catalogs.some(catalog => Object.hasOwn(catalog, message));
 const createdAt = record => String(record?.history?.[0]?.at || "");
 // One Board redraw refreshes every visible thread, and each used to list (and copy) every comment of the vault. Threads
-// now share one listing per provider, grouped by topic in journal order, while Identity's journal revision holds; each
-// thread gets its own copies of its topic's comments. Without a revision (an older Identity) every call lists again.
+// now share one listing per provider, grouped by topic in journal order, with reactions grouped by comment, while
+// Identity's journal revision holds; each thread gets its own copies of its topic's comments. Without a revision (an
+// older Identity) every call lists again.
 const listings = new WeakMap();
 function sharedListing(api) {
   let revision = null;
@@ -35,20 +37,28 @@ function sharedListing(api) {
   if (revision === null || revision === undefined) return null;
   const cached = listings.get(api);
   if (cached?.revision === revision) return cached;
-  const byTopic = new Map();
+  const byTopic = new Map(), reactionsOf = new Map();
   for (const record of api.list("comment") || []) {
     const topic = commentTopic(record.values), key = `${topic.kind}\0${topic.id}`;
     if (byTopic.has(key)) byTopic.get(key).push(record); else byTopic.set(key, [record]);
   }
-  const entry = { revision, byTopic, reactions: api.list("reaction") || [] };
+  for (const record of api.list("reaction") || []) {
+    const id = record.values?.commentId;
+    if (reactionsOf.has(id)) reactionsOf.get(id).push(record); else reactionsOf.set(id, [record]);
+  }
+  const entry = { revision, byTopic, reactionsOf };
   listings.set(api, entry);
   return entry;
 }
-// There is no floating panel any more; the shim keeps former panel callers harmless.
-const PANEL = Object.freeze({ get opened() { return false; }, show() {}, hide() {}, place() {}, setAnchor() {}, close() {}, dispose() {} });
+// What a rendered thread depends on in the journal: its comments' and their reactions' revisions, never the whole vault's.
+function threadSignature(api, list) {
+  const shared = sharedListing(api), ids = new Set(list.map(record => record.id));
+  const reactions = shared ? list.flatMap(record => shared.reactionsOf.get(record.id) || []) : (api?.list("reaction") || []).filter(record => ids.has(record.values?.commentId));
+  return [list.map(record => [record.id, record.heads, Object.keys(record.conflicts || {})]), reactions.map(record => [record.id, record.heads])];
+}
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag);
-  el.className = className;
+  if (className) el.className = className;
   if (text !== undefined) el.textContent = t(text);
   parent.appendChild(el);
   return el;
@@ -59,27 +69,6 @@ function action(parent, icon, label, callback, className = "") {
   const el = node(parent, "button", `orbit-ui-icon-btn mod-small orbit-discussion-action ${className}`.trim());
   el.type = "button"; named(el, t(label)); setIcon(el, icon);
   if (callback) el.addEventListener("click", callback);
-  return el;
-}
-// Two-step delete: the first click arms the button (solid red, it says what goes with it); a second click
-// within ARM_MS deletes. Blur, Escape or the timeout disarms it. Orbit Decisions deletes decisions with it.
-function deleteButton(parent, armedLabel, onConfirm) {
-  const el = action(parent, "trash-2", "Delete", null, "mod-delete");
-  const text = node(el, "span", "orbit-discussion-armed"); text.hidden = true;
-  let timer = null;
-  const disarm = () => {
-    if (timer === null) return;
-    clearTimeout(timer); timer = null;
-    el.classList.remove("is-armed"); text.hidden = true; named(el, t("Delete"));
-  };
-  el.addEventListener("click", event => {
-    event.stopPropagation?.();
-    if (timer !== null) { disarm(); onConfirm(); return; }
-    el.classList.add("is-armed"); text.hidden = false; text.textContent = armedLabel; named(el, armedLabel);
-    timer = setTimeout(disarm, ARM_MS);
-  });
-  el.addEventListener("blur", disarm);
-  el.addEventListener("keydown", event => { if (event.key === "Escape" && timer !== null) { event.preventDefault(); event.stopPropagation?.(); disarm(); } });
   return el;
 }
 // Owner actions behind ⋯ use Obsidian's menu (arrow keys, Enter and Escape are native), opened under the button.
@@ -159,12 +148,12 @@ const hiddenOf = (api, id) => { try { return api?.hidden?.("comment", id) || nul
 // scrolls to it and flashes it; the returned handle's `focus(commentId)` does the same later (without an ID it
 // focuses the composer, as before).
 function renderDiscussion(parent, options = {}) {
-  const { app, owner, topicId, sourcePath = "", drafts, notify = () => {}, onOpen = null, onToggle = null, initiallyOpen = false, showComposer = false, maxVisible = 0, placeholder = "" } = options;
+  const { app, owner, topicId, sourcePath = "", drafts, notify = () => {}, onToggle = null, initiallyOpen = false, showComposer = false, placeholder = "" } = options;
   const topicKind = TOPIC_KINDS[options.topicKind];
   if (!topicKind || !(drafts instanceof Map)) throw new Error("Invalid discussion context.");
   configureI18n(() => app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
-  const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : maxVisible > 0 ? maxVisible : 1;
-  const foldStyle = FOLD_STYLES.includes(options.foldStyle) ? options.foldStyle : maxVisible > 0 ? "link" : "summary";
+  const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : 1;
+  const foldStyle = FOLD_STYLES.includes(options.foldStyle) ? options.foldStyle : "summary";
   const foldedByDefault = options.collapsed !== false;
   const key = `${topicKind}:${topicId}`;
   if (!drafts.has(key)) drafts.set(key, { text: "", open: false, parentId: "" });
@@ -172,7 +161,7 @@ function renderDiscussion(parent, options = {}) {
   const component = new Component(); owner.addChild(component);
   let alive = true, busy = false, expanded = Boolean(draft.toggled ? draft.open : draft.open || initiallyOpen), actionError = "", rowError = null, count = 0;
   let commentsSignature = "", commentsOwner = null, editOwner = null, editEditor = null, editForm = null, editError = null, pendingRebuild = false;
-  let focusWanted = false, lastEditor = null, watching = false, times = [], clamps = [], measureFrame = null;
+  let focusWanted = false, lastEditor = null, watching = false, times = [], clamps = [], measureFrame = null, measurePending = false, refreshTimer = null;
   // Comments rendered last time (a fully deleted one leaves an undo row where it was); confirmation and focus targets.
   let lastShown = new Map(), confirmBox = null, releaseConfirm = () => {}, focusAfter = null;
   const rows = new Map(), articles = new Map(), undoButtons = new Map(), moreButtons = new Map();
@@ -206,10 +195,14 @@ function renderDiscussion(parent, options = {}) {
   const editorMain = node(editorBox, "div", "orbit-discussion-editor-main");
   const context = node(editorMain, "div", "orbit-discussion-context");
   const contextText = node(context, "span", "");
-  action(context, "x", "Cancel reply", () => { stopReply(); composer.focus(); });
+  action(context, "x", "Cancel reply", () => { stopReply(); composer?.focus(); });
   const stale = node(editorMain, "div", "orbit-discussion-stale"); stale.setAttribute("role", "status");
   const staleText = node(stale, "span", "");
   const review = node(stale, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-review", "Review latest topic (keep draft)"); review.type = "button";
+  // The composer (a full Markdown editor) is built on first use: writing, replying, or a kept draft to show. Cards that
+  // only show a thread never build one.
+  const composerSlot = node(editorMain, "div", "orbit-discussion-composer");
+  let composer = null;
 
   function release(child) { if (child) component.removeChild(child); }
   function renderPath() {
@@ -220,16 +213,20 @@ function renderDiscussion(parent, options = {}) {
   }
   function markdown(text, target, renderOwner) { return liveMarkdown(app, renderOwner, target, renderPath).update(text); }
   const topicRevision = api => api?.comments?.revision(topicKind, topicId) || {};
-  const composer = createLiveEditor(app, editorMain, {
-    owner: component, value: draft.text || "", sourcePath: renderPath, placeholder: placeholder || t("Comment… (Markdown and math supported)"),
-    className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-    onChange: text => {
-      if (!draft.text) { draft.actor = provider()?.getActor(); try { draft.topicRevision = topicRevision(provider()); } catch { draft.topicRevision = null; } }
-      draft.text = text; updateComposer();
-    },
-    onSubmit: () => submit(),
-    onEscape: () => cancelCompose(),
-  });
+  function ensureComposer() {
+    if (composer || !alive) return composer;
+    composer = createLiveEditor(app, composerSlot, {
+      owner: component, value: draft.text || "", sourcePath: renderPath, placeholder: placeholder || t("Comment… (Markdown and math supported)"),
+      className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
+      onChange: text => {
+        if (!draft.text) { draft.actor = provider()?.getActor(); try { draft.topicRevision = topicRevision(provider()); } catch { draft.topicRevision = null; } }
+        draft.text = text; updateComposer();
+      },
+      onSubmit: () => submit(),
+      onEscape: () => cancelCompose(),
+    });
+    return composer;
+  }
   let previewPath = renderPath();
   const footer = node(editorMain, "div", "orbit-discussion-submit");
   node(footer, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
@@ -335,7 +332,7 @@ function renderDiscussion(parent, options = {}) {
         taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "",
         parentId, text, deleted: false,
       });
-      if (draft.text === text) { draft.text = ""; if (alive) composer.setValue(""); }
+      if (draft.text === text) { draft.text = ""; if (alive) composer?.setValue(""); }
       if (draft.parentId === parentId) { draft.parentId = ""; draft.parentHeads = undefined; }
       // The composer closes after a post; focus moves to the control that opens it again.
       draft.compose = false; focusWanted = false;
@@ -359,7 +356,7 @@ function renderDiscussion(parent, options = {}) {
   function startReply(record) {
     draft.parentId = record.id; draft.parentHeads = record.heads ? [...record.heads] : undefined;
     expanded = true; draft.open = true; actionError = "";
-    refresh(); composer.layout(); composer.focus();
+    refresh(); ensureComposer()?.layout(); composer?.focus();
   }
   function stopReply() { draft.parentId = ""; draft.parentHeads = undefined; refresh(); }
   // Escape and Cancel close the composer; the text stays as a draft for the next reply or comment.
@@ -369,12 +366,12 @@ function renderDiscussion(parent, options = {}) {
     refresh();
     if (!start.hidden) start.focus?.({ preventScroll: true });
   }
-  function openComposer() { draft.compose = true; expanded = true; draft.open = true; refresh(); composer.layout(); composer.focus(); }
+  function openComposer() { draft.compose = true; expanded = true; draft.open = true; refresh(); ensureComposer()?.layout(); composer?.focus(); }
   // The one composer moves under the comment being answered, or back to the thread's end.
   function placeComposer() {
     const target = (draft.parentId && rows.get(draft.parentId)) || slot;
     if (editorBox.parentNode === target) return;
-    const focused = composer.hasFocus();
+    const focused = Boolean(composer?.hasFocus());
     moveNode(target, editorBox);
     if (focused && !composer.hasFocus()) composer.focus();
   }
@@ -382,7 +379,7 @@ function renderDiscussion(parent, options = {}) {
   // while the member works in it; wait until focus leaves that form or the delete confirmation.
   function editingInThread() {
     const active = doc.activeElement;
-    const replying = draft.parentId && thread.contains(editorBox) && (editorBox.contains(active) || composer.hasFocus() || composer.composing);
+    const replying = draft.parentId && thread.contains(editorBox) && (editorBox.contains(active) || composer?.hasFocus() || composer?.composing);
     const editing = draft.editId && editEditor && (editForm?.contains(active) || editEditor.hasFocus() || editEditor.composing);
     const confirming = draft.confirm && confirmBox?.contains(active);
     return Boolean(replying || editing || confirming);
@@ -546,25 +543,33 @@ function renderDiscussion(parent, options = {}) {
   }
 
   // Long comments clamp to about six lines, measured from the rendered height; "Show more" reveals the rest. Only a
-  // box that reaches the cap counts: inline math may hang a few pixels below a short line.
-  function measure(text, more, id) {
-    if (!alive || !text.isConnected) return;
-    const open = (draft.unclamped || []).includes(id);
-    text.classList.add("orbit-ui-clamp"); text.classList.toggle("is-expanded", open);
-    if (!open) {
+  // box that reaches the cap counts: inline math may hang a few pixels below a short line. All boxes are prepared
+  // first, then read, then written, so one pass costs one layout however many comments the thread has.
+  function measure(list) {
+    if (!alive) return;
+    const live = list.filter(([text]) => text.isConnected);
+    // A box measured while detached (hosts re-attach sections on render) is measured again on the next refresh.
+    measurePending = live.length < list.length;
+    const open = ([, , id]) => (draft.unclamped || []).includes(id);
+    for (const clamp of live) { clamp[0].classList.add("orbit-ui-clamp"); clamp[0].classList.toggle("is-expanded", open(clamp)); }
+    const sizes = live.map(clamp => {
+      if (open(clamp)) return null;
       let cap = NaN;
-      try { cap = parseFloat(win?.getComputedStyle?.(text).maxHeight); } catch { /* No layout: never clamp. */ }
-      const height = text.clientHeight || 0;
-      text.classList.toggle("orbit-ui-clamp", Number.isFinite(cap) && height >= cap - 1 && (text.scrollHeight || 0) - height > 2);
-    }
-    more.hidden = !open && !text.classList.contains("orbit-ui-clamp");
-    more.textContent = t(open ? "Show less" : "Show more"); more.setAttribute("aria-expanded", String(open));
+      try { cap = parseFloat(win?.getComputedStyle?.(clamp[0]).maxHeight); } catch { /* No layout: never clamp. */ }
+      return { cap, height: clamp[0].clientHeight || 0, scroll: clamp[0].scrollHeight || 0 };
+    });
+    live.forEach(([text, more, id], index) => {
+      const size = sizes[index], expanded = !size;
+      if (size) text.classList.toggle("orbit-ui-clamp", Number.isFinite(size.cap) && size.height >= size.cap - 1 && size.scroll - size.height > 2);
+      more.hidden = !expanded && !text.classList.contains("orbit-ui-clamp");
+      more.textContent = t(expanded ? "Show less" : "Show more"); more.setAttribute("aria-expanded", String(expanded));
+    });
   }
   // A short timer, not an animation frame: a window in the background runs no frames, yet a thread moved into it
   // (hosts re-render by re-attaching sections) must be measured before it is shown.
   function scheduleMeasure() {
     if (measureFrame !== null || !alive) return;
-    measureFrame = setTimeout(() => { measureFrame = null; for (const clamp of clamps) measure(...clamp); }, 30);
+    measureFrame = setTimeout(() => { measureFrame = null; measure(clamps); }, 30);
   }
   const resizes = win?.ResizeObserver ? new win.ResizeObserver(() => scheduleMeasure()) : null;
 
@@ -617,7 +622,7 @@ function renderDiscussion(parent, options = {}) {
     try { currentTopicRevision = topicRevision(api); } catch { /* Keep unavailable topic history readable. */ }
     const members = memberList(api), folded = isFolded(), { undo, ghosts } = pendingUndo(api, list);
     const actor = api?.getActor(), writable = available(api), archived = isArchived(api), access = adminAccess(api, actor);
-    const signature = JSON.stringify([list, ghosts.map(record => record.id), [...undo.keys()], renderPath(), sharedListing(api)?.reactions ?? api?.list("reaction"), actor, writable, archived, currentTopicRevision, access.readiness,
+    const signature = JSON.stringify([threadSignature(api, list), ghosts.map(record => record.id), [...undo.keys()], renderPath(), actor, writable, archived, currentTopicRevision, access.readiness,
       draft.editId, draft.confirm, busy, folded, draft.replies || [], rowError, members.map(member => [member?.id, member?.label])]);
     if (signature === commentsSignature) { placeComposer(); return; }
     if (editingInThread()) { pendingRebuild = true; return; }
@@ -780,7 +785,7 @@ function renderDiscussion(parent, options = {}) {
           more.addEventListener("click", () => {
             const open = new Set(draft.unclamped || []);
             if (open.has(record.id)) open.delete(record.id); else open.add(record.id);
-            draft.unclamped = [...open]; measure(text, more, record.id);
+            draft.unclamped = [...open]; measure([[text, more, record.id]]);
           });
           clamps.push([text, more, record.id]);
           void markdown(record.values.text, text, commentsOwner).then(() => {
@@ -900,11 +905,11 @@ function renderDiscussion(parent, options = {}) {
       if (!draft.text && writable) { draft.topicRevision = topicRevision(api); draft.actor = api?.getActor(); }
     } catch { /* Retain unsent text when a provider is unavailable. */ }
     const path = renderPath();
-    if (previewPath !== path) { previewPath = path; composer.refreshPreview(); editEditor?.refreshPreview(); }
-    if (composer.getValue() !== (draft.text || "") && !composer.hasFocus()) composer.setValue(draft.text || "");
+    if (previewPath !== path) { previewPath = path; composer?.refreshPreview(); editEditor?.refreshPreview(); }
+    if (composer && composer.getValue() !== (draft.text || "") && !composer.hasFocus()) composer.setValue(draft.text || "");
     // Deleted comments and placeholders are not comments: counts leave them out.
     count = list.filter(record => !record.values.deleted).length;
-    const open = expanded && !onOpen, hasDraft = Boolean((draft.text || "").trim());
+    const open = expanded, hasDraft = Boolean((draft.text || "").trim());
     body.hidden = !open; root.classList.toggle("is-open", open);
     root.classList.toggle("is-read-only", archived);
     toggle.setAttribute("aria-expanded", String(open));
@@ -915,6 +920,7 @@ function renderDiscussion(parent, options = {}) {
     const composing = writable && (showComposer || Boolean(draft.compose) || Boolean(draft.parentId));
     // An archived decision shows no composer; an unsent draft stays in memory until the decision is restored.
     editorBox.hidden = !(composing || (hasDraft && !writable && !archived));
+    if (open && !editorBox.hidden) ensureComposer();
     start.hidden = !editorBox.hidden || !writable || resolved;
     let closing = null;
     try { closing = open && writable && !archived ? closeTargets(api) : null; } catch { closing = null; }
@@ -931,8 +937,9 @@ function renderDiscussion(parent, options = {}) {
     // An open, writable thread with nothing to read says so above its "Write a comment" control.
     empty.hidden = !writable || resolved || !editorBox.hidden || thread.children.length > 0;
     for (const [time, at] of times) { const text = relativeTime(at); if (time.textContent !== text) time.textContent = text; }
-    // Hosts re-attach sections on every render (no resize to observe), so clamps are measured again.
-    if (open && clamps.length) scheduleMeasure();
+    // Hosts re-attach sections on every render (no resize to observe): boxes that were detached when measured are
+    // measured again.
+    if (open && measurePending) scheduleMeasure();
     showError(); restoreFocus();
   }
   function setOpen(next, { focus = false } = {}) {
@@ -940,7 +947,7 @@ function renderDiscussion(parent, options = {}) {
     expanded = Boolean(next); draft.open = expanded;
     if (!expanded) { focusWanted = false; watch(false); }
     refresh();
-    if (expanded) { composer.layout(); scheduleMeasure(); if (focus && !editorBox.hidden) composer.focus(); }
+    if (expanded) { composer?.layout(); scheduleMeasure(); if (focus && !editorBox.hidden) composer?.focus(); }
     // Hosts that frame the thread (margin notes) follow its open state.
     if (changed && alive && typeof onToggle === "function") { try { onToggle(expanded); } catch { /* A host callback never breaks the thread. */ } }
   }
@@ -952,7 +959,6 @@ function renderDiscussion(parent, options = {}) {
   }
   function openInline({ focus = true, scroll = false, reply = "" } = {}) {
     if (!alive) return;
-    if (onOpen) { onOpen(); return; }
     const target = reply && records(provider()).find(record => record.id === reply && !record.values.deleted);
     if (target) { draft.parentId = target.id; draft.parentHeads = target.heads ? [...target.heads] : undefined; }
     if (focus) composeIfEmpty();
@@ -964,7 +970,6 @@ function renderDiscussion(parent, options = {}) {
   // whether the comment itself was found.
   function focusComment(id) {
     if (!alive) return false;
-    if (onOpen) { onOpen(); return false; }
     let list = [];
     try { list = records(provider()); } catch { list = []; }
     const byId = new Map(list.map(record => [record.id, record])), target = byId.get(id);
@@ -981,7 +986,6 @@ function renderDiscussion(parent, options = {}) {
     return Boolean(row);
   }
   toggle.addEventListener("click", () => {
-    if (onOpen) { onOpen(); return; }
     draft.toggled = true;
     if (!expanded) composeIfEmpty();
     setOpen(!expanded, { focus: true });
@@ -1006,13 +1010,15 @@ function renderDiscussion(parent, options = {}) {
     if (pendingRebuild) setTimeout(() => { if (alive && pendingRebuild && !editingInThread()) refresh(); }, 0);
   });
 
-  const refs = [];
+  // Several events usually arrive together (a save, the journal, the comment service): one refresh follows them.
+  const refs = [], later = () => { if (refreshTimer !== null || !alive) return; refreshTimer = setTimeout(() => { refreshTimer = null; refresh(); }, 16); };
   for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-comments:changed"]) {
-    if (app.workspace?.on) refs.push(app.workspace.on(event, () => refresh()));
+    if (app.workspace?.on) refs.push(app.workspace.on(event, later));
   }
-  const handle = { key, root, handoff: Boolean(onOpen), get alive() { return alive; }, open: openInline, close: () => setOpen(false) };
+  const handle = { key, root, get alive() { return alive; }, open: openInline, close: () => setOpen(false) };
   const teardown = () => {
     for (const ref of refs) app.workspace?.offref?.(ref);
+    if (refreshTimer !== null) { clearTimeout(refreshTimer); refreshTimer = null; }
     watch(false); releaseConfirm(); if (root.orbitDiscussion === handle) root.orbitDiscussion = null;
     resizes?.disconnect();
     if (measureFrame !== null) { clearTimeout(measureFrame); measureFrame = null; }
@@ -1025,16 +1031,16 @@ function renderDiscussion(parent, options = {}) {
   root.orbitDiscussion = handle;
   // Board may move `toggle` into its icon rail; this component still owns its handler and body.
   Object.assign(cleanup, {
-    refresh, toggle, root, panel: PANEL, open: openInline, close: () => setOpen(false),
-    reply: id => openInline({ reply: id }), focus: commentId => commentId ? focusComment(commentId) : composer.focus(), compose: () => openComposer(),
+    refresh, toggle, root, open: openInline, close: () => setOpen(false),
+    reply: id => openInline({ reply: id }), focus: commentId => commentId ? focusComment(commentId) : ensureComposer()?.focus(), compose: () => openComposer(),
     fold: folded => { draft.folded = Boolean(folded); commentsSignature = ""; refresh(); },
   });
   Object.defineProperties(cleanup, {
-    isOpen: { get: () => expanded && !onOpen },
+    isOpen: { get: () => expanded },
     isFolded: { get: () => isFolded() },
     count: { get: () => count },
-    editing: { get: () => Boolean(composer.hasFocus() || composer.composing || editEditor?.hasFocus() || editEditor?.composing) },
-    composing: { get: () => Boolean(composer.composing || editEditor?.composing) },
+    editing: { get: () => Boolean(composer?.hasFocus() || composer?.composing || editEditor?.hasFocus() || editEditor?.composing) },
+    composing: { get: () => Boolean(composer?.composing || editEditor?.composing) },
   });
   refresh();
   if (options.focusCommentId) setTimeout(() => focusComment(options.focusCommentId), 0);
@@ -1049,7 +1055,7 @@ function elementOf(anchor) {
 }
 function findDiscussion(key, anchor, docs) {
   const visible = entry => { try { return entry.root.getClientRects ? entry.root.getClientRects().length > 0 : true; } catch { return true; } };
-  const within = scope => [...(scope?.querySelectorAll?.(".orbit-discussion") || [])].map(el => el.orbitDiscussion).filter(entry => entry?.key === key && entry.alive && !entry.handoff);
+  const within = scope => [...(scope?.querySelectorAll?.(".orbit-discussion") || [])].map(el => el.orbitDiscussion).filter(entry => entry?.key === key && entry.alive);
   const local = anchor ? within(anchor) : [];
   if (local.length) return local[0];
   const all = docs.flatMap(doc => within(doc.body));
@@ -1085,4 +1091,5 @@ function openDiscussion({ app, owner, anchor = null, container = null, drafts = 
   dispose.root = cleanup.root;
   return dispose;
 }
-module.exports = { renderDiscussion, openDiscussion, relativeTime, excerpt, deleteButton };
+// The small view helpers are shared with Orbit Comments' margin, popover and plugin.
+module.exports = { renderDiscussion, openDiscussion, relativeTime, excerpt, deleteButton, node, memberList, labelOf, conflicted, createdAt };
