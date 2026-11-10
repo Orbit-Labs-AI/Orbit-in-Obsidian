@@ -10,25 +10,23 @@
 // - pickNotes(app, { exclude, max, note, onApply }) multi-selects Markdown notes (never Archive, private, hidden or
 //   Orbit data); onApply(paths).
 // - chipList(parent, { items: [{ id, label, title, icon, tone, onOpen }], onRemove(id), empty, disabled }) removable chips.
-// - relationList(parent, { rows: [{ id, title, chip, meta, onOpen }], onRemove(id), addLabel, onAdd, empty, disabled })
-//   a module of rows like Subtasks: status chip, title, open, × remove, and one add button.
 // - tokenField(parent, { value, suggestions, placeholder, label, onChange, disabled, maxLength }) multi-select labels:
 //   chips, typing creates, Enter/comma adds, Backspace on empty removes the last, × removes one. `.value` is an array.
 // - comboField(parent, { value, options, placeholder, label, createLabel, onChange, disabled }) single select with
 //   search, "New …" from the typed text and a clear button. `.value` is a string.
 // - frequencyField(parent, { value, onChange, disabled, label }) recurrence: canonical strings (daily, weekdays, weekly,
 //   biweekly, monthly, every N days|weeks|months); an unrecognized stored text shows as it is until replaced.
-// - dateTimeField(parent, { value (ISO), onChange, placeholder, label, disabled, defaultTime }) date picker plus time.
 // Every field element dispatches "change" after an explicit change and exposes `value` and `disabled` like a control.
 const obsidian = require("obsidian");
 const { Modal, setIcon } = obsidian;
 const { t } = require("./i18n");
-const { dateField } = require("./date-picker");
 const { archivedPath, within } = require("./markdown");
 const { inStore } = require("./store-layout");
 const { safeNotePath } = require("./core");
 
+// One tone per status and per priority for every chip that shows them (Board's cards, rows and dialogs, these pickers).
 const STATUS_TONES = { backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "purple", done: "green", canceled: "gray", archived: "gray" };
+const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "blue" };
 const STATUS_LABELS = { backlog: "Backlog", todo: "Todo", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled", archived: "Archived" };
 const DECISION_STATES = { draft: ["Draft", "gray"], open: ["Voting", "accent"], closed: ["Closed", "green"] };
 const MAX_ROWS = 150;
@@ -265,7 +263,7 @@ function pickNotes(app, { exclude = [], selected = [], max, note, title, onApply
     onApply });
 }
 
-// ---- Chips and relation modules ----------------------------------------------------------------------------------
+// ---- Chips -------------------------------------------------------------------------------------------------------
 
 function chipList(parent, { items = [], onRemove, empty = "", disabled = false, className = "" } = {}) {
   ensureStyles(parent.ownerDocument);
@@ -290,36 +288,6 @@ function chipList(parent, { items = [], onRemove, empty = "", disabled = false, 
   if (!items.length && empty) node(list, "span", "orbit-picker-empty-inline", empty);
   return list;
 }
-function relationList(parent, { rows = [], onRemove, addLabel = "", onAdd, empty = "", disabled = false, focusKey = "relation" } = {}) {
-  ensureStyles(parent.ownerDocument);
-  const box = node(parent, "div", "orbit-picker-relations");
-  for (const row of rows) {
-    const line = node(box, "div", "orbit-picker-relation");
-    if (row.chip?.text) chipEl(line, row.chip.text, row.chip.tone || "gray");
-    const open = node(line, row.onOpen ? "button" : "span", "orbit-picker-relation-title");
-    if (row.onOpen) { open.type = "button"; open.addEventListener("click", () => row.onOpen(row.id)); open.title = t("Open details"); }
-    open.textContent = row.title;
-    open.dataset.focusKey = `${focusKey}-${row.id}-open`;
-    if (row.meta) node(line, "span", "orbit-picker-relation-meta", row.meta);
-    if (!disabled && onRemove) {
-      const remove = node(line, "button", "orbit-ui-icon-btn mod-small orbit-picker-relation-remove"); remove.type = "button";
-      icon(remove, "x", "orbit-picker-glyph");
-      remove.setAttribute("aria-label", t("Remove {name}", { name: row.title }));
-      remove.dataset.focusKey = `${focusKey}-${row.id}-remove`;
-      remove.addEventListener("click", () => onRemove(row.id));
-    }
-  }
-  if (!rows.length && empty) node(box, "p", "orbit-picker-empty-inline", empty);
-  if (!disabled && onAdd && addLabel) {
-    const add = node(box, "button", "orbit-ui-btn mod-quiet mod-small mod-flush orbit-picker-add"); add.type = "button";
-    icon(add, "plus", "orbit-picker-glyph");
-    node(add, "span", "", addLabel);
-    add.dataset.focusKey = `${focusKey}-add`;
-    add.addEventListener("click", () => onAdd(add));
-  }
-  return box;
-}
-
 // ---- Suggestion popover ------------------------------------------------------------------------------------------
 
 // A listbox under an anchor, outside any scrolling dialog body (it joins the modal container, like the date picker).
@@ -561,39 +529,6 @@ function frequencyField(parent, { value = "", onChange, disabled = false, label 
   return el;
 }
 
-// ---- Date and time -----------------------------------------------------------------------------------------------
-
-const pad = number => String(number).padStart(2, "0");
-function localParts(iso) {
-  const date = new Date(iso || "");
-  if (!iso || !Number.isFinite(date.getTime())) return { day: "", time: "" };
-  return { day: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`, time: `${pad(date.getHours())}:${pad(date.getMinutes())}` };
-}
-function toIso(day, time) {
-  const match = /^(\d{4})-(\d\d)-(\d\d)$/.exec(day || ""), clock = /^(\d\d):(\d\d)$/.exec(time || "") || [null, "23", "59"];
-  if (!match) return "";
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(clock[1]), Number(clock[2]));
-  return Number.isFinite(date.getTime()) ? date.toISOString() : "";
-}
-function dateTimeField(parent, { value = "", onChange, placeholder = t("No deadline"), label = "", disabled = false, defaultTime = "23:59", className = "" } = {}) {
-  ensureStyles(parent.ownerDocument);
-  const el = node(parent, "div", `orbit-picker-datetime${className ? ` ${className}` : ""}`);
-  let { day, time } = localParts(value);
-  const commit = () => { onChange?.(el.value); fire(el); };
-  const date = dateField(el, { value: day, label, placeholder, onChange: next => { day = next; if (day && !time) time = defaultTime; clock.value = time; clock.hidden = !day; commit(); } });
-  // The date field dispatches its own change; this field reports one combined change instead.
-  date.addEventListener("change", event => { if (event.target === date) event.stopPropagation(); });
-  const clock = node(el, "input", "orbit-picker-time");
-  clock.type = "time"; clock.value = time; clock.hidden = !day;
-  clock.setAttribute("aria-label", t("Time"));
-  clock.addEventListener("change", event => { event.stopPropagation(); if (!clock.value) return; time = clock.value; commit(); });
-  controlProps(el, () => toIso(day, time || defaultTime), next => { ({ day, time } = localParts(next)); date.value = day; clock.value = time; clock.hidden = !day; },
-    off => { date.disabled = off; clock.disabled = off; });
-  el.disabled = disabled;
-  el.focus = focusOptions => date.focus(focusOptions);
-  return el;
-}
-
 const CSS = `
 .modal.orbit-ui-modal.orbit-picker { --orbit-ui-modal-width: 480px; margin-top: min(14vh, 120px); }
 .modal-container:has(> .modal.orbit-picker) { align-items: flex-start; }
@@ -633,16 +568,6 @@ body button.orbit-picker-chip-remove:hover { background: var(--background-modifi
 body button.orbit-picker-chip-remove:focus-visible, body button.orbit-picker-chip-open:focus-visible { outline: none; box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45); }
 .orbit-picker-chip-remove svg { width: 12px; height: 12px; }
 .orbit-picker-empty-inline { margin: 0; color: var(--text-faint); font-size: 13px; }
-.orbit-picker-relations { display: flex; flex-direction: column; gap: 2px; }
-.orbit-picker-relation { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 4px 2px 0; border-radius: var(--orbit-ui-radius-s, 6px); }
-.orbit-picker-relation:hover { background: var(--background-modifier-hover); }
-.orbit-picker-relation-title { flex: 1 1 auto; overflow: hidden; color: var(--text-normal); font-size: 14px; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
-body button.orbit-picker-relation-title { display: block; height: auto; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; font: inherit; text-align: start; cursor: pointer; }
-body button.orbit-picker-relation-title:hover { color: var(--text-accent); }
-.orbit-picker-relation-meta { flex: 0 1 auto; max-width: 40%; overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-picker-relation-remove { opacity: 0; }
-.orbit-picker-relation:hover .orbit-picker-relation-remove, .orbit-picker-relation-remove:focus-visible { opacity: 1; }
-@media (hover: none) { .orbit-picker-relation-remove { opacity: 1; } }
 .orbit-picker-add { align-self: flex-start; }
 .orbit-picker-tokens, .orbit-picker-combo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: 100%; min-height: 32px; padding: 2px 6px; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-s, 6px); background: var(--background-primary); cursor: text; }
 .orbit-picker-tokens:focus-within, .orbit-picker-combo:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .25); }
@@ -654,13 +579,12 @@ body button.orbit-picker-relation-title:hover { color: var(--text-accent); }
 .orbit-picker-suggest-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px; border-radius: var(--orbit-ui-radius-s, 6px); font-size: 13px; cursor: pointer; }
 .orbit-picker-suggest-row.is-active, .orbit-picker-suggest-row:hover { background: var(--background-modifier-hover); }
 .orbit-picker-suggest-text { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-picker-frequency, .orbit-picker-datetime { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.orbit-picker-frequency { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .orbit-picker-frequency input.orbit-picker-frequency-count { width: 64px; }
-.orbit-picker-datetime input.orbit-picker-time { width: auto; height: 30px; }
 `;
 
 module.exports = {
   openListPicker, pickTasks, pickDecision, pickNotes, linkableNotes, taskItem, decisionItem, taskStatus, statusChip, taskPlace, plainText,
-  chipList, relationList, tokenField, comboField, frequencyField, parseFrequency, formatFrequency, frequencyValue, dateTimeField,
-  STATUS_TONES, STATUS_LABELS, ensureStyles,
+  chipList, tokenField, comboField, frequencyField, parseFrequency, formatFrequency, frequencyValue,
+  STATUS_TONES, PRIORITY_TONES, STATUS_LABELS, ensureStyles,
 };

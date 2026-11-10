@@ -19,6 +19,8 @@ const LANES = [
   ["approved", "No pages approved in the last 30 days."],
 ];
 const RECENT = 30 * 86400000;
+// The member filter's "All I am involved in": pages the reader reviews or wrote, in any state.
+const INVOLVED = "@involved";
 // Clicks on these keep their own behavior and never open the page.
 const INTERACTIVE = "a, button, input, select, textarea, .orbit-person";
 
@@ -38,10 +40,12 @@ function refusal(row, to) {
 }
 
 const reviewsPanel = {
-  // Member filter: reviewers and authors; search: title and path.
+  // Member filter: "Related to me" lists the pages waiting for the reader (the tab count's rule), "All I am involved in"
+  // and a member avatar the pages that member reviews or wrote; search: title and path.
   reviewMatches(row, snapshot, member = this.state.filters.assignee, query = this.state.filters.query) {
-    const who = member === "@me" ? snapshot.actor : member;
-    if (member && (!who || ![...row.reviewers, ...row.authors].includes(who))) return false;
+    const who = member === "@me" || member === INVOLVED ? snapshot.actor : member;
+    if (member === "@me" && !waitingFor(row, who)) return false;
+    if (member && member !== "@me" && (!who || ![...row.reviewers, ...row.authors].includes(who))) return false;
     const text = String(query || "").trim().toLocaleLowerCase();
     return !text || [row.title, row.path].some(value => String(value || "").toLocaleLowerCase().includes(text));
   },
@@ -92,7 +96,7 @@ const reviewsPanel = {
       element(header, "span", "orbit-ui-count", String(items.length));
       const body = element(lane, "div", "orbit-board-lane-body");
       body.setAttribute("role", "list"); body.setAttribute("aria-labelledby", title.id);
-      for (const row of items) this.renderReviewCard(body, row, { compact: state === "approved", comments: comments.get(row.path) || 0 });
+      this.pageRows(body, `reviews:${state}`, items, row => this.renderReviewCard(body, row, { compact: state === "approved", comments: comments.get(row.path) || 0 }), row => `review:${row.path}`);
       if (!items.length) {
         element(body, "p", "orbit-board-lane-empty", filtered ? "No reviews match these filters."
           : !rows.length && state === "pending" ? "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here." : empty);
@@ -219,7 +223,7 @@ const reviewsPanel = {
     this.flashReview = { path, state: to, until: Date.now() + 5000 };
     const document = this.contentEl.ownerDocument, active = document.activeElement;
     if (!active || active === document.body || this.board.contains(active)) this.pendingFocusKey = `review:${path}`;
-    this.refreshSafely?.();
+    this.refreshSafely?.(true);
   },
 
   // Results of explicit card actions stay on the card: errors until the next action, confirmations for a few seconds.
@@ -353,4 +357,4 @@ const reviewsPanel = {
   },
 };
 
-module.exports = { reviewsPanel, waitingFor, refusal };
+module.exports = { reviewsPanel, waitingFor, refusal, INVOLVED };

@@ -54,7 +54,8 @@ function amount(text) {
   return match[2] ? (match[1] ? NUMERALS[match[1]] : 1) * 10 + (match[3] ? NUMERALS[match[3]] : 0) : NUMERALS[match[1]];
 }
 const ENGLISH_DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-const dayIndex = word => word.length === 1 ? "一二三四五六日天".indexOf(word) % 7 : word.length >= 3 ? ENGLISH_DAYS.findIndex(name => name.startsWith(word)) : -1;
+// 日 and 天 both name Sunday (周日, 周天).
+const dayIndex = word => word.length === 1 ? "一二三四五六日天".indexOf(word) === 7 ? 6 : "一二三四五六日天".indexOf(word) : word.length >= 3 ? ENGLISH_DAYS.findIndex(name => name.startsWith(word)) : -1;
 const WORDS = { 今天: 0, 今日: 0, today: 0, 明天: 1, 明日: 1, tomorrow: 1, tmr: 1, 后天: 2, 大后天: 3, 昨天: -1, 昨日: -1, yesterday: -1, 前天: -2 };
 
 // Typed text → { value, complete } (complete: year, month and day were typed) or { error: "unrecognized" | "range" };

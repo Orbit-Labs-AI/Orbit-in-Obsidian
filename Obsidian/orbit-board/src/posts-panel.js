@@ -5,7 +5,7 @@
 // Board search narrows by text. Topics are grouped by document exactly like the Mentions tab (one folding group per
 // note with file icon, name, folder, count and people; fold state kept); topics without a document (journal tasks,
 // decisions) form one group per kind. Groups start folded (an unfold in this view stays; revealPost opens its target's
-// group). Groups, and the threads inside them, follow their newest live comment (its creation, not edits or
+// group); each draws its cards a page at a time. Groups, and the threads inside them, follow their newest live comment (its creation, not edits or
 // resolution), newest first; the card's time is that comment's. A card shows the passage (or the mention's block) as it reads in the note, then the
 // thread folded to its latest two comments. A click on the card or its passage goes where the topic lives: a document
 // thread to its passage in the note, a task or mention to the task details, a decision to its details.
@@ -15,7 +15,7 @@ const { quoteMarkdown } = require("../../orbit-collab-core/excerpt");
 const { flashElement } = require("../../orbit-collab-core/reveal");
 const {
   element, iconButton, conflicted, friendly, richText, sourceMarkdown, renderMarkdown, errorText, commentsPlaceholder, commentsApi,
-  relativeTime, selectionWithin, collator, adminState,
+  relativeTime, selectionWithin, collator, adminState, MENTION_KINDS, assigneesOf,
 } = require("./ui");
 const { olderRow, coldTopics, thawTopics } = require("./decisions-panel");
 const { documentLifecycle, deletedThread, deletedDocument, boundDecision } = require("../../orbit-collab-core/notifications");
@@ -33,7 +33,7 @@ const fileName = path => String(path || "").split("/").at(-1).replace(/\.md$/i, 
 
 // Mentions and requests are task-kind comment topics whose source is a mention block.
 function sectionOf(topic) {
-  if (["mention", "request"].includes(topic.kind) || topic.kind === "task" && ["mention", "request"].includes(topic.record?.nativeKind)) return "mention";
+  if (MENTION_KINDS.includes(topic.kind) || topic.kind === "task" && MENTION_KINDS.includes(topic.record?.nativeKind)) return "mention";
   return ["decision", "document"].includes(topic.kind) ? topic.kind : "task";
 }
 // The newest live comment's creation time (edits and resolution do not count; legacy deleted markers are not comments).
@@ -114,6 +114,18 @@ function withoutDeletedPages(app, topics) {
     return true;
   });
 }
+// Whether a topic concerns `login` (relevance.md, Posts): they wrote a live comment in it, another member mentioned them
+// in a live comment, or they own the topic's record or are assigned to it (a decision's eligible voters). Mentions in
+// the record's own text are not a relation. `mentionsOf(comment)` gives the logins a comment mentions.
+function postRelated(topic, login, mentionsOf) {
+  const live = (topic.comments || []).filter(comment => !comment.values?.deleted && !conflicted(comment));
+  if (live.some(comment => comment.values.owner === login || (comment.values.owner !== login && mentionsOf(comment).includes(login)))) return true;
+  const record = topic.record, value = record?.values || {};
+  if (value.owner === login) return true;
+  const kind = topic.topicKind || (["decision", "document"].includes(topic.kind) ? topic.kind : "task");
+  if (kind === "decision") return (value.eligible || []).includes(login);
+  return kind === "task" && Boolean(record) && assigneesOf(record).includes(login);
+}
 // Opens a document thread at its passage through Orbit Comments (reveal takes { topicId, commentId } since 2026-10-22;
 // earlier builds take the topic ID alone and have no displayQuote).
 function revealThread(comments, topicId, commentId = "") {
@@ -128,7 +140,7 @@ const postsPanel = {
     if (typeof comments?.topics !== "function") { commentsPlaceholder(this.board); return; }
     // The provider hides threads whose source moved into an archive; their journal entries stay.
     let found;
-    try { found = withoutDeletedPages(this.app || this.plugin.app, comments.topics({ member: filter, text: this.state.filters.query }) || []); }
+    try { found = this.postTopics(snapshot, filter, this.state.filters.query); }
     catch (error) { element(this.board, "p", "orbit-ui-empty", errorText(error)); return; }
     // A topic left with nothing to read (all of it deleted) is not listed, except right after the member deleted it:
     // then its card stays where it was, also when a deletion receipt hid the whole thread, and its row offers Undo.
@@ -207,7 +219,9 @@ const postsPanel = {
   renderPostGroup(list, group, snapshot, comments) {
     const key = `posts:${group.key}`;
     const details = element(list, "details", "orbit-board-mention-group orbit-board-group orbit-board-post-group");
-    // Folded until the member unfolds it in this view.
+    // Folded until the member unfolds it in this view, or until an opener (Board API openThread) asks for one of its topics.
+    const asked = this.focusPost && group.topics.some(topic => topic.topicKind === this.focusPost.kind && topic.id === this.focusPost.id);
+    if (asked) this.folded.set(key, false);
     details.open = this.folded.get(key) === false;
     details.dataset.group = group.key;
     details.addEventListener("toggle", () => this.folded.set(key, !details.open));
@@ -226,10 +240,14 @@ const postsPanel = {
     const authors = [...new Set(group.topics.flatMap(authorsOf))];
     for (const login of authors.slice(0, GROUP_PEOPLE)) api?.renderPerson?.(people, login);
     if (authors.length > GROUP_PEOPLE) element(people, "span", "orbit-board-more-people", `+${authors.length - GROUP_PEOPLE}`);
-    const body = element(details, "div", "orbit-board-posts-group-body");
+    this.renderPostTopics(element(details, "div", "orbit-board-posts-group-body"), key, group, snapshot, comments);
+  },
+
+  // A group's cards, newest comment first, a page at a time.
+  renderPostTopics(body, key, group, snapshot, comments) {
     const placed = group.topics.map(topic => ({ topic, place: placeOf(topic) }))
       .sort((a, b) => newest(a.topic.last, b.topic.last) || (group.path ? a.place.order - b.place.order : 0));
-    for (const { topic, place } of placed) this.renderPostTopic(body, topic, snapshot, comments, place);
+    this.pageRows(body, key, placed, ({ topic, place }) => this.renderPostTopic(body, topic, snapshot, comments, place), ({ topic }) => `${topic.topicKind}:${topic.id}`);
   },
 
   // Packed discussions by the card each would add: a decision with comments, a task's comments (a mention's, when the
@@ -240,7 +258,7 @@ const postsPanel = {
     const keys = new Set(), tasks = new Map(snapshot.tasks.map(task => [task.id, task]));
     for (const topic of topics) {
       if (topic.kind === "decision" && !(topic.records || []).some(([record]) => record === "comment")) continue;
-      const section = topic.kind === "decision" ? "decision" : !topic.taskId ? "document" : ["mention", "request"].includes(tasks.get(topic.taskId)?.nativeKind) ? "mention" : "task";
+      const section = topic.kind === "decision" ? "decision" : !topic.taskId ? "document" : MENTION_KINDS.includes(tasks.get(topic.taskId)?.nativeKind) ? "mention" : "task";
       if (kind === "all" || kind === section) keys.add(topic.kind === "decision" ? `decision:${topic.id}` : topic.taskId ? `task:${topic.taskId}` : `document:${topic.id}`);
     }
     return keys.size;
@@ -355,6 +373,7 @@ const postsPanel = {
   revealPost(kind, id, commentId = "") {
     const card = [...this.board.querySelectorAll(".orbit-board-post")].find(node => node.dataset.orbitTopicId === id && node.dataset.orbitTopicKind === kind);
     if (!card) return null;
+    if (this.focusPost?.kind === kind && this.focusPost.id === id) this.focusPost = null;
     const group = card.closest("details");
     if (group && !group.open) { group.open = true; this.folded.set(`posts:${group.dataset.group}`, false); }
     flashElement(card, { block: "center" });
@@ -382,4 +401,4 @@ const postsPanel = {
   },
 };
 
-module.exports = { postsPanel, revealThread, withoutDeletedPages };
+module.exports = { postsPanel, revealThread, withoutDeletedPages, postRelated };

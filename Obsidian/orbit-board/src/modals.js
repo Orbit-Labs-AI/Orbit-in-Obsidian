@@ -138,7 +138,7 @@ class SaveViewModal extends BoardModal {
 
   onOpen() {
     this.mount("Save a shared view", "narrow");
-    element(this.hero, "p", "orbit-board-dialog-lead", "Saves the current filters, grouping and sort for the whole team. Include archived stays on this device; @me means each reader.");
+    element(this.hero, "p", "orbit-board-dialog-lead", "Saves the current filters, grouping and sort for the whole team; @me means each reader.");
     const form = element(this.contentEl, "form", "orbit-board-dialog-form");
     this.name = kitField(form, "View name", wrap => input(wrap, "text", this.previous?.values.name || ""));
     this.name.required = true;

@@ -3,6 +3,19 @@ const { BasesView, Notice, setIcon } = require("obsidian");
 const { safePath, within } = require("./markdown");
 const { place } = require("./store-layout");
 const { t } = require("./i18n");
+// The members chosen for a row's task, saved against the task as it is now: the heads of a member task note change with
+// any block in it, so the check is that the assignees are still the ones the picker started from. Failures show a
+// Notice (a Base has no inline status line).
+function assign(plugin, task, selected) {
+  const fail = error => { new Notice(t(error instanceof Error ? error.message : "The action could not be completed.")); };
+  try {
+    const live = plugin.provider(), current = live?.get?.("task", task.id);
+    if (!live?.workspace || !current) throw new Error("This task is no longer available.");
+    if (JSON.stringify(current.assignees || []) !== JSON.stringify(task.assignees || [])) throw new Error("The task changed since it was displayed. Review it and try again.");
+    return Promise.resolve(live.workspace.updateTask(task.id, { assignees: selected }, { expectedHeads: current.heads })).catch(fail);
+  } catch (error) { fail(error); return undefined; }
+}
+
 // Feature-detected: older supported Obsidian versions keep the ordinary board.
 function registerBoardBase(plugin) {
   if (typeof BasesView !== "function" || typeof plugin.registerBasesView !== "function") return false;
@@ -37,7 +50,7 @@ function registerBoardBase(plugin) {
           link.addEventListener("click", () => { void plugin.openTask(task.id).catch(e => new Notice(t(e.message))); });
           row.createSpan({ cls: "orbit-board-chip", text: t(task.values.status) });
           const people = row.createSpan({ cls: "orbit-board-people" });
-          for (const id of task.assignees.length ? task.assignees : [""]) api.renderPerson(people, id, { onClick: () => plugin.provider().pickMembers(task.assignees, selected => plugin.provider().workspace.updateTask(task.id, { assignees: selected }, { expectedHeads: task.heads })) });
+          for (const id of task.assignees.length ? task.assignees : [""]) api.renderPerson(people, id, { onClick: () => plugin.provider().pickMembers(task.assignees, selected => assign(plugin, task, selected)) });
           const source = row.createEl("button", { cls: "clickable-icon" }); source.setAttribute("aria-label", t("Open task note")); setIcon(source, "arrow-up-right");
           source.addEventListener("click", () => { void plugin.provider().workspace.openSource(task.id).catch(e => new Notice(t(e.message))); });
           fragment.appendChild(row);

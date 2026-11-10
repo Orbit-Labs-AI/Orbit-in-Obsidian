@@ -2,20 +2,21 @@
 
 // Mentions & requests tab: OrbitBoardView methods applied by plugin.js. One scroll region with one sticky group per
 // source document; each mention is a card whose body is its complete rendered block. An author-declared note is one
-// document card (the whole note, collapsed to a preview). Promotion records a personal task and never rewrites the source.
-// Groups start folded (an unfold in this view stays). "Latest mention" orders groups, and the top-level entries inside
+// document card (the whole note, collapsed to a preview). Promotion records a personal task and never rewrites the source;
+// a converted or linked mention then lives in Tasks and leaves this tab. Groups start folded (an unfold in this view
+// stays); a group builds its rows when it is first opened, a page at a time. "Latest mention" orders groups, and the top-level entries inside
 // them, by the newest time Notify notified the reader about a mention (re-sent rounds count); groups Notify has no time
 // for follow by activity. "Title" orders groups by file name; entries keep document order.
 const { setIcon } = require("obsidian");
 const { t } = require("../../orbit-collab-core/i18n");
 const {
   element, button, iconButton, titleCase, conflicted, friendly, richText, sourceMarkdown, renderMarkdown, hierarchy, assigneesOf, errorText, collator, selectionWithin,
+  MENTION_KINDS,
 } = require("./ui");
+const { PRIORITY_TONES } = require("../../orbit-collab-core/pickers");
 
-const MENTION_KINDS = ["mention", "request"];
 // Granularity follows the scanned Markdown structure; decision requests keep their own badge.
 const GRANULARITY = { heading: "Section", list: "List", paragraph: "Paragraph", blockquote: "Quote", document: "Document" };
-const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "gray" };
 const MAX_DEPTH = 3;
 // Clicks on these keep their own behavior and never open the source.
 const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
@@ -100,12 +101,6 @@ const mentionsPanel = {
       if (!groups.has(path)) groups.set(path, []);
       groups.get(path).push(record);
     }
-    // A mention is converted once a personal task records it as its source, and linked once a task lists it in
-    // `mentions` (Link to task); the card then leads to that task either way.
-    const promoted = new Map(snapshot.tasks.filter(task => task.source?.managed && task.values?.sourceId).map(task => [task.values.sourceId, task]));
-    for (const task of snapshot.tasks) if (task.source?.managed && Array.isArray(task.values?.mentions)) {
-      for (const id of task.values.mentions) if (!promoted.has(id)) promoted.set(id, { ...task, linkedMention: true });
-    }
     const byTitle = (this.sortFor?.("mentions") || "activity") === "title", names = collator();
     const timeOf = this.mentionClock(tasks.map(record => record.id), byTitle);
     const ordered = [...groups].map(([path, records]) => {
@@ -113,7 +108,7 @@ const mentionsPanel = {
       return { path, records, notified, activity: byTitle || notified ? 0 : this.mentionActivity(records, snapshot) };
     }).sort((a, b) => (byTitle ? datedFirst(fileName(a.path), fileName(b.path)) || names.compare(fileName(a.path), fileName(b.path))
       : Number(!a.notified) - Number(!b.notified) || b.notified - a.notified || b.activity - a.activity) || a.path.localeCompare(b.path));
-    for (const { path, records } of ordered) this.renderMentionGroup(path, records, snapshot, promoted, byTitle ? null : timeOf);
+    for (const { path, records } of ordered) this.renderMentionGroup(path, records, snapshot, byTitle ? null : timeOf);
     if (!tasks.length) element(this.board, "p", "orbit-ui-empty orbit-board-empty", "No mentions match these filters. Choose All or clear the search.");
   },
 
@@ -131,7 +126,7 @@ const mentionsPanel = {
     if (this.mode !== "mentions" || !this.mentionIds || !this.board) return;
     const times = notifyTimes(this.app || this.plugin.app, this.mentionIds);
     const key = this.mentionIds.map(id => { const value = Number(times?.get(id)); return Number.isFinite(value) && value > 0 ? value : 0; }).join(",");
-    if (key !== this.mentionTimesKey) this.refreshSafely();
+    if (key !== this.mentionTimesKey) this.refreshSafely(true);
   },
 
   // Most recent activity: the source file's modification time or the latest comment on one of its mentions.
@@ -146,12 +141,14 @@ const mentionsPanel = {
 
   // One disclosure level: the document. Header = file, folder, count, people and a quiet properties toggle.
   // timeOf (Latest mention): top-level entries newest first, each with its children below in document order.
-  renderMentionGroup(path, records, snapshot, promoted, timeOf = null) {
+  renderMentionGroup(path, records, snapshot, timeOf = null) {
     const key = `mentions:${path}`, propertiesKey = `mention-properties:${path}`, first = records[0];
     const group = element(this.board, "details", "orbit-board-mention-group orbit-board-group");
-    // Folded until the member unfolds it in this view.
+    // Folded until the member unfolds it in this view; its rows are built when it first opens.
     group.open = this.folded.get(key) === false;
-    group.addEventListener("toggle", () => this.folded.set(key, !group.open));
+    let built = false;
+    const build = () => { if (built) return; built = true; this.renderMentionRows(body, key, records, snapshot, timeOf); };
+    group.addEventListener("toggle", () => { this.folded.set(key, !group.open); if (group.open) build(); });
     const header = element(group, "summary", "orbit-board-group-header orbit-board-mention-group-header orbit-board-sticky");
     header.dataset.focusKey = key;
     setIcon?.(element(header, "span", "orbit-board-mention-file-icon"), "file-text");
@@ -180,25 +177,31 @@ const mentionsPanel = {
       toggle.setAttribute("aria-expanded", String(!properties.hidden));
       toggle.dataset.focusKey = propertiesKey;
     } else properties.remove();
-    // Rows follow the document; a block inside an author-declared document lists compactly under its document card.
+    if (group.open) build();
+  },
+
+  // Rows follow the document; a block inside an author-declared document lists compactly under its document card. They
+  // draw a page at a time.
+  renderMentionRows(body, key, records, snapshot, timeOf) {
     const ordered = [...records].sort((a, b) => (a.source?.line || 0) - (b.source?.line || 0)), boxes = new Map();
-    for (const { record, depth } of timeOf ? newestFirst(hierarchy(ordered), timeOf) : hierarchy(ordered)) {
+    const items = timeOf ? newestFirst(hierarchy(ordered), timeOf) : hierarchy(ordered);
+    this.pageRows(body, key, items, ({ record, depth }) => {
       const box = boxes.get(record.values.parentId);
-      if (record.source?.structure === "document") boxes.set(record.id, this.renderDocumentCard(body, record, snapshot, promoted.get(record.id)));
-      else if (box) { this.renderCompactRow(box, record, snapshot, promoted.get(record.id)); boxes.set(record.id, box); }
-      else this.renderMentionRow(body, record, snapshot, promoted.get(record.id), Math.min(MAX_DEPTH, record.source?.depth ?? depth));
-    }
+      if (record.source?.structure === "document") boxes.set(record.id, this.renderDocumentCard(body, record, snapshot));
+      else if (box) { this.renderCompactRow(box, record, snapshot); boxes.set(record.id, box); }
+      else this.renderMentionRow(body, record, snapshot, Math.min(MAX_DEPTH, record.source?.depth ?? depth));
+    }, item => item.record.id);
   },
 
   // Kind chip, heading trail, people, the converted state and quiet actions on one line; the complete block below.
-  renderMentionRow(parent, record, snapshot, task, depth) {
+  renderMentionRow(parent, record, snapshot, depth) {
     const row = element(parent, "article", "orbit-board-mention-row orbit-ui-card");
     row.style.setProperty("--orbit-depth", depth);
     row.dataset.depth = String(depth);
     row.classList.toggle("is-nested", depth > 0);
     const [kind, label] = granularity(record);
     row.dataset.kind = kind;
-    const comment = this.mentionHead(row, record, snapshot, task, label, kind, breadcrumb(record).join(" › "));
+    const comment = this.mentionHead(row, record, snapshot, label, kind, breadcrumb(record).join(" › "));
     // source.text is the complete paragraph/section/list block, not its first-line title. It renders as it reads in
     // the note: a nested item's indentation never turns it into a code block, and math and code keep their delimiters.
     const body = element(row, "div", "orbit-board-mention-body orbit-ui-markdown");
@@ -210,12 +213,12 @@ const mentionsPanel = {
   },
 
   // An author-declared note: one card with the complete note collapsed to a preview. Its checkbox tasks live in Tasks.
-  renderDocumentCard(parent, record, snapshot, task) {
+  renderDocumentCard(parent, record, snapshot) {
     const card = element(parent, "article", "orbit-board-mention-row orbit-board-doc-card orbit-ui-card");
     card.style.setProperty("--orbit-depth", 0);
     card.dataset.depth = "0"; card.dataset.kind = "document";
     const tasks = snapshot.tasks.filter(item => !MENTION_KINDS.includes(item.nativeKind) && (item.parentId || item.values.parentId) === record.id);
-    const comment = this.mentionHead(card, record, snapshot, task, "Document", "document", "", head => {
+    const comment = this.mentionHead(card, record, snapshot, "Document", "document", "", head => {
       if (!tasks.length) return;
       // Shows the Tasks tab searched by this document's path.
       const link = button(head, "", () => this.showDocumentTasks(record.source?.path || ""), "orbit-ui-chip orbit-board-doc-tasks");
@@ -235,35 +238,28 @@ const mentionsPanel = {
   },
 
   // A pinned block inside a document card: one line, its thread toggle, and a click that opens the source.
-  renderCompactRow(parent, record, snapshot, task) {
+  renderCompactRow(parent, record, snapshot) {
     const row = element(parent, "div", "orbit-board-compact-row");
     const [kind, label] = granularity(record);
     row.dataset.kind = kind;
-    const comment = this.mentionHead(row, record, snapshot, task, label, kind, plain(record.values.title) || breadcrumb(record).at(-1) || "");
+    const comment = this.mentionHead(row, record, snapshot, label, kind, plain(record.values.title) || breadcrumb(record).at(-1) || "");
     this.mentionError(row, record);
     this.mentionNavigation(row, record);
     this.discussion(row, record, "task", "", comment);
   },
 
   // The head line shared by rows, document cards and compact rows; returns the slot for the comment toggle.
-  mentionHead(row, record, snapshot, task, label, kind, trail, decorate) {
+  mentionHead(row, record, snapshot, label, kind, trail, decorate) {
     const head = element(row, "div", "orbit-board-mention-head");
     element(head, "span", "orbit-board-granularity", label).dataset.kind = kind;
     if (trail) element(head, "span", "orbit-board-breadcrumb").textContent = trail;
     decorate?.(head);
-    if (task) {
-      const open = button(head, "", () => { void this.plugin.run("Open task", () => this.attemptMention(record.id, "Open task", () => this.plugin.openTask(task.id)), open); }, "orbit-board-converted");
-      setIcon?.(element(open, "span", "orbit-board-converted-icon"), "circle-check");
-      element(open, "span", "", task.linkedMention ? "Linked to task" : "Converted to task");
-      open.title = t(task.linkedMention ? "Open the linked task" : "Open the created task"); open.setAttribute("aria-label", open.title);
-      open.dataset.focusKey = `${record.id}-promote`;
-    }
     element(head, "span", "orbit-board-spacer");
     // Quiet actions appear left of the people and the comment toggle, so those never move or hide on hover.
     const actions = element(head, "div", "orbit-board-row-actions orbit-ui-card-actions");
     this.mentionButton(actions, record, "panel-right-open", "Open details", "details", () => this.plugin.openTask(record.id));
-    if (!task) this.mentionButton(actions, record, "list-plus", "Convert to task", "promote", () => this.plugin.promote(record)).disabled = !snapshot.canWrite || conflicted(record);
-    if (!task) this.mentionButton(actions, record, "link", "Link to task", "link", () => this.plugin.linkMention(record)).disabled = !snapshot.canWrite || conflicted(record);
+    this.mentionButton(actions, record, "list-plus", "Convert to task", "promote", () => this.plugin.promote(record)).disabled = !snapshot.canWrite || conflicted(record);
+    this.mentionButton(actions, record, "link", "Link to task", "link", () => this.plugin.linkMention(record)).disabled = !snapshot.canWrite || conflicted(record);
     this.mentionButton(actions, record, "vote", "Propose decision", "propose", () => this.plugin.propose(record.id)).disabled = !snapshot.canWrite || conflicted(record);
     this.renderPeople(head, assigneesOf(record), snapshot, null, { limit: 3, placeholder: false });
     return element(head, "span", "orbit-board-mention-comment");
@@ -275,7 +271,7 @@ const mentionsPanel = {
     const line = element(row, "p", "orbit-board-row-error");
     element(line, "span").textContent = failure.text;
     if (!failure.shown) { line.setAttribute("role", "alert"); failure.shown = true; }
-    iconButton(this.plugin, line, "x", "Dismiss", () => { this.mentionErrors.delete(record.id); }).dataset.focusKey = `${record.id}-dismiss`;
+    iconButton(this.plugin, line, "x", "Dismiss", () => { this.mentionErrors.delete(record.id); this.renderData(); }).dataset.focusKey = `${record.id}-dismiss`;
   },
 
   // The row body opens the source at its line; Enter does the same, and Arrow keys move between rows.
@@ -311,10 +307,10 @@ const mentionsPanel = {
     return control;
   },
 
-  // Row actions report failures on the row itself, never in a corner toast.
+  // Row actions report failures on the row itself, never in a corner toast; the row redraws only when its error changed.
   async attemptMention(id, label, action) {
-    try { await action(); this.mentionErrors?.delete(id); }
-    catch (error) { (this.mentionErrors ||= new Map()).set(id, { text: t("{field}: {value}", { field: t(label), value: errorText(error) }) }); }
+    try { await action(); if (this.mentionErrors?.delete(id)) this.refreshSafely(true); }
+    catch (error) { (this.mentionErrors ||= new Map()).set(id, { text: t("{field}: {value}", { field: t(label), value: errorText(error) }) }); this.refreshSafely(true); }
   },
 
   // Long blocks clamp to a preview with a soft fade; the toggle appears only once the rendered content overflows

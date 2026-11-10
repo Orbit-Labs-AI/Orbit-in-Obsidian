@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
   printf 'Usage: %s [--replace] /path/to/existing/vault\n' "$0"
-  printf 'Close Obsidian first. --replace preserves other plugin files and retains a backup.\n'
+  printf 'Close Obsidian first. --replace preserves other plugin files and keeps a backup until the new files are in place.\n'
 }
 fail() { printf 'Orbit Board: %s\n' "$*" >&2; exit 1; }
 
@@ -73,7 +73,10 @@ fi
 mv -- "$stage" "$target"
 stage=''
 rollback=false
+# The new installation is in place; the backup of the previous one is no longer needed.
+replaced=false
+if [[ -n "$backup" ]]; then rm -rf -- "$backup"; backup=''; replaced=true; fi
 printf 'Installed Orbit Board to %s\n' "$target"
-if [[ -n "$backup" ]]; then printf 'Previous installation retained at %s\n' "$backup"; fi
+if [[ "$replaced" == true ]]; then printf 'The previous installation was replaced and its backup removed; its other plugin files were kept.\n'; fi
 printf 'Enable Orbit Identity v1 and Orbit Board in Settings > Community plugins. No plugin was enabled automatically.\n'
 printf 'This installer did not change vault Markdown, data.json, or .orbit-collab/events/.\n'

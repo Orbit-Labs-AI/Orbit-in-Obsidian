@@ -27,7 +27,6 @@ module.exports = {
   "The mention was edited away or its note is gone.": "这条提及已被改掉，或所在笔记已不存在。",
   "Open the linked task": "打开关联的任务",
   "Link to task": "关联到任务",
-  "Linked to task": "已关联到任务",
   "Only tasks in member task notes can link mentions.": "只有成员任务笔记中的任务才能关联提及。",
   "This mention changed. Refresh and review it before linking it.": "这条提及已更改。请刷新并查看后再关联。",
   "This mention was converted to a task already.": "这条提及已经转为任务。",

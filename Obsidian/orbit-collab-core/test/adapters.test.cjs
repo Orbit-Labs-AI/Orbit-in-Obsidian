@@ -39,13 +39,19 @@ function viewWith(f) {
 
 test("board filters combine AND, symbolic Me, archived and conflict exclusion", () => {
   const record = { id: core.newId(), values: task(), conflicts: {} };
-  const state = { filters: Board.test.emptyFilters(), includeArchived: false };
+  const state = { filters: Board.test.emptyFilters() };
   state.filters.assignee = "@me"; assert.equal(Board.test.matches(record, state, "alice"), true);
   assert.equal(Board.test.matches(record, state, null), false);
+  // Related to me (relevance.js): owners and editors are no relation while the task is assigned to someone else and
+  // does not wait for the owner; an owner is related while it waits in review.
+  const other = { id: core.newId(), values: { ...task(), assignee: "bob", owner: "alice", editors: ["alice"] }, conflicts: {} };
+  assert.equal(Board.test.matches(other, state, "alice"), false);
+  other.values.status = "in-review"; assert.equal(Board.test.matches(other, state, "alice"), true);
   state.filters.priority = "urgent"; assert.equal(Board.test.matches(record, state, "alice"), false);
   state.filters.priority = "high"; state.filters.query = "DESIGN"; assert.equal(Board.test.matches(record, state, "alice"), true);
   record.values.archived = true; assert.equal(Board.test.matches(record, state, "alice"), false);
-  state.includeArchived = true; assert.equal(Board.test.matches(record, state, "alice"), true);
+  // Archived is a status: the status filter's Archived lists the archived tasks that were related.
+  state.filters.status = "archived"; assert.equal(Board.test.matches(record, state, "alice"), true);
   record.conflicts.status = []; assert.equal(Board.test.matches(record, state, "alice"), false);
 });
 test("board rank gaps and priority ordering are deterministic", () => {

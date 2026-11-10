@@ -183,6 +183,9 @@ test("mentions use full Markdown blocks and source paths, not task columns; prom
   mention.source = { path: "Notes/Design.md", line: 4, depth: 2, text: "## @alice Proposal\n\nFull paragraph with $x$.\n\n- Parent\n  - Nested **detail**", documentHash: "a".repeat(64) };
   const f = await fixture({ tasks: [mention] }); f.view.mode = "mentions"; f.view.layout = "board"; f.view.renderData();
   assert.equal(f.view.board.querySelectorAll(".orbit-board-column").length, 0);
+  // A folded group builds its rows when it first opens.
+  const group = f.view.board.querySelectorAll(".orbit-board-mention-group")[0]; assert.equal(f.view.board.querySelectorAll(".orbit-board-mention-row").length, 0);
+  group.open = true; group.emit("toggle");
   const row = f.view.board.querySelectorAll(".orbit-board-mention-row")[0]; assert.equal(row.style.values["--orbit-depth"], 2);
   assert.ok(markdown.some(call => call.text === mention.source.text && call.sourcePath === mention.source.path));
   // Converting opens the "Convert to task" dialog; creating from it promotes through the provider.
@@ -194,7 +197,8 @@ test("mentions use full Markdown blocks and source paths, not task columns; prom
 
 test("decisions render active and closed lanes without status sub-sections, separate title/people and record priority", async () => {
   const records = [decision("Draft", "draft"), decision("Open", "open", "urgent"), decision("Closed", "closed", "high")];
-  const f = await fixture({ decisions: records }); f.view.mode = "decisions"; f.view.renderData();
+  // All members: "Related to me" leaves out the open vote, which only bob may answer.
+  const f = await fixture({ decisions: records }); f.view.mode = "decisions"; f.view.state.filters.assignee = ""; f.view.renderData();
   const lanes = f.view.board.querySelectorAll(".orbit-board-lane");
   assert.equal(lanes.length, 2); assert.ok(f.view.board.classList.contains("is-lanes"));
   assert.equal(f.view.board.querySelectorAll(".orbit-board-column").length, 0);
@@ -216,7 +220,8 @@ test("inline drafts, reply parent, selection, focus and renderer lifecycle survi
   icon(card, "reply").emit("click");
   const editor = card.querySelectorAll(".orbit-discussion-input")[0]; editor.value = "**draft** $\\alpha$"; editor.emit("input"); editor.focus(); editor.setSelectionRange(2, 7, "forward");
   const oldOwner = f.view.cardsOwner, count = f.view.children.size;
-  for (let i = 0; i < 5; i++) f.plugin.notifyNow(); // notify() batches per frame (0.1.0); notifyNow() is the redraw it runs.
+  // notify() batches per frame (0.1.0); notifyNow() is the refresh it runs, which redraws only after a data change.
+  for (let i = 0; i < 5; i++) { f.app.workspace.trigger("orbit-workspace:changed"); f.plugin.notifyNow(); }
   assert.equal(f.app.document.activeElement, editor); assert.deepEqual([editor.selectionStart, editor.selectionEnd], [2, 7]);
   assert.equal(f.view.children.size, count); assert.equal(oldOwner.loaded, false);
   assert.deepEqual(f.plugin.drafts.get(`task:${item.id}`).parentId, root.id);
@@ -251,6 +256,8 @@ test("discussion rejects missing/conflicted topics, stale own edits, actor switc
   own.heads = [newId()]; edit.querySelectorAll("button").find(node => node.textContent === "Save comment").emit("click"); await tick(); assert.equal(f.writes.length, 0);
   const draft = f.plugin.drafts.get(`task:${item.id}`); assert.equal(draft.editText, "My edit");
   draft.editId = ""; f.plugin.notifyNow(); card = f.view.board.querySelectorAll(".orbit-board-card")[0];
+  // The composer is built on first use: the thread's start control opens it.
+  card.querySelectorAll(".orbit-discussion-start")[0].emit("click");
   const composer = card.querySelectorAll(".orbit-discussion-editor")[0].querySelectorAll("textarea")[0]; composer.value = "Keep this draft"; composer.emit("input");
   const submit = () => f.view.board.querySelectorAll("button").find(node => node.textContent === "Send").emit("click");
   f.api.refresh = async () => { f.as("bob"); }; submit(); await tick(); assert.equal(f.writes.length, 0);
@@ -285,7 +292,9 @@ test("late async Markdown previews cannot append into a newer draft preview", as
   const f = await fixture(); const renderer = host.MarkdownRenderer.render, pending = [];
   try {
     host.MarkdownRenderer.render = (app, text, target, sourcePath, owner) => new Promise(resolve => pending.push({ text, target, owner, resolve }));
-    const card = f.view.board.querySelectorAll(".orbit-board-card")[0], input = card.querySelectorAll("textarea")[0];
+    const card = f.view.board.querySelectorAll(".orbit-board-card")[0];
+    [...f.view.discussions.values()][0].cleanup.compose(); // The composer is built on first use.
+    const input = card.querySelectorAll("textarea")[0];
     input.value = "Older draft"; input.emit("input"); input.value = "Newer draft"; input.emit("input");
     await new Promise(resolve => setTimeout(resolve, 200)); // The fallback preview is debounced (~150 ms).
     assert.equal(pending[0].owner.loaded, false);
@@ -300,7 +309,7 @@ test("discussion cleanup is idempotent and draft text survives remount", async (
   const f = await fixture(); const owner = new Component(); owner.load();
   const parent = f.app.document.createElement("div"), drafts = new Map();
   const args = { app: f.app, owner, topicKind: "task", topicId: f.data.task[0].id, sourcePath: "Notes/Topic.md", drafts };
-  let cleanup = Board.test.renderDiscussion(parent, args);
+  let cleanup = Board.test.renderDiscussion(parent, args); cleanup.compose(); // The composer is built on first use.
   const input = parent.querySelectorAll("textarea")[0]; input.value = "Keep across mounts"; input.emit("input");
   cleanup(); cleanup(); assert.equal(owner.children.size, 0); assert.equal(parent.children.length, 0);
   cleanup = Board.test.renderDiscussion(parent, args); assert.equal(parent.querySelectorAll("textarea")[0].value, "Keep across mounts");
@@ -314,6 +323,8 @@ test("decision discussions write decisionId and posts group by actual topic, inc
   f.view.mode = "posts"; f.view.state.filters.assignee = "bob"; f.view.renderData();
   assert.equal(f.view.board.querySelectorAll(".orbit-board-thread").length, 3);
   const decisionThread = f.view.board.querySelectorAll(".orbit-board-thread")[2];
+  // The card's write button builds the composer on first use.
+  icon(decisionThread, "message-square-plus").emit("click"); await tick();
   const input = decisionThread.querySelectorAll("textarea")[0]; input.value = "Decision reply"; input.emit("input");
   decisionThread.querySelectorAll("button").find(node => node.textContent === "Send").emit("click"); await tick();
   assert.deepEqual(f.writes[0].patch, { taskId: "", decisionId: chosen.id, parentId: "", text: "Decision reply", deleted: false }); f.cleanup();
@@ -418,6 +429,7 @@ test("shared document discussion uses explicit topic/parent/source revisions and
     add: async args => { calls.push(args); throw new Error("Source revision changed"); } };
   const owner = new Component(); owner.load(); const el = f.app.document.createElement("div"), drafts = new Map();
   const cleanup = Board.test.renderDiscussion(el, { app: f.app, owner, topicKind: "document", topicId: id, sourcePath: "Notes/Prose.md", drafts });
+  cleanup.compose(); // The composer is built on first use.
   const input = el.querySelectorAll("textarea")[0]; input.value = "Draft reply"; input.emit("input");
   el.querySelectorAll("button").find(node => node.textContent === "Send").emit("click"); await tick();
   assert.equal(calls[0].topicKind, "document"); assert.equal(calls[0].parentId, id); assert.deepEqual(calls[0].expectedParentHeads, root.heads); assert.equal(calls[0].expectedSourceHash, "a".repeat(64));
@@ -456,8 +468,10 @@ test("Comments registers real entry points and source bubbles clean up on exclus
   const section = f.app.document.createElement("div"); let child;
   plugin.processor(section, { sourcePath: markdownView.file.path, getSectionInfo: () => ({ text: "Source", lineStart: 0, lineEnd: 0 }), addChild(value) { child = value; value.onload(); } });
   assert.equal(section.querySelectorAll(".orbit-comments-passage").length, 1); child.onunload(); assert.equal(section.children.length, 0);
-  allowed = false; f.app.workspace.trigger("orbit-workspace:changed"); assert.equal(markdownView.contentEl.children.length, 0); assert.equal(markdownView.contentEl.classList.contains("orbit-comments-source"), false);
-  allowed = true; plugin.updateBubbles(); f.app.plugins.plugins["orbit-identity"].api = undefined; f.app.workspace.trigger("orbit-identity:changed"); assert.equal(markdownView.contentEl.children.length, 0);
+  // Bubble updates after workspace events wait about 80 ms (debounced); updateBubbles() is the immediate update.
+  const settled = () => new Promise(resolve => setTimeout(resolve, 120));
+  allowed = false; f.app.workspace.trigger("orbit-workspace:changed"); await settled(); assert.equal(markdownView.contentEl.children.length, 0); assert.equal(markdownView.contentEl.classList.contains("orbit-comments-source"), false);
+  allowed = true; plugin.updateBubbles(); f.app.plugins.plugins["orbit-identity"].api = undefined; f.app.workspace.trigger("orbit-identity:changed"); await settled(); assert.equal(markdownView.contentEl.children.length, 0);
   f.app.plugins.plugins["orbit-identity"].api = f.api; plugin.updateBubbles(); plugin.onunload(); plugin.unload(); assert.equal(markdownView.contentEl.children.length, 0); assert.equal(plugin.api, undefined); f.cleanup();
 });
 

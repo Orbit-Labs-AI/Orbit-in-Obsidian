@@ -11,7 +11,6 @@ module.exports = {
   "Quote": "引用",
   "Document": "文档",
   "Untitled document": "未命名文档",
-  "Converted to task": "已转为任务",
   "Open the created task": "打开已创建的任务",
   "No mentions match these filters. Choose All or clear the search.": "没有匹配的提及。可选择“全部”或清空搜索。",
   "Contains {count} tasks": "含 {count} 个任务",
@@ -43,4 +42,10 @@ module.exports = {
   "Document deleted": "文档已删除",
   "{name} deleted its page {time}": "{name} {time}删除了它的页面",
   "Its page was deleted {time}": "它的页面已于{time}删除",
+  // Precise "Related to me" and lists drawn in pages (0.1.0-dev.5).
+  "Include @all": "含 @all",
+  "All I am involved in": "我参与的全部",
+  "Show {count} more": "再显示 {count} 条",
+  "These notes cannot be read and are skipped until they are fixed: {names}": "以下笔记无法读取，修复前暂不计入：{names}",
+  "Saves the current filters, grouping and sort for the whole team; @me means each reader.": "为全队保存当前的筛选、分组和排序；@me 指每位查看者自己。",
 };

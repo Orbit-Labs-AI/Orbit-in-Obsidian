@@ -289,9 +289,6 @@ body .orbit-board button.orbit-board-add { opacity: .55; }
 .orbit-board-compact-row:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
 .orbit-board-compact-row .orbit-board-breadcrumb { color: var(--text-normal); font-size: 13px; }
 .orbit-board-compact-row > .orbit-board-discussion-slot { margin: 4px 0; }
-.orbit-board button.orbit-board-converted { display: inline-flex; align-items: center; gap: 4px; height: 20px; margin: 0; padding: 0 8px; border: 0; border-radius: 999px; background: rgba(var(--color-green-rgb), .12); box-shadow: none; color: var(--color-green); font: 600 11.5px / 1 var(--font-interface); white-space: nowrap; cursor: pointer; }
-.orbit-board-converted-icon { display: inline-flex; }
-.orbit-board-converted-icon svg { width: 12px; height: 12px; }
 /* Linked documents on cards: short file chips, so the meta line (and the quiet comment toggle at its end) rarely wraps. */
 .orbit-board button.orbit-board-doc-chip-card { gap: 4px; max-width: 120px; margin: 0; border: 0; box-shadow: none; font-weight: 500; cursor: pointer; }
 .orbit-board button.orbit-board-doc-chip-card:hover { color: var(--text-accent); }
@@ -400,3 +397,11 @@ body .orbit-board button.orbit-board-add { opacity: .55; }
   .orbit-board-lane, .orbit-board .orbit-board-card, .orbit-board input.orbit-board-search, .orbit-board-group > summary::before,
   .orbit-board-card-comment > .orbit-discussion-toggle, .orbit-board-mention-comment > .orbit-discussion-toggle, .orbit-board-card-meta .orbit-board-assign { transition: none; }
 }
+
+/* Long lists (0.1.0-dev.5): cards and rows off screen skip layout and paint until they come near, keeping their last
+   drawn height; each list draws 30 rows and a quiet end marker draws 30 more as it nears the visible area. */
+.orbit-board :is(.orbit-board-card, .orbit-board-mention-row, .orbit-board-post, .orbit-board-decision-row, .orbit-board-review-card) { content-visibility: auto; contain-intrinsic-size: auto 72px; }
+.orbit-board .orbit-ui-sentinel { display: flex; justify-content: center; padding: 4px 0 8px; }
+.orbit-board .orbit-ui-sentinel[hidden] { display: none; }
+.orbit-board button.orbit-ui-sentinel-more { height: 26px; margin: 0; padding: 0 12px; border: 0; border-radius: 13px; background: transparent; box-shadow: none; color: var(--text-muted); font: 500 12px / 1 var(--font-interface); cursor: pointer; }
+.orbit-board button.orbit-ui-sentinel-more:hover { background: var(--background-modifier-hover); color: var(--text-normal); }

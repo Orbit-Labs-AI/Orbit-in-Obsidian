@@ -4,7 +4,8 @@
 const { MarkdownRenderer, Menu, setIcon } = require("obsidian");
 const { normalize, blocks, displayLines } = require("../../orbit-collab-core/excerpt");
 const { canEdit } = require("../../orbit-collab-core/permissions");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-collab-core/i18n");
+const relevance = require("../../orbit-collab-core/relevance");
 const { PRIORITIES, safeNotePath } = require("./core");
 
 const VIEW_TYPE = "orbit-board";
@@ -15,6 +16,10 @@ const TASK_FIELDS = [
   "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission",
 ];
 const CORE_STATUSES = ["todo", "in-progress", "in-review", "done"];
+// Lifecycle lanes Tasks shows only on request (View options, or the status filter).
+const SECONDARY_STATUSES = ["backlog", "canceled"];
+// Scanned records that are not tasks: mentions and decision requests (Mentions & requests).
+const MENTION_KINDS = ["mention", "request"];
 const PERMISSION_LABELS = { team: "Team", participants: "Participants", owner: "Owner only" };
 const FILTER_FIELDS = ["assignee", "status", "priority", "label", "project", "cycle", "query"];
 const STATUS_LABELS = {
@@ -171,6 +176,16 @@ function tidyMentions(root) {
     if (previous?.nodeType === 3 && FULL_WIDTH_BEFORE.test(previous.textContent)) previous.textContent = previous.textContent.replace(FULL_WIDTH_BEFORE, "");
   }
 }
+// Labels by ID for one record list (a snapshot's tasks or decisions), built once per list, fallback and language: a
+// dialog asks for several labels per refresh, and each listing sorts every record.
+const entryCache = new WeakMap();
+function entryLabels(records, fallback) {
+  let byKind = entryCache.get(records);
+  if (!byKind) entryCache.set(records, byKind = new Map());
+  const key = `${fallback}:${language()}`;
+  if (!byKind.has(key)) byKind.set(key, new Map(recordEntries(records, fallback)));
+  return byKind.get(key);
+}
 function recordEntries(records, fallback) {
   const entries = [...records].sort((a, b) => a.id.localeCompare(b.id));
   const counts = new Map(), used = new Set();
@@ -188,7 +203,7 @@ function fieldLabel(field) {
   return t({ parentId: "Parent task", decisionId: "Linked decision", taskId: "Linked task", blockedBy: "Blocked by", permission: "Permissions", assignee: "Assigned to", due: "Due date" }[field] || titleCase(field));
 }
 function fieldValue(field, value, snapshot = {}, record) {
-  const lookup = (records, id, fallback) => recordEntries(records || [], fallback).find(([key]) => key === id)?.[1] || t(fallback);
+  const lookup = (records, id, fallback) => (records ? entryLabels(records, fallback).get(id) : null) || t(fallback);
   if (["parentId", "taskId"].includes(field)) return value ? lookup(snapshot.tasks, value, "Unavailable task") : t("None");
   if (field === "blockedBy") return (value || []).map(id => lookup(snapshot.tasks, id, "Unavailable task")).join(", ") || t("None");
   if (field === "decisionId") return value ? lookup(snapshot.decisions, value, "Unavailable decision") : t("None");
@@ -231,14 +246,25 @@ function emptyFilters() {
   return Object.fromEntries(FILTER_FIELDS.map((field) => [field, ""]));
 }
 
+// Members by login, sorted, once per snapshot (snapshots are cached per data revision): every card's people line asks.
+const memberCache = new WeakMap();
 function memberEntries(snapshot) {
+  if (memberCache.has(snapshot)) return memberCache.get(snapshot);
   const members = new Map();
   for (const member of snapshot.members) {
     if (!conflicted(member)) members.set(member.id, member.values.label || member.id);
   }
   // Source mentions are not membership records.
   if (snapshot.actor && !members.has(snapshot.actor)) members.set(snapshot.actor, snapshot.actor);
-  return [...members].sort(([a], [b]) => a.localeCompare(b)).map(([id, label]) => [id, label === id ? `@${id}` : `${label} · @${id}`]);
+  const entries = [...members].sort(([a], [b]) => a.localeCompare(b)).map(([id, label]) => [id, label === id ? `@${id}` : `${label} · @${id}`]);
+  memberCache.set(snapshot, entries);
+  return entries;
+}
+// The same members as a Map from login to label, once per snapshot.
+const memberMaps = new WeakMap();
+function memberIndex(snapshot) {
+  if (!memberMaps.has(snapshot)) memberMaps.set(snapshot, new Map(memberEntries(snapshot)));
+  return memberMaps.get(snapshot);
 }
 
 function assigneesOf(task) {
@@ -250,22 +276,45 @@ function hasOnlyUnregisteredAssignees(task, members) {
   return assigned.length > 0 && !assigned.some(id => members.has(id));
 }
 
-function matches(task, state, actor) {
+// What a snapshot knows about relations (relevance.js), built once per snapshot: the mentions a task converted or
+// linked, and the documents assigned to each member.
+const relationCache = new WeakMap();
+function relations(snapshot) {
+  let context = relationCache.get(snapshot);
+  if (!context) {
+    const tasks = snapshot.tasks || [], assigned = new Map();
+    context = { converted: relevance.convertedMentions(tasks), assigned: login => {
+      if (!assigned.has(login)) assigned.set(login, relevance.assignedDocuments(tasks, login));
+      return assigned.get(login);
+    } };
+    relationCache.set(snapshot, context);
+  }
+  return context;
+}
+
+// The member filter. "Related to me" (@me) is relevance.md's rule for the record's kind; a member avatar lists the tasks
+// assigned to that member and the mentions that name them in their own lines. `context` is relations(snapshot) plus
+// `broadcast` (Mentions' "Include @all"). Other symbols (@unassigned aside) do not narrow.
+function memberMatch(task, member, actor, context) {
+  if (!member) return true;
+  if (member === "@unassigned") return !assigneesOf(task).length;
+  if (member.startsWith("@") && member !== "@me") return true;
+  const login = member === "@me" ? actor : member;
+  if (!login) return false;
+  if (MENTION_KINDS.includes(task.nativeKind)) {
+    return relevance.mentionRelated(task, login, { converted: context.converted, assignedDocuments: context.assigned(login), broadcast: context.broadcast === true });
+  }
+  return member === "@me" ? relevance.taskRelated(task, login) : assigneesOf(task).includes(login);
+}
+
+function matches(task, state, actor, context = {}) {
   const value = task.values;
   const f = state.filters;
-  // Archived is a status: the status filter's Archived lists only archived tasks; other views hide them unless
-  // Include archived (a device-local choice) is on.
+  // Archived is a status: the status filter's Archived lists only archived tasks, and every other view hides them. Under
+  // Archived, "Related to me" asks whether the task was related before it was archived.
   if (conflicted(task)) return false;
-  if (f.status === "archived") { if (!value.archived) return false; }
-  else if (!state.includeArchived && value.archived) return false;
-  const assigned = task.assignees || (value.assignee ? [value.assignee] : []);
-  // "Related to me": a task assigned to me, owned (created) by me or listing me as an editor; a mention or request that
-  // mentions me (or, mentioning nobody, sits in my note). A member avatar means "assigned".
-  const mention = ["mention", "request"].includes(task.nativeKind);
-  if (f.assignee === "@me" && (!actor || (mention ? !assigned.includes(actor) && (assigned.length || value.owner !== actor)
-    : ![...assigned, value.owner, ...(Array.isArray(value.editors) ? value.editors : [])].includes(actor)))) return false;
-  if (f.assignee === "@unassigned" && assigned.length) return false;
-  if (f.assignee && !f.assignee.startsWith("@") && !assigned.includes(f.assignee)) return false;
+  if (f.status === "archived" ? !value.archived : value.archived) return false;
+  if (!memberMatch(f.status === "archived" ? { ...task, values: { ...value, archived: false } } : task, f.assignee, actor, context)) return false;
   for (const key of ["status", "priority", "project", "cycle"]) {
     if (f[key] && !(key === "status" && f.status === "archived") && value[key] !== f[key]) return false;
   }
@@ -275,6 +324,28 @@ function matches(task, state, actor) {
   return !query || [task.id, value.title, value.description, value.assignee, value.project, value.cycle, task.source?.path, value.note, ...(value.labels || [])]
     .some((part) => String(part || "").toLocaleLowerCase().includes(query));
 }
+
+// Tasks reachable from `id` through `linked(task)` (the IDs a task points at), at any depth, without `id` itself:
+// subtasks through parentId, the tasks that wait for it through blockedBy.
+function reachable(id, tasks, linked) {
+  const found = new Set(), pending = [id];
+  while (pending.length) {
+    const from = pending.pop();
+    for (const task of tasks) if (task.id !== id && !found.has(task.id) && linked(task).includes(from)) { found.add(task.id); pending.push(task.id); }
+  }
+  return found;
+}
+// A task's subtasks at any depth; none of them can become its parent.
+const descendantsOf = (id, tasks) => reachable(id, tasks, task => [task.values.parentId]);
+
+// Documents a task links. Member task notes keep a list (`links`); other tasks have their single linked note, if it is
+// not the task's own source.
+function documentLinks(record) {
+  if (record?.source?.personal) return [...(record.values.links || [])];
+  const note = record?.values?.note;
+  return note && note !== record.source?.path ? [note] : [];
+}
+const noteName = path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""));
 
 function rank(record) {
   return Number.isFinite(record.values.rank) ? record.values.rank : 0;
@@ -358,7 +429,8 @@ function renderConflicts(parent, record, snapshot) {
 }
 
 module.exports = {
-  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, CORE_STATUSES, PERMISSION_LABELS, FILTER_FIELDS, STATUS_LABELS, DEFAULT_TASK,
+  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, CORE_STATUSES, SECONDARY_STATUSES, MENTION_KINDS, relations, memberMatch, memberIndex,
+  reachable, descendantsOf, documentLinks, noteName, PERMISSION_LABELS, FILTER_FIELDS, STATUS_LABELS, DEFAULT_TASK,
   element, button, asyncButton, iconButton, input, options, select, property, titleCase, conflicted, same, copy, display, short, dateTime,
   taskTitle, friendly, sourceLabel, richText, sourceMarkdown, renderMarkdown, recordEntries, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters,
   memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, matches, rank, compareTasks, between, nextRank, firstRank, changedFields, assertUnchanged,
@@ -366,7 +438,6 @@ module.exports = {
 };
 
 // Tasks panel helpers: inline errors, compact due dates, subtask progress, the single jump target and assignee picking.
-const { language } = require("../../orbit-collab-core/i18n");
 
 // Localized, ID-free text for an inline status line. Untranslated low-level text falls back to a generic message.
 function errorText(error) {
@@ -393,7 +464,7 @@ function dueLabel(value) {
 // Prefer the store's progress; the fallback also counts task-like children that are neither canceled nor archived.
 function subtaskProgress(task, tasks = []) {
   if (Number.isFinite(task.progress?.total) && Number.isFinite(task.progress?.done)) return { done: task.progress.done, total: task.progress.total };
-  const children = tasks.filter(record => record.id !== task.id && record.values.parentId === task.id && !["mention", "request"].includes(record.nativeKind)
+  const children = tasks.filter(record => record.id !== task.id && record.values.parentId === task.id && !MENTION_KINDS.includes(record.nativeKind)
     && record.values.status !== "canceled" && !record.values.archived);
   return { done: children.filter(record => record.values.status === "done").length, total: children.length };
 }
@@ -639,3 +710,85 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
   return list;
 }
 Object.assign(module.exports, { sortableList });
+
+// Task relations (0.1.0-dev.5): parent, subtasks, related tasks and prerequisites, in the dialogs and on the whiteboard.
+const graph = require("../../orbit-collab-core/task-graph");
+const RELATION_FIELDS = { parent: "parentId", blocks: "blockedBy", related: "related" };
+// Whether a task stores `related`: member task blocks and front-matter tasks do; inline to-dos and journal tasks do not.
+const holdsRelated = record => Boolean(record?.source && (record.source.managed || record.source.documentTask));
+// Plain text of a title for messages.
+const plainTitleOf = record => taskTitle(record).replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").trim();
+// The snapshot's tasks with a dialog's unsaved task in place of its stored version (or added, for a new task), and the
+// subtasks it would adopt pointing at it, so the checks see the relations as they would be after saving.
+function draftTasks(tasks, draft, adopted = []) {
+  if (!draft) return tasks;
+  const ids = new Set(adopted), found = tasks.some(task => task.id === draft.id);
+  const merged = tasks.map(task => task.id === draft.id ? { ...task, values: { ...task.values, ...draft.values } }
+    : ids.has(task.id) ? { ...task, values: { ...task.values, parentId: draft.id } } : task);
+  return found ? merged : [...merged, { id: draft.id, conflicts: {}, values: { parentId: "", blockedBy: [], related: [], ...draft.values } }];
+}
+// Why the reader cannot add the edge `kind` from `from` to `to` (task-graph.js: `parent` makes `to` a subtask of
+// `from`, `blocks` makes `to` wait for `from`, `related` relates them), or "" when they can: the graph's checks, then
+// the permission to edit the task that stores the edge, and for a parent whose permission is owner or participants the
+// permission to edit that parent. `tasks` may come from draftTasks.
+function relationRefusal(snapshot, kind, from, to, tasks = snapshot.tasks) {
+  const reason = graph.refusal(tasks, kind, from, to);
+  if (reason) return t(reason);
+  const find = id => tasks.find(task => task.id === id), source = find(from), target = find(to);
+  // A task the dialog is still creating has no stored version yet; its creator will store it.
+  const stored = record => snapshot.tasks.find(task => task.id === record.id), editable = record => !stored(record) || canEdit(stored(record), snapshot.actor);
+  if (kind === "related") {
+    if (graph.relatedOf(source).includes(to) || graph.relatedOf(target).includes(from)) return "";
+    return [source, target].some(record => (!stored(record) || holdsRelated(stored(record))) && editable(record)) ? ""
+      : t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks.");
+  }
+  if (!editable(target)) return t("You may not edit “{title}”.", { title: plainTitleOf(target) });
+  if (kind === "parent" && ["owner", "participants"].includes(source.values.permission) && !editable(source)) return t("You may not add subtasks to “{title}”.", { title: plainTitleOf(source) });
+  return "";
+}
+// One relation edit as an idempotent set operation on one field of one task (parentId, blockedBy or related): `change`
+// maps the field's current value to the new one. A task in a member task note changes its heads whenever another block
+// of that note changes, so a write refused as changed reads the task again and applies the same operation while the
+// field still holds what was displayed (`shown`, when given); at most two retries. Returns false when nothing changed.
+async function editRelation(plugin, id, field, change, shown) {
+  for (let attempt = 0; ; attempt++) {
+    const api = await plugin.readyProvider(true), task = api.get("task", id);
+    if (!task || conflicted(task)) throw new Error(t("The task is missing or has unresolved conflicts. Refresh and resolve it before moving."));
+    if (!canEdit(task, api.getActor())) throw new Error(t("You may not edit “{title}”.", { title: plainTitleOf(task) }));
+    const current = field === "parentId" ? task.values.parentId || "" : [...(task.values[field] || [])];
+    if (shown !== undefined && !same(current, shown)) throw new Error(t("“{title}” changed since it was displayed. Review it and try again.", { title: plainTitleOf(task) }));
+    const next = change(current);
+    if (same(next, current)) return false;
+    try { await api.mutate("task", id, { [field]: next }, { expectedHeads: task.heads }); return true; }
+    catch (error) { if (attempt >= 2 || !/changed/i.test(String(error?.message || ""))) throw error; }
+  }
+}
+// Adds the edge `kind` from `from` to `to` as the reader may: the subtask's parentId, the waiting task's blockedBy, or
+// `related` on the first of the two tasks the reader may edit that can hold it. Refusals throw readable messages.
+async function addRelation(plugin, kind, from, to) {
+  const snapshot = plugin.snapshot(), refused = relationRefusal(snapshot, kind, from, to);
+  if (refused) throw new Error(refused);
+  const find = id => snapshot.tasks.find(task => task.id === id);
+  if (kind === "parent") return editRelation(plugin, to, "parentId", () => from, find(to).values.parentId || "");
+  if (kind === "blocks") return editRelation(plugin, to, "blockedBy", list => list.includes(from) ? list : [...list, from]);
+  const [store, other] = [[from, to], [to, from]].find(([id]) => holdsRelated(find(id)) && canEdit(find(id), snapshot.actor)) || [];
+  if (!store) throw new Error(t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks."));
+  return editRelation(plugin, store, "related", list => list.includes(other) ? list : [...list, other]);
+}
+// Removes an edge from the task that stores it; a related edge may be stored on either side.
+async function removeRelation(plugin, kind, from, to) {
+  if (kind === "parent") return editRelation(plugin, to, "parentId", value => value === from ? "" : value);
+  if (kind === "blocks") return editRelation(plugin, to, "blockedBy", list => list.filter(id => id !== from));
+  const snapshot = plugin.snapshot(), find = id => snapshot.tasks.find(task => task.id === id);
+  const store = (find(from)?.values?.related || []).includes(to) ? from : to, other = store === from ? to : from;
+  return editRelation(plugin, store, "related", list => list.filter(id => id !== other));
+}
+// The tasks related to `record` in either direction: what it stores, its `relatedIds` (the workspace's union, from
+// 0.1.0-dev.5) and, without them, the tasks that store it.
+function relatedTasks(snapshot, record) {
+  const own = graph.relatedOf(record);
+  const stored = Array.isArray(record?.relatedIds) ? [] : snapshot.tasks.filter(task => task.id !== record.id && (task.values?.related || []).includes(record.id)).map(task => task.id);
+  return [...new Set([...own, ...stored])];
+}
+Object.assign(module.exports, { relatedTasks, RELATION_FIELDS, holdsRelated, draftTasks, relationRefusal, editRelation, addRelation, removeRelation, plainTitleOf });

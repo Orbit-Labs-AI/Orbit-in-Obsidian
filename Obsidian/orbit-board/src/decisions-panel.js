@@ -12,6 +12,7 @@ const { openTrajectory, reviewsByDecision, stateChip } = require("../../orbit-co
 const { PRIORITIES, tallyDecision, decisionState: computedState } = require("./core");
 const { element, button, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, relativeTime, openMenu, errorText, adminState } = require("./ui");
 const { BoardModal, kitButton, chip } = require("./modals");
+const { PRIORITY_TONES } = require("../../orbit-collab-core/pickers");
 
 // Settled decisions and threads wait in packs (Identity's storage tiers) until something needs them; lists show only
 // loaded records, and Identity builds before the tiers have neither isCold, coldTopics nor thaw. A by-ID view loads a
@@ -62,7 +63,8 @@ function olderRow(view, parent, { key, label, countLabel, count, items, near = "
     void view.plugin.run(label, async () => {
       try { await thaw(); } finally { loading.delete(key); }
       if (view.renderDeferred || view.plugin.dragged) return;
-      view.plugin.notify();
+      // Drawn now, so the rows the thaw added can take focus.
+      view.refreshSafely?.(true);
       const shown = node => !node.disabled && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0);
       const listed = [...view.board.querySelectorAll(items)], added = listed.filter(node => !before.has(node.dataset.focusKey));
       if (!added.length && narrowed) view.showStatus?.(t("Older items loaded. None match the current filters."), "info");
@@ -95,7 +97,6 @@ const ORDER = {
   deadline: (a, b) => deadline(a).localeCompare(deadline(b)) || rank(b) - rank(a) || byTitle(a, b),
   updated: (a, b) => activity(b).localeCompare(activity(a)) || byTitle(a, b),
 };
-const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "blue" };
 
 // The team's settings for the computed vote (Identity's api.team(): decision format and tie-breaker), or null (format 1).
 function teamOf(plugin) { try { return plugin?.provider?.()?.team?.() || null; } catch { return null; } }
@@ -150,6 +151,30 @@ function countsLine(value, result, limit = 3) {
   return counts.slice(0, limit).map(item => `${short(item.label)} ${item.count}`).join(" · ") + (counts.length > limit ? " …" : "");
 }
 
+// Whether a vote waits for `actor` to act (reminders.js's rules): a tie or an unanswered end for its tie-breaker (the
+// team's, else the owner), or, for the owner, a running vote without a deadline that every voter has answered.
+function decisionWaits(record, actor, state, { team = null, members = [] } = {}) {
+  const value = record.values, vote = state?.vote;
+  if (!actor || !vote) return false;
+  if (vote.waiting && (team?.tieBreaker || value.owner) === actor) return true;
+  if (state.key !== "open" || value.owner !== actor || vote.deadline) return false;
+  const voted = new Set((vote.tally?.ballots || []).filter(item => !item.preEdit).map(item => item.actor));
+  const everyone = value.eligible?.length ? value.eligible : members.map(member => member?.id).filter(Boolean);
+  return everyone.length > 0 && everyone.every(login => voted.has(login));
+}
+// "Related to me" for a decision (relevance.md): a draft I own; a running vote I may vote in and have not; a vote that
+// waits for me; a closed vote I owned or voted in. Comments are not a relation. `state` is decisionState's.
+function decisionRelated(record, actor, { ballots = [], state, team = null, members = [] } = {}) {
+  if (!actor || !state || conflicted(record)) return false;
+  const value = record.values, own = value.owner === actor;
+  const ballot = ballots.find(item => item.id === `${record.id}--${actor}`);
+  const voted = Boolean(ballot && !conflicted(ballot) && !ballot.values?.withdrawn);
+  if (state.key === "draft") return own;
+  if (decisionWaits(record, actor, state, { team, members })) return true;
+  if (state.key === "open") return (!value.eligible?.length || value.eligible.includes(actor)) && !voted;
+  return own || voted;
+}
+
 // Every decision linked to a task: its own linked decision (decisionId) first, then decisions that link the task
 // through their taskId or their links (decision format 2), newest change first.
 function linkedDecisions(snapshot, task) {
@@ -164,12 +189,9 @@ function linkedDecisions(snapshot, task) {
 const decisionsPanel = {
   // Two lanes: active decisions (drafts and open votes) and closed ones, each with its own scroll. No status sub-sections.
   renderDecisions(snapshot) {
-    const query = this.state.filters.query.trim().toLocaleLowerCase();
-    const records = snapshot.decisions.filter(record => this.memberMatches(record, "decision", snapshot) && (!this.state.filters.priority || record.values.priority === this.state.filters.priority)
-      && (!query || [record.values.title, ...(record.values.options || []).map(option => option.label)].some(text => String(text || "").toLocaleLowerCase().includes(query))));
+    const query = this.state.filters.query.trim().toLocaleLowerCase(), context = this.decisionContext(snapshot), ballots = context.ballots;
+    const records = snapshot.decisions.filter(record => this.decisionMatches(record, snapshot, context, this.state.filters.assignee, query));
     const sort = ORDER[this.sortFor?.("decisions")] ? this.sortFor("decisions") : "priority";
-    let ballots = [];
-    try { ballots = this.plugin.provider()?.list("ballot") || []; } catch { ballots = []; }
     this.board.classList.remove("is-list", "is-scroll");
     this.board.classList.add("is-lanes");
     const app = this.app || this.plugin.app, decisions = app?.plugins?.plugins?.["orbit-decisions"]?.api;
@@ -179,18 +201,19 @@ const decisionsPanel = {
     // Settled decisions not loaded yet; drafts among them join Active decisions once loaded. Their state is computed only
     // once they are loaded (a pack's index keeps the stored status).
     const older = coldTopics(this.plugin, { kind: "decision" }).length, narrowed = Boolean(this.state.filters.assignee || this.state.filters.priority || query);
-    // Every vote's state as computed now: a vote past its effective deadline is in Closed like one its owner ended.
-    const team = teamOf(this.plugin), now = Date.now(), name = login => this.memberLabel?.(login) || `@${login}`;
-    this.decisionStates = new Map(records.map(record => [record.id, decisionState(record, ballots, { team, now, name })]));
+    // Every vote's state as computed for this snapshot: a vote past its effective deadline is in Closed like one its
+    // owner ended.
+    const now = context.now;
+    this.decisionStates = context.states;
     const done = record => this.decisionStates.get(record.id)?.key === "closed";
     const lanes = [
       ["active", "Active decisions", live.filter(record => !done(record)), "No active decisions. Type /decision in a note to start one."],
       ["closed", "Closed", live.filter(done), "No closed decisions yet."],
     ];
-    // At the next effective deadline a vote moves to Closed: render again then.
+    // At the next effective deadline a vote moves to Closed: compute the states and draw again then.
     clearTimeout(this.decisionTimer);
     const next = Math.min(...[...this.decisionStates.values()].filter(state => state.key === "open" && state.vote?.deadline).map(state => Date.parse(state.vote.deadline)).filter(time => time > now));
-    if (Number.isFinite(next)) this.decisionTimer = setTimeout(() => this.plugin.notify?.(), Math.min(next - now + 50, 2147483647));
+    if (Number.isFinite(next)) this.decisionTimer = setTimeout(() => { this.decisionCache = null; this.countsKey = null; this.refreshSafely?.(true); }, Math.min(next - now + 50, 2147483647));
     for (const [id, label, items, empty] of lanes) {
       const lane = element(this.board, "section", "orbit-board-lane orbit-board-decision-lane");
       lane.dataset.lane = id;
@@ -207,7 +230,7 @@ const decisionsPanel = {
       const body = element(lane, "div", "orbit-board-lane-body");
       const order = id === "closed" && sort === "priority" ? ORDER.updated : ORDER[sort];
       items.sort((a, b) => Number(conflicted(b)) - Number(conflicted(a)) || order(a, b));
-      for (const record of items) this.renderDecisionRow(body, record, snapshot, ballots);
+      this.pageRows(body, `decisions:${id}`, items, record => this.renderDecisionRow(body, record, snapshot, ballots));
       // An empty Closed lane is not empty while older decisions wait to load.
       if (!items.length && !(id === "closed" && older && !filtered)) element(body, "p", "orbit-board-lane-empty", filtered ? "No decisions match the current filters." : empty);
       if (id === "closed" && archived.length) this.renderArchivedDecisions(body, archived, snapshot, ballots);
@@ -229,7 +252,7 @@ const decisionsPanel = {
     });
     const list = element(group, "div", "orbit-board-archived-list");
     records.sort((a, b) => String(b.archived?.at || "").localeCompare(String(a.archived?.at || "")) || byTitle(a, b));
-    for (const record of records) this.renderDecisionRow(list, record, snapshot, ballots);
+    this.pageRows(list, "decisions:archived", records, record => this.renderDecisionRow(list, record, snapshot, ballots));
   },
 
   // Card: status chip | title | hover actions, then one meta line. Body click opens the decision's document; a review
@@ -355,7 +378,7 @@ const decisionsPanel = {
   // Display name of a member for short phrases such as who archived a decision.
   memberLabel(login) {
     if (!login) return t("Unknown");
-    try { return this.plugin.provider()?.getMembers?.().find(member => member.id === login)?.label || login; } catch { return login; }
+    try { return this.plugin.snapshot().members.find(member => member.id === login)?.values?.label || login; } catch { return login; }
   },
 
   // The decision's own note (its generated reference), else a note that embeds its block, else the linked task's source;
@@ -472,4 +495,5 @@ class DecisionSummaryModal extends BoardModal {
   }
 }
 
-module.exports = { decisionsPanel, DecisionSummaryModal, coldRecord, retryCold, warmRecord, coldTopics, thawTopics, olderRow, linkedDecisions, decisionState };
+module.exports = { decisionsPanel, DecisionSummaryModal, coldRecord, retryCold, warmRecord, coldTopics, thawTopics, olderRow, linkedDecisions, decisionState,
+  decisionRelated, decisionWaits };
