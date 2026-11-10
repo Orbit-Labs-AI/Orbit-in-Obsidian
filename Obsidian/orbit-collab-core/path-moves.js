@@ -12,6 +12,10 @@ const MAX_STEPS = 64;
 // Git's topological order, a session move after every Git move known when it happened, session moves in event order.
 const SESSION_SLOTS = 1e6;
 const within = (path, folder) => path === folder || path.startsWith(`${folder}/`);
+// The first half of an atomic write (write `<name>.tmp`, rename it to `<name>`), as the store's writers do it. Obsidian
+// reports that rename like any other, but no document moved: counted as a move, every history record redrew the Board
+// and stayed in the list for the session (0.1.0-dev.5, found by the end-to-end idle check).
+const TEMPORARY = /\.tmp$/i;
 
 class PathMoves {
   // options: { app, actor: () => login | null, onChange: () => void, git (a GitHistory, for tests) }
@@ -44,7 +48,7 @@ class PathMoves {
     this.keys.add(key); this.moves.push(move); return true;
   }
   noteRename(from, to, folder = false) {
-    if (this.disposed || typeof from !== "string" || typeof to !== "string" || !from || !to || from === to || (hiddenPath(from) && hiddenPath(to))) return;
+    if (this.disposed || typeof from !== "string" || typeof to !== "string" || !from || !to || from === to || (hiddenPath(from) && hiddenPath(to)) || TEMPORARY.test(from)) return;
     if (this.add({ sha: null, login: this.actor?.() || null, email: "", at: Date.now(), from, to, folder })) this.changed();
   }
   changed() { try { this.onChange(); } catch { /* A listener never breaks the index. */ } }
