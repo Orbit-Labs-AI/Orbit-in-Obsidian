@@ -195,7 +195,8 @@ test("own document text conflicts remain explicitly resolvable without allowing 
 });
 
 test("caller mutation during awaited source reads cannot replace the reviewed comment patch or heads", async () => {
-  const f = fixture(), first = await root(f), patch = { text: "Reviewed text" }, revisions = options(f, first);
+  // The journal hands out frozen records, so the caller's own list of heads is a copy that it can tamper with.
+  const f = fixture(), first = await root(f), patch = { text: "Reviewed text" }, given = options(f, first), revisions = { ...given, expectedHeads: [...given.expectedHeads] };
   const read = f.app.vault.read;
   f.app.vault.read = async file => { patch.text = "Caller changed this"; revisions.expectedHeads.length = 0; return read(file); };
   const result = await f.comments.edit(first.id, patch, revisions);

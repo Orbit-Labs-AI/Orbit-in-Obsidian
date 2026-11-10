@@ -15,7 +15,7 @@ const WAIT = 120000;
 const ascii = value => JSON.stringify(value).replace(/[^\x20-\x7e]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const args = process.argv.slice(2);
 if (args.includes('--help')) {
-  console.log('Usage: node agent.mjs --vault <registered-name> --path <absolute-vault-root> --input <request.json>\nObsidian must be running with its CLI and Orbit plugins enabled. decision.* goes to Orbit Decisions, notify.* to Orbit Notify, sync.* to Orbit Sync, everything else to Orbit Identity. The request (UTF-8, at most 1 MiB) reaches Obsidian as a private temporary copy whose SHA-256 Obsidian checks, and the result returns as a file in the same folder; no request or result text passes through the CLI. Requests and results stay local. See CONTRACT.md.');
+  console.log('Usage: node agent.mjs --vault <registered-name> --path <absolute-vault-root> --input <request.json>\nObsidian must be running with its CLI and Orbit plugins enabled. decision.* goes to Orbit Decisions, notify.* to Orbit Notify, sync.* to Orbit Sync, projects.* to Orbit Projects, everything else to Orbit Identity. The request (UTF-8, at most 1 MiB) reaches Obsidian as a private temporary copy whose SHA-256 Obsidian checks, and the result returns as a file in the same folder; no request or result text passes through the CLI. Requests and results stay local. See CONTRACT.md.');
 } else {
   let staging = '';
   try {
@@ -36,7 +36,7 @@ if (args.includes('--help')) {
     const expected = await realpath(flags['--path']);
     const found = info.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith('/')).at(-1);
     if (!found || await realpath(found) !== expected) throw new Error('Registered vault does not match --path; no request was sent.');
-    const id = request.operation.startsWith('decision.') ? 'orbit-decisions' : request.operation.startsWith('notify.') ? 'orbit-notify' : request.operation.startsWith('sync.') ? 'orbit-sync' : 'orbit-identity';
+    const id = request.operation.startsWith('decision.') ? 'orbit-decisions' : request.operation.startsWith('notify.') ? 'orbit-notify' : request.operation.startsWith('sync.') ? 'orbit-sync' : request.operation.startsWith('projects.') ? 'orbit-projects' : 'orbit-identity';
     const marker = '__ORBIT_RESULT__';
     staging = await mkdtemp(join(tmpdir(), 'orbit-agent-'));
     const copy = join(staging, 'request.json'), result = join(staging, 'result.json'), sha256 = createHash('sha256').update(bytes).digest('hex');

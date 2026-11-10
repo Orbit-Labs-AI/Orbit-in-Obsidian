@@ -2,6 +2,8 @@
 
 const { randomUUID } = require("node:crypto");
 const { execFile } = require("node:child_process");
+const fs = require("node:fs");
+const paths = require("node:path");
 const { assertPhysicalPath, safePath } = require("./markdown");
 const { PERMISSIONS, assertCanEdit } = require("./permissions");
 const { validateAnchor } = require("./comment-anchor");
@@ -97,6 +99,11 @@ const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible",
 // Decision format 2 (rule 7): a vote that nobody, or fewer voters than its quorum, answered by its deadline runs on in
 // steps of 3 days. Every device computes the steps; nothing is written for them.
 const EXTENSION_DAYS = 3;
+// Decision format 2 only (0.1.0-dev.5). A vote steps at most this many times; when the last step ends unanswered too, the
+// vote ends and waits for its owner. And a deadline settles only after this grace period, so a ballot cast just before it
+// on another device can sync first: until then the vote is being counted (decisionState `counting`), nothing extends and
+// no ballot is taken. Orbit Decisions waits the same two minutes before a tie-break (results.js GRACE_MS).
+const MAX_EXTENSIONS = 3, VOTE_GRACE_MS = 2 * 60 * 1000;
 const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId"] : [];
 // Option IDs, ballot choices and outcomes share one shape.
 const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -106,6 +113,20 @@ const MAX_LINKS = 50;
 const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const clone = (value) => JSON.parse(JSON.stringify(value));
+// Freezes a JSON value and everything in it; returns the value.
+function freeze(value) {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const item of Array.isArray(value) ? value : Object.values(value)) freeze(item);
+  }
+  return value;
+}
+// The journal reads files that are new, changed or have no stat this many at a time (READ_BATCH). Its device-local cache
+// (Journal.cacheDir) is written a few seconds after the load that changed it, and the files taken from it are read again
+// in the background once a session (Journal.verify).
+const READ_BATCH = 32, CACHE_SCHEMA = 1, CACHE_WRITE_MS = 5000, VERIFY_MS = 15000, NONE = Object.freeze([]);
+// Runs `work` over `items`, `size` at a time. `work` handles its own failures.
+async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
 const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
   && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 function ensure(condition, message) { if (!condition) throw new Error(message); }
@@ -433,7 +454,10 @@ function voidReason(values, actor, choices, at, deadline = values.closesAt) {
 // the vote yields: a single-choice vote's unique top option (`winner`) or its top options (`tied`), only when someone
 // voted (`empty`) and the quorum is met (`belowQuorum`); a multiple-choice vote's result is its counts. `deadline` is
 // when voting ends ("" for never), by default the stored one; decisionState passes the computed one (voteDeadline).
-function tallyDecision(decision, ballots, now = Date.now(), { deadline } = {}) {
+// `format` is the team's decision format (1 by default). Under format 2 "Other" never wins or ties as one answer, because
+// it counts different answers under one key: when it leads a single-choice vote, alone or level with an option, the
+// result has `other: true` and neither `winner` nor `tied`, and the owner decides (decisionState `waiting: "owner"`).
+function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1 } = {}) {
   const values = decision.values;
   const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
     result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
@@ -474,7 +498,8 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline } = {}) {
     // Explicit order (options, then Other): object keys would put numeric option IDs first.
     const order = [...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])];
     const top = Math.max(...order.map((id) => tally.counts[id])), leaders = order.filter((id) => tally.counts[id] === top);
-    if (leaders.length === 1) result.winner = leaders[0]; else result.tied = leaders;
+    if (format >= DECISION_FORMAT && leaders.includes("other")) result.other = true;
+    else if (leaders.length === 1) result.winner = leaders[0]; else result.tied = leaders;
   }
   return tally;
 }
@@ -483,19 +508,22 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline } = {}) {
 // change), the next step 3 days later, up to the first step after `now`. A vote whose owner changed what it counts
 // (TALLY_FIELDS) after the step that ends it ends at that change instead, so the ballots cast until then count. Returns
 // `deadline` ("" for none), the number of steps taken (`extensions`) and why the last one was taken (`unanswered`:
-// "empty", "quorum" or "").
+// "empty", "quorum" or ""). A step is decided only once its grace period has passed (VOTE_GRACE_MS): until then the
+// deadline stays where it is, so no ballot of the next step is taken while a ballot cast in time may still arrive. After
+// MAX_EXTENSIONS steps the vote ends at its last deadline, answered or not (`unanswered` then says why it waits).
 function voteDeadline(record, ballots, format, now) {
   const values = record.values, closesAt = values.closesAt;
   if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
   const times = tallyDecision(record, ballots, now, { deadline: "" }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
   const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
   let at = Date.parse(closesAt), extensions = 0, unanswered = "", counted = 0;
-  while (at <= now) {
+  while (at + VOTE_GRACE_MS <= now) {
     while (counted < times.length && times[counted] <= at) counted++;
     if (counted > 0 && counted >= values.quorum) break;
     unanswered = counted ? "quorum" : "empty";
-    // After the last ballot nothing changes any more: straight on to the first step after now.
-    const steps = at >= last ? Math.floor((now - at) / length) + 1 : 1;
+    if (extensions >= MAX_EXTENSIONS) break;
+    // After the last ballot nothing changes any more: straight on to the first step whose grace period has not passed.
+    const steps = Math.min(MAX_EXTENSIONS - extensions, at >= last ? Math.floor((now - VOTE_GRACE_MS - at) / length) + 1 : 1);
     at += steps * length; extensions += steps;
   }
   return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
@@ -509,12 +537,15 @@ function voteDeadline(record, ballots, format, now) {
 // counts (`outcome` ""). `decidedBy` says where the result came from: "votes", "tiebreak", "owner" or "" (none yet).
 // `waiting` names who has to act: "tiebreak" (the tie-breaker, for a tie without a tie-break that counts) or "owner" (for
 // a vote that nobody or too few answered by its deadline under decision format 1, which never moves its deadline, or for
-// a record with unresolved conflicts, `conflicted`). `team` is Identity's `team()` (format 1 without one); `now` is a time
-// in milliseconds or a Date.
+// a record with unresolved conflicts, `conflicted`; under decision format 2 also for a vote that stayed unanswered through
+// its last step, and for a single-choice vote that "Other" leads, `result.other`). `counting` is true under decision
+// format 2 for the grace period after the deadline (VOTE_GRACE_MS): the phase stays "voting", yet no ballot is taken and
+// nothing is settled or extended until it has passed. `team` is Identity's `team()` (format 1 without one); `now` is a
+// time in milliseconds or a Date.
 function decisionState(record, ballots = [], { team = null, now = Date.now() } = {}) {
   const settings = teamOf(team), time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
   const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
-    outcome: "", decidedBy: "", waiting: "", conflicted: Object.keys(record.conflicts || {}).length > 0 };
+    outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0 };
   if (state.conflicted || values.status === "draft") {
     state.tally = tallyDecision(record, ballots, time); state.result = state.tally.result;
     if (values.status === "draft") state.phase = "draft";
@@ -526,14 +557,16 @@ function decisionState(record, ballots = [], { team = null, now = Date.now() } =
   // A closed vote counts as it stood when its owner ended it, also the ballots of a step then running.
   const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
   Object.assign(state, voteDeadline(record, ballots, settings.decisionFormat, closedAt < time ? closedAt : time));
-  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline });
+  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline, format: settings.decisionFormat });
   const result = state.result = state.tally.result;
   if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
+  else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
   else if (state.deadline && time >= Date.parse(state.deadline)) {
     state.phase = "ended";
     if (result.empty || result.belowQuorum) state.waiting = "owner";
     else if (result.kind === "multiple") state.decidedBy = "votes";
     else if (result.winner) Object.assign(state, { outcome: result.winner, decidedBy: "votes" });
+    else if (result.other) state.waiting = "owner";
     else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
     else state.waiting = "tiebreak";
   }
@@ -543,7 +576,7 @@ function decisionState(record, ballots = [], { team = null, now = Date.now() } =
 function tiedAt(record, ballots, team, time) {
   const { deadline } = voteDeadline(record, ballots, teamOf(team).decisionFormat, time);
   if (!deadline || time < Date.parse(deadline)) return [];
-  return tallyDecision(record, ballots, time, { deadline }).result.tied || [];
+  return tallyDecision(record, ballots, time, { deadline, format: teamOf(team).decisionFormat }).result.tied || [];
 }
 // When the current round of voting started: the latest event that set the status to open ("" when none did).
 function openedAt(record) {
@@ -720,7 +753,7 @@ function gitIgnores(base, paths) {
 }
 
 class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null, logger = null }) {
+  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null, logger = null, configDir = ".obsidian" }) {
     // Diagnostics (diagnostics.js): journal loads are timed; a load that fails is recorded once per message.
     this.logger = logger;
     this.adapter = adapter;
@@ -760,6 +793,19 @@ class Journal {
     this.looseFiles = new Map(); this.metaFiles = new Map(); this.bodies = new Map(); this.projections = new Map();
     this.generations = { loose: 0, meta: 0, thawed: 0, ids: 0, content: 0 };
     this.loads = 0; this.lastIds = new Set(); this.snapshot = null; this.verified = new WeakMap(); this.packListing = ""; this.coldCache = null;
+    // What the last complete load listed besides the loose events (receipts, flags, packs, admin receipts and their
+    // notices): the journal's own next event joins it without listing anything again (loadInner).
+    this.listed = null;
+    // The device-local cache of parsed journal files (0.1.0-dev.5), so a start reads no file that it already read in an
+    // earlier session: <vault>/<configDir>/plugins/orbit-identity/journal-cache/, one file per store folder (a month of
+    // events is one file, which is rewritten only when a file of that month changes). `cacheGroups` holds one group per
+    // store folder of this load's layout; `links` the symbolic links among the files listed by the current load; and
+    // `unverified` counts the files taken from the cache that verify() has not read again yet.
+    this.configDir = typeof configDir === "string" && configDir ? configDir : ".obsidian";
+    this.cacheGroups = new Map(); this.cacheLayout = ""; this.cacheListed = false; this.cacheTimer = null; this.cacheFailure = ""; this.disposed = false;
+    this.links = new Set(); this.unverified = 0; this.verifyTimer = null; this.verifying = false; this.counts = { read: 0, cached: 0 };
+    // Copies for callers by record object (attributed), and the records by kind (list); both follow the projections.
+    this.copies = new WeakMap(); this.byKind = null; this.receiptIndex = null;
     // Non-blocking notices: of the last load (skipped pack files, oversized records) and of the last packing pass.
     this.notes = []; this.passNotes = []; this.packFailures = new Map();
     // Topics warmed in this session stay warm until restart; a failed automatic thaw waits for the pack files to change.
@@ -802,17 +848,40 @@ class Journal {
   }
   // A copy of a record for callers: history entries that an admin wrote in the owner's name gain `by: <admin>` (the
   // `actor` stays the owner). Only copies are annotated; the journal's own events, which packing and write-back compare
-  // with files, never carry `by`.
+  // with files, never carry `by`. The copy is made once per projected record and frozen, so list() and get() hand the
+  // same object to every caller until the record changes, or until the admins behind its events do (the team's admins
+  // can change without a load). A caller that wants to change a record copies what it changes.
   attributed(record) {
-    const copy = clone(record);
-    if (this.adminReceipts.size && Array.isArray(copy.history)) for (const event of copy.history) { const by = this.authorOf(event.id); if (by) event.by = by; }
-    if (this.adminReceipts.size) for (const list of Object.values(copy.conflicts || {})) for (const item of list) { const by = this.authorOf(item.event); if (by) item.by = by; }
+    const receipts = this.adminReceipts.size ? this.receiptsOf(`${record.kind}/${record.id}`) : NONE;
+    const authors = receipts.map((receipt) => this.authorOf(receipt.event)), key = authors.join(","), hit = this.copies.get(record);
+    if (hit && hit.key === key) return hit.copy;
+    const copy = clone(record), by = new Map(receipts.map((receipt, index) => [receipt.event, authors[index]]));
+    if (by.size && Array.isArray(copy.history)) for (const event of copy.history) if (by.get(event.id)) event.by = by.get(event.id);
+    if (by.size) for (const list of Object.values(copy.conflicts || {})) for (const item of list) if (by.get(item.event)) item.by = by.get(item.event);
+    this.copies.set(record, { key, copy: freeze(copy) });
     return copy;
+  }
+  // The admin receipts that name record `key`: authorOf accepts a receipt only for an event of the record it names.
+  receiptsOf(key) {
+    if (this.receiptIndex?.source !== this.adminReceipts) {
+      const map = new Map();
+      for (const receipt of this.adminReceipts.values()) { const name = `${receipt.entity}/${receipt.entityId}`; if (!map.has(name)) map.set(name, []); map.get(name).push(receipt); }
+      this.receiptIndex = { source: this.adminReceipts, map };
+    }
+    return this.receiptIndex.map.get(key) || NONE;
   }
   teamSettings() { try { return teamOf(this.team()); } catch { return teamOf(null); } }
   // Non-blocking notices ({path, message, detail?}): skipped pack files, oversized records and packing stops.
   notices() { return clone([...this.notes, ...this.passNotes]); }
-  list(kind) { return [...this.records.values()].filter((record) => record.kind === kind).map((record) => this.attributed(record)); }
+  // A new array on every call (a caller may sort or filter it in place) of the shared frozen copies.
+  list(kind) {
+    if (this.byKind?.source !== this.records) {
+      const map = new Map();
+      for (const record of this.records.values()) { if (!map.has(record.kind)) map.set(record.kind, []); map.get(record.kind).push(record); }
+      this.byKind = { source: this.records, map };
+    }
+    return (this.byKind.map.get(kind) || NONE).map((record) => this.attributed(record));
+  }
   // A miss on a packed record warms its topics in the background; the reload's onChange lets views render it.
   get(kind, id) {
     const key = `${kind}/${id}`, record = this.records.get(key);
@@ -849,38 +918,61 @@ class Journal {
     return null;
   }
   refresh() { return this.serialize(() => this.load()); }
-  // Loads never overlap, also for callers outside the write queue, so the caches stay consistent.
-  load() {
-    const run = this.loading.then(() => this.loadOnce());
+  // Loads never overlap, also for callers outside the write queue, so the caches stay consistent. `written` is the
+  // journal's own new event file ({path, event, info, receipt}), which joins the last complete load without a listing.
+  load(written = null) {
+    const run = this.loading.then(() => this.loadOnce(written));
     this.loading = run.catch(() => {});
     return run;
   }
-  async loadOnce() {
+  async loadOnce(written) {
     const span = this.logger?.span?.("journal.load");
-    try { return await this.loadInner(); }
-    finally { span?.end({ events: this.loose?.size ?? 0 }); }
+    this.counts = { read: 0, cached: 0 };
+    try { return await this.loadInner(written); }
+    finally {
+      span?.end({ events: this.loose?.size ?? 0, ...this.counts });
+      this.scheduleCache(); this.scheduleVerify();
+    }
   }
-  async loadInner() {
-    const errors = [], load = ++this.loads;
-    const purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), notes = [], adminReceipts = new Map();
+  async loadInner(written = null) {
+    const errors = [], load = ++this.loads, notes = [];
+    let purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), adminReceipts = new Map();
     // The team settings decide which tie-break flags count, so a change of them projects the flags again.
     const team = this.teamSettings(), teamKey = `${team.tieBreaker}:${team.decisionFormat}`;
     let loose = null, next = null;
     try {
-      await this.readReceipts(errors, load, receipts, purged, hiddenBy);
-      await this.readFlags(errors, load, flagged);
-      await this.readPacks(errors, load, packs, notes);
-      await this.readAdminReceipts(load, adminReceipts, notes);
-      this.sweep(this.metaFiles, load, "meta");
-      loose = await this.readLoose(errors, load);
-      const snapshot = this.snapshot;
-      if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed
-        && snapshot.team === teamKey) {
-        // Nothing changed on disk or in this session: the last complete projection stands.
-        this.diagnostics = []; this.adminReceipts = adminReceipts;
-        this.notes = [...notes, ...snapshot.notes];
-        if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
-        return;
+      if (written) {
+        // Nothing is listed again for the journal's own event: the receipts, flags and packs of the load that the write
+        // just validated against stand, and the next load reads whatever else changed meanwhile.
+        ({ purged, receipts, hiddenBy, flagged, packs, adminReceipts } = this.listed);
+        notes.push(...this.listed.notes);
+        if (written.receipt) adminReceipts = new Map(adminReceipts).set(written.receipt.event, written.receipt);
+        loose = this.insertLoose(written, load);
+      } else {
+        this.links = new Set();
+        // A layout switch or a store root spelled another way moves every folder: the cache groups start again.
+        const layout = `${currentLayout()}:${ROOT_OF()}`;
+        if (layout !== this.cacheLayout) { this.cacheLayout = layout; this.cacheGroups.clear(); this.cacheListed = false; }
+        try {
+          await this.readReceipts(errors, load, receipts, purged, hiddenBy);
+          await this.readFlags(errors, load, flagged);
+          await this.readPacks(errors, load, packs, notes);
+          await this.readAdminReceipts(load, adminReceipts, notes);
+          this.sweep(this.metaFiles, load, "meta");
+          loose = await this.readLoose(errors, load);
+          this.cacheListed = true;
+        } finally { this.releaseCache(); }
+        if (!errors.length) this.listed = { purged, receipts, hiddenBy, flagged, packs, adminReceipts, notes: [...notes] };
+        const snapshot = this.snapshot;
+        if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed
+          && snapshot.team === teamKey) {
+          // Nothing changed on disk or in this session: the last complete projection stands, and so does the Map of
+          // admin receipts (the same files hold the same values), so revision() keeps its value.
+          this.diagnostics = [];
+          this.notes = [...notes, ...snapshot.notes];
+          if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
+          return;
+        }
       }
       next = await this.assemble({ purged, flagged, packs, loose, team }, errors);
     } catch (error) { errors.push({ path: ROOT_OF(), message: error.message }); }
@@ -902,27 +994,65 @@ class Journal {
       this.packedEvents = next.packed; this.packedTopics = next.packedTopics; this.packFiles = packs; this.coldTopicInfo = next.cold.topics; this.recordTopics = next.cold.byRecord;
       this.warm = next.warm; this.stats = next.stats;
       this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature, notes: next.notes };
+      if (written) this.listed = { ...this.listed, adminReceipts };
     }
     if (signature !== this.signature) { this.signature = signature; this.onChange(); }
     const failure = errors.length ? errors[0].message : "";
     if (failure !== this.loggedFailure) { this.loggedFailure = failure; if (failure) this.logger?.warn?.("journal.load-failed", { count: errors.length, path: errors[0].path, error: failure }); }
     if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
   }
-  // Stat of a file without reading it: Obsidian's index when given, else the adapter's stat, else undefined.
+  // Stat of a file without reading it: Obsidian's index when it has the file, else the adapter's stat (a file the index
+  // has not seen yet, or a dot folder it never lists), else undefined. The stat is kept with the parsed file, so the next
+  // load recognizes the file whichever source answers then.
   syncStat(path) { try { return this.fileStat(path) || undefined; } catch { return undefined; } }
-  async statOf(path) { return this.fileStat ? this.syncStat(path) : this.adapter.stat ? await this.adapter.stat(path) : undefined; }
-  // Reads a file that a size limit guards; Obsidian's index may lag behind the disk, so the adapter's stat checks.
+  async statOf(path) { return (this.fileStat && this.syncStat(path)) || (this.adapter.stat ? await this.adapter.stat(path) || undefined : undefined); }
+  // Reads a file that a size limit guards. A stat in hand answers the limit before the read, without one the adapter's
+  // stat does, and the text is measured after the read either way (the index may lag behind the disk).
   async readFile(path, limit, tooLarge, info) {
-    if (this.adapter.stat) ensure((this.fileStat || !info ? await this.adapter.stat(path) : info)?.size <= limit, tooLarge);
+    if (info || this.adapter.stat) ensure((info || await this.adapter.stat(path))?.size <= limit, tooLarge);
     const body = await this.adapter.read(path);
     ensure(Buffer.byteLength(body, "utf8") <= limit, tooLarge);
+    this.counts.read++;
     return body;
+  }
+  // The vault's folder on disk, or "" for an adapter without one (tests, a synthetic base path).
+  diskBase() {
+    if (this.disk === undefined) {
+      try { const base = this.adapter.getBasePath?.(); this.disk = typeof base === "string" && base && fs.existsSync(base) ? base : ""; }
+      catch { this.disk = ""; }
+    }
+    return this.disk;
+  }
+  // The files and folders of a store folder (vault paths), or null when it does not exist. On disk one directory read
+  // answers, without a stat per entry. An entry that is a symbolic link is remembered in `links` and checked on its own
+  // when it is read (readEvent); every other entry lies in the folder that the caller checked, so it needs no check.
+  async entries(root) {
+    const base = this.diskBase();
+    if (!base) {
+      if (!await this.adapter.exists(root)) return null;
+      const listing = await this.adapter.list(root);
+      return { files: listing.files, folders: listing.folders };
+    }
+    let list;
+    try { list = await fs.promises.readdir(paths.join(base, ...root.split("/")), { withFileTypes: true }); }
+    catch (error) { if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return null; throw error; }
+    const files = [], folders = [];
+    for (const entry of list) {
+      const path = `${root}/${entry.name}`;
+      let folder = entry.isDirectory();
+      if (entry.isSymbolicLink()) {
+        this.links.add(path);
+        try { folder = (await fs.promises.stat(paths.join(base, ...path.split("/")))).isDirectory(); } catch { folder = false; }
+      }
+      (folder ? folders : files).push(path);
+    }
+    return { files, folders };
   }
   // Layout 2 files events by month: the root holds only month folders (and its README), each month folder only files.
   async monthListing(root, nested) {
     assertPhysicalPath(this.adapter.getBasePath?.(), root);
-    if (!await this.adapter.exists(root)) return [];
-    const listing = await this.adapter.list(root), out = [];
+    const listing = await this.entries(root), out = [];
+    if (!listing) return out;
     ensure(listing.folders.every((folder) => monthFolder(folder.slice(root.length + 1))), nested);
     out.push(...listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`));
     for (const folder of [...listing.folders].sort()) out.push(...await this.listing(folder, nested));
@@ -930,85 +1060,257 @@ class Journal {
   }
   async listing(root, nested, options) {
     assertPhysicalPath(this.adapter.getBasePath?.(), root, options);
-    if (!await this.adapter.exists(root)) return [];
-    const listing = await this.adapter.list(root);
+    const listing = await this.entries(root);
+    if (!listing) return [];
     ensure(!listing.folders.length, nested);
     return listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`);
   }
-  // Receipts, flags and pack indexes are parsed once and reused while their stat is unchanged. A file without a stat is
-  // read again on every load and keeps its cached value while unchanged; a failure is never cached.
-  async cachedMeta(path, load, limit, tooLarge, parse) {
+
+  // ---- The device-local cache -----------------------------------------------------------------------------------------
+  // The cache folder (an absolute path), or "" where there is none: the vault needs a folder on disk in which Identity
+  // is installed. Everything in it is derived from the journal's files and may be deleted at any time (resetCache).
+  cacheDir() {
+    if (this.cacheRoot === undefined) {
+      this.cacheRoot = "";
+      try {
+        const base = this.diskBase(), home = base ? paths.join(base, ...this.configDir.split("/"), "plugins", "orbit-identity") : "";
+        if (home && fs.existsSync(home)) this.cacheRoot = paths.join(home, "journal-cache");
+      } catch { this.cacheRoot = ""; }
+    }
+    return this.cacheRoot;
+  }
+  // The cache group of a store folder, read from <name>.json when the folder is first listed in a session:
+  // {schema: 1, folder, entries: {<file>: [size, mtime, value]}}. `entries` are only candidates: one is used when the
+  // file's stat is the same, and its value then passes every check that the file's text passes (readEvent, cachedMeta).
+  // A cache file that is missing, unreadable, of another schema or of another folder gives no candidates and is written
+  // again after the load.
+  async cacheGroup(folder, name) {
+    let group = this.cacheGroups.get(folder);
+    if (!group) {
+      group = { name, entries: null, adopted: 0, dirty: false };
+      this.cacheGroups.set(folder, group);
+      const dir = this.cacheDir();
+      if (dir) {
+        try {
+          const value = JSON.parse(await fs.promises.readFile(paths.join(dir, `${name}.json`), "utf8"));
+          ensure(plain(value) && value.schema === CACHE_SCHEMA && value.folder === folder && plain(value.entries), "Unexpected cache file.");
+          group.entries = new Map(Object.entries(value.entries).filter(([, entry]) => Array.isArray(entry) && entry.length === 3 && Number.isFinite(entry[0]) && Number.isFinite(entry[1])));
+        } catch (error) {
+          group.dirty = true;
+          if (error?.code !== "ENOENT") this.logger?.warn?.("journal.cache-ignored", { file: `${name}.json`, error: error?.name || "Error" });
+        }
+      }
+    }
+    return group;
+  }
+  // The cached value of a file whose stat is `info`, or null.
+  cachedValue(path, info) {
+    const group = this.cacheGroups.get(parentOf(path)), entry = info && group?.entries?.get(path.slice(path.lastIndexOf("/") + 1));
+    return entry && entry[0] === info.size && entry[1] === info.mtime ? entry : null;
+  }
+  // A parsed file of `path` changed, came or went: its folder's cache file is written again.
+  touch(path) { const group = this.cacheGroups.get(parentOf(path)); if (group) group.dirty = true; }
+  // After a listing the candidates are no longer needed; a cache file that held more than the load took is stale.
+  releaseCache() {
+    for (const group of this.cacheGroups.values()) {
+      if (group.entries && group.adopted !== group.entries.size) group.dirty = true;
+      group.entries = null;
+    }
+  }
+  scheduleCache() {
+    if (this.cacheTimer || this.disposed || !this.cacheDir() || ![...this.cacheGroups.values()].some((group) => group.dirty)) return;
+    this.cacheTimer = setTimeout(() => { this.cacheTimer = null; void this.writeCache(); }, CACHE_WRITE_MS);
+    this.cacheTimer.unref?.();
+  }
+  // Writes the cache files of the folders that changed: the text goes to a temporary name and replaces the file in one
+  // rename, so a reader never sees half a file. A folder without files loses its cache file, and after a complete
+  // listing so does every file in the cache folder that belongs to no folder of this session (a month whose events were
+  // all packed, the other layout's folders, a temporary file of an interrupted write).
+  async writeCache() {
+    const dir = this.cacheDir();
+    if (!dir) return;
+    try {
+      const texts = new Map();
+      for (const cache of [this.looseFiles, this.metaFiles]) for (const [path, entry] of cache) {
+        const folder = parentOf(path);
+        if (!this.cacheGroups.get(folder)?.dirty || entry.local || !Number.isFinite(entry.size) || !Number.isFinite(entry.mtime)) continue;
+        if (!texts.has(folder)) texts.set(folder, {});
+        texts.get(folder)[path.slice(folder.length + 1)] = [entry.size, entry.mtime, cache === this.looseFiles ? entry.event : entry.value];
+      }
+      const groups = [...this.cacheGroups].filter(([, group]) => group.dirty), names = new Set([...this.cacheGroups.values()].map((group) => `${group.name}.json`));
+      for (const [folder, group] of groups) { group.dirty = false; texts.set(folder, texts.has(folder) ? JSON.stringify({ schema: CACHE_SCHEMA, folder, entries: texts.get(folder) }) : ""); }
+      await fs.promises.mkdir(dir, { recursive: true });
+      for (const [folder, group] of groups) {
+        const file = paths.join(dir, `${group.name}.json`);
+        if (!texts.get(folder)) { await fs.promises.rm(file, { force: true }); continue; }
+        await fs.promises.writeFile(`${file}.tmp`, texts.get(folder), "utf8");
+        await fs.promises.rename(`${file}.tmp`, file);
+      }
+      if (this.cacheListed) for (const name of await fs.promises.readdir(dir)) if (!names.has(name)) await fs.promises.rm(paths.join(dir, name), { force: true, recursive: true });
+      this.cacheFailure = "";
+    } catch (error) {
+      // The cache only saves time: a failure is reported once and the next load writes again.
+      const message = error?.code || error?.name || "Error";
+      if (message !== this.cacheFailure) { this.cacheFailure = message; this.logger?.warn?.("journal.cache-write-failed", { error: message }); }
+    }
+  }
+  scheduleVerify() {
+    if (this.verifyTimer || this.verifying || this.disposed || !this.unverified) return;
+    this.verifyTimer = setTimeout(() => { this.verifyTimer = null; void this.verify(); }, VERIFY_MS);
+    this.verifyTimer.unref?.();
+  }
+  // Reads every file that a load took from the cache once more, off the critical path, and compares it with the cached
+  // value. A file that differs is read by the next load like a file that changed in place: its record is projected
+  // again and views are told. So each session still reads every journal file once. Resolves with the number of files
+  // that differed.
+  async verify() {
+    if (this.verifying || this.disposed) return 0;
+    this.verifying = true;
+    const span = this.logger?.span?.("journal.verify"), items = [];
+    let differing = 0;
+    try {
+      for (const cache of [this.looseFiles, this.metaFiles]) for (const [path, entry] of cache) if (entry.unverified) items.push([path, entry, cache === this.looseFiles ? entry.event : entry.value]);
+      this.unverified = 0;
+      await inBatches(items, READ_BATCH, async ([path, entry, value]) => {
+        delete entry.unverified;
+        let text;
+        // A file that went or cannot be read now is the next load's matter.
+        try { text = await this.adapter.read(path); } catch { return; }
+        let same = false;
+        try { same = stable(JSON.parse(text)) === stable(value); } catch { same = false; }
+        // No stat equals NaN, so the next load reads the file.
+        if (!same) { differing++; entry.size = NaN; this.touch(path); }
+      });
+      if (differing) {
+        this.logger?.warn?.("journal.cache-mismatch", { files: differing, checked: items.length });
+        try { await this.refresh(); } catch { /* Diagnostics stay visible to the next refresh. */ }
+      }
+    } finally { this.verifying = false; span?.end({ files: items.length, differing }); }
+    return differing;
+  }
+  // Stops the background work of this journal and writes its cache now (Identity calls it when it unloads).
+  async dispose() {
+    this.disposed = true;
+    clearTimeout(this.verifyTimer); clearTimeout(this.cacheTimer); this.verifyTimer = this.cacheTimer = null;
+    await this.writeCache();
+  }
+  // Removes the device-local cache and reads every journal file again (Identity's "rebuild caches"). Views are told
+  // once, whether or not anything differs.
+  resetCache() {
+    return this.serialize(async () => {
+      clearTimeout(this.cacheTimer); this.cacheTimer = null;
+      const dir = this.cacheDir();
+      if (dir) await fs.promises.rm(dir, { recursive: true, force: true });
+      this.cacheGroups.clear(); this.looseFiles.clear(); this.metaFiles.clear(); this.bodies.clear(); this.packFailures.clear();
+      this.lastLoose = null; this.snapshot = null; this.listed = null; this.unverified = 0;
+      this.generations.loose++; this.generations.meta++; this.generations.content++;
+      await this.load();
+    });
+  }
+
+  // Receipts, flags, admin receipts and pack indexes are parsed once and reused while their stat is unchanged. A file
+  // without a stat is read again on every load and keeps its cached value while unchanged; a failure is never cached.
+  // `check(value, text)` validates the parsed JSON and returns what is kept; a value from the device-local cache passes
+  // the same check with `text` null (`cacheable` false for a check that needs the text).
+  async cachedMeta(path, load, limit, tooLarge, check, cacheable = true) {
     const info = await this.statOf(path), hit = this.metaFiles.get(path);
     if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return hit.value; }
-    const value = parse(await this.readFile(path, limit, tooLarge, info));
-    if (hit && stable(hit.value) === stable(value)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); return hit.value; }
-    this.metaFiles.set(path, { size: info?.size, mtime: info?.mtime, value, load });
+    const cached = cacheable && !hit && info?.size <= limit ? this.cachedValue(path, info) : null;
+    let value, unverified = false;
+    if (cached) { try { value = check(cached[2], null); unverified = true; } catch { unverified = false; } }
+    if (!unverified) { const text = await this.readFile(path, limit, tooLarge, info); value = check(JSON.parse(text), text); }
+    if (hit && stable(hit.value) === stable(value)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); this.touch(path); return hit.value; }
+    this.metaFiles.set(path, { size: info?.size, mtime: info?.mtime, value, load, ...(unverified ? { unverified } : {}), ...(cacheable ? {} : { local: true }) });
     this.generations.meta++;
+    this.adopt(path, unverified);
     return value;
+  }
+  // Counts a parsed file that is new to this session: one from the cache waits for verify(), one from its file makes its
+  // folder's cache file stale.
+  adopt(path, unverified) {
+    if (!unverified) { this.touch(path); return; }
+    const group = this.cacheGroups.get(parentOf(path));
+    if (group) group.adopted++;
+    this.unverified++; this.counts.cached++;
+  }
+  // Reads the meta files of one listing in parallel batches: path → {value} or {error}, for the caller to apply in its
+  // own order.
+  async metaBatch(list, read) {
+    const out = new Map();
+    await inBatches(list, READ_BATCH, async (path) => { try { out.set(path, { value: await read(path) }); } catch (error) { out.set(path, { error }); } });
+    return out;
   }
   // A path that left its listing leaves the cache.
   sweep(cache, load, generation) {
     let gone = false;
-    for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); gone = true; }
+    for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); this.touch(path); gone = true; }
     if (gone) this.generations[generation]++;
   }
   async readReceipts(errors, load, receipts, purged, hiddenBy) {
-    for (const path of (await this.listing(PURGED_OF(), "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort()) {
-      try {
-        const file = path.slice(PURGED_OF().length + 1);
-        ensure(path.startsWith(`${PURGED_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
-        const receipt = await this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (text) => {
-          const value = JSON.parse(text);
-          receiptEnvelope(value);
-          ensure(file === `${value.id}.json`, "Deletion receipt ID does not match filename.");
-          return value;
-        });
-        receipts.set(receipt.id, receipt);
-        for (const [entity, entityId] of receipt.entities) {
-          const key = `${entity}/${entityId}`;
-          purged.add(key);
-          if (!hiddenBy.has(key) || receipts.get(hiddenBy.get(key)).at > receipt.at) hiddenBy.set(key, receipt.id);
-        }
-      } catch (error) { errors.push({ path, message: error.message }); }
+    const list = (await this.listing(PURGED_OF(), "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort();
+    if (list.length) await this.cacheGroup(PURGED_OF(), "purged");
+    const read = await this.metaBatch(list, (path) => {
+      const file = path.slice(PURGED_OF().length + 1);
+      ensure(path.startsWith(`${PURGED_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
+      return this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (value) => {
+        receiptEnvelope(value);
+        ensure(file === `${value.id}.json`, "Deletion receipt ID does not match filename.");
+        return value;
+      });
+    });
+    for (const path of list) {
+      const { value: receipt, error } = read.get(path);
+      if (error) { errors.push({ path, message: error.message }); continue; }
+      receipts.set(receipt.id, receipt);
+      for (const [entity, entityId] of receipt.entities) {
+        const key = `${entity}/${entityId}`;
+        purged.add(key);
+        if (!hiddenBy.has(key) || receipts.get(hiddenBy.get(key)).at > receipt.at) hiddenBy.set(key, receipt.id);
+      }
     }
   }
   async readFlags(errors, load, flagged) {
-    for (const path of (await this.listing(FLAGS_OF(), "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort()) {
-      try {
-        const file = path.slice(FLAGS_OF().length + 1);
-        ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
-        const flag = await this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (text) => {
-          const value = JSON.parse(text);
-          flagEnvelope(value);
-          ensure(file === `${value.id}.json`, "Flag ID does not match filename.");
-          return value;
-        });
-        // Two devices may archive one record before syncing; the earliest flag names it, unarchiving removes all.
-        const key = `${flag.entities[0][0]}/${flag.entities[0][1]}`;
-        flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
-      } catch (error) { errors.push({ path, message: error.message }); }
+    const list = (await this.listing(FLAGS_OF(), "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort();
+    if (list.length) await this.cacheGroup(FLAGS_OF(), "flags");
+    const read = await this.metaBatch(list, (path) => {
+      const file = path.slice(FLAGS_OF().length + 1);
+      ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
+      return this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (value) => {
+        flagEnvelope(value);
+        ensure(file === `${value.id}.json`, "Flag ID does not match filename.");
+        return value;
+      });
+    });
+    for (const path of list) {
+      const { value: flag, error } = read.get(path);
+      if (error) { errors.push({ path, message: error.message }); continue; }
+      // Two devices may archive one record before syncing; the earliest flag names it, unarchiving removes all.
+      const key = `${flag.entities[0][0]}/${flag.entities[0][1]}`;
+      flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
     }
   }
   // Admin receipts by event ID. They only attribute events, so nothing about them blocks the journal: a folder or file
   // that cannot be read is a notice and is skipped. Layout 2 files them by month, like events.
   async readAdminReceipts(load, adminReceipts, notes) {
     const root = ADMIN_OF(), nested = "Unexpected nested admin receipt folder.";
-    let paths = [];
-    try { paths = currentLayout() === 2 ? await this.monthListing(root, nested) : await this.listing(root, nested); }
-    catch (error) { notes.push({ path: root, message: ADMIN_RECEIPT_SKIPPED, detail: error.message }); return; }
-    for (const path of paths.sort()) {
-      try {
-        const file = path.slice(path.lastIndexOf("/") + 1);
-        if (file.startsWith(".")) continue;
-        ensure(/^[0-9a-f-]{36}\.json$/.test(file), "Unexpected admin receipt filename.");
-        const receipt = await this.cachedMeta(path, load, MAX_BYTES, "Admin receipt is too large.", (text) => {
-          const value = JSON.parse(text);
-          adminReceiptEnvelope(value);
-          ensure(file === `${value.event}.json` && path === recordAt("admin", value.event, value.at), "Admin receipt is not filed under its event.");
-          return value;
-        });
-        if (!adminReceipts.has(receipt.event)) adminReceipts.set(receipt.event, receipt);
-      } catch (error) { notes.push({ path, message: ADMIN_RECEIPT_SKIPPED, detail: error.message }); }
+    let list = [];
+    try {
+      list = (currentLayout() === 2 ? await this.monthListing(root, nested) : await this.listing(root, nested)).filter((path) => !path.slice(path.lastIndexOf("/") + 1).startsWith(".")).sort();
+      for (const folder of new Set(list.map(parentOf))) await this.cacheGroup(folder, folder === root ? "admin" : `admin-${folder.slice(root.length + 1)}`);
+    } catch (error) { notes.push({ path: root, message: ADMIN_RECEIPT_SKIPPED, detail: error.message }); return; }
+    const read = await this.metaBatch(list, (path) => {
+      const file = path.slice(path.lastIndexOf("/") + 1);
+      ensure(/^[0-9a-f-]{36}\.json$/.test(file), "Unexpected admin receipt filename.");
+      return this.cachedMeta(path, load, MAX_BYTES, "Admin receipt is too large.", (value) => {
+        adminReceiptEnvelope(value);
+        ensure(file === `${value.event}.json` && path === recordAt("admin", value.event, value.at), "Admin receipt is not filed under its event.");
+        return value;
+      });
+    });
+    for (const path of list) {
+      const { value: receipt, error } = read.get(path);
+      if (error) notes.push({ path, message: ADMIN_RECEIPT_SKIPPED, detail: error.message });
+      else if (!adminReceipts.has(receipt.event)) adminReceipts.set(receipt.event, receipt);
     }
   }
   // Pack indexes (bodies are only listed); a body without its index, left by a crash between the two renames, is read
@@ -1016,8 +1318,9 @@ class Journal {
   // an index-less body that cannot be read is a notice, never a diagnostic: the pack is skipped and kept for review
   // (an unreadable index falls back to its body).
   async readPacks(errors, load, packs, notes) {
-    const names = [];
-    for (const path of (await this.listing(PACKS_OF(), "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort()) {
+    const names = [], list = (await this.listing(PACKS_OF(), "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort();
+    if (list.length) await this.cacheGroup(PACKS_OF(), "packs");
+    for (const path of list) {
       const file = path.slice(PACKS_OF().length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
       if (path.startsWith(`${PACKS_OF()}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
       if (!path.startsWith(`${PACKS_OF()}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
@@ -1025,7 +1328,7 @@ class Journal {
       if (!packs.has(match[1])) packs.set(match[1], {});
       const pack = packs.get(match[1]);
       if (!match[2]) { pack.body = true; continue; }
-      try { pack.index = await this.cachedPack(path, load, MAX_INDEX_BYTES + 1, "History pack index is too large.", (text) => packIndex(JSON.parse(text), file)); }
+      try { pack.index = await this.cachedPack(path, load, MAX_INDEX_BYTES + 1, "History pack index is too large.", (value) => packIndex(value, file)); }
       catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
     }
     if (names.join("|") !== this.packListing) { this.packListing = names.join("|"); this.generations.meta++; }
@@ -1033,44 +1336,50 @@ class Journal {
       if (!pack.body || pack.index) continue;
       const path = `${PACKS_OF()}/${id}.json`;
       try {
-        pack.index = await this.cachedPack(path, load, MAX_PACK_BYTES + 1, "History pack is too large.", (text) => {
-          const body = packBody(JSON.parse(text), text, `${id}.json`);
+        pack.index = await this.cachedPack(path, load, MAX_PACK_BYTES + 1, "History pack is too large.", (value, text) => {
+          const body = packBody(value, text, `${id}.json`);
           return { schema: VERSION, id, actor: body.actor, at: body.at, topics: body.topics, count: body.events.length, bytes: textBytes(text) };
-        });
+        }, false);
         pack.derived = true;
       } catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
     }
   }
   // A pack file read like the other meta files; a failure is remembered while the file's stat is unchanged, so a skipped
   // file is not parsed again on every poll.
-  async cachedPack(path, load, limit, tooLarge, parse) {
+  async cachedPack(path, load, limit, tooLarge, check, cacheable = true) {
     const failed = this.packFailures.get(path), info = await this.statOf(path);
     if (failed && info && failed.size === info.size && failed.mtime === info.mtime) throw new Error(failed.message);
-    try { const value = await this.cachedMeta(path, load, limit, tooLarge, parse); this.packFailures.delete(path); return value; }
+    try { const value = await this.cachedMeta(path, load, limit, tooLarge, check, cacheable); this.packFailures.delete(path); return value; }
     catch (error) { this.packFailures.set(path, { size: info?.size, mtime: info?.mtime, message: error.message }); throw error; }
   }
   async readLoose(errors, load) {
-    const base = this.adapter.getBasePath?.(), failures = [], listed = [];
+    const failures = [], listed = [], pending = [];
     let files = 0, kept = 0;
     // Unchanged files are not read again; with Obsidian's index the check is synchronous, so an unchanged reload costs
-    // a listing and one lookup per file.
+    // one directory read per folder and one lookup per file.
     for (const root of [LEGACY_ROOT, ROOT_OF()]) {
       const nested = "Unexpected nested journal folder. Preserve it and inspect before writing.";
-      const paths = root === LEGACY_ROOT || currentLayout() !== 2 ? await this.listing(root, nested, { allowHiddenRoots: [".orbit-collab"] }) : await this.monthListing(root, nested);
-      listed.push(paths);
-      for (const path of paths) {
+      const list = root === LEGACY_ROOT || currentLayout() !== 2 ? await this.listing(root, nested, { allowHiddenRoots: [".orbit-collab"] }) : await this.monthListing(root, nested);
+      listed.push(list);
+      for (const path of list) {
         files++;
-        const hit = this.looseFiles.get(path), info = this.fileStat ? this.syncStat(path) : await this.statOf(path);
+        const hit = this.looseFiles.get(path), info = this.fileStat ? this.syncStat(path) : undefined;
         if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; kept++; continue; }
-        try { await this.readEvent(root, path, hit, info, base, load); kept++; }
-        catch (error) { failures.push({ path, message: error.message }); }
+        pending.push({ root, path, hit, info });
       }
     }
+    // What is left is new, changed or has no stat in Obsidian's index: these files are read in parallel batches, or taken
+    // from the cache of their folder (a month of events, the flat events folder of layout 1, or the legacy folder).
+    for (const folder of new Set(pending.map((item) => parentOf(item.path)))) await this.cacheGroup(folder, this.eventsCacheName(folder));
+    await inBatches(pending, READ_BATCH, async (item) => {
+      try { await this.readEvent(item, load); kept++; }
+      catch (error) { failures.push({ path: item.path, message: error.message }); }
+    });
     if (kept !== this.looseFiles.size) this.sweep(this.looseFiles, load, "loose");
     if (!failures.length && this.lastLoose?.generation === this.generations.loose) return this.lastLoose;
     const events = new Map(), rootPaths = new Map(), legacy = new Set();
-    listed.forEach((paths, index) => {
-      for (const path of paths) {
+    listed.forEach((list, index) => {
+      for (const path of list) {
         const hit = this.looseFiles.get(path);
         if (hit?.load !== load) continue;
         const event = hit.event, copy = events.get(event.id);
@@ -1087,21 +1396,47 @@ class Journal {
     this.lastLoose = failures.length ? null : result;
     return result;
   }
-  // One event file, read because it is new, changed or has no stat. A file without a stat (an adapter without one, or a
-  // dot folder Obsidian does not index) keeps its cached event while its content is the same.
-  async readEvent(root, path, hit, info, base, load) {
-    const file = root === LEGACY_ROOT ? path.slice(root.length + 1) : recordName("events", path);
-    ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
-    assertPhysicalPath(base, path, { allowHiddenRoots: [".orbit-collab"] });
-    const event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info));
+  // The cache file of an events folder: the month of a month folder, "events" for layout 1's one folder, "legacy".
+  eventsCacheName(folder) { return folder === LEGACY_ROOT ? "legacy" : folder === ROOT_OF() ? "events" : folder.slice(folder.lastIndexOf("/") + 1); }
+  // The checks of an event file's content, the same for a file's text and for a value from the device-local cache.
+  checkEvent(event, file) {
     ensure(plain(event) && typeof event.id === "string" && Array.isArray(event.parents) && event.parents.every((parent) => typeof parent === "string"), "Invalid event envelope.");
     envelope(event);
     ensure(file === `${event.id}.json`, "Event ID does not match filename.");
-    if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); return; }
+  }
+  // One event file that is new, changed or has no stat in Obsidian's index. A file without any stat (an adapter without
+  // one) is read on every load and keeps its cached event while its content is the same.
+  async readEvent({ root, path, hit, info }, load) {
+    const file = root === LEGACY_ROOT ? path.slice(root.length + 1) : recordName("events", path);
+    ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
+    // The listing checked the folder; only a symbolic link can lead elsewhere.
+    if (this.links.has(path)) assertPhysicalPath(this.adapter.getBasePath?.(), path, { allowHiddenRoots: [".orbit-collab"] });
+    if (!info && this.adapter.stat) info = await this.adapter.stat(path) || undefined;
+    if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return; }
+    if (info || this.adapter.stat) ensure(info?.size <= MAX_BYTES, "Event is too large.");
+    // A cached event passes every check that a file's text passes; only the read is saved. One that fails is read.
+    const cached = hit ? null : this.cachedValue(path, info);
+    let event = null;
+    if (cached) { try { this.checkEvent(cached[2], file); event = cached[2]; } catch { event = null; } }
+    const unverified = Boolean(event);
+    if (!event) { event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info)); this.checkEvent(event, file); }
+    if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); this.touch(path); return; }
     // Event files are immutable; one changed in place re-projects its record and notifies views.
     if (hit) this.generations.content++;
+    this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load, ...(unverified ? { unverified } : {}) });
+    this.generations.loose++;
+    this.adopt(path, unverified);
+  }
+  // The journal's own new event file joins the loose events as a listing would find it (load `written`).
+  insertLoose({ path, event, info }, load) {
+    const last = this.lastLoose;
     this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load });
     this.generations.loose++;
+    // The first event of a new month opens that month's cache file.
+    const folder = parentOf(path);
+    if (!this.cacheGroups.has(folder)) this.cacheGroups.set(folder, { name: this.eventsCacheName(folder), entries: null, adopted: 0, dirty: true });
+    this.touch(path);
+    return (this.lastLoose = { generation: this.generations.loose, events: new Map(last.events).set(event.id, event), rootPaths: new Map(last.rootPaths).set(event.id, path), legacy: last.legacy, files: last.files + 1 });
   }
   // Packed topics from the indexes, deduplicated across packs, and the topics of each packed record (one name, or an
   // array for a record packed under several); rebuilt only when pack files change.
@@ -1439,18 +1774,20 @@ class Journal {
         const policy = previous && !Object.keys(previous.conflicts || {}).length && previous.values.owner !== actor && this.isAdmin(actor)
           ? Object.keys(patch).filter((field) => ["permission", "editors"].includes(field)) : [];
         if (policy.length && policy.length < Object.keys(patch).length) {
-          await this.writeRecord(kind, id, Object.fromEntries(Object.entries(patch).filter(([field]) => !policy.includes(field))), options);
+          await this.writeRecord(kind, id, Object.fromEntries(Object.entries(patch).filter(([field]) => !policy.includes(field))), options, true);
           return this.writeRecord(kind, id, Object.fromEntries(policy.map((field) => [field, patch[field]])), { ...options, expectedHeads: undefined });
         }
+        // The load above is this write's load: nothing ran in between.
+        return this.writeRecord(kind, id, patch, options, true);
       }
       return this.writeRecord(kind, id, patch, options);
     });
   }
   // One event of mutate(), inside its serialized action; an admin's write into another member's record also writes its
-  // admin receipt.
-  writeRecord(kind, id, patch, { resolve = false, expectedHeads, beforeWrite, notBefore } = {}) {
+  // admin receipt. `prepared`: the caller loaded the journal and warmed this write's records just before.
+  writeRecord(kind, id, patch, { resolve = false, expectedHeads, beforeWrite, notBefore } = {}, prepared = false) {
     return (async () => {
-      await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
+      if (!prepared) await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
       const actor = this.actor();
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       ensure(has(FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
@@ -1594,7 +1931,7 @@ class Journal {
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the journal append.");
       checkComment(); checkReaction();
-      await this.unpack(touchKeys(kind, id, values));
+      const unpacked = await this.unpack(touchKeys(kind, id, values));
       // The admin receipt goes first, so no device sees the event without it for long; a failed event write removes it.
       let receiptPath = "";
       if (receipt) {
@@ -1609,7 +1946,12 @@ class Journal {
         if (receiptPath) { try { await this.adapter.remove(receiptPath); } catch { /* An orphan receipt names no loaded event and counts for nothing. */ } }
         throw error;
       }
-      await this.load();
+      // The load that validated this write is seconds old at most: the new event joins it without a second listing,
+      // unless packed events went back to loose files, which only a listing finds.
+      let info;
+      try { info = this.adapter.stat ? await this.adapter.stat(path) || undefined : undefined; } catch { info = undefined; }
+      const joins = !unpacked && this.listed && this.lastLoose?.generation === this.generations.loose && !this.looseFiles.has(path);
+      await this.load(joins ? { path, event: JSON.parse(body), info, receipt } : null);
       return this.get(kind, id);
     })();
   }
@@ -2125,7 +2467,7 @@ class Journal {
 module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision, definitionChangedAt,
   STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, adminReceiptEnvelope, LEGACY_ROOT, PURGEABLE, FLAGGABLE,
   MAX_ACTIVE_EVENTS, gitIgnores, DEFINITION, RECHECK_FIELDS, LINK_RELATIONS, DECISION_FORMAT, TEAM_DEFAULTS, validateTeam, validateDevice,
-  tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS, eventPath };
+  tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, eventPath };
 // The store paths by the active layout, read at access time; `const { ROOT } = require(...)` keeps the value it read, so
 // code that runs after a plugin loaded calls the functions or reads these properties when it needs them.
 for (const [name, get] of Object.entries({ ROOT: ROOT_OF, PURGED_ROOT: PURGED_OF, FLAGS_ROOT: FLAGS_OF, PACKS_ROOT: PACKS_OF, TEAM_PATH: TEAM_OF, DEVICES_ROOT: DEVICES_OF, ADMIN_ROOT: ADMIN_OF })) {

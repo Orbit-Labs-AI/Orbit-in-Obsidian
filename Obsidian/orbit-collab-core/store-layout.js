@@ -9,9 +9,11 @@
 //     log/              the append-only log: events/<YYYY-MM>/, history/<YYYY-MM>/, packs/events/, packs/history/,
 //                       purged/, flags/, admin/<YYYY-MM>/ (admin receipts; layout 1: admin/), documents/<YYYY-MM>/
 //                       (document lifecycle records, from Orbit Collab 0.1.0; layout 1: documents/), diagnostics/<YYYY-MM>/
-//                       (JSONL diagnostics per device, from 0.1.0)
+//                       (JSONL diagnostics per device, from 0.1.0), explorer/<YYYY-MM>/ (Orbit Split View's history, JSONL
+//                       per device, from 0.1.0; layout 1: explorer-history/)
 //     catalog.json      a machine-readable map of the store for agents (from 0.1.0)
-//     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/
+//     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/,
+//                       boards/ (whiteboard positions, one JSONL file per device, from 0.1.0)
 //     reports/          agent run reports
 //
 // A vault uses layout 2 once collaboration/store.json exists. The maintainer's device writes it last, after it moved the
@@ -79,6 +81,14 @@ const PLACES = Object.freeze({
   // The store catalog (store-catalog.js, from Orbit Collab 0.1.0): a machine-readable map of these places for agents,
   // written by the maintainers' devices when it differs. Builds before 0.1.0 never read it.
   catalog: ["catalog.json", "catalog.json"],
+  // Places of Orbit Collab 0.1.0-dev.5. Builds before it never read or list them: they resolve places by key, so a
+  // path below an unknown place is only "inside the store" to them.
+  // Orbit Split View's change history: <place>/<YYYY-MM>/<device>.jsonl, one JSON Lines file per device and month,
+  // appended by that device.
+  explorer: ["explorer-history", "log/explorer"],
+  // Whiteboard positions (Board): <place>/default/<login>--<device>.jsonl, one file per device; a device rewrites only
+  // its own.
+  boards: ["boards", "state/boards"],
 });
 // The group folders of layout 2, each with its README, in the order the store's README lists them.
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);

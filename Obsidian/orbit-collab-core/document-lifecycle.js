@@ -8,12 +8,18 @@
 // - A deletion that no move explains is "deleted", unless the page's `orbit_document_id` lives on in another page now
 //   (then it moved there). A path added again after its deletion is "restored".
 //
-// The facts that rename detection alone does not give (deletions, restorations, inferred moves) are also written as
-// small immutable records, one per fact, into the store's `documents` place (layout 2: collaboration/log/documents/
-// <YYYY-MM>/<id>.json, layout 1: Agent/collaboration/documents/<id>.json). The ID is a digest of [commit, event, path],
-// so every device that reads the same commit writes the same bytes; an existing file is never rewritten. Only commits
-// reachable from the upstream branch count: a file merely missing locally (mid-sync, a partial checkout) is never a
-// deletion. Devices that cannot run Git read these records instead. Records hold paths, IDs, logins and times only.
+// The one fact that the commits alone do not give is also written as a small immutable record into the store's
+// `documents` place (layout 2: collaboration/log/documents/<YYYY-MM>/<id>.json, layout 1: Agent/collaboration/documents/
+// <id>.json): a page deleted on the shared branch whose `orbit_document_id` lives on in another page moved there
+// (`moved`). The ID is a digest of [commit, event, path], so every device that reads the same commit writes the same
+// bytes; an existing file is never rewritten. Only commits reachable from the upstream branch count: a file merely
+// missing locally (mid-sync, a partial checkout) is never a deletion. Records hold paths, IDs, logins and times only.
+//
+// Builds before 0.1.0-dev.5 also wrote a record for every deletion, every restoration and every move of an identical
+// file, one file per page, so a commit that deleted 3,000 pages left 3,000 files. Every device derives those facts from
+// the same commits (every suite device reads Git), so this build no longer writes them. It still reads them, in the same
+// format, and a build before it reads this build's `moved` records as it read its own: nothing about the format changed.
+// A device that has not read Git yet shows what the records say until it has.
 const { stableId, archivedPath, hiddenPath, safePath } = require("./markdown");
 const { validLogin } = require("./core");
 const { place, recordAt, currentLayout, monthFolder, inStore } = require("./store-layout");
@@ -24,7 +30,7 @@ const RECORDED = Object.freeze(["deleted", "restored", "moved"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
-const MAX_STEPS = 64, RECORD_BYTES = 8192;
+const MAX_STEPS = 64, RECORD_BYTES = 8192, READ_BATCH = 32;
 // Records start with the facts of 2026-10-28 (UTC), the first lifecycle round: older history stays derived from Git, so
 // a first start does not make every device write the whole past (about 150 files in TeamHub) at once.
 const RECORDS_SINCE = Date.parse("2026-10-28T00:00:00.000Z");
@@ -170,9 +176,9 @@ class DocumentLifecycle {
     this.changed();
     void this.persist();
   }
-  // The deleted, restored and inferred-moved pages' orbit_document_id, read once per blob (at most 1 MiB each).
+  // The deleted pages' orbit_document_id, read once per blob (at most 1 MiB each): it tells whether a page lives on.
   async readDocumentIds() {
-    const wanted = [...new Set(this.events.filter(event => (event.event === "deleted" || event.event === "restored" || event.inferred) && this.tracked(event.path))
+    const wanted = [...new Set(this.events.filter(event => event.event === "deleted" && this.tracked(event.path))
       .map(event => event.blob).filter(blob => SHA.test(blob || "") && !this.blobIds.has(blob)))];
     for (let at = 0; at < wanted.length && !this.disposed; at += 200) {
       const results = await this.git.blobs(wanted.slice(at, at + 200));
@@ -188,7 +194,15 @@ class DocumentLifecycle {
     clearTimeout(this.recordTimer);
     this.recordTimer = setTimeout(() => { void this.loadRecords().then(() => { if (!this.gitRead) { this.reindex(); this.changed(); } }).catch(() => {}); }, delay);
   }
-  // Reads new record files (records are immutable: a file read once is not read again unless it changed size).
+  // The files of a store folder with their sizes where known: from Obsidian's index when it lists the folder (no disk
+  // access, and no stat per file), else from the adapter.
+  async folderFiles(folder) {
+    const children = this.app?.vault?.getAbstractFileByPath?.(folder)?.children;
+    if (Array.isArray(children)) return children.filter(child => !Array.isArray(child.children)).map(child => ({ path: child.path, size: child.stat?.size }));
+    return (await this.app.vault.adapter.list(folder)).files.map(path => ({ path }));
+  }
+  // Reads new record files (records are immutable: a file read once is not read again unless it changed size), READ_BATCH
+  // at a time.
   async loadRecords() {
     const adapter = this.app?.vault?.adapter, root = place("documents");
     if (this.disposed || typeof adapter?.list !== "function") return;
@@ -198,24 +212,28 @@ class DocumentLifecycle {
       const top = await adapter.list(root);
       folders = currentLayout() === 2 ? top.folders.filter(folder => monthFolder(folder.split("/").at(-1))) : [root];
     } catch { return; }
-    const seen = new Set();
+    const seen = new Set(), fresh = [];
     for (const folder of folders) {
       let files = [];
-      try { files = (await adapter.list(folder)).files; } catch { continue; }
-      for (const path of files) {
-        const name = path.split("/").at(-1);
-        if (!/\.json$/.test(name)) continue; // README.md and temporary files are not records.
-        seen.add(path);
-        if (this.files.has(path) || this.problems.has(path)) continue;
-        try {
-          const stat = await adapter.stat?.(path);
-          if (stat && stat.size > RECORD_BYTES) throw new Error("too large");
-          const record = validRecord(JSON.parse(await adapter.read(path)), name);
-          if (currentLayout() === 2 && recordAt("documents", record.id, record.at) !== path) throw new Error("filed under another month");
-          this.files.set(path, record.id); this.records.set(record.id, record); this.written.add(record.id);
-        } catch (error) { this.problems.set(path, error?.message || String(error)); }
+      try { files = await this.folderFiles(folder); } catch { continue; }
+      for (const file of files) {
+        if (!/\.json$/.test(file.path.split("/").at(-1))) continue; // README.md and temporary files are not records.
+        seen.add(file.path);
+        if (!this.files.has(file.path) && !this.problems.has(file.path)) fresh.push(file);
       }
     }
+    const read = async ({ path, size }) => {
+      try {
+        const bytes = Number.isFinite(size) ? size : (await adapter.stat?.(path))?.size;
+        if (bytes > RECORD_BYTES) throw new Error("too large");
+        const text = await adapter.read(path);
+        if (text.length > RECORD_BYTES) throw new Error("too large");
+        const record = validRecord(JSON.parse(text), path.split("/").at(-1));
+        if (currentLayout() === 2 && recordAt("documents", record.id, record.at) !== path) throw new Error("filed under another month");
+        this.files.set(path, record.id); this.records.set(record.id, record); this.written.add(record.id);
+      } catch (error) { this.problems.set(path, error?.message || String(error)); }
+    };
+    for (let at = 0; at < fresh.length && !this.disposed; at += READ_BATCH) await Promise.all(fresh.slice(at, at + READ_BATCH).map(read));
     for (const path of [...this.files.keys()]) if (!seen.has(path)) { this.records.delete(this.files.get(path)); this.files.delete(path); }
     for (const path of [...this.problems.keys()]) if (!seen.has(path)) this.problems.delete(path);
     this.notice();
@@ -230,24 +248,22 @@ class DocumentLifecycle {
       .map((record, index) => ({ event: record.event === "moved" && this.isArchived(record.to) ? "archived" : record.event, path: record.path, to: record.to, at: Date.parse(record.at),
         by: record.by, commit: record.commit, documentId: record.documentId, seq: index + 1 }));
   }
-  // The facts that this device should record now: from commits on the shared branch, for pages in scope.
+  // The facts that this device should record now: from commits on the shared branch, for pages in scope, only the one
+  // that the commits do not tell by themselves: a deleted page whose orbit_document_id lives on in another page moved
+  // there. Plain deletions, restorations and moves of identical files are not recorded (see the top of this file), so a
+  // commit that deletes thousands of pages writes nothing.
   pendingRecords() {
     if (!this.gitRead || !this.shared) return [];
     const out = [];
     for (const event of this.events) {
-      if (!this.shared.has(event.commit) || !this.tracked(event.path) || !(event.at >= RECORDS_SINCE)) continue;
+      if (event.event !== "deleted" || !this.shared.has(event.commit) || !this.tracked(event.path) || !(event.at >= RECORDS_SINCE)) continue;
       // The page's ID is part of the record's bytes: wait until it was read, so every device writes the same file.
       if (SHA.test(event.blob || "") && !this.blobIds.has(event.blob)) continue;
-      let fact = null;
-      if (event.event === "deleted") {
-        const live = this.liveWithId(this.documentIdFor(event), event.path);
-        fact = live ? { event: "moved", to: live } : { event: "deleted", to: "" };
-      } else if (event.event === "restored") fact = { event: "restored", to: "" };
-      else if (event.inferred) fact = { event: "moved", to: event.to };
-      if (!fact) continue;
-      const id = recordId(event.commit, fact.event, event.path);
+      const live = this.liveWithId(this.documentIdFor(event), event.path);
+      if (!live) continue;
+      const id = recordId(event.commit, "moved", event.path);
       if (this.written.has(id)) continue;
-      out.push({ schema: SCHEMA, id, event: fact.event, path: event.path, to: fact.to, documentId: this.documentIdFor(event),
+      out.push({ schema: SCHEMA, id, event: "moved", path: event.path, to: live, documentId: this.documentIdFor(event),
         at: new Date(event.at).toISOString(), by: validLogin(event.by) ? event.by : "", commit: event.commit });
     }
     return out;

@@ -13,8 +13,12 @@
 // Record (JSONL, schema v1):
 //   {"v":1,"ts":"2026-11-09T04:00:00.000Z","login":"yhyfhgs","device":"dd0a0f1d","plugin":"orbit-sync",
 //    "build":"0.0.9+2026.11.09-dev.4","level":"perf","event":"sync.cycle","ms":312,"data":{"phase":"merge"}}
-// Levels: error and warn are always kept; perf is kept when it took at least `slowMs` (250 ms by default) and otherwise
-// counted in the `perf.summary` record of the next flush; info stays in memory unless `keep: true`.
+// Levels: error and warn are always kept; perf is kept when it took at least `slowMs` (250 ms by default) and is among the
+// three slowest records of its event in a flush (SLOWEST), and otherwise counted in the `perf.summary` record of that
+// flush; info stays in memory unless `keep: true`.
+// The files stay bounded (fileWriter): above three quarters of a month file's size limit only errors, warnings and kept
+// info records are written, and the writing device removes its own files of months that ended over three months ago.
+// A perf record never includes time the device slept (sleepGuard).
 // Privacy: callers MUST NOT pass note text, front matter values, tokens or e-mail addresses. Vault paths, counts, timings,
 // error names, messages and stacks are allowed. Strings are cut to 300 characters (messages 500, stacks 2000).
 // Before a record is kept, the sink redacts local details that error messages and stacks carry: the vault's absolute path
@@ -31,6 +35,12 @@ const DEFAULTS = Object.freeze({
   maxPending: 1000, // records waiting for a writer; older ones are dropped first
 });
 const MAX_STRING = 300, MAX_MESSAGE = 500, MAX_STACK = 2000, MAX_DEPTH = 3, MAX_ITEMS = 20, MAX_KEYS = 30;
+// Per flush and event the slowest perf records are written, the rest only counted. A device's month file takes perf
+// records up to PERF_BYTES and everything else up to FILE_BYTES, so errors and warnings always have room; a device keeps
+// its files of the current month and the KEEP_MONTHS before it. A perf record that spans a sleep of the device (the wall
+// clock ran SLEEP_MS or more ahead of the monotonic one) is dropped.
+const SLOWEST = 3, FILE_BYTES = 4 * 1048576, PERF_BYTES = 3 * 1048576, KEEP_MONTHS = 3, SLEEP_MS = 60 * 1000;
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
 const now = () => Date.now();
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
@@ -94,6 +104,50 @@ function errorFields(error) {
   if (error.code !== undefined) fields.code = cut(String(error.code), 60);
   if (typeof error.stack === "string") fields.stack = cut(error.stack, MAX_STACK);
   return fields;
+}
+
+// The records worth writing of one flush: every record that is not a perf record, of each event the SLOWEST perf
+// records, and one `perf.summary` that also counts the perf records left out ({n, total, max, slow: how many of them
+// were at or above slowMs}). The order of the kept records stays; applying it twice changes nothing.
+function thin(records) {
+  const byEvent = new Map(), kept = new Set(), summaries = [];
+  for (const record of records) {
+    if (record?.level !== "perf") continue;
+    if (record.event === "perf.summary") { summaries.push(record); continue; }
+    if (!byEvent.has(record.event)) byEvent.set(record.event, []);
+    byEvent.get(record.event).push(record);
+  }
+  let data = null;
+  const count = (event, entry) => {
+    data ||= {};
+    const sum = data[event] || (data[event] = { n: 0, total: 0, max: 0 });
+    sum.n += Number(entry.n) || 0; sum.total += Number(entry.total) || 0; sum.max = Math.max(sum.max, Number(entry.max) || 0);
+    if (entry.slow || sum.slow) sum.slow = (sum.slow || 0) + (Number(entry.slow) || 0);
+  };
+  for (const summary of summaries) for (const [event, entry] of Object.entries(summary.data || {})) count(event, entry || {});
+  for (const [event, list] of byEvent) {
+    const slowest = [...list].sort((a, b) => (b.ms || 0) - (a.ms || 0)).slice(0, SLOWEST);
+    for (const record of slowest) kept.add(record);
+    for (const record of list) if (!kept.has(record)) count(event, { n: 1, total: record.ms || 0, max: record.ms || 0, slow: 1 });
+  }
+  const out = records.filter(record => record?.level !== "perf" || kept.has(record));
+  const from = summaries.at(-1) || records.at(-1);
+  if (data) out.push({ v: 1, ts: from.ts, login: from.login, device: from.device, plugin: "orbit", level: "perf", event: "perf.summary", data });
+  return out;
+}
+
+// Whether a perf record of `ms` milliseconds, ending now, spans a sleep of the device. Between two calls a sleep shows as
+// the wall clock running ahead of the monotonic one (performance.now stands still while macOS or Linux sleeps; where it
+// does not, as on Windows, nothing is detected). A caller that measured with the wall clock (Date.now) across the sleep
+// reports a duration at least as long as the sleep, from before it began: that record says nothing about the code.
+function sleepGuard(wallClock = now, ticks = () => (typeof performance !== "undefined" && performance.now ? performance.now() : NaN)) {
+  let wall = wallClock(), mono = ticks(), sleep = null;
+  return ms => {
+    const nextWall = wallClock(), nextMono = ticks(), gap = (nextWall - wall) - (nextMono - mono);
+    if (gap >= SLEEP_MS) sleep = { until: nextWall, ms: gap };
+    wall = nextWall; mono = nextMono;
+    return Boolean(sleep) && ms >= sleep.ms && nextWall - ms <= sleep.until - sleep.ms;
+  };
 }
 
 // The shared sink of an app, created by the first plugin that asks for it.
@@ -187,16 +241,18 @@ function createSink(options = {}) {
       if (flushing) return flushing;
       if (!writer || !pending.length && !summary.size && !dropped) return 0;
       flushing = (async () => {
-        const batch = pending.splice(0, settings.maxPerFlush);
-        if (pending.length) { dropped += pending.length; pending.length = 0; }
-        const time = now();
+        const time = now(), waiting = pending.splice(0);
         if (summary.size) {
           const data = {};
           for (const [event, entry] of summary) data[event] = { n: entry.n, total: Math.round(entry.total), max: Math.round(entry.max) };
           summary.clear();
-          batch.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
-            plugin: "orbit", level: "perf", event: "perf.summary", data: clean(data) });
+          waiting.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
+            plugin: "orbit", level: "perf", event: "perf.summary", data });
         }
+        // Of each event only the slowest perf records are written, so slow paths never crowd out errors.
+        const all = thin(waiting), batch = all.slice(0, settings.maxPerFlush);
+        for (const entry of batch) if (entry.event === "perf.summary") entry.data = clean(entry.data);
+        dropped += all.length - batch.length;
         if (dropped) {
           batch.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
             plugin: "orbit", level: "warn", event: "diagnostics.dropped", data: { count: dropped } });
@@ -209,7 +265,8 @@ function createSink(options = {}) {
         }
         let written = 0;
         for (const [month, text] of byMonth) {
-          try { await writer(month, text); written += text.split("\n").length - 1; }
+          // A writer may leave lines out (fileWriter) and then answers with the number it wrote.
+          try { const count = await writer(month, text); written += Number.isInteger(count) ? count : text.split("\n").length - 1; }
           catch (error) { remember({ v: 1, ts: iso(now()), plugin: "orbit", level: "warn", event: "diagnostics.write-failed", data: scrubDeep(errorFields(error), scrub) }); }
         }
         counts.written += written;
@@ -233,9 +290,10 @@ function createSink(options = {}) {
 
 // A plugin's logger. `build` is the suite build this plugin reports (Identity's `<version>+<BUILD>`, else the manifest version).
 function createLogger(app, { plugin, build } = {}) {
-  const sink = sinkOf(app), name = String(plugin || "orbit");
+  const sink = sinkOf(app), name = String(plugin || "orbit"), asleep = sleepGuard();
   sink.attach(name);
-  const push = (level, event, extra = {}) => sink.push({ plugin: name, build, level, event, ...extra });
+  // A perf record that spans a sleep of the device is not recorded at all.
+  const push = (level, event, extra = {}) => level === "perf" && asleep(Number(extra.ms) || 0) ? null : sink.push({ plugin: name, build, level, event, ...extra });
   const logger = {
     sink,
     info(event, data, { keep = false } = {}) { return push("info", event, { data, keep }); },
@@ -271,10 +329,49 @@ function createLogger(app, { plugin, build } = {}) {
 
 // The path of a device's diagnostics file for a month, relative to the store's log folder: diagnostics/<YYYY-MM>/<login>--<device>.jsonl.
 function diagnosticsFile(month, login, device) {
-  if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
+  if (!MONTH.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
   const who = String(login || "unknown").toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 39) || "unknown";
   const id = String(device || "device").replace(/[^A-Za-z0-9-]/g, "").slice(0, 36) || "device";
   return `diagnostics/${month}/${who}--${id}.jsonl`;
 }
 
-module.exports = { SINK_VERSION, LEVELS, DEFAULTS, sinkOf, createSink, createLogger, diagnosticsFile, errorFields, clean };
+
+// The writer that the store's owner gives the sink (`configure({write})`): it appends a flush's lines to this device's
+// file of a month and keeps the files bounded. `adapter` is the vault's adapter; `folder()` returns the store's
+// diagnostics place now; `check(path)` runs before a path is touched and throws when it must not be (the store is
+// moving, the path leaves the vault); `mkdir(path)` creates the parent folders of a new file. The writer
+// - thins the lines again (thin), for a sink that an earlier build of another plugin created and that is still in use;
+// - writes no perf line once the file has reached PERF_BYTES, and nothing above FILE_BYTES (the write then fails, as
+//   before), so errors and warnings keep their room for the rest of the month;
+// - once per month and session removes this device's own files of months before the KEEP_MONTHS that precede it.
+// It resolves with the number of lines written.
+function fileWriter({ adapter, folder, login, device, check = () => {}, mkdir = async () => {} }) {
+  let pruned = "";
+  const own = month => diagnosticsFile(month, login, device).slice("diagnostics/".length);
+  return async (month, text) => {
+    const root = folder(), path = `${root}/${own(month)}`;
+    await check(path);
+    const exists = await adapter.exists(path), size = exists && typeof adapter.stat === "function" ? Number((await adapter.stat(path))?.size) || 0 : 0;
+    if (size > FILE_BYTES) throw new Error("This month's diagnostics file is full.");
+    const parsed = [];
+    for (const line of String(text).split("\n")) { if (!line) continue; try { parsed.push(JSON.parse(line)); } catch { /* A line that is not JSON is not a record. */ } }
+    const records = thin(parsed).filter(record => size < PERF_BYTES || record.level !== "perf"), lines = records.map(record => `${JSON.stringify(record)}\n`).join("");
+    if (lines && exists) await adapter.append(path, lines);
+    else if (lines) { await mkdir(path); await adapter.write(path, lines); }
+    if (pruned !== month && typeof adapter.list === "function" && typeof adapter.remove === "function") {
+      pruned = month;
+      try {
+        const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 - KEEP_MONTHS, oldest = `${String(Math.floor(index / 12)).padStart(4, "0")}-${String(index % 12 + 1).padStart(2, "0")}`;
+        for (const sub of (await adapter.list(root)).folders || []) {
+          const name = sub.slice(sub.lastIndexOf("/") + 1), old = `${root}/${name}/${own(month).slice(month.length + 1)}`;
+          if (!MONTH.test(name) || name >= oldest) continue;
+          await check(old);
+          if (await adapter.exists(old)) await adapter.remove(old);
+        }
+      } catch { /* Old files are removed with a later month's first write. */ }
+    }
+    return records.length;
+  };
+}
+
+module.exports = { SINK_VERSION, LEVELS, DEFAULTS, sinkOf, createSink, createLogger, diagnosticsFile, errorFields, clean, thin, sleepGuard, fileWriter, FILE_BYTES, PERF_BYTES, KEEP_MONTHS };

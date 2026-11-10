@@ -31,20 +31,23 @@ const PLACE_INFO = Object.freeze({
   purged: ["json", 1, "Identity (purge), removed by restore", "kept while the deletion holds", "Content-free deletion receipts <uuid>.json."],
   flags: ["json", 1, "Identity (archive, tiebreak)", "kept while the flag holds", "Content-free record flags <uuid>.json."],
   admin: ["json", 1, "Identity, when an admin writes in an owner's name", "kept", "Admin receipts <event-id>.json in month folders."],
-  documents: ["json", 1, "Identity (document lifecycle)", "kept", "Content-free document lifecycle records <id>.json in month folders: deletions, restorations, inferred moves."],
+  documents: ["json", 1, "Identity (document lifecycle)", "kept", "Content-free document lifecycle records <id>.json in month folders. From 0.1.0-dev.5 only the move of a deleted page whose orbit_document_id lives on in another page; earlier builds also wrote every deletion, restoration and move of an identical file, which every device derives from Git."],
   accounts: ["json", 1, "each device of the account, its own file", "entries expire by namespace (30-180 days)", "Account state <login>/<namespace>--<device>.json: read marks, archive, snoozes, receipts, open tabs."],
   devices: ["json", 1, "Identity, one file per device", "rewritten when the device's build changes", "Device readiness records <login>--<device>.json: login, device, build, decision format, time."],
   anchors: ["json", 1, "Comments, one file per device and topic", "removed by the device that owns it", "Anchor hints <topic>--<login>--<device>.json: where a comment's passage moved."],
   index: ["json", 1, "Identity of builds before 0.1.0 only", "no longer written from 0.1.0 (the snapshot is device-local)", "Observed source snapshots <login>.json of builds before 0.1.0: {schema, observer, observedAt, scope, items, archived?}."],
   conflicts: ["json", 1, "Orbit Sync (merge), removed by resolving", "kept until resolved", "Sync conflict records <uuid>.json: the other side of a passage both members changed."],
   reports: ["md", 0, "agents", "kept", "Agent run reports."],
-  diagnostics: ["jsonl", 1, "Identity on each device, appended (diagnostics.js)", "one file per device and month; never rewritten", "Diagnostics <YYYY-MM>/<login>--<device>.jsonl: one JSON object per line {v, ts, login, device, plugin, build, level (error|warn|perf|info), event, ms?, data?}; no note text, tokens or e-mail addresses."],
+  diagnostics: ["jsonl", 1, "Identity on each device, appended (diagnostics.js)", "one file per device and month, appended; the device removes its own files of months that ended more than three months ago", "Diagnostics <YYYY-MM>/<login>--<device>.jsonl: one JSON object per line {v, ts, login, device, plugin, build, level (error|warn|perf|info), event, ms?, data?}; per flush the three slowest perf records of an event, the rest counted in perf.summary; no note text, tokens or e-mail addresses."],
   catalog: ["json", CATALOG_SCHEMA, "Identity on the maintainers' devices, when it differs", "rewritten when the catalog changes", "This map of the store."],
+  explorer: ["jsonl", 1, "Orbit Split View on each device, appended", "one file per device and month", "Orbit Split View's change history <YYYY-MM>/<device>.jsonl: one JSON object per line for a change of the shared sections, order or rules."],
+  boards: ["jsonl", 1, "Board on each device, its own file", "rewritten by the device that owns it", "Whiteboard positions default/<login>--<device>.jsonl: one JSON Lines file per device; a device rewrites only its own."],
 });
 // Device-local files that agents may meet on a member's machine (never in Git): <config>/plugins/<id>/...
 const LOCAL = Object.freeze([
   { path: "<config>/plugins/orbit-identity/index/<login>.json", format: "json", schema: 1, holds: "This device's index snapshot (history baseline) of an observer, from 0.1.0: {schema, observer, observedAt, scope, items, archived?}." },
   { path: "<config>/plugins/orbit-identity/history-entries.json", format: "json", schema: 1, holds: "This device's cache of history record entries, from 0.1.0: {schema, entries: {<file>: [id, at, action, items, taskId, observedBy]}}; rebuilt from the files when missing." },
+  { path: "<config>/plugins/orbit-identity/journal-cache/<name>.json", format: "json", schema: 1, holds: "This device's cache of parsed journal files, from 0.1.0-dev.5, one file per store folder (a month of events is <YYYY-MM>.json; also purged, flags, packs, admin-<YYYY-MM>): {schema, folder, entries: {<file>: [size, mtime, value]}}; holds what the journal's files hold (comment text included), never shared; rebuilt from the files when missing." },
 ]);
 
 // The catalog for a layout: { schema, layout, root, places: [...], local: [...] }.

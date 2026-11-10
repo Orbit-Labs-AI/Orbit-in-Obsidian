@@ -49,7 +49,9 @@ test("task lifecycle writes immutable events and defensive snapshots", async () 
   await journal.mutate("task", id, { status: "done" });
   assert.equal(journal.get("task", id).values.status, "done"); assert.equal(adapter.files.size, 2);
   assert.equal(adapter.files.get(initial[0][0]), initial[0][1]);
-  first.values.title = "tampered"; assert.equal(journal.get("task", id).values.title, "Ship feature");
+  // Copies for callers are shared and frozen (0.1.0-dev.5): a caller cannot change what another caller reads.
+  assert.throws(() => { first.values.title = "tampered"; }, TypeError); assert.equal(journal.get("task", id).values.title, "Ship feature");
+  assert.equal(journal.get("task", id), journal.list("task")[0]);
 });
 test("serialized writes preserve both independent changes", async () => {
   const { journal } = setup(); const id = newId(); await journal.mutate("task", id, task());
