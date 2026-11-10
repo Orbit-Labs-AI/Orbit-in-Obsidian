@@ -19,6 +19,8 @@ export default {
     // Identity writes a new Human note's properties (dates, Author) when it is created, so the pulled note is maint's text
     // below that front matter, the same in Obsidian's vault and on disk.
     const body = note => typeof note === 'string' ? note.replace(/^---\n[\s\S]*?\n---\n/, '') : null;
+    // The cycle ends when Git has written the file; Obsidian lists it a moment later, when its file watcher reports it.
+    await bob.waitFor(rel => Boolean(window.app.vault.getAbstractFileByPath(rel)), [rel], { timeout: 15000, label: 'the pulled note in Obsidian\'s index' }).catch(() => null);
     const inVault = await readNote(bob, rel), onDisk = await readDisk(ctx.device('bob1'), rel);
     ctx.check('bob1 vault has the note with the same text', body(inVault) === text && inVault === onDisk, inVault === onDisk ? '' : { inVault, onDisk });
     const commit = (await log(ctx.device('bob1'), 'HEAD', 200)).find(c => c.subject.startsWith('docs(sync):') && c.email === 'maint@users.noreply.github.com');

@@ -1,0 +1,437 @@
+"use strict";
+// Orbit Projects (0.0.1): binds project folders of the team vault to GitHub repositories. Members see the repository's
+// issues and pull requests in the project's view, review with their own GitHub account and publish final pages as pull
+// requests. Nothing read from GitHub is written into the vault: lists and items live in this device's cache
+// (<config>/plugins/orbit-projects/cache.json), so a private repository's titles never reach members without access and
+// no fetch becomes a commit. The plugin writes only <Tools>/obsidian/projects.json (maintainers), `orbit_published` on a
+// page that was published, and its own folder.
+const { Plugin, Notice, Modal, TFile, TFolder, requestUrl } = require("obsidian");
+const { t, configureI18n } = require("../../orbit-collab-core/i18n");
+const { createLogger } = require("../../orbit-collab-core/diagnostics");
+const { teamConfigPath, rootNames, agentFolderOf, TEAM_CONFIG } = require("../../orbit-collab-core/vault-paths");
+const bindings = require("./bindings");
+const { createCache, summary, parseItemUrl, reviewState, checksState, normalizeBase } = require("./github");
+const { createConnection, openConnectDialog } = require("./auth");
+const { settingsFrom, addSettingsTab } = require("./settings");
+const { VIEW_TYPE, ProjectsView } = require("./workspace-view");
+const publish = require("./publish");
+
+const CACHE_FILE = "cache.json";
+const SAVE_MS = 30 * 1000;
+const CARD_MS = 60 * 60 * 1000;
+const BINDINGS_DELAY = 300;
+// Review state and checks of the rows on screen are loaded this many at a time.
+const EXTRAS_AT_ONCE = 4;
+const isBindingsFile = path => typeof path === "string" && agentFolderOf(path) === "tools" && path.slice(path.indexOf("/") + 1) === `${TEAM_CONFIG}/${bindings.FILE}`;
+const errorCode = error => (typeof error?.code === "string" ? error.code : error?.name || "error");
+
+// One question before a post to GitHub. Resolves true when confirmed.
+function confirmDialog(app, text, action) {
+  return new Promise(resolve => {
+    let answered = false;
+    class ConfirmModal extends Modal {
+      onOpen() {
+        this.modalEl.classList.add("orbit-ui-modal", "mod-narrow");
+        this.contentEl.createEl("p", { text });
+        const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
+        footer.createEl("button", { cls: "orbit-ui-btn", text: t("Cancel") }).addEventListener("click", () => this.close());
+        const ok = footer.createEl("button", { cls: "orbit-ui-btn mod-primary", text: action });
+        ok.addEventListener("click", () => { answered = true; this.close(); });
+        window.setTimeout(() => ok.focus(), 0);
+      }
+      onClose() { this.contentEl.empty(); resolve(answered); }
+    }
+    new ConfirmModal(app).open();
+  });
+}
+
+class OrbitProjectsPlugin extends Plugin {
+  async onload() {
+    this.active = true;
+    this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-projects", build: this.manifest?.version });
+    configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
+    this.settings = settingsFrom(null);
+    try { this.settings = settingsFrom(await this.loadData()); } catch { /* Unreadable local data keeps the defaults. */ }
+    if (!this.active) return;
+    this.projectsMap = {}; this.bindingsProblem = null; this.lists = new Map(); this.extras = new Map(); this.cardTimes = new Map();
+    this.cache = null; this.index = null;
+    // Orbit Sync's Git (a device setting it keeps) answers `git credential fill` the same way the vault's sync does.
+    this.connection = createConnection(this.app, { gitBinary: () => this.app.plugins?.plugins?.["orbit-sync"]?.local?.gitBinary || "", cwd: () => this.app.vault.adapter?.getBasePath?.() });
+    this.http = ({ url, method, headers, body }) => Promise.resolve(requestUrl({ url, method, headers, body, throw: false })).then(answer => ({ status: answer.status, headers: answer.headers || {}, text: answer.text }));
+    this.registerView(VIEW_TYPE, leaf => new ProjectsView(leaf, this));
+    this.addCommand({ id: "open", name: t("Open projects"), callback: () => { void this.run(() => this.open()); } });
+    this.addCommand({ id: "connect", name: t("Connect GitHub…"), callback: () => this.openConnect() });
+    this.addCommand({ id: "clear-cache", name: t("Clear the GitHub cache"), callback: () => { void this.run(async () => { await this.clearCache(); new Notice(t("The GitHub cache is cleared.")); }); } });
+    this.addCommand({ id: "publish", name: t("Publish to the repository…"), checkCallback: checking => {
+      const file = this.app.workspace.getActiveFile();
+      if (!(file instanceof TFile) || file.extension !== "md" || !this.projectOf(file.path)) return false;
+      if (!checking) void this.run(() => publish.openPublishDialog(this, file));
+      return true;
+    } });
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
+      if (!this.active || !(file instanceof TFile) || file.extension !== "md" || !this.projectOf(file.path)) return;
+      menu.addItem(item => item.setTitle(t("Publish to the repository…")).setIcon("upload").onClick(() => { void this.run(() => publish.openPublishDialog(this, file)); }));
+    }));
+    // The bindings file arrives through the sync or changes on this device: read it again once the burst settles.
+    const touched = (file, oldPath) => {
+      if (isBindingsFile(file?.path) || isBindingsFile(oldPath)) { clearTimeout(this.bindingsTimer); this.bindingsTimer = setTimeout(() => { void this.loadBindings(); }, BINDINGS_DELAY); }
+    };
+    for (const name of ["create", "modify", "delete"]) this.registerEvent(this.app.vault.on(name, file => touched(file)));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => { touched(file, oldPath); if (file instanceof TFolder) void this.folderMoved(oldPath, file.path); }));
+    this.settingsTab = addSettingsTab(this);
+    this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => { if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display(); }));
+    this.api = Object.freeze({ version: 1,
+      projects: () => this.projects(),
+      projectOf: path => this.projectOf(path),
+      connected: () => this.connected(),
+      open: options => this.open(options),
+      // Cards: the device cache's answer for an issue or pull request address, never a request.
+      lookup: url => this.lookup(url),
+      // Cards: one authenticated request per address and hour while connected; null otherwise or on any failure.
+      fetchCard: url => this.fetchCard(url),
+      request: input => this.agentRequest(input) });
+    this.app.workspace.onLayoutReady(() => {
+      if (!this.active) return;
+      void this.loadBindings();
+      // The cache answers Cards' lookups; reading this device's file sends nothing.
+      if (this.settings.source) void this.ensureCache();
+    });
+  }
+
+  // ----- Identity -----
+  identity() { const api = this.app.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; }
+  actor() { try { return this.identity()?.getActor?.() || ""; } catch { return ""; } }
+  isMaintainer() { try { const actor = this.actor(); return Boolean(actor && this.identity()?.isAdmin?.(actor) === true); } catch { return false; } }
+
+  // ----- Bindings -----
+  bindingsPath() { return teamConfigPath(rootNames(this.app), bindings.FILE); }
+  async loadBindings() {
+    if (!this.active) return;
+    const path = this.bindingsPath(), adapter = this.app.vault.adapter;
+    let text = null;
+    try { if (await adapter.exists(path)) text = await adapter.read(path); } catch { text = null; }
+    const { projects, problem } = bindings.parse(text);
+    if (!this.active) return;
+    if (problem && problem !== this.bindingsProblem) this.logger.warn("projects.invalid", { path, reason: problem });
+    const same = JSON.stringify(projects) === JSON.stringify(this.projectsMap) && problem === this.bindingsProblem;
+    this.projectsMap = projects; this.bindingsProblem = problem;
+    if (!same) { this.changed(); if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display(); }
+  }
+  projects() {
+    return Object.entries(this.projectsMap).map(([id, project]) => ({ id, ...project, docs: project.docs || bindings.DEFAULT_DOCS,
+      broken: !(this.app.vault.getAbstractFileByPath(project.folder) instanceof TFolder) }));
+  }
+  projectOf(path) { return bindings.projectOf(this.projectsMap, path); }
+  project(id) { const project = this.projectsMap[id]; return project ? { id, ...project, docs: project.docs || bindings.DEFAULT_DOCS } : null; }
+  // Writes the whole set (maintainers only), in the file's canonical text.
+  async setProjects(projects) {
+    if (!this.isMaintainer()) throw new Error(t("Only maintainers bind project folders."));
+    const text = bindings.serialize({ projects }), path = this.bindingsPath(), vault = this.app.vault;
+    const file = vault.getAbstractFileByPath(path);
+    if (file instanceof TFile) { if (await vault.read(file) !== text) await vault.modify(file, text); }
+    else {
+      const folder = path.slice(0, path.lastIndexOf("/"));
+      if (!vault.getAbstractFileByPath(folder)) await vault.createFolder(folder).catch(() => {});
+      await vault.create(path, text);
+    }
+    await this.loadBindings();
+    return this.projects();
+  }
+  // A maintainer's device follows a bound folder that was renamed or moved.
+  async folderMoved(from, to) {
+    if (!this.active || !this.isMaintainer()) return;
+    const next = bindings.renameFolder(this.projectsMap, from, to);
+    if (!next) return;
+    try { await this.setProjects(next); } catch (error) { this.logger.warn("projects.invalid", { path: to, reason: error?.message || "rename" }); }
+  }
+
+  // ----- Settings -----
+  async updateSettings(patch) {
+    const before = this.settings;
+    this.settings = settingsFrom({ ...this.settings, ...patch });
+    if (before.apiBase !== this.settings.apiBase) { this.lists.clear(); this.extras.clear(); this.changed(); }
+    this.saving = (this.saving || Promise.resolve()).then(() => (this.active ? this.saveData(this.settings) : undefined)).catch(() => {
+      if (this.active) new Notice(t("Orbit Projects settings were not saved."));
+    });
+    return this.saving;
+  }
+  // Orbit Sync rewrote data.json with the team's apiBase: it applies at once.
+  async onExternalSettingsChange() {
+    if (!this.active) return;
+    let next;
+    try { next = settingsFrom(await this.loadData()); } catch { return; }
+    if (!this.active || JSON.stringify(next) === JSON.stringify(this.settings)) return;
+    const moved = next.apiBase !== this.settings.apiBase;
+    this.settings = next;
+    if (moved) { this.lists.clear(); this.extras.clear(); }
+    this.changed();
+    if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
+  }
+
+  // ----- Connection -----
+  connected() { return Boolean(this.settings.source) && this.connection.usable(this.settings.source, this.settings.apiBase); }
+  openConnect() {
+    openConnectDialog(this.app, { apiBase: this.settings.apiBase, onConnect: choice => this.connect(choice) });
+  }
+  // What the Connect dialog calls with the member's choice: { source, token } (token only for "token"). Returns
+  // { login, kept }; throws with both logins when the account is not the member's.
+  async connect({ source, token } = {}) {
+    const actor = this.actor();
+    if (!actor) throw new Error(t("Enable Orbit Identity first: it says who you are in the vault."));
+    const result = await this.connection.connect({ source, token, apiBase: this.settings.apiBase, actor, request: this.http });
+    this.lists.clear(); this.extras.clear();
+    await this.updateSettings({ source });
+    await this.ensureCache();
+    this.changed();
+    if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
+    return result;
+  }
+  async disconnect() {
+    this.connection.disconnect(); this.lists.clear(); this.extras.clear();
+    await this.updateSettings({ source: "" });
+    this.changed();
+  }
+  // A client with the member's token after the session's viewer check, or null while not connected. `force` retries a
+  // connection that failed a moment ago (the refresh button).
+  async client({ force = false } = {}) {
+    if (!this.active || !this.settings.source) return null;
+    await this.ensureCache();
+    const before = this.connection.state().connected;
+    const login = await this.connection.restore({ source: this.settings.source, apiBase: this.settings.apiBase, actor: this.actor(), request: this.http, force });
+    if (before !== Boolean(login)) this.changed();
+    return login ? this.connection.client({ request: this.http, cache: this.cache }) : null;
+  }
+
+  // ----- Cache -----
+  cachePath() { return `${this.manifest.dir}/${CACHE_FILE}`; }
+  async ensureCache() {
+    if (this.cache) return this.cache;
+    this.cacheLoading ||= (async () => {
+      let entries = null;
+      try { const adapter = this.app.vault.adapter, path = this.cachePath(); if (await adapter.exists(path)) entries = JSON.parse(await adapter.read(path))?.entries || null; } catch { entries = null; }
+      this.cache ||= createCache(entries, () => this.cacheChanged());
+      return this.cache;
+    })();
+    return this.cacheLoading;
+  }
+  // At most one write every 30 seconds, and one on unload.
+  cacheChanged() {
+    this.index = null; this.cacheDirty = true;
+    if (this.saveTimer || !this.active) return;
+    this.saveTimer = setTimeout(() => { this.saveTimer = null; void this.saveCache(); }, SAVE_MS);
+  }
+  async saveCache() {
+    if (!this.cache || !this.cacheDirty) return;
+    this.cacheDirty = false;
+    try { await this.app.vault.adapter.write(this.cachePath(), JSON.stringify({ schema: 1, entries: this.cache.toJSON() })); }
+    catch (error) { this.logger.warn("projects.cache-failed", { code: errorCode(error) }); }
+  }
+  async clearCache() {
+    this.cache?.clear(); this.cacheDirty = false; clearTimeout(this.saveTimer); this.saveTimer = null;
+    this.lists.clear(); this.extras.clear(); this.cardTimes.clear(); this.index = null;
+    try { const adapter = this.app.vault.adapter; if (await adapter.exists(this.cachePath())) await adapter.remove(this.cachePath()); } catch { /* Nothing to remove. */ }
+    this.changed();
+  }
+  // Summaries of every item in the cache by "owner/name#number" (lowercase), built once per cache change.
+  summaries() {
+    if (this.index) return this.index;
+    const index = new Map();
+    const add = item => {
+      const at = parseItemUrl(item?.html_url), found = at && summary(item, at.repo);
+      if (!found) return;
+      const key = `${at.repo.toLowerCase()}#${found.number}`, old = index.get(key);
+      if (!old || found.updated >= old.updated) index.set(key, found);
+    };
+    for (const [, entry] of this.cache?.entries() || []) {
+      if (Array.isArray(entry.body)) entry.body.forEach(add);
+      else if (entry.body && typeof entry.body === "object") add(entry.body);
+    }
+    return (this.index = index);
+  }
+  lookup(url) {
+    const at = parseItemUrl(url);
+    return at && this.cache ? this.summaries().get(`${at.repo.toLowerCase()}#${at.number}`) || null : null;
+  }
+  async fetchCard(url) {
+    const at = parseItemUrl(url);
+    if (!at || !this.connected()) return null;
+    const key = `${at.repo.toLowerCase()}#${at.number}`;
+    if (Date.now() - (this.cardTimes.get(key) || 0) < CARD_MS) return this.lookup(url);
+    this.cardTimes.set(key, Date.now());
+    try {
+      const client = await this.client();
+      if (!client) return null;
+      return summary(await client.issue(at.repo, at.number), at.repo);
+    } catch (error) { this.logger.warn("projects.fetch-failed", { code: errorCode(error) }); return null; }
+  }
+
+  // ----- Lists and items -----
+  // { items, at, error } of one list; a refresh that changes nothing keeps the old object, so views redraw nothing.
+  listOf(project, kind, state) { return this.lists.get(`${project.repo}|${kind}|${state}`) || null; }
+  async loadList(project, kind, state, { force = false } = {}) {
+    const key = `${project.repo}|${kind}|${state}`, old = this.lists.get(key);
+    const client = await this.client({ force });
+    if (!client) return old || null;
+    const span = this.logger.span("projects.fetch", { kind, state });
+    try {
+      const items = kind === "pulls" ? await client.pulls(project.repo, { state }) : await client.issues(project.repo, { state });
+      span.end({ count: items.length });
+      const digest = JSON.stringify(items.map(item => [item.number, item.updated_at, item.state, item.title]));
+      if (old && !old.error && old.digest === digest) { old.at = Date.now(); return old; }
+      const entry = { items, at: Date.now(), error: null, digest };
+      this.lists.set(key, entry);
+      this.changed();
+      return entry;
+    } catch (error) {
+      span.end({ failed: errorCode(error) });
+      this.logger.warn("projects.fetch-failed", { code: errorCode(error) });
+      const entry = { items: old?.items || [], at: old?.at || 0, error, digest: old?.digest || "" };
+      this.lists.set(key, entry);
+      return entry;
+    }
+  }
+  // { review, checks } of a pull request row on screen, loaded once per version of the pull request.
+  pullExtras(project, pull) {
+    const key = `${project.repo}#${pull.number}@${pull.updated_at}`;
+    if (!this.extras.has(key)) {
+      const run = async () => {
+        const client = await this.client();
+        if (!client) return { review: null, checks: null };
+        const [reviews, checks] = await Promise.all([client.reviews(project.repo, pull.number).catch(() => []), pull.head?.sha ? client.checks(project.repo, pull.head.sha).catch(() => null) : null]);
+        return { review: reviewState(reviews), checks: checksState(checks) };
+      };
+      this.extras.set(key, this.queue(run));
+    }
+    return this.extras.get(key);
+  }
+  // A small queue so that a page of rows loads its extras a few at a time.
+  queue(work) {
+    this.waiting ||= []; this.running ||= 0;
+    return new Promise((resolve, reject) => {
+      this.waiting.push({ work, resolve, reject });
+      const next = () => {
+        while (this.running < EXTRAS_AT_ONCE && this.waiting.length) {
+          const job = this.waiting.shift(); this.running++;
+          job.work().then(job.resolve, job.reject).finally(() => { this.running--; next(); });
+        }
+      };
+      next();
+    });
+  }
+  // Everything the detail shows: { item, pull, comments, reviews, files, checks } (pull request fields only for one).
+  async loadItem(project, number) {
+    const client = await this.client();
+    if (!client) throw new Error(t("Connect GitHub first."));
+    const span = this.logger.span("projects.fetch", { kind: "item" });
+    try {
+      const item = await client.issue(project.repo, number), isPull = Boolean(item?.pull_request);
+      const [comments, pull, reviews, files] = await Promise.all([client.comments(project.repo, number),
+        isPull ? client.pull(project.repo, number) : null, isPull ? client.reviews(project.repo, number) : [], isPull ? client.files(project.repo, number) : []]);
+      const checks = pull?.head?.sha ? await client.checks(project.repo, pull.head.sha).catch(() => null) : null;
+      span.end({ comments: comments.length, files: files.length });
+      return { item, pull, comments, reviews, files, checks: Array.isArray(checks?.check_runs) ? checks.check_runs : [] };
+    } catch (error) {
+      span.end({ failed: errorCode(error) });
+      this.logger.warn("projects.fetch-failed", { code: errorCode(error) });
+      throw error;
+    }
+  }
+  // What the composer calls after the member confirmed: action "comment", "approve" or "changes". Approve and Request
+  // changes only for an open pull request that is not the member's own.
+  async postToGitHub(project, number, { action, body = "" }) {
+    const client = await this.client();
+    if (!client) throw new Error(t("Connect GitHub first."));
+    const text = String(body || "").trim(), viewer = this.connection.state().login;
+    if (action === "comment") {
+      if (!text) throw new Error(t("Write a comment first."));
+      await client.addComment(project.repo, number, text);
+    } else if (action === "approve" || action === "changes") {
+      const pull = await client.pull(project.repo, number);
+      if (pull?.state !== "open" || pull?.user?.login?.toLowerCase() === viewer.toLowerCase()) throw new Error(t("Only an open pull request by someone else can be reviewed here."));
+      if (action === "changes" && !text) throw new Error(t("Say what should change."));
+      await client.review(project.repo, number, { event: action === "approve" ? "APPROVE" : "REQUEST_CHANGES", body: text });
+    } else throw new Error(t("Unknown action."));
+    // The lists show the new state at their next load.
+    for (const [key, entry] of this.lists) if (key.startsWith(`${project.repo}|`)) entry.digest = "";
+    this.changed();
+  }
+  // Composer: one question, then the post.
+  async confirmPost(project, number, choice) {
+    const login = this.connection.state().login || "?";
+    const label = { comment: t("Comment"), approve: t("Approve"), changes: t("Request changes") }[choice.action];
+    if (!(await confirmDialog(this.app, t("Post to GitHub as @{login}?", { login }), label))) return false;
+    await this.postToGitHub(project, number, choice);
+    return true;
+  }
+  // What the publish dialog calls with the confirmed values: { target, pull } (see publish.js publishPage).
+  async publishPage(path, choices) {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile)) throw new Error(t("Only Markdown pages can be published."));
+    const result = await publish.publishPage(this, file, choices);
+    this.changed();
+    return result;
+  }
+  // Row action: a Board task for the item, in the project, with the item's address in its description.
+  async createTask(project, item) {
+    const identity = this.identity();
+    if (typeof identity?.request !== "function") throw new Error(t("Enable Orbit Identity first: it says who you are in the vault."));
+    await identity.request({ operation: "task.create", values: { title: `${item.title} (#${item.number})`.slice(0, 1024), description: String(item.html_url || ""), project: project.name } });
+    new Notice(t("Task created."));
+  }
+
+  // ----- Views -----
+  async open({ project, repo, number } = {}) {
+    if (!this.active) return null;
+    const target = (project && this.project(project)) || (repo && this.projects().find(item => item.repo.toLowerCase() === String(repo).toLowerCase())) || null;
+    let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
+    if (!leaf) {
+      leaf = this.settings.openIn === "right" ? this.app.workspace.getRightLeaf(false) : this.app.workspace.getLeaf("tab");
+      if (!leaf) throw new Error(t("The right sidebar is unavailable."));
+      await leaf.setViewState({ type: VIEW_TYPE, active: true });
+    }
+    await this.app.workspace.revealLeaf(leaf);
+    if (typeof leaf.loadIfDeferred === "function") await leaf.loadIfDeferred();
+    const view = leaf.view;
+    if (view instanceof ProjectsView) view.show({ project: target?.id, number: Number.isInteger(number) ? number : null });
+    return view instanceof ProjectsView ? view : null;
+  }
+  views() { return this.app.workspace.getLeavesOfType(VIEW_TYPE).map(leaf => leaf.view).filter(view => view instanceof ProjectsView); }
+  rememberProject(id) { if (id && id !== this.settings.lastProject) void this.updateSettings({ lastProject: id }); }
+  frontmatterOf(file) { return this.app.metadataCache.getFileCache(file)?.frontmatter || {}; }
+  // The bindings, the connection or the cached lists changed.
+  changed() { if (this.active) this.app.workspace.trigger("orbit-projects:changed"); }
+  async run(work) {
+    try { return await work(); } catch (error) { new Notice(error?.message || String(error)); return null; }
+  }
+
+  // ----- Agent requests (routed here by the bridge for projects.*) -----
+  async agentRequest(input) {
+    if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
+    const allowed = { "projects.list": ["operation"], "projects.set": ["operation", "projects"], "projects.status": ["operation"] }[input.operation];
+    if (!allowed) throw new Error("Unknown Orbit Projects operation. Use projects.list, projects.set or projects.status.");
+    const unknown = Object.keys(input).filter(key => !allowed.includes(key));
+    if (unknown.length) throw new Error(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`);
+    if (input.operation === "projects.list") return { projects: this.projects(), problem: this.bindingsProblem };
+    if (input.operation === "projects.set") return { projects: await this.setProjects(input.projects) };
+    const state = this.connection.state(), counts = {};
+    for (const project of this.projects()) {
+      const count = kind => { const list = this.listOf(project, kind, "open"); return list ? list.items.length : null; };
+      counts[project.id] = { pulls: count("pulls"), issues: count("issues") };
+    }
+    const oldest = this.cache?.oldest() || 0;
+    return { source: this.settings.source || null, connected: state.connected, login: state.login || null, apiBase: normalizeBase(this.settings.apiBase),
+      cache: { entries: this.cache?.size || 0, bytes: this.cache?.bytes || 0, ageMs: oldest ? Date.now() - oldest : null }, counts };
+  }
+
+  onunload() {
+    this.active = false; this.api = undefined;
+    clearTimeout(this.bindingsTimer); clearTimeout(this.saveTimer); this.saveTimer = null;
+    void this.saveCache();
+    void this.logger?.dispose().catch(() => {});
+    this.waiting = [];
+    // The view's leaves stay where they are: Obsidian opens them again when the plugin loads again (an update through
+    // Orbit Sync), so an update does not close the view.
+    this.app.workspace.trigger("orbit-projects:changed");
+  }
+}
+module.exports = OrbitProjectsPlugin;

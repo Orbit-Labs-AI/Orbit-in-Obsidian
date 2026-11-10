@@ -160,6 +160,8 @@ export function defaultSyncJson() {
       'orbit-diagrams': { policy: 'shared' },
       // The post cache, its size and its refresh interval stay on each device (TeamHub's policy since Orbit Collab 0.0.7).
       'orbit-tweet-card': { policy: 'shared', local: ['cache', 'settings.cacheSize', 'settings.refreshHours'] },
+      // Orbit Projects (0.1.0): the API base is the team's; how a device connects and what it last showed stay local.
+      'orbit-projects': { policy: 'shared', local: ['source', 'openIn', 'lastProject'] },
       'orbit-sync': { policy: 'local' },
     },
     startup: [{ view: 'orbit-notify-inbox', place: 'right' }],

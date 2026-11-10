@@ -1,0 +1,17 @@
+{
+  "name": "@orbit-labs-ai/orbit-projects",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Binds project folders of the team vault to GitHub repositories: issues and pull requests in Obsidian, reviews with the member's own GitHub account, and pages published as pull requests.",
+  "main": "main.js",
+  "type": "commonjs",
+  "license": "MIT",
+  "author": "Orbit Labs",
+  "repository": { "type": "git", "url": "https://github.com/Orbit-Labs-AI/Orbit-Tools.git", "directory": "Obsidian/orbit-projects" },
+  "keywords": ["obsidian", "github", "pull-requests", "collaboration"],
+  "engines": { "node": ">=22.19.0" },
+  "scripts": {
+    "build": "node ../orbit-collab-core/build.mjs",
+    "check": "node --check src/plugin.js && node --check src/settings.js && node --check src/github.js && node --check src/auth.js && node --check src/bindings.js && node --check src/safe-html.js && node --check src/workspace-view.js && node --check src/detail-view.js && node --check src/publish.js && bash -n install.sh"
+  }
+}

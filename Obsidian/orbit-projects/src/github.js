@@ -1,0 +1,249 @@
+"use strict";
+// A small GitHub REST client (Orbit Projects 0.0.1). Pure (no Obsidian): the caller passes `request({ url, method, headers, body })`
+// → `{ status, headers, text }` (Obsidian's requestUrl in the plugin, fetch in Node checks), so this module never imports
+// Obsidian and never decides where a token comes from.
+//
+// Rules that keep a token safe: every URL is built here from the API base and checked against its origin before it is
+// sent, pagination follows a `Link` only on that origin, a base that is not https: is refused unless it is a loopback test
+// server, and an error carries a code and a fixed message, never a header, a URL with credentials or the token.
+// GET answers are kept in a cache by URL with their ETag; the next GET sends If-None-Match, and a 304 answers from the
+// cache (it does not count against GitHub's rate limit).
+const { t } = require("../../orbit-collab-core/i18n");
+
+const DEFAULT_BASE = "https://api.github.com";
+const API_VERSION = "2022-11-28";
+const JSON_TYPE = "application/vnd.github+json";
+// Items and comments with `body_html`: GitHub's own rendering, which safe-html.js reduces to an allow-list.
+const FULL_TYPE = "application/vnd.github.full+json";
+const PAGE_SIZE = 100, MAX_PAGES = 5;
+const CACHE_ENTRIES = 300, CACHE_BYTES = 3 * 1024 * 1024;
+const LOOPBACK = new Set(["127.0.0.1", "localhost"]);
+
+class GitHubError extends Error {
+  // code: auth (401), rate (no quota left; `reset` in ms), access (403 or 404), invalid (422 or a request this client
+  // refuses to send), offline (no answer), failed (any other status).
+  constructor(code, status = 0, reset = 0) {
+    super(t({ auth: "GitHub did not accept the token.", rate: "GitHub's rate limit is reached.", access: "The repository is private or does not exist for this account.",
+      invalid: "GitHub refused the request.", offline: "GitHub could not be reached.", failed: "GitHub answered with an error." }[code] || "GitHub answered with an error."));
+    this.name = "GitHubError"; this.code = code; this.status = status; if (reset) this.reset = reset;
+  }
+}
+
+// The API base without a trailing slash, or null when it may not be used: https:, or http: on a loopback host, with no
+// credentials, query or fragment.
+function normalizeBase(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  let url;
+  try { url = new URL(value.trim()); } catch { return null; }
+  if (url.username || url.password || url.search || url.hash) return null;
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) return null;
+  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+}
+const isGitHubCom = base => normalizeBase(base) === DEFAULT_BASE;
+
+// "owner/name" → ["owner", "name"], or throws. Each part is encoded where it enters a path.
+function splitRepo(repo) {
+  const match = /^([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})$/.exec(String(repo || ""));
+  if (!match || /^\.{1,2}$/.test(match[2])) throw new GitHubError("invalid");
+  return [match[1], match[2]];
+}
+// A path inside the repository (a branch name or a file) with each segment encoded and its slashes kept.
+const encodePath = path => String(path).split("/").map(encodeURIComponent).join("/");
+const lower = headers => { const out = {}; for (const [key, value] of Object.entries(headers || {})) out[key.toLowerCase()] = String(value); return out; };
+function nextLink(header) {
+  for (const part of String(header || "").split(",")) {
+    const match = /<([^>]+)>\s*;\s*rel="([^"]+)"/.exec(part.trim());
+    if (match && match[2].split(/\s+/).includes("next")) return match[1];
+  }
+  return null;
+}
+function utf8Base64(text) {
+  if (typeof Buffer === "function") return Buffer.from(text, "utf8").toString("base64");
+  let binary = "";
+  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+function base64Utf8(data) {
+  const clean = String(data || "").replace(/\s+/g, "");
+  if (typeof Buffer === "function") return Buffer.from(clean, "base64").toString("utf8");
+  return new TextDecoder().decode(Uint8Array.from(atob(clean), char => char.charCodeAt(0)));
+}
+
+// The ETag cache: { etag, body, at } by request key, at most CACHE_ENTRIES entries and CACHE_BYTES of JSON, the oldest
+// dropped first. `entries` restores a saved cache (toJSON's value). `onChange` runs after each change (the plugin saves
+// the cache from it at most every 30 seconds).
+function createCache(entries = null, onChange = null) {
+  const map = new Map();
+  let bytes = 0;
+  const sizeOf = entry => JSON.stringify(entry).length;
+  const drop = key => { const entry = map.get(key); if (entry) { bytes -= entry.size; map.delete(key); } };
+  const put = (key, value) => {
+    drop(key);
+    const entry = { etag: String(value.etag || ""), body: value.body, at: Number(value.at) || Date.now() };
+    const size = sizeOf(entry) + key.length;
+    if (size > CACHE_BYTES) return false;
+    map.set(key, { ...entry, size }); bytes += size;
+    while (map.size > CACHE_ENTRIES || bytes > CACHE_BYTES) drop(map.keys().next().value);
+    return true;
+  };
+  if (entries && typeof entries === "object" && !Array.isArray(entries)) {
+    // Oldest first, so the size limits drop the oldest saved entries.
+    const saved = Object.entries(entries).filter(([key, value]) => typeof key === "string" && value && typeof value === "object" && typeof value.etag === "string");
+    saved.sort((a, b) => (Number(a[1].at) || 0) - (Number(b[1].at) || 0));
+    for (const [key, value] of saved) put(key, value);
+  }
+  let version = 0;
+  return {
+    get(key) { const entry = map.get(key); return entry ? { etag: entry.etag, body: entry.body, at: entry.at } : null; },
+    set(key, value) { if (put(key, value)) { version++; onChange?.(); } },
+    // A 304 refreshes the entry's age and moves it to the end, so the entries in use are the last to go.
+    touch(key) { const entry = map.get(key); if (!entry) return; map.delete(key); entry.at = Date.now(); map.set(key, entry); onChange?.(); },
+    clear() { map.clear(); bytes = 0; version++; onChange?.(); },
+    entries() { return [...map].map(([key, entry]) => [key, { etag: entry.etag, body: entry.body, at: entry.at }]); },
+    toJSON() { const out = {}; for (const [key, entry] of map) out[key] = { etag: entry.etag, body: entry.body, at: entry.at }; return out; },
+    get size() { return map.size; },
+    get bytes() { return bytes; },
+    get version() { return version; },
+    // The time of the oldest entry, or 0 when empty.
+    oldest() { let min = 0; for (const entry of map.values()) if (!min || entry.at < min) min = entry.at; return min; },
+  };
+}
+
+// The facts a card or a row needs about an issue or a pull request (from a list or an item answer).
+function summary(item, repo) {
+  if (!item || typeof item !== "object" || !Number.isInteger(item.number)) return null;
+  const pull = Boolean(item.pull_request) || /\/pull\/\d+$/.test(String(item.html_url || "")) || Boolean(item.head?.ref);
+  const merged = Boolean(item.merged_at || item.merged || item.pull_request?.merged_at);
+  return { repo, number: item.number, kind: pull ? "pull" : "issue", title: String(item.title || ""), state: merged ? "merged" : item.state === "closed" ? "closed" : "open",
+    draft: Boolean(item.draft), updated: String(item.updated_at || "") };
+}
+// A web address of an issue or a pull request → { repo, number, kind }, or null. github.com only (www. allowed).
+function parseItemUrl(url) {
+  let parsed;
+  try { parsed = new URL(String(url || "")); } catch { return null; }
+  if (parsed.protocol !== "https:" || !["github.com", "www.github.com"].includes(parsed.hostname)) return null;
+  const match = /^\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/(issues|pull)\/(\d{1,9})\/?$/.exec(parsed.pathname);
+  return match ? { repo: `${match[1]}/${match[2]}`, number: Number(match[4]), kind: match[3] === "pull" ? "pull" : "issue" } : null;
+}
+// The latest review state per reviewer → "changes requested", "approved" or null. Comments and dismissed reviews do not count.
+function reviewState(reviews) {
+  const latest = new Map();
+  for (const review of Array.isArray(reviews) ? reviews : []) {
+    const login = review?.user?.login;
+    if (login && ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(review.state)) latest.set(login.toLowerCase(), review.state);
+  }
+  const states = [...latest.values()];
+  return states.includes("CHANGES_REQUESTED") ? "changes requested" : states.includes("APPROVED") ? "approved" : null;
+}
+// Check runs → "failure", "pending", "success" or null (none).
+function checksState(answer) {
+  const runs = Array.isArray(answer?.check_runs) ? answer.check_runs : [];
+  if (!runs.length) return null;
+  if (runs.some(run => ["failure", "timed_out", "cancelled", "action_required", "startup_failure"].includes(run.conclusion))) return "failure";
+  if (runs.some(run => run.status !== "completed")) return "pending";
+  return "success";
+}
+
+// createClient({ request, apiBase, token, cache }) → the methods below. `token` may be null (public reads, never writes).
+function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = null, onFetch = null } = {}) {
+  if (typeof request !== "function") throw new TypeError("createClient needs a request function.");
+  const base = normalizeBase(apiBase);
+  if (!base) throw new GitHubError("invalid");
+  const { origin, pathname } = new URL(base), prefix = pathname.replace(/\/$/, "");
+  // Whether an URL is on the base's origin and under its path (GitHub Enterprise serves the API under /api/v3).
+  const own = url => { try { const parsed = new URL(url); return parsed.origin === origin && (!prefix || parsed.pathname === prefix || parsed.pathname.startsWith(`${prefix}/`)); } catch { return false; } };
+  const headersFor = (accept, etag) => ({ Accept: accept, "X-GitHub-Api-Version": API_VERSION, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(etag ? { "If-None-Match": etag } : {}) });
+
+  // One request to an URL on the base's origin. GET answers come from or go to the cache unless `fresh`.
+  async function send(method, url, { accept = JSON_TYPE, body, fresh = false } = {}) {
+    if (!own(url)) throw new GitHubError("invalid");
+    if (method !== "GET" && !token) throw new GitHubError("auth", 401);
+    const key = `${accept === FULL_TYPE ? "full " : ""}${url}`, cached = method === "GET" && !fresh && cache ? cache.get(key) : null;
+    let answer;
+    try {
+      answer = await request({ url, method, headers: { ...headersFor(accept, cached?.etag), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
+    } catch {
+      // The request function's own error may quote the request; only its kind leaves this module.
+      throw new GitHubError("offline");
+    }
+    const status = Number(answer?.status) || 0, headers = lower(answer?.headers);
+    onFetch?.({ method, status, cached: status === 304 });
+    if (status === 304 && cached) { cache.touch(key); return { body: cached.body, headers }; }
+    if (status >= 200 && status < 300) {
+      let parsed = null;
+      try { parsed = answer.text ? JSON.parse(answer.text) : null; } catch { throw new GitHubError("failed", status); }
+      if (method === "GET" && cache && headers.etag && !fresh) cache.set(key, { etag: headers.etag, body: parsed, at: Date.now() });
+      return { body: parsed, headers };
+    }
+    if (status === 401) throw new GitHubError("auth", status);
+    if ((status === 403 || status === 429) && (headers["x-ratelimit-remaining"] === "0" || status === 429)) {
+      const reset = Number(headers["x-ratelimit-reset"]) * 1000 || (Number(headers["retry-after"]) * 1000 + Date.now()) || 0;
+      throw new GitHubError("rate", status, reset);
+    }
+    if (status === 403 || status === 404) throw new GitHubError("access", status);
+    if (status === 422) throw new GitHubError("invalid", status);
+    throw new GitHubError(status ? "failed" : "offline", status);
+  }
+  const url = (path, query = {}) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== null && value !== "") params.set(key, String(value));
+    const search = params.toString();
+    return `${base}${path}${search ? `?${search}` : ""}`;
+  };
+  const get = async (path, query, options) => (await send("GET", url(path, query), options)).body;
+  // Every page of a list, following `Link: rel="next"` on the same origin, at most MAX_PAGES pages.
+  async function list(path, query = {}, options = {}) {
+    const items = [];
+    let next = url(path, { per_page: PAGE_SIZE, ...query });
+    for (let page = 0; next && page < MAX_PAGES; page++) {
+      const { body, headers } = await send("GET", next, options);
+      if (Array.isArray(body)) items.push(...body);
+      const link = nextLink(headers.link);
+      next = link && own(link) ? link : null;
+    }
+    return items;
+  }
+  const repoPath = repo => { const [owner, name] = splitRepo(repo); return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`; };
+  const number = value => { if (!Number.isInteger(value) || value < 1) throw new GitHubError("invalid"); return value; };
+  const absent = async work => { try { return await work(); } catch (error) { if (error?.code === "access" && error.status === 404) return null; throw error; } };
+
+  return {
+    base,
+    viewer: () => get("/user", {}, { fresh: true }),
+    repo: repo => get(repoPath(repo)),
+    // Issues without pull requests (GitHub's issue list includes them).
+    issues: async (repo, { state = "open", since } = {}) => (await list(`${repoPath(repo)}/issues`, { state, since })).filter(item => !item?.pull_request),
+    pulls: (repo, { state = "open" } = {}) => list(`${repoPath(repo)}/pulls`, { state }),
+    issue: (repo, n) => get(`${repoPath(repo)}/issues/${number(n)}`, {}, { accept: FULL_TYPE }),
+    pull: (repo, n) => get(`${repoPath(repo)}/pulls/${number(n)}`, {}, { accept: FULL_TYPE }),
+    comments: (repo, n) => list(`${repoPath(repo)}/issues/${number(n)}/comments`, {}, { accept: FULL_TYPE }),
+    reviews: (repo, n) => list(`${repoPath(repo)}/pulls/${number(n)}/reviews`, {}, { accept: FULL_TYPE }),
+    files: (repo, n) => list(`${repoPath(repo)}/pulls/${number(n)}/files`),
+    checks: (repo, sha) => { if (!/^[0-9a-f]{40}$/.test(String(sha))) throw new GitHubError("invalid"); return get(`${repoPath(repo)}/commits/${sha}/check-runs`); },
+    addComment: async (repo, n, body) => (await send("POST", url(`${repoPath(repo)}/issues/${number(n)}/comments`), { accept: FULL_TYPE, body: { body: String(body) } })).body,
+    review: async (repo, n, { event, body = "" }) => {
+      if (!["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(event)) throw new GitHubError("invalid");
+      return (await send("POST", url(`${repoPath(repo)}/pulls/${number(n)}/reviews`), { accept: FULL_TYPE, body: { event, ...(body ? { body: String(body) } : {}) } })).body;
+    },
+    // Publishing. Branches and contents are read fresh: a cached answer could name a commit that moved.
+    ref: (repo, branch) => absent(async () => (await get(`${repoPath(repo)}/git/ref/heads/${encodePath(branch)}`, {}, { fresh: true }))?.object?.sha || null),
+    createRef: async (repo, branch, sha) => (await send("POST", url(`${repoPath(repo)}/git/refs`), { body: { ref: `refs/heads/${branch}`, sha } })).body,
+    getContent: (repo, path, ref) => absent(async () => {
+      const body = await get(`${repoPath(repo)}/contents/${encodePath(path)}`, { ref }, { fresh: true });
+      return body && typeof body.sha === "string" ? { sha: body.sha, text: body.encoding === "base64" ? base64Utf8(body.content) : null } : null;
+    }),
+    putContent: async (repo, path, { message, text, branch, sha }) => (await send("PUT", url(`${repoPath(repo)}/contents/${encodePath(path)}`), {
+      body: { message: String(message), content: utf8Base64(String(text)), branch, ...(sha ? { sha } : {}) } })).body,
+    createPull: async (repo, { title, head, base: into, body = "", draft = false }) => (await send("POST", url(`${repoPath(repo)}/pulls`), { body: { title, head, base: into, body, draft } })).body,
+    // Open pull requests, optionally only those from `head` (a branch of this repository; checked here as well, because
+    // the filter of the API takes "owner:branch").
+    openPulls: async (repo, { head } = {}) => {
+      const [owner] = splitRepo(repo);
+      const pulls = await list(`${repoPath(repo)}/pulls`, { state: "open", ...(head ? { head: `${owner}:${head}` } : {}) }, { fresh: true });
+      return head ? pulls.filter(pull => pull?.head?.ref === head) : pulls;
+    },
+  };
+}
+
+module.exports = { DEFAULT_BASE, JSON_TYPE, FULL_TYPE, MAX_PAGES, CACHE_ENTRIES, CACHE_BYTES, GitHubError, normalizeBase, isGitHubCom, splitRepo,
+  createCache, createClient, summary, parseItemUrl, reviewState, checksState };

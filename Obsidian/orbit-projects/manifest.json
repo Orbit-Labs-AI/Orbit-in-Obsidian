@@ -1,0 +1,10 @@
+{
+  "id": "orbit-projects",
+  "name": "Orbit Projects",
+  "version": "0.0.1",
+  "minAppVersion": "1.5.0",
+  "description": "Binds project folders to GitHub repositories: issues and pull requests in the vault, reviews with your own GitHub account, and final pages published as pull requests.",
+  "author": "Orbit Labs",
+  "authorUrl": "https://github.com/Orbit-Labs-AI",
+  "isDesktopOnly": true
+}
