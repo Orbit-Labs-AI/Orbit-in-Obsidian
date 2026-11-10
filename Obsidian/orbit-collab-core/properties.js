@@ -329,7 +329,9 @@ function parse(text) {
     }
     blank = [];
     if (line.startsWith("#")) { result.refused = "comment"; return result; }
-    const match = /^([^\s:#'"][^:]*?)[ \t]*:(?:[ \t]+(.*)|)$/.exec(line);
+    // A key starts with an ordinary character: a flow mapping or sequence (`{`, `[`), a complex key (`?`), an anchor, alias,
+    // tag, block scalar, directive or reserved indicator at the start of a line is not a key this reader rewrites.
+    const match = /^([^\s:#'"{}[\],?&*!|>%@`][^:]*?)[ \t]*:(?:[ \t]+(.*)|)$/.exec(line);
     if (!match) { result.refused = "syntax"; return result; }
     result.entries.push({ key: match[1], inline: match[2] || "", lines: [line], known: false });
   }

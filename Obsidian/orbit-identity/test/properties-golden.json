@@ -787,6 +787,57 @@
         "kept": [],
         "refused": ""
       }
+    },
+    {
+      "name": "A one-line flow mapping as the whole block: refused",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\n{\"a\": 1}\n---\nBody\n",
+      "output": "---\n{\"a\": 1}\n---\nBody\n",
+      "report": {
+        "changed": false,
+        "kind": null,
+        "changes": [],
+        "missing": [],
+        "kept": [],
+        "refused": "syntax"
+      }
+    },
+    {
+      "name": "A flow sequence as a key: refused",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-11-01\n[a, b]: c\n---\n",
+      "output": "---\nadded: 2026-11-01\n[a, b]: c\n---\n",
+      "report": {
+        "changed": false,
+        "kind": null,
+        "changes": [],
+        "missing": [],
+        "kept": [],
+        "refused": "syntax"
+      }
+    },
+    {
+      "name": "An anchor before a key: refused",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\n&base added: 2026-11-01\nupdated: 2026-11-10\n---\n",
+      "output": "---\n&base added: 2026-11-01\nupdated: 2026-11-10\n---\n",
+      "report": {
+        "changed": false,
+        "kind": null,
+        "changes": [],
+        "missing": [],
+        "kept": [],
+        "refused": "syntax"
+      }
     }
   ]
 }
