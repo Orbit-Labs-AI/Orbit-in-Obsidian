@@ -10,7 +10,7 @@
 // imported, so any plugin can bundle this module without the comment editor.
 const { Modal, setIcon } = require("obsidian");
 const { t, language } = require("./i18n");
-const { decisionState, voteDeadline, DECISION_FORMAT, EXTENSION_DAYS } = require("./core");
+const { decisionState, voteDeadline, DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS } = require("./core");
 const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = require("./notifications");
 
 // Review states: chip label and tone, and the lane title on the Board.
@@ -439,6 +439,7 @@ function describe(row, event, context) {
     else if (event.counts?.length) el(what, "span", "orbit-trajectory-subject", event.counts.map(item => `${shortText(item.label, 18)} ${item.count}`).join(" · "));
     else if (event.waiting === "tiebreak") toneChip(what, t("Tied, waiting for {name}", { name: event.name }), "orange");
     else if (event.tied) toneChip(what, t("Tied"), "gray");
+    else if (event.other) toneChip(what, t("Other leads, waiting for the owner"), "orange");
     else if (event.waiting === "owner") toneChip(what, t(event.empty ? "No votes by the deadline" : "Too few voters by the deadline"), "orange");
     return {};
   }
@@ -879,10 +880,11 @@ async function decisionTimeline(api, id) {
   try { state = Array.isArray(decision.values?.options) ? decisionState(decision, ballots, { team }) : null; } catch { state = null; }
   if (state && !state.conflicted) {
     const current = decision.values, first = Date.parse(current.closesAt || ""), step = EXTENSION_DAYS * 86400000;
-    for (let index = 0; index < state.extensions && Number.isFinite(first); index++) {
+    // At most MAX_EXTENSIONS steps; each is decided once its deadline's grace period passed, so its reason is read then.
+    for (let index = 0; index < Math.min(state.extensions, MAX_EXTENSIONS) && Number.isFinite(first); index++) {
       const at = first + index * step, until = new Date(at + step).toISOString();
       events.push({ type: "extended", computed: true, at, actor: "", until, steps: [{ at, until }],
-        reason: voteDeadline(decision, ballots, DECISION_FORMAT, at).unanswered || state.unanswered });
+        reason: voteDeadline(decision, ballots, DECISION_FORMAT, at + VOTE_GRACE_MS).unanswered || state.unanswered });
     }
     if (state.phase === "ended") {
       const result = state.result || {}, end = { type: "deadline", computed: true, at: Date.parse(state.deadline), actor: "", waiting: state.waiting, empty: Boolean(result.empty) };
@@ -891,6 +893,8 @@ async function decisionTimeline(api, id) {
         end.counts = order.map(choice => ({ label: optionLabel(current, choice), count: state.tally?.counts?.[choice] || 0 })).sort((a, b) => b.count - a.count);
       } else if (state.decidedBy === "votes" && state.outcome) end.label = optionLabel(current, state.outcome);
       else if (result.tied?.length) Object.assign(end, { tied: true, name: memberName(api, team?.tieBreaker || current.owner) });
+      // Decision format 2: "Other" leads a single-choice vote, so its owner decides the result.
+      else if (result.other) end.other = true;
       events.push(end);
     }
   }
@@ -923,15 +927,19 @@ function withPageEvents(app, timeline) {
 }
 
 // The decision dialog's status chip, translated, from the computed vote (core decisionState): Archived, Conflict, Draft,
-// Voting (投票中), Tied, waiting for the tie-breaker (平票，等待 {name} 拍板) or Closed (已结束: ended at its effective
-// deadline or by its owner). Without a computed state (a malformed record) the stored status decides.
+// Voting (投票中), Counting (计票中: decision format 2, the grace period after the deadline), Tied, waiting for the
+// tie-breaker (平票，等待 {name} 拍板), Other leads, waiting for the owner (format 2) or Closed (已结束: ended at its
+// effective deadline or by its owner). Without a computed state (a malformed record) the stored status decides.
 function decisionStatus(decision, state = null, team = null, name = login => `@${login}`) {
   const values = decision?.values || {};
   if (decision?.archived) return { label: t("Archived"), tone: "gray" };
   if (state?.conflicted || Object.keys(decision?.conflicts || {}).length) return { label: t("Conflict"), tone: "red" };
   const phase = state?.phase || (values.status === "open" ? "voting" : values.status);
   if (phase === "draft") return { label: t("Draft"), tone: "gray" };
+  // Decision format 2: the deadline passed and its grace period runs; no ballot is taken until the vote settles.
+  if (phase === "voting" && state?.counting) return { label: t("Counting"), tone: "orange" };
   if (phase === "voting") return { label: t("Voting"), tone: "accent" };
+  if (state?.waiting === "owner" && state.result?.other) return { label: t("Other leads, waiting for the owner"), tone: "orange" };
   if (state?.waiting === "tiebreak") return { label: t("Tied, waiting for {name}", { name: name(team?.tieBreaker || values.owner) }), tone: "orange" };
   return { label: t("Closed"), tone: "green" };
 }
@@ -1019,7 +1027,7 @@ class DecisionHistoryModal extends Modal {
     timeline = withPageEvents(this.app, timeline);
     // The computed vote changes at its effective deadline without any write: load again then.
     clearTimeout(this.deadlineTimer);
-    const due = timeline.state?.phase === "voting" ? Date.parse(timeline.state.deadline || "") - Date.now() : NaN;
+    const due = timeline.state?.phase === "voting" ? Date.parse(timeline.state.deadline || "") + (timeline.state.counting ? VOTE_GRACE_MS : 0) - Date.now() : NaN;
     if (due > 0) this.deadlineTimer = setTimeout(() => { void this.load(); }, Math.min(due + 50, 2147483647));
     const key = JSON.stringify([timeline.events, timeline.lanes, timeline.notes, timeline.decision.values, timeline.decision.archived || null, timeline.status, timeline.state?.outcome || "", language()]);
     if (key === this.key) return;

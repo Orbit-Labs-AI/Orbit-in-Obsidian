@@ -217,7 +217,7 @@ class DecisionEdit {
     // An invalid draft keeps Save available, so saving names the problem.
     this.editSaveButton.disabled = this.busy || (Boolean(patch) && !changed);
     if (changed) {
-      const effects = editEffects(decision, decisionRecords(api, "ballot", decision.id), patch);
+      const effects = editEffects(decision, decisionRecords(api, "ballot", decision.id), patch, Date.now(), { format: teamOf(api).decisionFormat });
       for (const reason of Object.keys(VOID_EFFECTS)) {
         const actors = effects.voided.filter(entry => entry.reason === reason).map(entry => entry.actor);
         if (actors.length) lines.push([t(VOID_EFFECTS[reason], { names: namesOf(api, actors) }), "warning"]);

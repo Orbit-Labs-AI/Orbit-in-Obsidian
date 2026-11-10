@@ -5,7 +5,7 @@ const { MarkdownRenderChild } = require("obsidian");
 const { t, language } = require("../../orbit-collab-core/i18n");
 const { frameBatched } = require("../../orbit-collab-core/schedule");
 const { journalListing, decisionRecords } = require("../../orbit-collab-core/trajectory");
-const { voteResult } = require("./results");
+const { voteResult, GRACE_MS } = require("./results");
 const { linksTo } = require("./editing");
 const { boundDecision } = require("../../orbit-collab-core/notifications");
 const { element, kitButton, setLabel, chip, uniqueId, clearMarkdown, renderMarkdown } = require("./ui");
@@ -184,7 +184,7 @@ class DecisionCardChild extends MarkdownRenderChild {
     const priority = priorityOf(values);
     if (priority !== "none" && shown.status !== "closed") chip(this.metaEl, t(PRIORITY_LABELS[priority]), PRIORITY_TONES[priority]);
     const actor = api.getActor(), own = actor ? api.get("ballot", `${this.id}--${actor}`) : null;
-    const canVote = !archived && Boolean(tally) && vote?.phase === "voting" && Boolean(actor) && !api.errors().length && (!values.eligible?.length || values.eligible.includes(actor));
+    const canVote = !archived && Boolean(tally) && vote?.phase === "voting" && !vote.counting && Boolean(actor) && !api.errors().length && (!values.eligible?.length || values.eligible.includes(actor));
     this.voteButton.hidden = !canVote;
     // Only a vote still to cast is the card's primary action; after an edit of the vote, so is a ballot that it voids
     // or that predates it (decision format 2).
@@ -194,9 +194,10 @@ class DecisionCardChild extends MarkdownRenderChild {
     this.voteButton.classList.toggle("mod-primary", !voted || recheck);
     this.mountDiscussion();
     this.followThread(archived);
-    // The card follows the vote at its effective deadline (a moved deadline is computed again then).
+    // The card follows the vote at its effective deadline (a moved deadline is computed again then), and at the end of the
+    // grace period while the votes are counted (decision format 2).
     clearTimeout(this.deadlineTimer);
-    const remaining = Date.parse(vote?.deadline || "") - Date.now();
+    const remaining = Date.parse(vote?.deadline || "") + (vote?.counting ? GRACE_MS : 0) - Date.now();
     if (vote?.phase === "voting" && remaining > 0) this.deadlineTimer = setTimeout(() => this.refresh(), Math.min(remaining + 25, 2147483647));
   }
 }

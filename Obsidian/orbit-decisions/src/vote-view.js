@@ -3,7 +3,7 @@
 // The vote as views read it: labels, priorities and links, the computed state of a vote (core decisionState over one
 // listing of ballots per journal revision), its chips and notes, results, deadlines and archive states.
 const { t, language } = require("../../orbit-collab-core/i18n");
-const { decisionState } = require("./core");
+const { decisionState, VOTE_GRACE_MS } = require("./core");
 const { relativeTime, journalListing, decisionRecords } = require("../../orbit-collab-core/trajectory");
 const { tieBreakerOf } = require("./results");
 const { boundDecision, documentArchived } = require("../../orbit-collab-core/notifications");
@@ -108,14 +108,19 @@ function stateLabel(state, { stale = false } = {}) {
   if (stale || !state) return { state: "unavailable", label: "Unavailable", tone: "gray" };
   if (state.conflicted) return { state: "unavailable", label: "Conflict", tone: "red" };
   if (state.phase === "draft") return { state: "draft", label: "Draft", tone: "gray" };
+  // Decision format 2: the deadline passed and its grace period runs (计票中); no ballot is taken until it settles.
+  if (state.phase === "voting" && state.counting) return { state: "counting", label: "Counting", tone: "orange" };
   if (state.phase === "voting") return { state: "open", label: "Voting", tone: "accent" };
   return { state: "closed", label: "Closed", tone: "green" };
 }
 // What a vote still waits for, as a second chip, or null: a tie for the tie-breaker ("Tied, waiting for {name}"), an
 // ended vote nobody or too few answered (decision format 1, which never moves a deadline), and under decision format 2
-// a deadline that moved because nobody or too few voted ("No votes by the deadline, extended to {date}").
+// a deadline that moved because nobody or too few voted ("No votes by the deadline, extended to {date}"), the grace period
+// after a deadline ("Result at {time}") and a single-choice vote that "Other" leads, which its owner decides.
 function stateNote(state, api, decision) {
   if (!state || state.conflicted) return null;
+  if (state.phase === "voting" && state.counting) return { text: t("Result at {time}", { time: localTime(new Date(Date.parse(state.deadline) + VOTE_GRACE_MS).toISOString()) }), tone: "orange" };
+  if (state.phase === "ended" && state.waiting === "owner" && state.result?.other) return { text: t("Other leads, waiting for the owner"), tone: "orange" };
   if (state.phase === "ended" && state.waiting === "tiebreak") return { text: t("Tied, waiting for {name}", { name: personName(api, tieBreakerOf(api) || decision?.values?.owner) }), tone: "orange" };
   if (state.phase === "ended" && state.waiting === "owner") return { text: t(state.result?.empty ? "No votes by the deadline" : "Too few voters by the deadline"), tone: "orange" };
   if (state.phase === "voting" && state.extensions > 0) {

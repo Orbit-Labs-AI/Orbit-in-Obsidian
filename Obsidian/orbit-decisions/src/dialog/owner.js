@@ -53,8 +53,9 @@ class DecisionOwner {
     // A review decision opens and closes with its page's review steps, and an archived one only offers to unarchive it.
     const status = values.status, phase = vote?.phase || "", frozen = this.archived || Boolean(this.review);
     // Decision format 2: ending a running tie that someone else breaks ends voting now, and the vote waits for their
-    // choice.
-    const plan = owner && phase === "voting" && !unavailable && !frozen
+    // choice. A vote that "Other" leads waits, also after its deadline, for the result its owner chooses.
+    const otherWaits = phase === "ended" && vote?.waiting === "owner" && Boolean(vote.result?.other);
+    const plan = owner && (phase === "voting" || otherWaits) && !unavailable && !frozen
       ? endPlan(this.lastDecision, vote, { actor: this.actor, tieBreaker: tieBreakerOf(api), review: Boolean(this.review), stopTie: Boolean(this.format2), admin: Boolean(this.asAdmin) }) : null;
     if (this.choosing && plan?.code !== "choose") this.choosing = false;
     if (this.reopening && !["ended", "closed"].includes(phase)) this.reopening = false;
@@ -81,9 +82,9 @@ class DecisionOwner {
     // opening it again (under format 1 its ballots then stay closed when the deadline passed).
     const reopenable = phase === "closed" || (phase === "ended" && Boolean(this.format2));
     this.closeButton.hidden = !owner || frozen || this.choosing || this.reopening || !["draft", "voting"].includes(phase) && !reopenable;
-    setLabel(this.closeButton, t(phase === "draft" ? "Start voting" : phase === "voting" ? "End voting" : "Reopen voting"));
-    this.closeButton.classList.toggle("mod-primary", ["draft", "voting"].includes(phase));
-    this.closeButton.classList.toggle("mod-quiet", !["draft", "voting"].includes(phase));
+    setLabel(this.closeButton, t(phase === "draft" ? "Start voting" : phase === "voting" ? "End voting" : otherWaits ? "Choose the result" : "Reopen voting"));
+    this.closeButton.classList.toggle("mod-primary", ["draft", "voting"].includes(phase) || otherWaits);
+    this.closeButton.classList.toggle("mod-quiet", !["draft", "voting"].includes(phase) && !otherWaits);
     const refused = Boolean(plan) && !plan.ok && plan.code !== "choose";
     this.closeButton.disabled = !this.canManage || unavailable || refused;
     // Beside End voting: why it cannot end now, or who breaks a tie it would stop.
@@ -99,15 +100,17 @@ class DecisionOwner {
 
   // A tie the owner breaks: the tied options, one button each; the one chosen becomes the result. No rationale is asked.
   renderTieChoice(values, plan) {
-    const show = this.choosing && plan?.code === "choose", key = show ? JSON.stringify([plan.tied, values.options, this.canManage, language()]) : "";
+    const show = this.choosing && plan?.code === "choose", key = show ? JSON.stringify([plan.tied, Boolean(plan.other), values.options, this.canManage, language()]) : "";
     this.ownerEl.hidden = !show;
     if (this.tieKey === key) return;
     this.tieKey = key;
     clearMarkdown(this, this.ownerEl);
     this.ownerEl.replaceChildren();
     if (!show) return;
-    element(this.ownerEl, "h3", t("Tied: choose the result"), "orbit-ui-modal-section-title");
-    element(this.ownerEl, "p", t("These options have the most votes. You break the tie: the option you choose becomes the result."), "orbit-ui-field-help");
+    // Decision format 2: when "Other" leads, every option is offered; the Other answers are listed below the ballot.
+    element(this.ownerEl, "h3", t(plan.other ? "Other leads: choose the result" : "Tied: choose the result"), "orbit-ui-modal-section-title");
+    element(this.ownerEl, "p", t(plan.other ? "Other has the most votes, but its answers differ (see Other answers). The option you choose becomes the result."
+      : "These options have the most votes. You break the tie: the option you choose becomes the result."), "orbit-ui-field-help");
     const row = element(this.ownerEl, "div", undefined, "orbit-decisions-tie-options");
     this.tieButtons = plan.tied.map(id => {
       const control = kitButton(row, "", () => this.plugin.guard(() => this.endVoting(id), this.ownerStatus), { mods: ["small"] });

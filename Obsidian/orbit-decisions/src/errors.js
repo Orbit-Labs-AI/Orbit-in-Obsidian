@@ -26,7 +26,7 @@ function agentError(error) {
 }
 
 // Why End voting is refused, as message keys: a short line beside the button, and a sentence for errors.
-const END_REASONS = Object.freeze({ empty: "No votes yet", "below-quorum": "Quorum not reached", tie: "Tied: {name} decides" });
+const END_REASONS = Object.freeze({ empty: "No votes yet", "below-quorum": "Quorum not reached", tie: "Tied: {name} decides", counting: "Counting votes" });
 const END_ERRORS = Object.freeze({
   conflict: "Resolve the decision's conflicts first.", archived: "This decision is archived. Unarchive it before ending the vote.",
   review: "A review decision ends through its page's review.", "not-owner": "Only the decision owner can end the vote.", "not-open": "Only an open vote can end.",
@@ -34,9 +34,13 @@ const END_ERRORS = Object.freeze({
   tie: "The vote is tied; {name} breaks the tie.", choose: "The vote is tied. Choose one of the tied options: {options}.", choice: "Choose one of the tied options: {options}.",
   ended: "Voting has ended at its deadline: the votes decide the result, so there is nothing to end.",
   running: "Voting stopped less than two minutes ago, and a vote cast on another device may still arrive. Break the tie from {time}.",
+  // Decision format 2: the grace period after the deadline, and a single-choice vote that "Other" leads.
+  counting: "The deadline has passed and the votes are being counted until {time}; then they decide the result.",
+  "other-choose": "Other leads, and its answers differ. Choose the result among the options: {options}.", "other-choice": "Choose one of the options: {options}.",
 });
 function endRefusal(plan, api) {
-  return coded(plan.code, END_ERRORS[plan.code] || "The vote cannot end now.", { name: personName(api, plan.decider), options: (plan.tied || []).join(", "), time: plan.readyAt || "" },
+  const key = plan.other && ["choose", "choice"].includes(plan.code) ? `other-${plan.code}` : plan.code;
+  return coded(plan.code, END_ERRORS[key] || "The vote cannot end now.", { name: personName(api, plan.decider), options: (plan.tied || []).join(", "), time: plan.readyAt || "" },
     { tied: plan.tied || [], decider: plan.decider || "" });
 }
 

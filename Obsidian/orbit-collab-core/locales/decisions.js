@@ -427,4 +427,19 @@ module.exports = {
   // Deleted pages (0.1.0): archived because its page was deleted.
   "Document deleted · {name} {time}": "文档已删除 · {name} {time}",
   "Document deleted · {time}": "文档已删除 · {time}",
+  // Decision format 2 (0.1.0-dev.5): the grace period after a deadline, at most three extensions, and "Other" in the lead.
+  "Counting": "计票中",
+  "Counting votes": "正在计票",
+  "Result at {time}": "{time} 出结果",
+  "The deadline has passed. The votes are being counted; the result follows at {time}.": "截止时间已过，正在计票，{time} 出结果。",
+  "The deadline has passed and the votes are being counted.": "截止时间已过，正在计票。",
+  "The deadline has passed and the votes are being counted until {time}; then they decide the result.": "截止时间已过，计票至 {time}，之后由票数决定结果。",
+  "Voting ended without enough votes after three extensions, so it has no result. Its owner can reopen it with a new deadline.": "投票已延长三次，票数仍然不足，因此没有结果。发起人可以设定新的截止时间重新开始投票。",
+  "Other leads, waiting for the owner": "「其他」领先，等待发起人决定",
+  "Other leads, and its answers differ, so the votes give no result. {name} chooses the result.": "「其他」领先，但各人的回答不同，票数无法给出结果。由 {name} 选择结果。",
+  "Other leads: choose the result": "「其他」领先：请选择结果",
+  "Other has the most votes, but its answers differ (see Other answers). The option you choose becomes the result.": "「其他」票数最多，但各人的回答不同（见“其他”的回答）。你选择的选项即为结果。",
+  "Choose the result": "选择结果",
+  "Other leads, and its answers differ. Choose the result among the options: {options}.": "「其他」领先，但各人的回答不同。请从以下选项中选择结果：{options}。",
+  "Choose one of the options: {options}.": "请选择其中一个选项：{options}。",
 };

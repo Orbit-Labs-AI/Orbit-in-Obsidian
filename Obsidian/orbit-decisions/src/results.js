@@ -10,8 +10,9 @@
 // A review decision of an agent page, recognized by its own shape (as in core.js and reminders.js).
 const REVIEW_OPTION_IDS = "approve,revise";
 const reviewShape = values => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map(option => option.id).join(",") === REVIEW_OPTION_IDS;
-// The tie-breaker waits this long after voting stopped, so a ballot cast just before on another device can sync first.
-const GRACE_MS = 2 * 60 * 1000;
+// The tie-breaker waits this long after voting stopped, so a ballot cast just before on another device can sync first:
+// the grace period of the core's vote computation (VOTE_GRACE_MS), during which decision format 2 counts the votes.
+const GRACE_MS = require("./core").VOTE_GRACE_MS;
 
 // The result a tally implies: { kind: "single" | "multiple", winner?, tied?: [ids], empty, belowQuorum }, as core
 // tallyDecision computes it (leaving void ballots out); an empty one for a view's placeholder tally without a result.
@@ -32,7 +33,11 @@ function tieBreakerOf(api) {
 // conflict, archived, review (it ends through its page), not-owner, not-open (a draft or a vote its owner closed), ended
 // (voting ended at its deadline: the votes decide, there is nothing to end), empty, below-quorum, tie (someone else
 // breaks it), choose (the actor breaks it: pass one of `tied` as choice), choice (not a tied option) and running (a tie
-// that just stopped: the tie-breaker waits the grace, `readyAt`).
+// that just stopped: the tie-breaker waits the grace, `readyAt`), and under decision format 2 counting (the deadline
+// passed and its grace period runs until `readyAt`; then the votes decide).
+// Decision format 2: when "Other" leads a single-choice vote (result.other; its answers differ, so it is no result), the
+// owner (or an admin) closes the vote with the option they choose, before or after the deadline: choose and choice then
+// carry `other: true` and every option in `tied`.
 // While voting runs, ending a tie that someone else breaks stops voting under decision format 2 (`stopTie`): `stop: true`
 // with the deadline moved to `now`, so the vote ends as it is and waits for the tie-breaker's choice. After the deadline,
 // an owner who is also the tie-breaker closes a tie that waits with the option they choose. `admin` (the actor is an
@@ -45,7 +50,14 @@ function endPlan(decision, state, { actor = "", tieBreaker = "", choice = "", re
   if (review || reviewShape(values)) return refuse("review");
   if (!actor || (values.owner !== actor && admin !== true)) return refuse("not-owner");
   const result = state.result, tied = result?.tied || [], decider = tieBreaker || values.owner;
+  const otherPick = () => {
+    const options = (values.options || []).map(item => item.id), extra = { result, tied: options, decider: values.owner, other: true };
+    if (!choice) return refuse("choose", extra);
+    if (!options.includes(choice)) return refuse("choice", extra);
+    return { ok: true, patch: { status: "closed", outcome: choice }, result, choice };
+  };
   if (state.phase === "ended") {
+    if (state.waiting === "owner" && result?.other) return otherPick();
     if (state.waiting !== "tiebreak" || decider !== actor) return refuse("ended", { result, decider });
     if (!tiebreakReady(state, now)) return refuse("running", { result, tied, decider, readyAt: new Date(Date.parse(state.deadline) + GRACE_MS).toISOString() });
     if (!choice) return refuse("choose", { result, tied, decider });
@@ -53,8 +65,10 @@ function endPlan(decision, state, { actor = "", tieBreaker = "", choice = "", re
     return { ok: true, patch: { status: "closed", outcome: choice }, result, choice };
   }
   if (state.phase !== "voting") return refuse("not-open");
+  if (state.counting) return refuse("counting", { result, readyAt: new Date(Date.parse(state.deadline) + GRACE_MS).toISOString() });
   if (result.empty) return refuse("empty", { result });
   if (result.belowQuorum) return refuse("below-quorum", { result });
+  if (result.other) return otherPick();
   if (result.kind === "multiple") return { ok: true, patch: { status: "closed", outcome: "" }, result };
   if (result.winner) return { ok: true, patch: { status: "closed", outcome: result.winner }, result };
   if (!tied.length) return refuse("empty", { result });

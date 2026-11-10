@@ -63,11 +63,12 @@ function definitionChanges(values, draft) {
 // definition: `recheck` when the question, options, mode or Other change (every counted voter is asked to check again),
 // `counted` the ballots that keep counting, `voided` those the change makes void (with the core's reason) and `restored`
 // void ballots that count again.
-function editEffects(decision, ballots, patch, now = Date.now()) {
+// `format`: the team's decision format, so the tallies match the vote's computed state (core decisionState).
+function editEffects(decision, ballots, patch, now = Date.now(), { format = 1 } = {}) {
   const recheck = RECHECK.some(field => has(patch, field));
   try {
-    const before = core.tallyDecision(decision, ballots, now);
-    const after = core.tallyDecision({ ...decision, values: { ...decision.values, ...patch } }, ballots, now);
+    const before = core.tallyDecision(decision, ballots, now, { format });
+    const after = core.tallyDecision({ ...decision, values: { ...decision.values, ...patch } }, ballots, now, { format });
     const wasVoid = new Set((before.void || []).map(entry => entry.actor)), isVoid = new Set((after.void || []).map(entry => entry.actor));
     return { recheck, counted: after.ballots || [], voided: (after.void || []).filter(entry => !wasVoid.has(entry.actor)),
       restored: (before.void || []).filter(entry => !isVoid.has(entry.actor)) };

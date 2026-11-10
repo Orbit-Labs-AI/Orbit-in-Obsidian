@@ -223,6 +223,7 @@ class OrbitDecisionsPlugin extends Plugin {
       if (reviewsByDecision(this.app).has(id)) throw new Error("Answer a review on its page: approve it or request changes.");
       const values = decision.values, vote = voteState(api, decision);
       if (vote?.phase !== "voting") throw new Error(vote?.phase === "draft" ? "Voting has not started yet." : "Voting has ended.");
+      if (vote.counting) throw new Error("The deadline has passed and the votes are being counted.");
       if (values.eligible?.length && !values.eligible.includes(actor)) throw new Error("This identity is not eligible for this decision.");
       const list = [...new Set(Array.isArray(choices) ? choices : [choices])], allowed = new Set((values.options || []).map(item => item.id));
       if (list.includes("other")) throw new Error("Type your Other response before saving.");

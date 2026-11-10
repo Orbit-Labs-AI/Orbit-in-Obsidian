@@ -14,7 +14,7 @@ const { outcomeRationale, repairable, GRACE_MS } = require("../results");
 const { linksTo } = require("../editing");
 const { element, kitButton, setLabel, chip, advancedSection, option, liveField, uniqueId, feedbackLine, report, personName, person, clearMarkdown, renderMarkdown } = require("../ui");
 const { errorMessage } = require("../errors");
-const { PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PERMISSION_LABELS, priorityOf, hasConflicts, revision, teamOf, dateLabel, voteState, stateLabel, stateNote, shownValues, purgedDecision, coldDecision, resultCounts, archivedText, effective, showConflicts } = require("../vote-view");
+const { PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PERMISSION_LABELS, priorityOf, hasConflicts, revision, teamOf, dateLabel, voteState, stateLabel, stateNote, shownValues, purgedDecision, coldDecision, resultCounts, archivedText, effective, showConflicts, localTime } = require("../vote-view");
 const { provider, boardProvider, COMMENTS_MISSING, commentsApi } = require("../providers");
 const { taskChooser, tasksFor } = require("../tasks");
 const { decisionBlock } = require("../blocks");
@@ -281,8 +281,9 @@ class DecisionRenderChild extends MarkdownRenderChild {
     // The owner's next step, from the vote's computed phase: Start voting (draft), End voting (voting, before its effective
     // deadline; the result follows from the votes), Reopen voting (ended or closed).
     this.closeButton = kitButton(end, "Start voting", () => {
-      const phase = this.vote?.phase;
-      if (phase === "voting") { void this.plugin.guard(() => this.endVoting(), this.ownerStatus); return; }
+      const phase = this.vote?.phase, otherWaits = phase === "ended" && this.vote.waiting === "owner" && Boolean(this.vote.result?.other);
+      // Ending a vote, or (decision format 2) choosing the result of one that "Other" leads, goes through End voting.
+      if (phase === "voting" || otherWaits) { void this.plugin.guard(() => this.endVoting(), this.ownerStatus); return; }
       if (phase === "draft") { void this.plugin.guard(() => this.saveOwner("open"), this.ownerStatus); return; }
       this.startReopen();
     }, { mods: ["primary"] });
@@ -453,9 +454,16 @@ class DecisionRenderChild extends MarkdownRenderChild {
     } else if (hasConflicts(decision)) {
       this.bannerEl.textContent = t("Read-only: this decision has unresolved conflicts. Resolve them in the journal before voting; definitions cannot be edited here.");
     } else if (vote?.phase === "ended" && vote.waiting === "owner") {
-      // Decision format 1 never moves a deadline: a vote nobody, or too few, answered ends without a result.
+      // Decision format 1 never moves a deadline: a vote nobody, or too few, answered ends without a result. Under
+      // format 2 the owner decides when "Other" leads (its answers differ), or after the last of three extensions.
       this.bannerEl.dataset.tone = "info";
-      this.bannerEl.textContent = t("Voting ended without enough votes, so it has no result. Once the team uses decision format 2, such a vote runs 3 more days.");
+      this.bannerEl.textContent = vote.result?.other ? t("Other leads, and its answers differ, so the votes give no result. {name} chooses the result.", { name: personName(api, decision.values.owner) })
+        : this.format2 ? t("Voting ended without enough votes after three extensions, so it has no result. Its owner can reopen it with a new deadline.")
+          : t("Voting ended without enough votes, so it has no result. Once the team uses decision format 2, such a vote runs 3 more days.");
+    } else if (vote?.counting) {
+      // Decision format 2: the grace period after the deadline, so a ballot cast in time on another device can arrive.
+      this.bannerEl.dataset.tone = "info";
+      this.bannerEl.textContent = t("The deadline has passed. The votes are being counted; the result follows at {time}.", { time: localTime(new Date(Date.parse(vote.deadline) + GRACE_MS).toISOString()) });
     } else {
       this.bannerEl.hidden = true;
     }
@@ -506,7 +514,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.archivedEl.hidden = !archived;
     if (archived) this.archivedEl.textContent = archivedText(api, decision.archived);
     // canVote: options take clicks also while a save runs (they wait for it); canEdit adds that nothing is saving.
-    this.canVote = writable && allowed && vote?.phase === "voting" && !archived;
+    // No ballot while the votes are counted after the deadline (decision format 2).
+    this.canVote = writable && allowed && vote?.phase === "voting" && !vote.counting && !archived;
     this.canEdit = this.canVote && !this.busy;
     // The owner's steps, also for an admin (Identity 0.0.9) on another member's decision: the journal writes them in the
     // owner's name with an admin receipt, which every build reads, so nothing waits for members' builds.

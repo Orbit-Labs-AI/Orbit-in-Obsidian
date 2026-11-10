@@ -182,9 +182,11 @@ class DecisionRequests {
       const id = await this.resolveDecision(api, request.id);
       if (request.choice !== undefined && typeof request.choice !== "string") throw coded("invalid", "choice must be the ID of one of the tied options.");
       // After its effective deadline the votes decide and there is nothing to end: the owner gets the computed state, not
-      // an error. Only an owner who breaks a tie that waits closes it here, with `choice`.
+      // an error. Only an owner who breaks a tie that waits closes it here, with `choice`, and (decision format 2) the owner
+      // of a vote that "Other" leads, with the option they choose.
       const record = api.get("decision", id), state = voteState(api, record);
-      const breaks = Boolean(request.choice) && state?.phase === "ended" && state.waiting === "tiebreak" && (tieBreakerOf(api) || record?.values.owner) === actor;
+      const breaks = Boolean(request.choice) && state?.phase === "ended" && ((state.waiting === "tiebreak" && (tieBreakerOf(api) || record?.values.owner) === actor)
+        || (state.waiting === "owner" && Boolean(state.result?.other)));
       if (manages(api, record, actor) && !hasConflicts(record) && ["ended", "closed"].includes(state?.phase) && !breaks) {
         const described = this.describeDecision(api, record, { reference: (await this.locate(id))?.path || "" });
         return { decision: described, state: described.state, ended: true };
@@ -275,7 +277,7 @@ class DecisionRequests {
     const label = id => id === "other" ? "Other" : values.options?.find(item => item.id === id)?.label || "";
     return {
       state: vote && { phase: vote.phase, deadline: vote.deadline, extensions: vote.extensions, unanswered: vote.unanswered, outcome: vote.outcome,
-        outcomeLabel: vote.outcome ? label(vote.outcome) : "", decidedBy: vote.decidedBy, waiting: vote.waiting, conflicted: vote.conflicted },
+        outcomeLabel: vote.outcome ? label(vote.outcome) : "", decidedBy: vote.decidedBy, waiting: vote.waiting, counting: Boolean(vote.counting), conflicted: vote.conflicted },
       id: record.id, title: values.title, options: values.options, mode: values.mode, allowOther: values.allowOther, eligible: values.eligible, quorum: values.quorum,
       closesAt: values.closesAt, priority: priorityOf(values), owner: values.owner, status: values.status, context: values.rationale || "",
       outcome: values.outcome || "", outcomeLabel: values.outcome ? label(values.outcome) : "", taskId: values.taskId || "", links: followedLinks(api, values).links || [], reference,
@@ -317,7 +319,7 @@ class DecisionRequests {
     if (Object.hasOwn(patch, "quorum") || Object.hasOwn(patch, "eligible")) checkQuorum(api, patch.quorum ?? decision.values.quorum, patch.eligible ?? decision.values.eligible);
     const reference = (await this.locate(id))?.path || "";
     if (!Object.keys(patch).length) return { decision: this.describeDecision(api, decision, { reference }), changed: [], recheck: false, voided: [] };
-    const effects = definition.length ? editEffects(decision, decisionRecords(api, "ballot", decision.id), patch) : { recheck: false, voided: [] };
+    const effects = definition.length ? editEffects(decision, decisionRecords(api, "ballot", decision.id), patch, Date.now(), { format: teamOf(api).decisionFormat }) : { recheck: false, voided: [] };
     const record = await this.enqueue(() => api.mutate("decision", id, withMovedLinks(api, decision.values, patch), { expectedHeads: decision.heads }));
     return { decision: this.describeDecision(api, record, { reference }), changed: Object.keys(patch).map(field => field === "rationale" ? "context" : field),
       recheck: effects.recheck, voided: effects.voided.map(({ actor: voter, choices, reason }) => ({ actor: voter, choices, reason })) };
