@@ -318,6 +318,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         active: () => document.visibilityState === "visible" && document.hasFocus() && Date.now() - (this.lastInput || 0) < ACTIVE_MS,
         protection: () => this.configSync?.protection?.() || null,
         onProtected: report => this.onProtected(report),
+        privateFolder: () => this.configSync?.privateFolder?.() || "",
+        openPaths: () => this.openPaths(),
+        onPrivateSorted: report => this.onPrivateSorted(report),
         onStatus: status => { this.render(); this.claim(status); },
         saveEditors: () => this.saveEditors(),
         afterIntegrate: input => this.afterIntegrate(input),
@@ -331,6 +334,24 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         hot: () => this.presence.hot(this.app.workspace.getActiveFile?.()?.path || "", Date.now()),
       } });
     return engine;
+  }
+  // The files open in any tab: the private sort leaves them where they are until a later run.
+  openPaths() {
+    const paths = new Set();
+    try { this.app.workspace.iterateAllLeaves(leaf => { const path = leaf?.view?.file?.path; if (typeof path === "string" && path) paths.add(path); }); } catch { /* No workspace yet. */ }
+    const active = this.app.workspace.getActiveFile?.()?.path;
+    if (active) paths.add(active);
+    return [...paths];
+  }
+  // One notice per private sort that moved or removed something, and one per session for credentials left in place.
+  onPrivateSorted(report) {
+    const folder = `${report.folder}/`;
+    if (report.moved) new Notice(tx("Moved {count} files that Git ignores into {folder}; they keep their paths there.", { count: report.moved, folder }), 12000);
+    else if (report.removed) new Notice(tx("Removed {count} folders that only system files kept.", { count: report.removed }), 8000);
+    if (report.secrets && !this.secretsNoticed) {
+      this.secretsNoticed = true;
+      new Notice(tx("{count} credential files (.env, keys) that Git ignores stay where they are; move them out of the vault.", { count: report.secrets }), 15000);
+    }
   }
   // One notice per refusal batch (and per new top-level entry); the status bar and the panel keep the state.
   onProtected(report) {

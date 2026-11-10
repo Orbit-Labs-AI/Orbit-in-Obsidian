@@ -385,6 +385,13 @@ class ConfigSync {
     if (this.role === "member") void this.syncHook(rules);
     return rules ? { rules, hold: this.role !== "member" } : null;
   }
+  // The vault's private top-level folder from protection.json (`privateFolder`), on every device and role, or "" without
+  // a usable file: Orbit Sync moves the files that Git ignores into it (engine.js sortPrivate).
+  async privateFolder() {
+    if (!this.sync && !this.syncError) await this.readSync();
+    const parsed = await this.protectionFile();
+    return parsed && parsed !== READ_FAILED ? parsed.privateFolder || "" : "";
+  }
   async protectionFile() {
     if (this.protectionCache !== undefined) return this.protectionCache;
     // A failed read is not tried again before its backoff ends.

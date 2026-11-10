@@ -7,7 +7,10 @@
 // comes back from HEAD. Pulls and merges of the maintainers' changes are never held back. Old builds never read the file.
 //
 //   {"schema":1,"paths":["AGENTS.md","Guides/","Tools/"],"allow":["Memory/Members/{login}.md","Memory/Members/{login}/"],
-//    "topLevel":true,"gitHook":false}
+//    "topLevel":true,"gitHook":false,"privateFolder":"私有"}
+//
+// `privateFolder` (optional, every device and role) names the vault's private top-level folder: Orbit Sync moves the
+// files that Git ignores into it (private-sort.js). Older builds ignore the key.
 //
 // Pure rules here (no Obsidian imports, no Git): the engine applies them (engine.js protect), ConfigSync reads the file.
 
@@ -22,8 +25,9 @@ function validEntry(value) {
   return parts.every(part => part && part !== "." && part !== "..");
 }
 
-// protection.json text → { schema, paths, allow, topLevel, gitHook }, or { error, detail } when it cannot be used. A newer
-// schema is reported as such: this build is too old to read it, and nothing is protected.
+// protection.json text → { schema, paths, allow, topLevel, gitHook, privateFolder }, or { error, detail } when it cannot be
+// used. A newer schema is reported as such: this build is too old to read it, and nothing is protected. `privateFolder` is
+// one visible folder name at the vault root ("" without one).
 function parseProtection(text) {
   let raw;
   try { raw = JSON.parse(text); } catch (error) { return { error: "invalid", detail: error.message }; }
@@ -35,7 +39,9 @@ function parseProtection(text) {
   if (!allow) return { error: "invalid", detail: "allow" };
   if (raw.topLevel !== undefined && typeof raw.topLevel !== "boolean") return { error: "invalid", detail: "topLevel" };
   if (raw.gitHook !== undefined && typeof raw.gitHook !== "boolean") return { error: "invalid", detail: "gitHook" };
-  return { schema: SCHEMA, paths, allow, topLevel: raw.topLevel === true, gitHook: raw.gitHook === true };
+  const privateFolder = raw.privateFolder === undefined ? "" : raw.privateFolder;
+  if (privateFolder !== "" && (typeof privateFolder !== "string" || !validEntry(privateFolder) || privateFolder.includes("/") || privateFolder.startsWith("."))) return { error: "invalid", detail: "privateFolder" };
+  return { schema: SCHEMA, paths, allow, topLevel: raw.topLevel === true, gitHook: raw.gitHook === true, privateFolder };
 }
 
 // One entry as a matcher: a folder ("Guides/") matches everything below it, a file matches itself. Comparisons ignore case
@@ -117,7 +123,7 @@ const FALLBACK = Object.freeze({ schema: SCHEMA, paths: ["AGENTS.md", "README.md
 
 module.exports = { FALLBACK, SCHEMA, KEPT_DIR, HOOK_MARK, parseProtection, rulesFor, isProtected, topOf, keptFolder, hookScript, validEntry };
 
-// Texts of the guardrail. They belong in orbit-collab-core/locales/sync.js; until they are there, the Simplified Chinese
+// Texts of the guardrail and the private folder. They belong in orbit-collab-core/locales/sync.js; until they are there, the Simplified Chinese
 // versions below are used (t() returns a key it does not know unchanged).
 const TEXTS_ZH = Object.freeze({
   "These files are managed by the maintainers; your changes were saved to {folder}. To change them, contact {maintainers}.": "这些文件由维护者管理，你的修改已另存到 {folder}；如需修改请联系 {maintainers}",
@@ -135,6 +141,10 @@ const TEXTS_ZH = Object.freeze({
   "protection rules could not be read; held for safety": "无法读取保护规则，为安全起见暂不提交",
   "The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.": "无法读取保护规则（{path}）；对智能体文件夹的修改会等到能读取时再处理。",
   "folder name differs from an existing folder only in letter case": "文件夹名与已有文件夹只差大小写",
+  // The private folder (privateFolder): ignored files moved there (private-sort.js).
+  "Moved {count} files that Git ignores into {folder}; they keep their paths there.": "已把 {count} 个被 Git 忽略的文件移到 {folder}，路径保持不变",
+  "Removed {count} folders that only system files kept.": "已删除 {count} 个只剩系统文件的旧文件夹",
+  "{count} credential files (.env, keys) that Git ignores stay where they are; move them out of the vault.": "{count} 个被 Git 忽略的凭证文件（.env、密钥）留在原处，请把它们移出这个库",
 });
 // t() with the texts above as the fallback for keys the core catalogs do not have yet.
 function protectText(t, language, key, values = {}) {
