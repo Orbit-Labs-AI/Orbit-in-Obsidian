@@ -56,7 +56,7 @@ To prepare a suite release:
 3. Set the suite version and date in `suite.json` and `package.json`, list every plugin's version, and date the core changelog section.
 4. Rebuild with `node Obsidian/orbit-collab-core/build.mjs`, commit, and run the release checks.
 
-`scripts/release-policy.mjs` enforces these rules. Its result includes a `suite` object (name, version, date, build and plugin versions). Copy it into the release notes and the TeamHub records: the release record `orbit-collab-v<suite version>.json` in the store's release folder, `collaboration/records/releases/` in store layout 2 (TeamHub) or `Agent/collaboration/releases/` in layout 1 (`version`, `build`, `plugins`, title `Orbit Collab <suite version>`), and the `suite` entry of `tools/obsidian/collaboration-plugins.json`.
+`scripts/release-policy.mjs` enforces these rules. Its result includes a `suite` object (name, version, date, build and plugin versions). Copy it into the release notes and the TeamHub records: the release record `orbit-collab-v<suite version>.json` in the store's release folder, `collaboration/records/releases/` in store layout 2 (TeamHub) or `Agent/collaboration/releases/` in layout 1 (`version`, `build`, `plugins`, title `Orbit Collab <suite version>`), and the `suite` entry of `Tools/obsidian/collaboration-plugins.json` (`tools/obsidian/` before TeamHub's 2026-11-09 restructure).
 
 ## Release checks
 

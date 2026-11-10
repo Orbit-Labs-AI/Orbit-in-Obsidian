@@ -8,8 +8,9 @@ Obsidian. Every run builds its own environment in the system temp folder and rem
 
 ## Requirements
 
-- macOS with Obsidian 1.14 at `/Applications/Obsidian.app` (`ORBIT_E2E_OBSIDIAN_APP` overrides the path). Other
-  platforms need `ORBIT_E2E_OBSIDIAN_BIN` and are untested.
+- macOS with the Obsidian desktop app at `/Applications/Obsidian.app` (`ORBIT_E2E_OBSIDIAN_APP` overrides the path). The
+  harness does not check the Obsidian version; it has run on 1.14.4 and on 1.15.0. Other platforms need
+  `ORBIT_E2E_OBSIDIAN_BIN` and are untested.
 - Node 22.19 or newer (global `WebSocket` and `fetch`), and Git 2.38 or newer on `PATH`, which Orbit Sync needs.
 - Debug ports 9350–9359 must be free. Device *i* uses port 9350 + *i*, and the harness refuses to start on a busy port.
   `ORBIT_E2E_PORT_BASE=<port>` moves the block of ten ports, so two runs in separate environments can work at the same time.
@@ -20,7 +21,7 @@ Obsidian. Every run builds its own environment in the system temp folder and rem
 cd Obsidian/orbit-collab-core
 node e2e/run.mjs --list              # scenarios
 node e2e/run.mjs smoke               # infrastructure check, about 30 s
-node e2e/run.mjs                     # every scenario except smoke, about 7 min (editing-hold waits 1 min)
+node e2e/run.mjs                     # every scenario except smoke, about 3 min (editing-hold waits 1 min)
 node e2e/run.mjs release team-config # selected scenarios
 pnpm test:e2e                        # same as node e2e/run.mjs
 ```
@@ -63,15 +64,19 @@ workspace. The folder holds:
   Split Explorer, Diagrams and Tweet Card from their source. The repository bundles are never rewritten. The builds are
   committed into the fixture, as TeamHub shares them, and `community-plugins.json` lists all nine plugins.
 
-The fixture vault is synthetic and follows TeamHub's layout:
+The fixture vault is synthetic. It follows the layout that TeamHub had when the harness was written (2026-10-23).
+TeamHub has since moved the collaboration store to layout 2 (2026-10-29) and renamed its folders (2026-11-09), so the
+paths on this page are the fixture's, not TeamHub's current ones:
 
 - Chinese and English notes in `项目/`, `团队/成员与分工/`, `知识库/`, `指南/` and `Archive/`.
 - A hidden `.agents/` folder and `.split-explorer` rules.
 - `Agent/collaboration/settings.json`.
 - `tools/obsidian/sync.json`, with `maint` as maintainer and the round-5 policies: every plugin `shared` except
   `orbit-sync`, Notify with `local: ["schema", "actors"]`, Split Explorer with `local: ["author", "history"]`, and
-  Tweet Card with `local: ["cache"]` (its post cache stays on each device).
-- A `.gitignore` that shares only the plugin build files, and `.gitattributes`.
+  Tweet Card with `local: ["cache", "settings.cacheSize", "settings.refreshHours"]` (its post cache, the cache size and
+  the refresh interval stay on each device).
+- A `.gitignore` that shares the team's Obsidian configuration files and the plugin build files and keeps the rest of
+  `.obsidian/` on the device, and `.gitattributes`.
 
 Orbit Sync trusts a vault's first `sync.json` only when one of its built-in default maintainers committed it. The
 fixture therefore adds `sync.json` in a bootstrap commit under that login (read from `orbit-sync/src/config-policy.js`),
@@ -98,7 +103,8 @@ Before any plugin loads, and again after every reload, `window.Notification` is 
 Teardown always runs, also on errors, Ctrl-C and SIGTERM:
 
 1. The harness quits the instance through `require('@electron/remote').app.quit()`. Obsidian 1.14 has no `app:quit`
-   command: `executeCommandById('app:quit')` returns false, which is why earlier test hosts were left running.
+   command: `executeCommandById('app:quit')` returns false, which is why earlier test hosts were left running. The
+   1.15.0 package does not contain that command either.
 2. It waits until no process with that `--user-data-dir` remains and the port is closed.
 3. If either check fails, it sends SIGTERM and then SIGKILL, but only to processes that carry the device's own
    profile path.
@@ -132,8 +138,8 @@ own notes.
 - **Checks that pass without the feature.** A few negative checks pass on a build that lacks the feature: "no duplicate
   folders", "a forged release record produces nothing" and "at most one banner". Read them together with the positive
   checks of the same scenario.
-- **Platforms.** The harness has run only on macOS with Obsidian 1.14.4. Windows paths are only covered as far as the
-  plugins themselves handle them.
+- **Platforms.** The harness has run only on macOS, with Obsidian 1.14.4 and 1.15.0. Windows paths are only covered as
+  far as the plugins themselves handle them.
 - **Startup state.** Each run starts from first launch. Upgrades of existing devices (migrations from `data.json` or
   local storage) are not covered; seed those by hand in a `--keep` environment.
 - **Timing.** `editing-hold` waits `HOLD_MS` (1 minute) and polls every 15 s. The other scenarios poll for up to about
