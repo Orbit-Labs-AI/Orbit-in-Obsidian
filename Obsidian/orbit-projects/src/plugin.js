@@ -54,7 +54,7 @@ class OrbitProjectsPlugin extends Plugin {
     try { this.settings = settingsFrom(await this.loadData()); } catch { /* Unreadable local data keeps the defaults. */ }
     if (!this.active) return;
     this.projectsMap = {}; this.bindingsProblem = null; this.lists = new Map(); this.extras = new Map(); this.cardTimes = new Map();
-    this.cache = null; this.index = null;
+    this.cache = null; this.index = null; this.reviewedIndex = null; this.reviewedNow = new Set();
     // Orbit Sync's Git (a device setting it keeps) answers `git credential fill` the same way the vault's sync does.
     this.connection = createConnection(this.app, { gitBinary: () => this.app.plugins?.plugins?.["orbit-sync"]?.local?.gitBinary || "", cwd: () => this.app.vault.adapter?.getBasePath?.() });
     this.http = ({ url, method, headers, body }) => Promise.resolve(requestUrl({ url, method, headers, body, throw: false })).then(answer => ({ status: answer.status, headers: answer.headers || {}, text: answer.text }));
@@ -216,7 +216,7 @@ class OrbitProjectsPlugin extends Plugin {
   }
   // At most one write every 30 seconds, and one on unload.
   cacheChanged() {
-    this.index = null; this.cacheDirty = true;
+    this.index = null; this.reviewedIndex = null; this.cacheDirty = true;
     if (this.saveTimer || !this.active) return;
     this.saveTimer = setTimeout(() => { this.saveTimer = null; void this.saveCache(); }, SAVE_MS);
   }
@@ -228,7 +228,7 @@ class OrbitProjectsPlugin extends Plugin {
   }
   async clearCache() {
     this.cache?.clear(); this.cacheDirty = false; clearTimeout(this.saveTimer); this.saveTimer = null;
-    this.lists.clear(); this.extras.clear(); this.cardTimes.clear(); this.index = null;
+    this.lists.clear(); this.extras.clear(); this.cardTimes.clear(); this.index = null; this.reviewedIndex = null; this.reviewedNow.clear();
     try { const adapter = this.app.vault.adapter; if (await adapter.exists(this.cachePath())) await adapter.remove(this.cachePath()); } catch { /* Nothing to remove. */ }
     this.changed();
   }
@@ -265,6 +265,25 @@ class OrbitProjectsPlugin extends Plugin {
     } catch (error) { this.logger.warn("projects.fetch-failed", { code: errorCode(error) }); return null; }
   }
 
+  // Whether the member has reviewed a pull request, as far as this device knows: a review by their login in a cached
+  // answer of that pull request's reviews (loaded for rows on screen and for the detail), or one posted in this session.
+  // "Related to me" keeps such a pull request after GitHub drops the member from its requested reviewers. No request.
+  reviewedByMe(repo, number) {
+    const viewer = this.connection.state().login.toLowerCase(), key = `${String(repo).toLowerCase()}#${number}`;
+    if (!viewer) return false;
+    if (this.reviewedNow.has(`${viewer} ${key}`)) return true;
+    if (this.reviewedIndex?.viewer !== viewer) {
+      const set = new Set();
+      for (const [request, entry] of this.cache?.entries() || []) {
+        const match = /\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)\/reviews(?:\?|$)/.exec(request);
+        if (match && Array.isArray(entry.body) && entry.body.some(review => String(review?.user?.login || "").toLowerCase() === viewer)) {
+          set.add(`${decodeURIComponent(match[1])}/${decodeURIComponent(match[2])}`.toLowerCase() + `#${match[3]}`);
+        }
+      }
+      this.reviewedIndex = { viewer, set };
+    }
+    return this.reviewedIndex.set.has(key);
+  }
   // ----- Lists and items -----
   // { items, at, error } of one list; a refresh that changes nothing keeps the old object, so views redraw nothing.
   listOf(project, kind, state) { return this.lists.get(`${project.repo}|${kind}|${state}`) || null; }
@@ -351,9 +370,22 @@ class OrbitProjectsPlugin extends Plugin {
       if (action === "changes" && !text) throw new Error(t("Say what should change."));
       await client.review(project.repo, number, { event: action === "approve" ? "APPROVE" : "REQUEST_CHANGES", body: text });
     } else throw new Error(t("Unknown action."));
-    // The lists show the new state at their next load.
+    if (action !== "comment") this.reviewPosted(project, number, viewer);
+    // The lists load the new state at their next refresh.
     for (const [key, entry] of this.lists) if (key.startsWith(`${project.repo}|`)) entry.digest = "";
     this.changed();
+  }
+  // After a posted review the row shows it at once: the member stays related to the pull request, GitHub no longer asks
+  // them for a review (the cached rows lose them from requested_reviewers, as GitHub's own answer will), and the row's
+  // review chip loads again (one request, for a row on screen). The cached answers themselves are not changed.
+  reviewPosted(project, number, viewer) {
+    const login = String(viewer || "").toLowerCase();
+    this.reviewedNow.add(`${login} ${project.repo.toLowerCase()}#${number}`);
+    for (const [key, entry] of this.lists) {
+      if (!key.startsWith(`${project.repo}|pulls|`)) continue;
+      entry.items = entry.items.map(item => (item.number !== number ? item : { ...item, requested_reviewers: (item.requested_reviewers || []).filter(user => String(user?.login || "").toLowerCase() !== login) }));
+    }
+    for (const key of [...this.extras.keys()]) if (key.startsWith(`${project.repo}#${number}@`)) this.extras.delete(key);
   }
   // Composer: one question, then the post.
   async confirmPost(project, number, choice) {

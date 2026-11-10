@@ -125,9 +125,26 @@ export default {
       });
       const reviews = mock.requests.filter(request => request.method === 'POST' && request.path.endsWith('/pulls/3/reviews'));
       ctx.check('Approve posts one review to the stand-in with the token', approved.ok && reviews.length - reviewsBefore === 1 && reviews.at(-1).tokenOk === true && reviews.at(-1).body?.event === 'APPROVE', { approved, posted: reviews.length - reviewsBefore });
-      await bob.eval(async () => { const view = window.app.workspace.getLeavesOfType('orbit-projects')[0]?.view; view?.closeDetail(); await view?.refresh(true); return true; });
+      // GitHub (and the stand-in) no longer lists bob as a requested reviewer; the pull request stays related to bob
+      // because bob reviewed it, and the row shows the new state before any list refresh.
+      ctx.check('the stand-in no longer asks bob for a review', !mock.state.items.find(item => item.number === 3).requested_reviewers.some(user => user.login === 'bob'));
+      const local = await bob.eval(() => {
+        const plugin = window.app.plugins.plugins['orbit-projects'], item = plugin.listOf(plugin.project('demo'), 'pulls', 'open')?.items.find(entry => entry.number === 3);
+        return { reviewed: plugin.reviewedByMe('acme/widgets', 3), asked: Boolean(item?.requested_reviewers?.some(user => user.login === 'bob')) };
+      });
+      ctx.check('right after Approve this device knows bob reviewed #3 and no longer shows the request', local.reviewed === true && local.asked === false, local);
+      const listedFrom = mock.requests.length;
+      // Back to the list without the explicit refresh: the row must already read approved.
+      await bob.eval(() => { const view = window.app.workspace.getLeavesOfType('orbit-projects')[0]?.view; view?.closeDetail(); return true; });
+      tone = null;
       for (let i = 0; i < 20 && tone !== 'green'; i++) { await sleep(500); tone = await reviewTone(bob, 3); }
-      ctx.check('the row\'s review chip changes to approved', tone === 'green', tone);
+      const scope = await bob.eval(() => window.app.workspace.getLeavesOfType('orbit-projects')[0]?.view?.view?.scope || null);
+      ctx.check('after Approve the row is still listed under "Related to me" and its chip reads approved', scope === 'mine' && tone === 'green', { scope, tone });
+      ctx.note(`requests while the row turned approved: ${mock.requests.slice(listedFrom).map(request => `${request.method} ${request.path}`).join(', ') || 'none'}`);
+      await bob.eval(async () => { await window.app.workspace.getLeavesOfType('orbit-projects')[0]?.view?.refresh(true); return true; });
+      tone = null;
+      for (let i = 0; i < 20 && tone !== 'green'; i++) { await sleep(500); tone = await reviewTone(bob, 3); }
+      ctx.check('after a refresh from GitHub the row stays under "Related to me" and reads approved', tone === 'green', tone);
 
       // 7. Publishing a page: branch, file and pull request on the stand-in; the suite's front matter stripped; orbit_published written.
       const refsBefore = new Set(Object.keys(mock.state.refs));

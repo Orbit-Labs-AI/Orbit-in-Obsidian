@@ -217,7 +217,7 @@ class ProjectsView extends ItemView {
     return list.items.filter(item => {
       if (this.view.scope === "mine" && me) {
         const people = [item.user?.login, ...(item.assignees || []).map(user => user?.login), ...(item.requested_reviewers || []).map(user => user?.login)].map(lower);
-        if (!people.includes(me)) return false;
+        if (!people.includes(me) && !(this.view.tab === "pulls" && this.plugin.reviewedByMe(project.repo, item.number))) return false;
       }
       if (!words.length) return true;
       const text = lower(`#${item.number} ${item.title} ${item.user?.login || ""} ${(item.labels || []).map(label => label?.name).join(" ")}`);

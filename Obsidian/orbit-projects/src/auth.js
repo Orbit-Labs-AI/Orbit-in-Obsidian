@@ -31,10 +31,13 @@ function readSecret(app) {
   } catch { return null; }
 }
 // Whether the token was kept in secret storage (false: this session only).
+// A null value forgets the token (deleteSecret, Obsidian 1.11+; an empty secret where only setSecret exists).
 function writeSecret(app, value) {
   try {
-    if (typeof app?.secretStorage?.setSecret !== "function") return false;
-    app.secretStorage.setSecret(SECRET_ID, value ? JSON.stringify(value) : "");
+    const storage = app?.secretStorage;
+    if (!value && typeof storage?.deleteSecret === "function") { storage.deleteSecret(SECRET_ID); return true; }
+    if (typeof storage?.setSecret !== "function") return false;
+    storage.setSecret(SECRET_ID, value ? JSON.stringify(value) : "");
     return true;
   } catch { return false; }
 }
