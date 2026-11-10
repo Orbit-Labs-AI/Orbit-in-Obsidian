@@ -214,7 +214,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       // The overflow menu of a shown to-do: [{ action, label }], and running one of its entries by action.
       actions: id => this.menuActions(id), runAction: (id, action) => this.runMenuAction(id, action),
       // Board's order of mentions and requests: when this device last told the reader about each record (ms).
-      mentionTimes: ids => this.mentionTimes(ids) });
+      mentionTimes: ids => this.mentionTimes(ids),
+      // Sends the test banner of the settings and the command (Identity's getting started guide offers it, 0.1.0-dev.5).
+      testBanner: () => this.sendTest() });
     this.startCount();
     // Identity hides its fallback reminder count while Notify runs; it listens for this.
     this.changed();

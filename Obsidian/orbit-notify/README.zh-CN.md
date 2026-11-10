@@ -115,6 +115,7 @@ await api.markRead([inbox.activity[0].id]);      // { updated: 1 }; markRead(ids
 await api.archive([inbox.todo[0].id]);           // to-dos only; api.restore(ids) brings them back
 api.actions(inbox.todo[0].id);                   // the overflow menu of a shown to-do: [{ action, label }]
 api.mentionTimes([taskId]);                      // Map: Board mention/request record ID -> last notification time (ms)
+await api.testBanner();                          // 发送测试通知（同命令“发送测试通知”）
 ```
 
 `markRead(ids, read = true)`（动态条目和待办）、`archive(ids)` 和 `restore(ids)`（待办）作用于当前身份（自行获取），修改跟随账号的标记并返回 `{ updated }`；Identity 未就绪时给出同样的简短错误。Agent 可使用对应的请求 `notify.read`（`{ ids, read? }`）、`notify.archive` 和 `notify.restore`（`{ ids }`）。`actions(id)` 列出收件箱中某条待办的更多菜单，`runAction(id, action)` 执行其中一项（`read`、`unread`、`remind-hour`、`remind-tomorrow`、`archive`、`due`、`open`、`guide`、`restart`、`history`、`board`）；每个菜单项也带有 `data-orbit-action`。

@@ -314,8 +314,8 @@ class OrbitIdentityPlugin extends Plugin {
         history: path => this.lifecycleCall(() => this.lifecycle.history(path), []), deletedPaths: () => this.lifecycleCall(() => this.lifecycle.deletedPaths(), []) }),
       // The document property model (order, types, kinds, legacy keys): see orbit-collab-core/properties.js. From
       // 0.1.0-dev.5 also `version`, `order` (ORDER) and plan(text, { path }): the canonical form of a note's text by its
-      // path's section and kind, or the text as it is for a path the canonical writer leaves alone (Orbit Sync applies it
-      // to notes this device is about to commit).
+      // path's section and kind, or the text as it is for a path the canonical writer leaves alone (meant for Orbit
+      // Sync; its 0.1.0-dev.5 build does not call it yet, so nothing is normalized at commit time).
       properties: Object.freeze({ ...properties, version: 1, order: properties.ORDER,
         plan: (text, options = {}) => this.extension.planText(typeof text === "string" ? text : "", options?.path) }),
     };

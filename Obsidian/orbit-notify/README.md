@@ -115,6 +115,7 @@ await api.markRead([inbox.activity[0].id]);      // { updated: 1 }; markRead(ids
 await api.archive([inbox.todo[0].id]);           // to-dos only; api.restore(ids) brings them back
 api.actions(inbox.todo[0].id);                   // the overflow menu of a shown to-do: [{ action, label }]
 api.mentionTimes([taskId]);                      // Map: Board mention/request record ID -> last notification time (ms)
+await api.testBanner();                          // sends the test banner (the command Send test banner)
 ```
 
 `markRead(ids, read = true)` (activity rows and to-dos), `archive(ids)` and `restore(ids)` (to-dos) act for the current identity, which they look up themselves, change the account-wide marks and return `{ updated }`; they fail with the usual short error while Identity is not ready. The same requests exist for agents as `notify.read` (`{ ids, read? }`), `notify.archive` and `notify.restore` (`{ ids }`). `actions(id)` lists the overflow menu of a to-do shown in the inbox and `runAction(id, action)` runs one entry (`read`, `unread`, `remind-hour`, `remind-tomorrow`, `archive`, `due`, `open`, `guide`, `restart`, `history`, `board`); each menu item also carries `data-orbit-action`.
