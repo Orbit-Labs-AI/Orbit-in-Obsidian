@@ -45,6 +45,53 @@ function identity(app) {
   const api = app?.plugins?.plugins?.["orbit-identity"]?.api;
   return api?.version === 1 ? api : null;
 }
+// Identity's journal revision (it changes whenever list() or get() of a journal kind could answer differently), or null
+// from builds without it.
+function journalRevision(api) {
+  try { return typeof api?.journalRevision === "function" ? api.journalRevision() : null; } catch { return null; }
+}
+// One listing of a journal kind per journal revision, shared by every view that reads it (decision cards, the dialog,
+// history dialogs), and the same records grouped by the decision they belong to (ballots by decisionId or their
+// "<decision>--<login>" ID, comments by decisionId). Without a revision every call lists again. The records are shared:
+// callers never change them.
+const listings = new WeakMap();
+function cachedListing(api, kind) {
+  const revision = journalRevision(api), cache = api && typeof api === "object" ? listings.get(api) : null;
+  if (revision !== null && cache?.[kind]?.revision === revision) return cache[kind];
+  let records = [];
+  try { records = api?.list?.(kind) || []; } catch { records = []; }
+  const entry = { revision, records, byDecision: null };
+  if (revision !== null) listings.set(api, { ...(cache || {}), [kind]: entry });
+  return entry;
+}
+function journalListing(api, kind) { return cachedListing(api, kind).records; }
+function recordsByDecision(api, kind) {
+  const entry = cachedListing(api, kind);
+  if (entry.byDecision) return entry.byDecision;
+  const map = new Map();
+  for (const record of entry.records) {
+    const ids = new Set([record?.values?.decisionId, kind === "ballot" ? String(record?.id || "").split("--")[0] : ""].filter(Boolean));
+    for (const id of ids) { if (!map.has(id)) map.set(id, []); map.get(id).push(record); }
+  }
+  return (entry.byDecision = map);
+}
+const decisionRecords = (api, kind, id) => recordsByDecision(api, kind).get(id) || [];
+// A history dialog reloads on orbit-collab:changed only when what it shows changed: the journal revision first (a change
+// event without a new projection costs nothing), then `key()`, the heads of the records it reads. Builds without a journal
+// revision reload on every event, as before.
+function journalWatch(app, key, reload) {
+  let revision, last = key();
+  return () => {
+    const next = journalRevision(identity(app));
+    if (next !== null && next === revision) return;
+    revision = next;
+    const value = key();
+    if (next !== null && value === last) return;
+    last = value;
+    reload();
+  };
+}
+const headsOf = records => (records || []).map(record => [record.id, record.heads]);
 function reviewsApi(app) {
   const reviews = identity(app)?.reviews;
   return reviews?.version === 1 ? reviews : null;
@@ -606,11 +653,21 @@ class TrajectoryModal extends Modal {
     const workspace = this.app.workspace, cache = this.app.metadataCache;
     this.refs = [
       [workspace, workspace?.on?.("orbit-reviews:changed", path => { if (!path || path === this.path) schedule(); })],
-      [workspace, workspace?.on?.("orbit-collab:changed", schedule)],
+      [workspace, workspace?.on?.("orbit-collab:changed", journalWatch(this.app, () => this.journalKey(), schedule))],
       [workspace, workspace?.on?.("orbit-moves:changed", schedule)],
       [cache, cache?.on?.("changed", file => { if (file?.path === this.path) schedule(); })],
     ].filter(([, ref]) => ref);
     void this.load();
+  }
+
+  // The journal records the trajectory reads: the review decision with its ballots, and the threads anchored in the page.
+  journalKey() {
+    const api = identity(this.app);
+    try {
+      const id = reviewsApi(this.app)?.get(this.path)?.decisionId || "", decision = id ? api?.get("decision", id) : null;
+      const comments = journalListing(api, "comment"), roots = new Set(comments.filter(record => record.values?.documentId === record.id && record.values?.anchor?.path === this.path).map(record => record.id));
+      return JSON.stringify([id, decision?.heads || null, headsOf(id ? decisionRecords(api, "ballot", id) : []), headsOf(comments.filter(record => roots.has(record.values?.documentId)))]);
+    } catch { return ""; }
   }
 
   async attempt(action) {
@@ -734,7 +791,7 @@ async function decisionTimeline(api, id) {
   catch (error) { notes.push(error instanceof Error ? error.message : String(error || "")); }
   const decision = api.get("decision", id);
   if (!decision) throw new Error("Decision unavailable.");
-  const ballots = (api.list?.("ballot") || []).filter(record => record.values?.decisionId === id || String(record.id).startsWith(`${id}--`));
+  const ballots = decisionRecords(api, "ballot", id);
   // A ballot as its events left it at a time; for the final counts of a multiple-choice vote.
   const ballotAt = (record, at) => {
     let state = null;
@@ -798,7 +855,7 @@ async function decisionTimeline(api, id) {
       previous = state;
     }
   }
-  const comments = (api.list?.("comment") || []).filter(record => record.values?.decisionId === id), byId = new Map(comments.map(record => [record.id, record]));
+  const comments = decisionRecords(api, "comment", id), byId = new Map(comments.map(record => [record.id, record]));
   for (const record of comments) {
     if (record.values.deleted) continue;
     let root = record;
@@ -907,11 +964,22 @@ class DecisionHistoryModal extends Modal {
     // Live: new ballots, comments and steps refresh it in place.
     const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load(); }, 350); };
     const workspace = this.app.workspace;
-    this.refs = ["orbit-collab:changed", "orbit-language:changed", "orbit-moves:changed"].map(name => [workspace, workspace?.on?.(name, schedule)]).filter(([, ref]) => ref);
+    this.refs = [["orbit-collab:changed", journalWatch(this.app, () => this.journalKey(), schedule)], ["orbit-language:changed", schedule], ["orbit-moves:changed", schedule]]
+      .map(([name, handler]) => [workspace, workspace?.on?.(name, handler)]).filter(([, ref]) => ref);
     void this.findSource();
     void this.load();
   }
 
+  // The journal records the history reads: the decision (with its tie-break and archive state), its ballots and comments,
+  // and the team settings that decide its computed vote.
+  journalKey() {
+    const api = identity(this.app);
+    try {
+      const decision = api?.get("decision", this.id), team = typeof api?.team === "function" ? api.team() : null;
+      return JSON.stringify([decision?.heads || null, decision?.archived || null, decision?.tiebreak || null, headsOf(decisionRecords(api, "ballot", this.id)),
+        headsOf(decisionRecords(api, "comment", this.id)), team?.decisionFormat ?? null, team?.tieBreaker ?? null]);
+    } catch { return ""; }
+  }
   decisions() { const api = this.app.plugins?.plugins?.["orbit-decisions"]?.api; return api?.version === 1 ? api : null; }
   async findSource() {
     try { this.found = (await this.decisions()?.locate?.(this.id)) || null; } catch { this.found = null; }
@@ -1007,4 +1075,5 @@ async function openDecisionHistory(app, id, options = {}) {
 }
 
 module.exports = { openTrajectory, renderTrajectory, decisionTimeline, openDecisionHistory, decisionStatus, reviewsApi, reviewRows, reviewsByDecision, reviewSteps,
-  performStep, stateChip, roundChip, stepLabel, doneText, relativeTime, exactTime, REVIEW_STATES, REVIEW_STEPS, VERDICT_STEPS, VERDICT_LABELS };
+  performStep, stateChip, roundChip, stepLabel, doneText, relativeTime, exactTime, REVIEW_STATES, REVIEW_STEPS, VERDICT_STEPS, VERDICT_LABELS,
+  journalRevision, journalListing, recordsByDecision, decisionRecords };

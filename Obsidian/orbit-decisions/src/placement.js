@@ -3,38 +3,44 @@
 // after the front matter), after the paragraph or list that holds the one line matching `after`, at the end of the one
 // section whose heading matches `heading`, or at the end of the page. A mention line, when given, sits directly above
 // the block, and blank lines keep it apart from the text around it. Matches inside front matter, code fences (also
-// indented ones, as in a list item), HTML comments and Obsidian %% comments never count; no match or several matches are
+// indented ones, as in a list item, quoted ones and ~~~ fences), HTML comments and Obsidian %% comments never count; no match or several matches are
 // refused. blockedAt applies the same rule to a cursor (the slash menu, Turn into a vote and the commands). Pure: text
 // in, text and the fence's line out.
 
+const { fenceOpener, fenceCloses, fenceLeft } = require("./fences");
+
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
-const FENCE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+// Front matter opens on the first line, also after a byte order mark.
+const opensFrontMatter = lines => lines.length > 0 && lines[0].replace(/^\uFEFF/, "") === "---";
 // Obsidian comments: an odd number of %% on a line opens or closes a comment block (an even number stays inline).
 const marks = line => (line.match(/%%/g) || []).length;
 
 function refuse(code, message) { return Object.assign(new Error(message), { code }); }
 
-// For each line, whether a block placed after it would land inside front matter, a code fence or a comment (HTML or
-// Obsidian %%); and the index of the first body line.
+// For each line, whether a block placed after it would land inside front matter, a code fence (fences.js) or a comment
+// (HTML or Obsidian %%); and the index of the first body line.
 function layout(lines) {
   const blocked = lines.map(() => false);
   let index = 0, body = 0;
-  if (lines[0] === "---") {
+  if (opensFrontMatter(lines)) {
     const end = lines.indexOf("---", 1);
     if (end > 0) { for (; index < end; index++) blocked[index] = true; index = body = end + 1; }
   }
   let fence = null, comment = false, hidden = false;
   for (; index < lines.length; index++) {
-    const line = lines[index], marker = FENCE.exec(line);
+    const line = lines[index];
+    // A fence inside a quote or callout ends with it.
+    if (fence && fenceLeft(fence, line)) fence = null;
+    const opener = fence ? null : fenceOpener(line);
     if (fence) {
-      const closes = Boolean(marker) && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim();
+      const closes = fenceCloses(fence, line);
       blocked[index] = !closes;
       if (closes) fence = null;
     } else if (comment) {
       if (line.includes("-->")) comment = false; else blocked[index] = true;
     } else if (hidden) {
       if (marks(line) % 2) hidden = false; else blocked[index] = true;
-    } else if (marker) { fence = marker[1]; blocked[index] = true; }
+    } else if (opener) { fence = opener; blocked[index] = true; }
     else if (line.lastIndexOf("<!--") > line.lastIndexOf("-->")) { comment = true; blocked[index] = true; }
     else if (marks(line) % 2) { hidden = true; blocked[index] = true; }
   }
@@ -45,7 +51,7 @@ function layout(lines) {
 // inside front matter (also one still open), a code fence or a comment.
 function blockedAt(before) {
   const lines = String(before ?? "").split(/\r?\n/);
-  if (lines[0] === "---" && lines.indexOf("---", 1) < 0) return true;
+  if (opensFrontMatter(lines) && lines.indexOf("---", 1) < 0) return true;
   return layout(lines).blocked[lines.length - 1] === true;
 }
 
@@ -81,7 +87,7 @@ function anchorIndex(lines, insert, { blocked, body }) {
     if (headingOf(lines[index])) return index;
     // The end of the paragraph or list that holds the line, so the block never splits it.
     let end = index;
-    while (end + 1 < lines.length && lines[end + 1].trim() && !headingOf(lines[end + 1]) && !FENCE.test(lines[end + 1]) && !blocked[end + 1]) end++;
+    while (end + 1 < lines.length && lines[end + 1].trim() && !headingOf(lines[end + 1]) && !fenceOpener(lines[end + 1]) && !blocked[end + 1]) end++;
     return end;
   }
   const needle = typeof insert.heading === "string" ? insert.heading.trim().replace(/^#{1,6}[ \t]+/, "") : "";

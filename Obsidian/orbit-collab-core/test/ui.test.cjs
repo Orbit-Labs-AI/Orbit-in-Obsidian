@@ -78,7 +78,7 @@ function load(name, expose) {
   return loadLocal(path.join(__dirname, "../..", name, "src/plugin.js"), host, { append: `\nconfigureI18n(() => 'en');\nmodule.exports.test = { ${expose} };` });
 }
 const Board = load("orbit-board", "OrbitBoardView, memberEntries, hasOnlyUnregisteredAssignees");
-const Decisions = load("orbit-decisions", "DecisionRenderChild, CreateDecisionModal, tasksFor, ApplyOutcomeModal, DecisionModal");
+const Decisions = load("orbit-decisions", "...require('./dialog/shell'), ...require('./modals'), ...require('./tasks')");
 // Board and Decisions render discussions through the Orbit Comments API; the shared module stands in for that plugin.
 const discussion = loadLocal(path.join(__dirname, "../discussion.js"), host);
 const commentsPlugin = () => ({ api: { version: 1, renderDiscussion: discussion.renderDiscussion, openDiscussion: discussion.openDiscussion, topics: () => [] } });

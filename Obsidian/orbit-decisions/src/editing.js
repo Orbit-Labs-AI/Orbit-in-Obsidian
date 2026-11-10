@@ -7,9 +7,9 @@ const core = require("./core");
 // The fields its owner edits in place under format 2 (core.js DEFINITION), and the ones whose change asks the voters to
 // check their vote again (core.js RECHECK_FIELDS: what was voted on).
 const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const RECHECK = Object.freeze(core.RECHECK_FIELDS || ["title", "options", "mode", "allowOther"]);
+const RECHECK = core.RECHECK_FIELDS;
 // Links: tasks and pages are plain links; another decision is superseded, followed or related (core.js LINK_RELATIONS).
-const RELATIONS = Object.freeze(core.LINK_RELATIONS || { task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
+const RELATIONS = core.LINK_RELATIONS;
 const MAX_LINKS = 50;
 const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const NEW_OPTION_ID = "A new option needs a new ID: the IDs of removed options cannot be used again.";

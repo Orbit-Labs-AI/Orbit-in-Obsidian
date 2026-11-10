@@ -34,7 +34,7 @@ module.exports = {
   "Not met": "未达到",
   "{count} not counted; review More": "{count} 张选票未计入，请查看“更多”",
   "Single choice · a click saves your vote": "单选 · 点击选项即投票",
-  "Multiple choice · each click saves": "多选 · 每次点击立即保存",
+  "Multiple choice · saves a moment after your last click": "多选 · 停止点选片刻后保存",
   "Voting has not started. Start it when the options are ready.": "投票尚未开始。选项确定后，点击“开始投票”。",
   "Voting has not started yet.": "投票尚未开始。",
   "Voting has ended.": "投票已结束。",

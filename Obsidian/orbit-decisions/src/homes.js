@@ -7,26 +7,20 @@
 // this device indexed it is read once from its last version in Git (read-only commands). Nothing here writes shared
 // records: every device derives the same answer from the vault, Git and Orbit Identity's document lifecycle.
 const { TFile } = require("obsidian");
-const { safePath, archivedPath } = require("../../orbit-collab-core/markdown");
+const { safePath } = require("../../orbit-collab-core/markdown");
 const { documentLifecycle, deletedDocument } = require("../../orbit-collab-core/notifications");
 const { place } = require("../../orbit-collab-core/store-layout");
+const { decisionBlocks } = require("./fences");
 
 const STORAGE = "orbit-decisions-homes", MAX_PATHS = 5000, MAX_CHECKED = 2000, GIT_BATCH = 40;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const FENCE = /^```orbit-decision[^\S\r\n]*\r?\n([\s\S]*?)\r?\n```/gm;
 
-// The decision IDs of the blocks in a note's text.
-function blockIds(text) {
-  const ids = new Set();
-  for (const match of String(text || "").matchAll(FENCE)) {
-    try { const id = JSON.parse(match[1].trim())?.id; if (typeof id === "string" && UUID.test(id)) ids.add(id.toLowerCase()); } catch { /* Not a reference. */ }
-  }
-  return [...ids];
-}
+// The decision IDs of the blocks in a note's text (fences.js: also indented, quoted and ~~~ blocks).
+const blockIds = text => [...new Set(decisionBlocks(text).map(block => block.id))];
 
 class DecisionHomes {
   constructor(plugin) {
-    this.plugin = plugin; this.app = plugin.app; this.byPath = new Map(); this.checked = new Set(); this.byId = null; this.disposed = false;
+    this.plugin = plugin; this.app = plugin.app; this.byPath = new Map(); this.checked = new Set(); this.byId = null; this.disposed = false; this.scanned = false;
     this.load();
   }
   load() {
@@ -67,6 +61,8 @@ class DecisionHomes {
     // holds no block any more was cleared by index().
     for (const path of [...this.byPath.keys()]) if (seen.has(path) && !this.byPath.get(path)?.size) this.byPath.delete(path);
     this.byId = null; this.save();
+    // From now on the index knows every live note's blocks (locate asks it first).
+    this.scanned = true;
   }
   async index(file) {
     if (!(file instanceof TFile) || file.extension !== "md" || !safePath(file.path)) return false;
@@ -122,7 +118,8 @@ class DecisionHomes {
   }
   // `{path, at, by, commit}` when every note that held the decision's block is deleted now and the decision has no other
   // home (no generated reference note, no block in a live note); the newest deletion names the page. Null otherwise,
-  // also for a decision this device never saw placed, and while any of its notes is moved, archived or unknown.
+  // also for a decision this device never saw placed, and while any of its notes is moved, archived or unknown: a block
+  // in an archived note keeps the decision unbound (CONTRACT "Decisions of deleted pages").
   bound(id) {
     if (typeof id !== "string" || !UUID.test(id)) return null;
     const lifecycle = documentLifecycle(this.app);
@@ -132,7 +129,7 @@ class DecisionHomes {
     try { if (this.app.vault.getAbstractFileByPath(`${place("decisions")}/${id}.md`)) return null; } catch { return null; }
     let newest = null;
     for (const path of paths) {
-      if (this.app.vault.getAbstractFileByPath(path)) { if (!archivedPath(path, this.app)) return null; continue; }
+      if (this.app.vault.getAbstractFileByPath(path)) return null;
       const gone = deletedDocument(this.app, path, lifecycle);
       if (!gone) return null;
       if (!newest || gone.at > newest.at) newest = gone;

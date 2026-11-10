@@ -13,20 +13,10 @@ const reviewShape = values => String(values?.title || "").startsWith("审阅："
 // The tie-breaker waits this long after voting stopped, so a ballot cast just before on another device can sync first.
 const GRACE_MS = 2 * 60 * 1000;
 
-// The result a tally implies: { kind: "single" | "multiple", winner?, tied?: [ids], empty, belowQuorum }. Round-4 cores
-// compute it in tallyDecision (leaving void ballots out); older cores do not, so the same rules run here.
+// The result a tally implies: { kind: "single" | "multiple", winner?, tied?: [ids], empty, belowQuorum }, as core
+// tallyDecision computes it (leaving void ballots out); an empty one for a view's placeholder tally without a result.
 function voteResult(values, tally) {
-  if (tally?.result && typeof tally.result === "object") return tally.result;
-  const counts = tally?.counts || {}, voters = Number(tally?.voters) || 0, quorum = Number(values?.quorum) || 0;
-  const result = { kind: values?.mode === "multiple" ? "multiple" : "single", empty: voters === 0, belowQuorum: voters < quorum };
-  if (result.kind === "single" && voters) {
-    // Explicit order (options, then Other): object keys would put numeric option IDs first.
-    const order = [...(values?.options || []).map(item => item.id), ...(values?.allowOther ? ["other"] : [])].filter(id => Object.hasOwn(counts, id));
-    const top = Math.max(0, ...order.map(id => counts[id])), leaders = top ? order.filter(id => counts[id] === top) : [];
-    if (leaders.length === 1) result.winner = leaders[0];
-    else if (leaders.length > 1) result.tied = leaders;
-  }
-  return result;
+  return tally?.result || { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false };
 }
 
 // The team's tie-breaker from Identity (api.team(), round 4); "" when the API or the setting is missing.
@@ -54,7 +44,7 @@ function endPlan(decision, state, { actor = "", tieBreaker = "", choice = "", re
   if (decision.archived) return refuse("archived");
   if (review || reviewShape(values)) return refuse("review");
   if (!actor || (values.owner !== actor && admin !== true)) return refuse("not-owner");
-  const result = state.result || voteResult(values, state.tally), tied = result?.tied || [], decider = tieBreaker || values.owner;
+  const result = state.result, tied = result?.tied || [], decider = tieBreaker || values.owner;
   if (state.phase === "ended") {
     if (state.waiting !== "tiebreak" || decider !== actor) return refuse("ended", { result, decider });
     if (!tiebreakReady(state, now)) return refuse("running", { result, tied, decider, readyAt: new Date(Date.parse(state.deadline) + GRACE_MS).toISOString() });

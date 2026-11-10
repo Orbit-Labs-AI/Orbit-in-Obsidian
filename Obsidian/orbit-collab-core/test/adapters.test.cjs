@@ -12,7 +12,7 @@ function load(name, expose) {
   return loadLocal(path.join(__dirname, "../..", name, "src/plugin.js"), host, { append: `\nmodule.exports.test = { ${expose} };` });
 }
 const Board = load("orbit-board", "OrbitBoardView, matches, compareTasks, between, emptyFilters");
-const Decisions = load("orbit-decisions", "DecisionRenderChild, CreateDecisionModal, captureSource, decisionBlock, revision");
+const Decisions = load("orbit-decisions", "...require('./dialog/shell'), ...require('./modals'), ...require('./blocks'), ...require('./vote-view')");
 function fixture() {
   const files = new Map(), dirs = new Set();
   let actor = "alice";
