@@ -26,7 +26,7 @@ Diagrams is an Obsidian plugin. Obsidian draws every ` ```mermaid ` block itself
 
 This list describes Diagrams with Mermaid (Obsidian 1.14). [With Obsidian 1.15 and Pele](#with-obsidian-115-and-pele) says what stays the same there and what changes.
 
-- **Colours from your theme.** The palette is read live from the current Obsidian theme: background, normal, muted and faint text, accent colour, and the text and monospace fonts. Diagrams are drawn natively in light and in dark mode, instead of Obsidian's colour inversion, and each one sits in a quiet frame. When you change the theme or switch between light and dark, open diagrams are drawn again in place.
+- **Colours from your theme.** The palette is read live from the current Obsidian theme: background, normal, muted and faint text, accent colour, and the text and monospace fonts. Diagrams are drawn natively in light and in dark mode, instead of Obsidian's colour inversion, and each one sits in a quiet frame. When you change the theme or switch between light and dark, the diagrams on screen are drawn again in place at once, and the others when you scroll to them.
 - **Five style classes, no `classDef` needed.** `accent`, `ok`, `warn`, `crit` and `muted` work on flowchart nodes, states, classes, entities, blocks, mindmap nodes and requirements (see [Usage](#usage)).
 - **Charts in a colour-blind-safe order.** Pie, XY, Sankey, radar, Venn, Git graph, journey and quadrant charts use eight series colours in a fixed order: blue, orange, aqua, yellow, magenta, green, violet, red. Architecture icons, C4 boxes, the Gantt grid and Sankey nodes are recoloured to the theme as well.
 - **Your own colours stay.** Colours that an author sets with `style` or `classDef` win, because Mermaid writes them inline with `!important`.
@@ -175,9 +175,9 @@ agent: top
 | Language | Follow Obsidian, English or 简体中文, for the settings page and the buttons. While Orbit Identity runs, the language follows its setting | 简体中文 |
 | Reset settings → **Reset** | Restore every setting to its default | — |
 
-Command: **Redraw diagrams** draws every open diagram again, for example after editing a CSS snippet.
+Command: **Redraw diagrams** draws every open diagram again, for example after editing a CSS snippet. With Mermaid (Obsidian 1.14), the diagrams on screen are drawn at once and the others when you scroll to them.
 
-**In the Orbit collaboration suite.** Diagrams works on its own and adapts when the other Orbit plugins run: the language follows Orbit Identity's (and changes live), and where Orbit Sync shares this plugin's settings with the team, as in TeamHub, all of its settings are team settings. The settings page says who manages them and marks each one with **Team**; on a member's device they cannot be changed there, and new team values apply at once, without reloading the plugin: a change to the theme or fitting draws diagrams again, other changes lay them out again.
+**In the Orbit collaboration suite.** Diagrams works on its own and adapts when the other Orbit plugins run: the language follows Orbit Identity's (and changes live), and where Orbit Sync shares this plugin's settings with the team, as in TeamHub, all of its settings are team settings (a team configuration may instead share only some of them, or keep some on each device). The settings page says who manages them and marks each one with **Team**; on a member's device they cannot be changed there, and new team values apply at once, without reloading the plugin: a change to the theme or fitting draws diagrams again, other changes lay them out again.
 
 ### Checking diagrams
 

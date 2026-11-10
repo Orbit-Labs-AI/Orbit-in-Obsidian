@@ -26,11 +26,17 @@ Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development bui
 - **Less work for colours and maps (0.1.0-dev.4).** The theme's colours are read once per window and theme change, and theme events are gathered for 120 ms. Folder maps draw again only while on screen; with Pele the shown drawing updates in place, file-only events are ignored, and a change of Orbit Split View's panes redraws a map only when its text changed. A heatmap update with the same text is skipped.
 - **Measured (0.1.0-dev.4).** In an isolated Obsidian 1.15 vault (40 notes, 121 diagrams of 9 kinds), opening a note of 10 diagrams draws 4 at once instead of 9 in Reading view (3 instead of 6 in Live Preview); after garbage collection the page holds 3,498 DOM nodes instead of 8,116.
 - **Diagnostics (0.1.0-dev.4).** While Orbit Collab provides the suite's diagnostics, slow mounts, renders, heatmaps and folder maps (100 ms or more) and their errors (the diagram type or error name only) are reported.
+- **Less work while you work (0.1.0-dev.5).** With Pele, the full-size button is added by each diagram as it is drawn, and nothing watches every change of the page any more. With Mermaid, layout reads all sizes before it writes any; moving a sidebar or splitting a pane lays out only the diagrams of the panes that changed, and a window resize lays them out only when the window's height changed. After a theme change or **Redraw diagrams**, diagrams on screen are drawn first and the others when you scroll to them. Changing a setting that only places diagrams keeps the stored drawings. Folder maps sort with one shared collator and ignore the folder events of Obsidian's start-up.
+- **Team settings by key (0.1.0-dev.5).** Where Orbit Sync's team configuration shares only some of Diagrams' settings (`policy: keys`), only those are marked **Team** and locked on members' devices; the others stay editable.
 
 ### Fixed
 
 - **Heatmaps no longer hold closed notes (0.1.0-dev.4).** With Pele every heatmap ever mounted stayed in memory with its resize observer, which kept the pages of closed notes alive; a heatmap that leaves the page now stops observing.
 - **Folder maps and renamed folders (0.1.0-dev.4).** Folder maps find the panes' folders without regard to case (`memory/` matches `Memory/`), so a renamed agent folder stays in its group.
+- **Folder maps no longer stay blank (0.1.0-dev.5).** A map that left the page while it was drawn, or whose drawing failed, is drawn again when it comes back into view or the folders change.
+- **Heatmaps in popout windows with Mermaid (0.1.0-dev.5).** With Obsidian 1.14, a heatmap in a popout window is drawn; before, it stayed empty.
+- **Fewer observers left behind (0.1.0-dev.5).** With Mermaid, diagrams of closed notes that waited to be shown are no longer watched, and pane sizes in popout windows are watched by an observer of that window. With Pele, a diagram that waited when the plugin was turned off is drawn by Obsidian alone instead of being watched again.
+- **Pele is wrapped, not copied (0.1.0-dev.5).** The plugin's `pele` object inherits from Obsidian's Pele instead of being a frozen copy, so properties that Pele or Obsidian add later are still there and writing to it no longer throws.
 
 ## 0.0.2 — 2026-10-27
 Diagrams joins the Orbit collaboration suite and ships with Orbit Collab 0.0.5.
