@@ -105,3 +105,48 @@ export async function commitOld(host, device, files, message, ageMs) {
   await host.eval(async () => { await window.app.plugins.plugins['orbit-sync'].api.resume(); return true; });
   return date;
 }
+
+// Installs the build of this checkout (env.nextBuild, present when the run started with --from) into a device's vault
+// the way a maintainer installs a build in the team vault: Orbit Sync paused, the three build files of every plugin
+// copied, the plugin list and the ignore rules extended for plugins the older build did not have, one commit by the
+// device's login, then the sync resumed, which pushes it. Other devices receive the build through Orbit Sync.
+// Returns { commit, plugins, added } (added: plugin ids the older build did not have).
+export async function installNextBuild(host, device, env) {
+  if (!env.nextBuild) throw new Blocked('this run has no newer build to install (start it with --from <ref>)');
+  const { cp } = await import('node:fs/promises');
+  await host.eval(async () => { await window.app.plugins.plugins['orbit-sync'].api.pause(0); return true; });
+  const added = env.nextPlugins.filter(id => !env.plugins.includes(id));
+  for (const id of env.nextPlugins) {
+    const target = diskPath(device, `.obsidian/plugins/${id}`);
+    await mkdir(target, { recursive: true });
+    for (const name of ['main.js', 'manifest.json', 'styles.css']) await cp(path.join(env.nextBuild, id, name), path.join(target, name));
+  }
+  await writeFile(diskPath(device, '.obsidian/community-plugins.json'), JSON.stringify(env.nextPlugins, null, 2) + '\n');
+  if (added.length) {
+    const ignore = await readDisk(device, '.gitignore') || '';
+    const marker = '.obsidian/plugins/*/*';
+    const lines = added.map(id => `!.obsidian/plugins/${id}/`).filter(line => !ignore.includes(line));
+    if (lines.length) await writeFile(diskPath(device, '.gitignore'), ignore.includes(marker) ? ignore.replace(marker, `${lines.join('\n')}\n${marker}`) : `${ignore}${lines.join('\n')}\n`);
+  }
+  await git(device, ['add', '--', '.obsidian/plugins', '.obsidian/community-plugins.json', '.gitignore']);
+  await git(device, ['commit', '-q', '-m', 'feat(obsidian): install the next Orbit Collab build']);
+  const commit = (await git(device, ['rev-parse', 'HEAD'])).trim();
+  await host.eval(async () => { await window.app.plugins.plugins['orbit-sync'].api.resume(); return true; });
+  return { commit, plugins: env.nextPlugins, added };
+}
+// Turns every listed plugin off and on again on a device (what "reload the plugins" means after an install), Identity
+// first, and enables plugins that the device did not run before. Returns the ids that are loaded afterwards.
+export async function reloadPlugins(host, ids) {
+  return host.eval(async ids => {
+    const plugins = window.app.plugins;
+    for (const id of ids) { if (plugins.plugins[id]) await plugins.disablePlugin(id); }
+    await plugins.loadManifests?.();
+    for (const id of ids) { try { await plugins.enablePluginAndSave(id); } catch { /* Reported by the caller's check. */ } }
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    return ids.filter(id => Boolean(plugins.plugins[id]));
+  }, ids);
+}
+// The suite build a device runs, as Identity reports it (for example "0.0.9+2026.11.11-dev.5").
+export async function buildOf(host) {
+  return host.eval(() => { try { return window.app.plugins.plugins['orbit-identity']?.api?.build || null; } catch { return null; } });
+}

@@ -23,7 +23,16 @@ if (out) {
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   await writeFile(nativeTarget, nativeSource);
 }
-for (const name of ['orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync']) {
+// The bundled plugins, by source folder. A folder joins the build once it has src/plugin.js: Orbit Projects (0.1.0) is
+// new, and Orbit Cards (the folder tweet-card, plugin id orbit-tweet-card) moved from a hand-written main.js into
+// modules in 0.1.0. A development bundle (--out) goes to a folder named after the plugin's id, which is what Obsidian
+// loads it by.
+const exists = async file => { try { await lstat(file); return true; } catch (error) { if (error.code !== 'ENOENT') throw error; return false; } };
+const folders = [];
+for (const name of ['orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync', 'orbit-projects', 'tweet-card']) {
+  if (await exists(path.join(root, name, 'src/plugin.js'))) folders.push(name);
+}
+for (const name of folders) {
   const modules = new Map();
   async function collect(file) {
     const key = path.relative(root, file).split(path.sep).join('/');
@@ -59,7 +68,7 @@ for (const name of ['orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-c
     + (await Promise.all(parts.map(async file => `\n/* --- styles/${file} --- */\n${(await readFile(path.join(partsFolder, file), 'utf8')).trimEnd()}\n`))).join('');
   const styleTarget = path.join(root, name, 'styles.css');
   if (out) {
-    const folder = path.resolve(out, name);
+    const folder = path.resolve(out, JSON.parse(await readFile(path.join(root, name, 'manifest.json'), 'utf8')).id);
     await mkdir(folder, { recursive: true });
     await writeFile(path.join(folder, 'main.js'), bundle);
     await copyFile(path.join(root, name, 'manifest.json'), path.join(folder, 'manifest.json'));

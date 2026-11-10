@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 // Runs e2e scenarios in a fresh isolated environment (env.mjs) with one isolated Obsidian per device (host.mjs).
-// Usage: node e2e/run.mjs [--keep] [--list] [--sync-json <file>] [scenario …]   (no scenario: all but smoke)
+// Usage: node e2e/run.mjs [--keep] [--list] [--sync-json <file>] [--fixture classic|teamhub] [--from <git ref>] [scenario …]
+// Without a scenario name: every scenario of the chosen fixture except smoke. A scenario names its fixture (`fixture`,
+// "classic" by default); `--fixture teamhub` runs the scenarios written for the TeamHub-shaped vault. `--from <ref>`
+// starts the vault on that commit's build and runs the scenarios marked `upgrade: true`, which install this checkout's
+// build the way a maintainer does.
 // Each scenario prints PASS, FAIL or BLOCKED (a feature it needs is missing in this build) with its evidence; results,
 // screenshots and logs go to <tmp>/orbit-e2e-results/<stamp>/ and stay after the run. The environment is removed
 // afterwards unless --keep. Exit code: 0 all passed, 1 a failure, 2 only blocked scenarios.
@@ -16,15 +20,21 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const flag = name => { const i = args.indexOf(name); if (i < 0) return false; args.splice(i, 1); return true; };
 const option = name => { const i = args.indexOf(name); if (i < 0) return null; const value = args[i + 1]; args.splice(i, 2); return value; };
-const keep = flag('--keep'), listOnly = flag('--list'), syncJsonFile = option('--sync-json');
+const keep = flag('--keep'), listOnly = flag('--list'), syncJsonFile = option('--sync-json'), fixture = option('--fixture') || 'classic', from = option('--from');
 
 const scenarioFiles = (await readdir(path.join(here, 'scenarios'))).filter(name => name.endsWith('.mjs')).sort();
 const all = [];
 for (const file of scenarioFiles) all.push((await import(path.join(here, 'scenarios', file))).default);
-if (listOnly) { for (const s of all) console.log(`${s.name.padEnd(16)} ${s.title}`); process.exit(0); }
+if (listOnly) { for (const s of all) console.log(`${s.name.padEnd(18)} ${(s.upgrade ? 'upgrade' : s.fixture || 'classic').padEnd(8)} ${s.title}`); process.exit(0); }
 const unknown = args.filter(name => !all.some(s => s.name === name));
 if (unknown.length) { console.error(`Unknown scenario: ${unknown.join(', ')}. Use --list.`); process.exit(2); }
-const chosen = args.length ? all.filter(s => args.includes(s.name)) : all.filter(s => s.name !== 'smoke');
+// A scenario runs in the environment it was written for: its fixture, and for upgrade scenarios a vault that starts on
+// the older build. Naming a scenario of another environment is an error rather than a silent skip.
+const fits = s => (s.fixture || 'classic') === fixture && Boolean(s.upgrade) === Boolean(from);
+const misfit = args.filter(name => !fits(all.find(s => s.name === name)));
+if (misfit.length) { console.error(`Not for this environment (fixture ${fixture}${from ? `, from ${from}` : ''}): ${misfit.join(', ')}. Use --list.`); process.exit(2); }
+const chosen = args.length ? all.filter(s => args.includes(s.name)) : all.filter(s => s.name !== 'smoke' && fits(s));
+if (!chosen.length) { console.error('No scenario for this environment. Use --list.'); process.exit(2); }
 
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const results = path.join(process.env.ORBIT_E2E_TMP || os.tmpdir(), 'orbit-e2e-results', stamp);
@@ -37,8 +47,8 @@ const order = ['maint', 'bob1', 'bob2'];
 const wanted = [...new Set(chosen.flatMap(s => s.devices))].sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
 const logins = { maint: 'maint', bob1: 'bob', bob2: 'bob' };
 say(`Scenarios: ${chosen.map(s => s.name).join(', ')}; devices: ${wanted.join(', ')}`);
-const env = await createEnv({ devices: wanted.map(name => ({ name, login: logins[name] || name })), syncJsonFile });
-say(`Environment ${env.root} (plugins ${Object.entries(env.versions).map(([id, v]) => `${id}@${v}`).join(', ')})`);
+const env = await createEnv({ devices: wanted.map(name => ({ name, login: logins[name] || name })), syncJsonFile, fixture, from });
+say(`Environment ${env.root} (fixture ${env.fixture}${env.from ? `, starting on ${env.from}` : ''}; plugins ${Object.entries(env.versions).map(([id, v]) => `${id}@${v}`).join(', ')})`);
 
 const hosts = {}, report = { stamp, env: env.root, results, scenarios: [], teardown: [], setup: {} };
 let exitCode = 0;
@@ -46,11 +56,11 @@ try {
   for (const device of env.devices) hosts[device.name] = new Host(device, { shots: path.join(results, 'shots'), log: say });
   await Promise.all(Object.values(hosts).map(async host => {
     await host.launch(); await host.openVault();
-    const enabled = await host.enablePlugins(PLUGINS);
+    const enabled = await host.enablePlugins(env.plugins);
     const who = await host.waitFor(login => { try { return window.app.plugins.plugins['orbit-identity']?.api?.getActor?.() === login ? login : null; } catch { return null; } }, [host.device.login], { timeout: 60000, label: 'Identity actor' }).catch(error => error.message);
     const synced = await waitSynced(host, 90000).then(s => s.state).catch(error => error.message);
     report.setup[host.name] = { enabled, actor: who, sync: synced };
-    say(`${host.name}: plugins ${enabled.enabled.length}/${PLUGINS.length}${enabled.missing.length ? ` (missing ${enabled.missing.join(', ')})` : ''}${Object.keys(enabled.errors).length ? ` errors ${JSON.stringify(enabled.errors)}` : ''}; actor ${who}; sync ${synced}`);
+    say(`${host.name}: plugins ${enabled.enabled.length}/${env.plugins.length}${enabled.missing.length ? ` (missing ${enabled.missing.join(', ')})` : ''}${Object.keys(enabled.errors).length ? ` errors ${JSON.stringify(enabled.errors)}` : ''}; actor ${who}; sync ${synced}`);
   }));
   // Settle: every device pushes its startup records (member cards, device records) and pulls the others'.
   for (let round = 0; round < 2; round++) for (const host of Object.values(hosts)) await syncNow(host);
