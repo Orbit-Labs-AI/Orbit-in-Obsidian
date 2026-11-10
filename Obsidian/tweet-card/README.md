@@ -1,13 +1,13 @@
-# Tweet Card
+# Orbit Cards
 
 English | [简体中文](README.zh-CN.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
 [![Obsidian](https://img.shields.io/badge/Obsidian-%3E%3D1.5.0-7C3AED?logo=obsidian&logoColor=white)](#requirements)
 
-**Paste an X post link on its own line and Obsidian shows the post as a card.**
+**Paste a link on its own line and Obsidian shows it as a card.**
 
-Tweet Card is an Obsidian plugin. It turns links to X (Twitter) posts into cards that show the author, the text, photos, videos, quoted posts, link previews, polls, X Articles and Community Notes, in both Live Preview and Reading view. Images are never cropped. It has no dependencies and no build step: `main.js` is the source. From suite 0.0.6 on it is part of the Orbit collaboration suite, [Orbit Collab](../orbit-collab-core/README.md); it also works on its own.
+Orbit Cards (formerly Tweet Card; the plugin ID stays `orbit-tweet-card`) is an Obsidian plugin. It shows links as cards in both Live Preview and Reading view: X (Twitter) posts with the author, the text, photos, videos, quoted posts, link previews, polls, X Articles and Community Notes, and, for links you mark, GitHub issues, pull requests, repositories and commits, and other web pages. Pasting a URL inserts a short link. It has no dependencies; its sources are the modules in `src/`, which the suite's builder bundles into `main.js`. It is part of the Orbit collaboration suite, [Orbit Collab](../orbit-collab-core/README.md); it also works on its own.
 
 - [What it does](#what-it-does)
 - [Requirements](#requirements)
@@ -21,26 +21,30 @@ Tweet Card is an Obsidian plugin. It turns links to X (Twitter) posts into cards
 
 ## What it does
 
-- **Cards for links that stand alone.** A bare post link on its own line becomes a card, also inside a list item, a task or a quote. Links inside a sentence and links in code blocks, inline code, math or comments stay ordinary links. Links with their own text, such as `[text](url)`, become cards only if you turn that on.
-- **Live while you type.** In Live Preview the card appears as soon as the link is pasted. With the cursor on the line you see the link and can edit it; elsewhere only the card shows. Clicking an empty part of the card moves the cursor to its line.
-- **Images shown whole.** Photos, videos and GIFs keep their own proportions and are never cropped. Two to four items share rows of equal height, arranged to suit their shapes. Anything taller than the media height limit is scaled down as a whole, so a tall screenshot becomes narrower rather than cut. Link previews and article covers keep their proportions too.
-- **Every kind of post.** Author and verified badge; text with links, mentions, hashtags and cashtags; photos, videos and GIFs (videos play inside the card); quoted posts; link previews, including video previews; polls, with choice images when a poll has them; X Articles with their cover, title and opening lines; Community Notes, also on quoted posts; "Replying to"; **Show more** for long posts; an *Edited* mark, and a link to the newest version when a post was edited later.
-- **Light on the editor.** Live Preview reads only lines that hold a post link, and moving the cursor redraws nothing unless it enters or leaves a card's line. In Reading view a post that is not cached yet loads when its card comes within 600 px of view. The cache is saved when the app is idle.
-- **Clear failure states.** A deleted or private post, or an unavailable quoted post, shows a notice; a post that fails to load offers **Retry**.
-- **Fits your vault.** Colours follow the active Obsidian theme unless you choose always light or always dark. The card and settings default to Simplified Chinese. English and Follow Obsidian remain available; existing explicit language choices are preserved.
+- **Two kinds of card links, nothing else.** An X post link alone on its line becomes a card, as it always did: bare, or as `[text](post link)` when the team turns on named links. Any link with the title `card`, `[text](url "card")`, alone on its line becomes a card too. A link titled `nocard` never does, and a link inside a sentence, in code, math or a comment always stays a link. So no existing note changes its look, and no reader's device contacts a site because of a link someone wrote in passing.
+- **Short links on paste.** Paste one URL with nothing selected: on an empty line (or after only a list marker or quote marker) you get `[short text](url "card")`, which shows as a card; inside a line you get `[short text](url)`. The short text comes from the URL alone, without a request: `owner/repo#123`, `owner/repo@abc1234`, `owner/repo`, `X @handle`, otherwise the site and the last part of the path. One undo removes the whole link. In code, math, front matter or an existing link, Obsidian pastes as usual.
+- **Switch any card.** Each card has a small menu button (on hover) and a context menu: **Show as link**, **Copy link**, **Open in browser**. **Show as link** writes the line back as a plain link (it removes `"card"`, or adds `"nocard"` to an X post link that would otherwise stay a card). The command **Show the link on this line as a card / link** switches the cursor's line either way. These, and pasting, are the only edits the plugin makes to notes, and only when you act.
+- **GitHub cards.** Issues and pull requests show the title, the number, the state (open, closed, merged, draft), the author and the date; repositories their description, language and stars; commits their first message line, author and date.
+- **Web page cards.** The site name, the page title and its description, from the page's Open Graph tags or its `<title>`. No images.
+- **Live while you type.** In Live Preview a card appears once the link has settled. With the cursor on the line you see the link and can edit it; elsewhere only the card shows. Clicking an empty part of the card moves the cursor to its line.
+- **X posts in full.** Author and verified badge; text with links, mentions, hashtags and cashtags; photos, videos and GIFs (videos play inside the card), shown whole and never cropped; quoted posts; link previews; polls; X Articles; Community Notes; "Replying to"; **Show more** for long posts; an *Edited* mark and a link to the newest version.
+- **Light on the editor.** Live Preview reads only lines that can hold a card link, and moving the cursor redraws nothing unless it enters or leaves a card's line. A card that is not cached loads when it comes near view. A change of what cards show re-mounts the cards only, not whole notes. The cache is saved when the app is idle.
+- **Clear failure states.** A deleted or private post or page shows a notice; one that fails to load offers **Retry**, and failures are retried after one minute, then two, four and so on up to an hour.
+- **Fits your vault.** Colours follow the active Obsidian theme unless you choose always light or always dark. Cards and settings default to Simplified Chinese.
 
-Recognised links: `x.com`, `twitter.com` and their `www.` and `mobile.` hosts, plus `fxtwitter.com`, `vxtwitter.com`, `fixupx.com` and `fixvx.com`. Tracking parameters such as `?s=20` and suffixes such as `/photo/1` are ignored.
+Recognised X links: `x.com`, `twitter.com` and their `www.` and `mobile.` hosts, plus `fxtwitter.com`, `vxtwitter.com`, `fixupx.com` and `fixvx.com`. Recognised GitHub links: `github.com/<owner>/<repo>`, `/issues/<n>`, `/pull/<n>` and `/commit/<sha>`; other GitHub pages are shown as web pages.
 
 ## Requirements
 
 - Obsidian 1.5.0 or newer. The plugin is not desktop-only, but it has only been tested on desktop.
-- Network access to X while a card loads for the first time.
+- Network access to X, GitHub or the page while a card loads for the first time.
+- For private GitHub repositories: Orbit Projects, connected to GitHub.
 
 ## Installation
 
-In a team vault that runs the Orbit collaboration suite, such as TeamHub, the suite installs Tweet Card: it is installed and updated with the other suite plugins ([build, install and distribution](../orbit-collab-core/README.md#build-install-and-distribution)), and Orbit Sync shares its build with every member. In other vaults, install it on its own.
+In a team vault that runs the Orbit collaboration suite, such as TeamHub, the suite installs Orbit Cards: it is installed and updated with the other suite plugins ([build, install and distribution](../orbit-collab-core/README.md#build-install-and-distribution)), and Orbit Sync shares its build with every member. In other vaults, install it on its own.
 
-Copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/orbit-tweet-card/`, or let the script do it:
+Build `main.js` (`node Obsidian/orbit-collab-core/build.mjs` in a checkout), then copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/orbit-tweet-card/`, or let the script do it:
 
 ```sh
 git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
@@ -48,30 +52,32 @@ cd orbit-tools/Obsidian/tweet-card
 ./install.sh /path/to/vault
 ```
 
-Then, in Obsidian, open **Settings → Community plugins**, reload the list of installed plugins (or restart Obsidian) and turn on **Tweet Card**. Updating works the same way; the script never touches the vault's `data.json`. Restart Obsidian, or turn the plugin off and on, to load a new version.
+Then, in Obsidian, open **Settings → Community plugins**, reload the list of installed plugins (or restart Obsidian) and turn on **Orbit Cards**. Updating works the same way; the script never touches the vault's `data.json` or `cache.json`.
 
 ## Usage
 
-Paste a post link on a line of its own:
+Paste a link on a line of its own:
 
 ```markdown
 - Release notes
 	- https://x.com/sample/status/2106822318479839280
+	- [acme/widgets#3](https://github.com/acme/widgets/issues/3 "card")
 ```
 
-The card replaces the link. Put the cursor on that line to see or change the link.
+The card replaces the link. Put the cursor on that line to see or change the link, or use the card's menu to show it as a link again.
 
 ## Settings and commands
 
-**Settings → Tweet Card** starts with a sample card that shows the effect of every change at once. Changes apply to open notes straight away.
+**Settings → Orbit Cards** starts with a sample card that shows the effect of every change at once. Changes apply to open notes straight away.
 
 | Setting | What it does | Default |
 |---|---|---|
 | **Display** | | |
 | Cards in Live Preview | Show cards while editing | On |
 | Cards in Reading view | Show cards in Reading view, embeds, callouts and hover previews | On |
-| Cards for named links | Also turn `[text](post link)` into a card when it is alone on a line | Off |
-| Skip archived notes | No cards and no network requests in a folder named `Archive` (any depth, any case) or in Obsidian's **Files and links → Excluded files** | On |
+| Cards for named links | Also turn `[text](post link)` into a card when it is alone on a line (X posts) | Off |
+| Skip archived notes | No cards, no short links on paste and no network requests in a folder named `Archive` (any depth, any case) or in Obsidian's **Files and links → Excluded files** | On |
+| Short links on paste | Pasting one URL inserts `[short text](url)`, with the title `"card"` on an empty line | On |
 | Card width | Largest card width, 320–800 px; narrow panes shrink cards further | 550 |
 | Media height limit | Tallest photo or video box, 160–900 px; taller media are scaled down whole, never cropped. Quoted posts use half | 440 |
 | Alignment | Left, or centred in the note | Left |
@@ -79,7 +85,7 @@ The card replaces the link. Put the cursor on that line to see or change the lin
 | Density | Comfortable, or compact with less padding and smaller type | Comfortable |
 | Language | Follow Obsidian, English or Simplified Chinese; while Orbit Identity runs, the suite's language | Simplified Chinese |
 | Date | Date and time, or date only | Date and time |
-| **Content** | | |
+| **Content** (X posts) | | |
 | Photos and videos | Show media | On |
 | Play videos in the card | When off, clicking a video opens it on X | On |
 | Blur sensitive media | Blur media that X marks as sensitive until clicked | On |
@@ -89,46 +95,50 @@ The card replaces the link. Put the cursor on that line to see or change the lin
 | Reply context | Show "Replying to @…" | On |
 | Reply and like counts | Show the counts in the footer | On |
 | **Data** | | |
-| Refresh counts after | Hours before a cached post is downloaded again in the background, 1–168 | 12 |
-| Posts kept on this device | How many posts `data.json` keeps, 0–1000; 0 keeps nothing between sessions | 300 |
-| Cached posts → **Clear** | Remove every cached post from this device | — |
+| Refresh counts after | Hours before a cached X post is downloaded again when its card is shown, 1–168 | 12 |
+| Cards kept on this device | How many cards `cache.json` keeps, 0–1000; 0 keeps nothing between sessions | 300 |
+| No network requests on this device | Cards show only what is cached; nothing is fetched. Kept in this device's local storage, never shared | Off |
+| Cached cards → **Clear** | Remove every cached card from this device | — |
 | Reset settings → **Reset** | Restore every setting to its default | — |
 
-Command: **Refresh tweet cards in this note** downloads the posts linked in the active note again, for example to update the counts.
+Commands: **Refresh cards in this note** downloads the cards of the active note again, for example to update the counts. **Show the link on this line as a card / link** switches the link alone on the cursor's line.
 
 The size, alignment, colour and density settings apply to every card at once, including cards in hover previews and canvases. To go beyond the slider limits, a CSS snippet can set the variables on the cards, for example `.tweet-card-host { --tweet-card-width: 600px; }` or `--tweet-card-media-height`; a snippet takes precedence over the settings.
 
-**In the Orbit collaboration suite.** Tweet Card works on its own and adapts when the other Orbit plugins run: the language of cards and settings follows Orbit Identity's (and changes live; the setting here then says so and is disabled), and where Orbit Sync shares this plugin's settings with the team, as in TeamHub, they are team settings. The settings page says who manages them and marks each one with **Team**; on a member's device they cannot be changed there, and new team values apply at once, without reloading the plugin. The post cache always stays on each device: **Clear** only empties this device's cache. TeamHub also keeps **Refresh counts after** and **Posts kept on this device** per device, so each member sets them on their own device.
+**In the Orbit collaboration suite.** Orbit Cards works on its own and adapts when the other Orbit plugins run: the language of cards and settings follows Orbit Identity's (and changes live; the setting here then says so and is disabled), and where Orbit Sync shares this plugin's settings with the team, as in TeamHub, they are team settings. The settings page says who manages them and marks each one with **Team**; on a member's device they cannot be changed there, and new team values apply at once, without reloading the plugin. The card cache and the switch for network requests always stay on each device. TeamHub also keeps **Refresh counts after** and **Cards kept on this device** per device. With Orbit Projects enabled, GitHub cards come from it (see below).
 
 ## Data and privacy
 
-- Post data comes from `cdn.syndication.twimg.com`, the public endpoint that X's own embeds use. When it fails, the plugin falls back to X's oEmbed endpoint `publish.x.com`, which only gives text. No account, token or API key is involved.
-- Showing a card requests the post and its images from X, the same as embedding a post in a web page. Nothing is sent anywhere else.
-- Settings and up to the configured number of posts (300 by default) are stored on the device in `.obsidian/plugins/orbit-tweet-card/data.json`, so the text of cached posts shows offline. Where Orbit Sync shares the settings, it syncs their values (the `settings` part of that file) with the team, apart from those kept per device (in TeamHub, the refresh interval and the number of posts kept); the cached posts never leave the device. Tweet Card writes no Orbit collaboration records. Notes only ever contain the link itself.
-- When X's data cannot be read, the card says so and links to the post; the note is never changed.
+- **When requests happen.** Only when a card is about to be shown (near the view), only for the two kinds of card links, never at paste time, and never while **No network requests on this device** is on. Archived and excluded notes make none.
+- **X.** Post data comes from `cdn.syndication.twimg.com`, the public endpoint that X's own embeds use, with X's oEmbed endpoint `publish.x.com` as a text-only fallback; images load from X's image hosts. No account or key is involved. A text-only fallback never replaces a fuller cached post.
+- **GitHub.** With Orbit Projects enabled, GitHub cards come from it: first from its device cache, then through one request with its connection, so only Orbit Projects holds a GitHub token. While Orbit Projects is enabled but not loaded or not connected, the card shows the short text and **Connect GitHub to show details**, and nothing is cached. Without Orbit Projects, the public `api.github.com` answers without a token, for public repositories only; at GitHub's rate limit (60 requests an hour per address) the cards wait until it resets.
+- **Web pages.** The page itself is requested, with no cookies, and read up to 512 KB; scripts never run and images are never loaded. A page is requested only over `https`, without a user name or password in the URL, on the default port, and never for a local or private address: `localhost`, `*.local`, `*.lan`, `*.internal`, `*.home.arpa`, single-label names, and private, loopback, link-local, carrier-grade (`100.64.0.0/10`, which Tailscale uses) and multicast addresses. Obsidian's request function follows redirects, and a public name can resolve to a private address, so these checks cover the link as written, not every hop.
+- **On the device.** Settings are in `.obsidian/plugins/orbit-tweet-card/data.json`; cached cards (up to the configured number) are in `cache.json` next to it, so cards show offline. On the first start of this version, the post cache that `data.json` held is moved to `cache.json`. Where Orbit Sync shares the settings, it syncs their values (the `settings` part of `data.json`) with the team, apart from those kept per device; the cache never leaves the device. Orbit Cards writes no Orbit collaboration records.
+- **Notes.** The plugin changes a note only when you paste a URL or switch a card, and then only that link.
 
 ## Development and tests
 
-From suite 0.0.6 on, Tweet Card is developed on the `orbit-collab` branch and released with Orbit Collab under the tag `orbit-collab-v<suite version>`, following the suite's [development conventions](../orbit-collab-core/docs/development.md) and the [release workflow](../../docs/releases.md). The `tweet-card` branch, which carried it up to `tweet-card-v0.0.4`, was deleted on 2026-10-29; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines). Node.js 22.19 or newer runs the tests, which use synthetic fixtures and never contact X:
+Orbit Cards is developed on the `orbit-collab` branch and released with Orbit Collab under the tag `orbit-collab-v<suite version>`, following the suite's [development conventions](../orbit-collab-core/docs/development.md) and the [release workflow](../../docs/releases.md). The sources are in `src/`: `plugin.js` (lifecycle), `settings.js`, `strings.js`, `links.js` (which lines are cards, the switch), `policy.js` (`fetchable`), `fetch.js`, `store.js` (`CardStore`, `cache.json`), `registry.js`, `providers/x.js`, `providers/github.js`, `providers/web.js`, `render.js`, `live-preview.js`, `reading-view.js`, `paste.js` and `menu.js`. `orbit-collab-core/build.mjs` bundles them into `main.js`; do not edit `main.js`. Node.js 22.19 or newer runs the tests, which load the source modules, use synthetic fixtures and never contact a network:
 
 ```sh
 cd Obsidian/tweet-card
 npm test
 ```
 
-The tests cover link recognition (including named links), text entities, replies, polls, link and video previews, X Articles, Community Notes, quoted and unavailable quoted posts, edits, video selection, the media layout, settings validation, the fallback chain, the cache and request queue, and the release metadata. Rendering, the settings page, Live Preview editing and real network access were checked by hand in Obsidian 1.14 on macOS, in light and dark themes and narrow panes, including that every photo and video cell matches its image's proportions; they are not automated. The [test record](docs/testing.md) lists what was checked for the current release, and the [development record](docs/development.md) explains how each version came about.
+The tests cover X link recognition (including named links), text entities, replies, polls, link and video previews, X Articles, Community Notes, quoted and unavailable quoted posts, edits, video selection, the media layout, settings validation, the fallback chain, the card cache and request queue, and the release metadata. The e2e scenario `orbit-collab-core/e2e/scenarios/21-cards.mjs` checks a GitHub card through a stubbed Orbit Projects, switching it to a link, pasting, and the request policy, without the internet. The [test record](docs/testing.md) lists what was checked for each release, and the [development record](docs/development.md) explains how each version came about.
 
 ## Limitations
 
 - Very tall or very wide images are shown whole, so a long screenshot can be narrow and a panorama short; click it to open the full image on X.
-- X only returns the start of a long post; **Show more** opens the full post on X. X Articles show their opening lines.
-- The syndication endpoint is undocumented. If X changes it, cards fall back to text from oEmbed or show the failure notice.
-- Changing the language renames the command after Obsidian restarts.
+- X only returns the start of a long post; **Show more** opens the full post on X.
+- The X syndication endpoint is undocumented. If X changes it, cards fall back to text from oEmbed or show the failure notice.
+- A card that loads a page title does not rewrite the link's text in the note.
+- Changing the language renames the commands after Obsidian restarts.
 - Mobile Obsidian is untested.
 
 ## Uninstalling
 
-Turn the plugin off in **Settings → Community plugins** and delete `<vault>/.obsidian/plugins/orbit-tweet-card/`. That folder also holds the cache and settings (`data.json`); notes are not changed.
+Turn the plugin off in **Settings → Community plugins** and delete `<vault>/.obsidian/plugins/orbit-tweet-card/`. That folder also holds the settings (`data.json`) and the cache (`cache.json`). Notes keep their links; a `"card"` or `"nocard"` title stays in the Markdown as an ordinary link title.
 
 ## License
 

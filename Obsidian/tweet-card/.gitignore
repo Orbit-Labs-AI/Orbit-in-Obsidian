@@ -1,2 +1,3 @@
-# Per-device settings and post cache that Obsidian writes next to the plugin
+# Per-device settings and card cache that Obsidian and the plugin write next to it
 data.json
+cache.json

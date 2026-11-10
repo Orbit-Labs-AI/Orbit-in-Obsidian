@@ -1,5 +1,7 @@
 /*
- * Tweet Card (Orbit Labs). Cards share one width (550px by default; narrower
+ * Orbit Cards (Orbit Labs; plugin id orbit-tweet-card). X post cards keep the
+ * tweet-card classes; GitHub and web cards are .link-card inside the same box.
+ * Cards share one width (550px by default; narrower
  * panes shrink them). Photos and videos keep their own proportions and are never
  * cropped: several items share rows of equal height, and anything taller than
  * the media height limit is scaled down whole. The settings put
@@ -9,6 +11,7 @@
  */
 
 .tweet-card-host {
+  position: relative;
   display: block;
   width: 100%;
   max-width: var(--tweet-card-width, 550px);
@@ -786,6 +789,116 @@
   to {
     background-position: -200% 0;
   }
+}
+
+/* The card menu: a small button in the card's top corner, next to the X logo, shown on hover and keyboard focus. */
+
+.tweet-card-host .tweet-card-menu {
+  position: absolute;
+  top: 10px;
+  inset-inline-end: 44px;
+  z-index: 1;
+  display: flex;
+  width: auto;
+  height: auto;
+  padding: 4px;
+  border-radius: var(--radius-s);
+  background-color: var(--background-primary);
+  color: var(--text-muted);
+  box-shadow: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.tweet-card-host:has(.link-card) .tweet-card-menu {
+  inset-inline-end: 10px;
+}
+
+.tweet-card-host:hover .tweet-card-menu,
+.tweet-card-host .tweet-card-menu:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .tweet-card-host .tweet-card-menu {
+    opacity: 1;
+  }
+}
+
+/* Link cards (GitHub, web pages): a site line, a title, a description and a meta line in the tweet card's box. */
+
+.link-card__site {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-inline-end: 28px;
+  color: var(--tc-muted);
+  font-size: 13px;
+}
+
+.link-card__site-icon {
+  display: inline-flex;
+  flex: none;
+}
+
+.link-card__site-icon .svg-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.link-card__site-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tweet-card-host .tweet-card a.link-card__title {
+  color: var(--tc-fg);
+  font-weight: 700;
+}
+
+.tweet-card-host .tweet-card a.link-card__title:hover {
+  text-decoration: underline;
+}
+
+.link-card__text {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--tc-muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.link-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--tc-muted);
+  font-size: 13px;
+}
+
+/* GitHub's state colours. */
+.link-card__state {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: #1a7f37;
+  color: #ffffff;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.link-card__state.is-closed {
+  background: #cf222e;
+}
+
+.link-card__state.is-merged {
+  background: #8250df;
+}
+
+.link-card__state.is-draft {
+  background: #6e7781;
 }
 
 /* Settings preview */

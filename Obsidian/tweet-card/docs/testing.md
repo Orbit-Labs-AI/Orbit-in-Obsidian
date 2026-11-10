@@ -1,10 +1,14 @@
-# Tweet Card test record
+# Orbit Cards test record
 
-What was tested for the current release, 0.0.4, and how. Automated tests run with `npm test`. 0.0.4 adds the *Skip archived notes* switch and changes the default language; the path check was exercised outside Obsidian, as described below. The rendering comparison shows that 0.0.3 draws the same cards as 0.0.2, apart from the letter avatar's background; 0.0.2 was checked by hand in Obsidian. The [development record](development.md) explains the decisions behind the behaviour tested here.
+What was tested for the current release, 0.0.4, and how; the development builds of Orbit Cards are listed under [Unreleased](#unreleased-orbit-cards-010-dev5). Automated tests run with `npm test`. 0.0.4 adds the *Skip archived notes* switch and changes the default language; the path check was exercised outside Obsidian, as described below. The rendering comparison shows that 0.0.3 draws the same cards as 0.0.2, apart from the letter avatar's background; 0.0.2 was checked by hand in Obsidian. The [development record](development.md) explains the decisions behind the behaviour tested here.
+
+## Unreleased: Orbit Cards (0.1.0-dev.5)
+
+`npm test` now runs the tests in `test/` on the source modules in `src/` (through `orbit-collab-core/test/load.cjs`), not on `main.js`, which the suite's build generates; the build's `--check` covers the bundle. `store.test.mjs` tests `CardStore`: entries keyed `x:<id>`, the saved shape `{ v, entries }`, and a stale entry reported by `peek` instead of fetched by it. Result on 2026-11-11: 41 passed, 0 failed (Node.js 26.12 on macOS). The e2e scenario `orbit-collab-core/e2e/scenarios/21-cards.mjs` (TeamHub fixture, device `maint`, no internet) was written and not run in this round; see the [development record](development.md) for the throwaway checks and what is not verified.
 
 ## Automated
 
-`npm test` runs `node --check main.js` and the tests in `test/` with Node.js's built-in runner. They load `main.js` the way Obsidian does, with Obsidian and CodeMirror replaced by stubs, use synthetic fixtures shaped like X's responses, and make no network requests.
+Up to 0.0.5, `npm test` ran `node --check main.js` and the tests in `test/` with Node.js's built-in runner. They loaded `main.js` the way Obsidian does, with Obsidian and CodeMirror replaced by stubs, used synthetic fixtures shaped like X's responses, and made no network requests.
 
 | File | Covers |
 |---|---|

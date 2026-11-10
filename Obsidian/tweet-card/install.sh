@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Copy Tweet Card into an Obsidian vault: ./install.sh /path/to/vault
-# Only the three plugin files are written; the vault's data.json (settings and cache) is kept.
+# Copy Orbit Cards into an Obsidian vault: ./install.sh /path/to/vault
+# Build main.js first (node ../orbit-collab-core/build.mjs). Only the three plugin files are written; the vault's
+# data.json (settings) and cache.json (cards) are kept.
 set -euo pipefail
 
 vault="${1:-}"
@@ -17,5 +18,5 @@ for file in main.js manifest.json styles.css; do
 done
 
 version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$source_dir/manifest.json")"
-echo "Installed Tweet Card $version to $target"
-echo "In Obsidian: Settings → Community plugins → reload the installed list → enable Tweet Card."
+echo "Installed Orbit Cards $version to $target"
+echo "In Obsidian: Settings → Community plugins → reload the installed list → enable Orbit Cards."

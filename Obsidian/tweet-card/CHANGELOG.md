@@ -2,10 +2,20 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-All notable changes to Tweet Card, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
+All notable changes to Orbit Cards (Tweet Card up to 0.0.5), newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development build 0.1.0-dev.4). Cards cost less while you type and scroll.
+Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development build 0.1.0-dev.4). Tweet Card becomes Orbit Cards: links to GitHub and web pages can be cards, a pasted URL becomes a short link, and every card can be switched to a link. Cards cost less while you type and scroll.
+
+- **Orbit Cards (0.1.0-dev.5).** The plugin is now called Orbit Cards; its ID, settings and X cards stay as they were.
+- **Cards for links titled "card" (0.1.0-dev.5).** `[text](url "card")` alone on its line shows as a card: GitHub issues, pull requests, repositories and commits (title, number, state, author, date), and other `https` pages (site, title, description, no images). X post links stay cards as before; a link titled `nocard` and any link inside a sentence stay links.
+- **Short links on paste (0.1.0-dev.5).** Pasting one URL with nothing selected inserts `[short text](url)`, such as `owner/repo#123`; on an empty line with the title `"card"`, so it shows as a card. No request at paste time; one undo removes the link. A team setting turns it off.
+- **Switch a card to a link (0.1.0-dev.5).** A menu on each card (a button on hover, and the context menu) offers Show as link, Copy link and Open in browser; a command switches the link on the cursor's line either way.
+- **GitHub through Orbit Projects (0.1.0-dev.5).** With Orbit Projects enabled, GitHub cards come from its cache and connection; until it is connected they ask to connect. Without it, public repositories load from GitHub's public API, which pauses at its rate limit.
+- **Safe requests (0.1.0-dev.5).** Pages are requested only over https on the default port, never for local or private addresses (including Tailscale's 100.64.0.0/10), and only when a card is about to be shown. A new device-only switch stops all requests.
+- **Own cache file (0.1.0-dev.5).** Cached cards are kept in `cache.json` instead of `data.json`, so a cache write can no longer undo a team-settings update from Orbit Sync. The old post cache moves there on the first start.
+- **Fewer repeated fetches (0.1.0-dev.5).** A text-only fallback no longer replaces a fuller cached post; a card that fails waits one minute, then longer up to an hour, before it tries again; a deleted post leaves the cache; stale cards refresh only when they come near view.
+- **Less redrawing (0.1.0-dev.5).** Live Preview no longer rebuilds its cards on every parser step, and a change of what cards show re-mounts only the cards instead of re-rendering whole notes, so diagrams are not drawn again. Closed pop-out windows release their observers.
 
 - **Less work in Live Preview (0.1.0-dev.4).** Lines without `/status` are skipped before the link pattern runs, and the syntax tree is read only for candidate lines. Moving the cursor keeps the cards unless it enters or leaves a card line. Cards give their last measured height, so cards out of view are placed without measuring. With 30 cached links, Live Preview settled in 13–14 ms instead of 22–28 ms.
 - **Fetched when near the view (0.1.0-dev.4).** In Reading view a post that is not cached is fetched only when its card comes within 600 px of the visible part. Cached cards are never fetched again on a new render.
