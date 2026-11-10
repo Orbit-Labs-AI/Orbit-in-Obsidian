@@ -292,9 +292,6 @@ body .orbit-board button.orbit-board-add { opacity: .55; }
 .orbit-board-compact-row:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
 .orbit-board-compact-row .orbit-board-breadcrumb { color: var(--text-normal); font-size: 13px; }
 .orbit-board-compact-row > .orbit-board-discussion-slot { margin: 4px 0; }
-.orbit-board button.orbit-board-converted { display: inline-flex; align-items: center; gap: 4px; height: 20px; margin: 0; padding: 0 8px; border: 0; border-radius: 999px; background: rgba(var(--color-green-rgb), .12); box-shadow: none; color: var(--color-green); font: 600 11.5px / 1 var(--font-interface); white-space: nowrap; cursor: pointer; }
-.orbit-board-converted-icon { display: inline-flex; }
-.orbit-board-converted-icon svg { width: 12px; height: 12px; }
 /* Linked documents on cards: short file chips, so the meta line (and the quiet comment toggle at its end) rarely wraps. */
 .orbit-board button.orbit-board-doc-chip-card { gap: 4px; max-width: 120px; margin: 0; border: 0; box-shadow: none; font-weight: 500; cursor: pointer; }
 .orbit-board button.orbit-board-doc-chip-card:hover { color: var(--text-accent); }
@@ -403,6 +400,14 @@ body .orbit-board button.orbit-board-add { opacity: .55; }
   .orbit-board-lane, .orbit-board .orbit-board-card, .orbit-board input.orbit-board-search, .orbit-board-group > summary::before,
   .orbit-board-card-comment > .orbit-discussion-toggle, .orbit-board-mention-comment > .orbit-discussion-toggle, .orbit-board-card-meta .orbit-board-assign { transition: none; }
 }
+
+/* Long lists (0.1.0-dev.5): cards and rows off screen skip layout and paint until they come near, keeping their last
+   drawn height; each list draws 30 rows and a quiet end marker draws 30 more as it nears the visible area. */
+.orbit-board :is(.orbit-board-card, .orbit-board-mention-row, .orbit-board-post, .orbit-board-decision-row, .orbit-board-review-card) { content-visibility: auto; contain-intrinsic-size: auto 72px; }
+.orbit-board .orbit-ui-sentinel { display: flex; justify-content: center; padding: 4px 0 8px; }
+.orbit-board .orbit-ui-sentinel[hidden] { display: none; }
+.orbit-board button.orbit-ui-sentinel-more { height: 26px; margin: 0; padding: 0 12px; border: 0; border-radius: 13px; background: transparent; box-shadow: none; color: var(--text-muted); font: 500 12px / 1 var(--font-interface); cursor: pointer; }
+.orbit-board button.orbit-ui-sentinel-more:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
 
 /* --- styles/20-decisions.css --- */
 /* Decisions tab: two lanes (active, closed) of kit cards. The shared lane frame (.is-lanes, .orbit-board-lane, -lane-header,
@@ -844,3 +849,40 @@ body .orbit-board-post .orbit-discussion button.orbit-ui-btn.orbit-discussion-st
   .orbit-board .orbit-board-review-card.is-flash { animation: none; box-shadow: var(--orbit-ui-focus); }
 }
 /* End Reviews tab */
+
+/* --- styles/60-whiteboard.css --- */
+/* Whiteboard layout of the Tasks tab (0.1.0-dev.5): a toolbar, then a plane that pans and zooms. Cards sit in one
+   transformed layer; the edges are one SVG overlay in the same layer, so both move together. */
+.orbit-board-columns.is-whiteboard { display: flex; flex-direction: column; gap: 6px; overflow: hidden; padding-bottom: 8px; }
+.orbit-board-wb-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.orbit-board-wb-zoom { min-width: 3.5em; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: center; }
+.orbit-board-wb-notice { color: var(--text-warning); font-size: 12px; }
+.orbit-board-wb-viewport { position: relative; flex: 1 1 auto; min-height: 320px; overflow: hidden; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-m, 10px);
+  background-color: var(--background-secondary); background-image: radial-gradient(var(--background-modifier-border) 1px, transparent 1px); background-size: 16px 16px; cursor: grab; touch-action: none; outline: none; }
+.orbit-board-wb-viewport.is-panning { cursor: grabbing; }
+.orbit-board-wb-viewport:focus-visible { box-shadow: 0 0 0 2px var(--interactive-accent); }
+.orbit-board-wb-layer { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.orbit-board-wb-edges { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: visible; }
+.orbit-board-wb-edge { fill: none; stroke: var(--text-muted); stroke-width: 1.5; pointer-events: stroke; cursor: pointer; }
+.orbit-board-wb-edge.is-blocks { stroke: var(--text-warning); }
+.orbit-board-wb-edge.is-related { stroke-dasharray: 6 4; }
+.orbit-board-wb-edge.is-cycle { stroke: var(--text-error); }
+.orbit-board-wb-edge.is-selected { stroke: var(--interactive-accent); stroke-width: 3; }
+.orbit-board-wb-tip { fill: var(--text-warning); }
+.orbit-board-wb-draft { fill: none; stroke: var(--interactive-accent); stroke-width: 2; stroke-dasharray: 4 3; pointer-events: none; }
+.orbit-board .orbit-board-wb-card { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; width: 240px; height: 96px; padding: 8px 14px 8px 10px; overflow: hidden;
+  border-radius: 8px; box-shadow: 0 1px 2px rgba(0, 0, 0, .06); cursor: grab; user-select: none; }
+.orbit-board .orbit-board-wb-card.is-moving { z-index: 2; cursor: grabbing; box-shadow: 0 6px 16px rgba(0, 0, 0, .14); }
+.orbit-board .orbit-board-wb-card:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+.orbit-board .orbit-board-wb-card[data-status="done"], .orbit-board .orbit-board-wb-card[data-status="canceled"] { opacity: .7; }
+.orbit-board-wb-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--text-normal); font-size: 13px; font-weight: 500; line-height: 1.35; }
+.orbit-board-wb-meta { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.orbit-board-wb-meta .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
+.orbit-board-wb-error { margin: 0; overflow: hidden; color: var(--text-error); font-size: 11.5px; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+/* The connection handle on the card's right edge. */
+.orbit-board-wb-handle { position: absolute; top: 50%; right: -1px; width: 12px; height: 12px; margin-top: -6px; border: 2px solid var(--background-primary); border-radius: 50%;
+  background: var(--interactive-accent); opacity: 0; cursor: crosshair; transition: opacity .12s; }
+.orbit-board-wb-card:is(:hover, :focus-within) .orbit-board-wb-handle { opacity: 1; }
+.orbit-board .orbit-board-wb-remove { position: absolute; z-index: 3; width: 24px; height: 24px; border-radius: 50%; background: var(--background-primary); box-shadow: 0 1px 4px rgba(0, 0, 0, .2); }
+@media (hover: none) { .orbit-board-wb-handle { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .orbit-board-wb-handle { transition: none; } }

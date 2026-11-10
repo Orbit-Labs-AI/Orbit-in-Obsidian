@@ -30,8 +30,9 @@ const __orbitModules = {
 const { Plugin, MarkdownView, MarkdownRenderChild, Notice, setIcon } = require("obsidian");
 const { digest, archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
 const { normalized } = __orbitUse("orbit-collab-core/comment-anchor.js");
+const { documentOf } = __orbitUse("orbit-collab-core/comment-ranges.js");
 const { CommentsService } = __orbitUse("orbit-collab-core/comments.js");
-const { renderDiscussion, openDiscussion } = __orbitUse("orbit-collab-core/discussion.js");
+const { renderDiscussion, openDiscussion, node } = __orbitUse("orbit-collab-core/discussion.js");
 const { quoteMarkdown } = __orbitUse("orbit-collab-core/excerpt.js");
 const { revealInNote, flashElement } = __orbitUse("orbit-collab-core/reveal.js");
 const { SelectionToolbar } = __orbitUse("orbit-collab-core/comment-selection.js");
@@ -42,8 +43,8 @@ const { listChanges, movedPaths, openChanges, lastSeen, markSeen } = __orbitUse(
 const { watchHead, useGitLogger } = __orbitUse("orbit-collab-core/git-history.js");
 const { createLogger } = __orbitUse("orbit-collab-core/diagnostics.js");
 const { CommentPopover } = __orbitUse("orbit-comments/src/popover.js");
-const { settingsFrom, addSettingsTab } = __orbitUse("orbit-comments/src/settings.js");
-const { t, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
+const { settingsFrom, addSettingsTab, deviceSettings, saveDeviceSettings, teamValues } = __orbitUse("orbit-comments/src/settings.js");
+const { t, language, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
 const { followLayout } = __orbitUse("orbit-collab-core/store-layout.js");
 // Admins (Identity 0.0.9) pass the bundle's edit checks; builds of the core before 0.0.9 have no resolver to configure.
 const permissions = __orbitUse("orbit-collab-core/permissions.js");
@@ -53,11 +54,11 @@ const CHANGED = "Source or identity changed. Capture the passage again.";
 const FLASH_MS = 1700, SETTLE_MS = 1500;
 // A note's changes are read from Git again this long after HEAD moved (a pull or Orbit Sync's own commit).
 const CHANGES_DELAY = 3000;
+// Workspace, journal and comment events arrive in bursts (a save raises several): the views follow once they settle.
+const VIEWS_DELAY = 80;
+// How api.reveal may open a note: a new tab, a split beside the current pane, a new window, or the current pane.
+const LEAVES = Object.freeze(["tab", "split", "window", "current"]);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-function node(parent, tag, className, text) {
-  const el = parent.ownerDocument.createElement(tag); el.className = className;
-  if (text !== undefined) el.textContent = t(text); parent.appendChild(el); return el;
-}
 function button(parent, label, action, className = "") {
   const el = node(parent, "button", className, label); el.type = "button"; el.addEventListener("click", action); return el;
 }
@@ -83,12 +84,12 @@ class OrbitCommentsPlugin extends Plugin {
     // The floating composer or thread when the margin cannot show one; a thread waiting for its new passage (the
     // re-select tool, also used to attach a lost thread again).
     this.popover = new CommentPopover(this); this.reattaching = null;
-    this.settings = settingsFrom(null);
+    this.settings = { ...settingsFrom(null), ...deviceSettings(this.app, null) };
     if (typeof permissions.configurePermissions === "function") permissions.configurePermissions({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
     // Anchor hints live in the store layout's anchors folder: after a switch they are read again from there.
     await followLayout(this, () => { const hints = this.service?.hints; if (hints && !hints.disposed) { hints.loading = null; void hints.load(); } });
-    try { if (typeof this.loadData === "function") this.settings = settingsFrom(await this.loadData()); } catch { /* Unreadable local data keeps the defaults. */ }
+    try { if (typeof this.loadData === "function") { const data = await this.loadData(); this.settings = { ...settingsFrom(data), ...deviceSettings(this.app, data) }; } } catch { /* Unreadable local data keeps the defaults. */ }
     if (!this.active) return;
     this.registerEditorExtension(createCommentsExtension(this));
     this.settingsTab = addSettingsTab(this);
@@ -101,11 +102,11 @@ class OrbitCommentsPlugin extends Plugin {
       const doc = this.activeMarkdown()?.contentEl?.ownerDocument, toolbar = this.toolbars.get(doc);
       if (toolbar?.snapshot) toolbar.activate(); else void this.run(() => this.captureActive(true));
     } });
-    // Opens the margin and moves focus into it, or folds it again from inside. With the margin turned off this turns
-    // it on; a pane too narrow for it shows the thread at the cursor in a popover.
+    // Opens the margin and moves focus into it, or folds it again from inside; a pane too narrow for it shows the thread
+    // at the cursor in a popover. It never changes settings (they may be the team's): with the margin turned off it says so.
     this.addCommand({ id: "toggle-margin", name: t("Show comments in the margin"), callback: () => {
       const view = this.activeMarkdown(), rail = view && this.railOf(view);
-      if (rail) rail.toggle(); else if (!this.settings.margin) void this.updateSettings({ margin: true });
+      if (rail) rail.toggle(); else if (!this.settings.margin) new Notice(t("Comments in the margin are turned off in the Orbit Comments settings."));
     } });
     this.registerEvent(this.app.workspace.on("editor-menu", (menu, editor, view) => {
       if (archivedPath(view?.file?.path, this.app)) return; // Archived notes take no new comments.
@@ -113,12 +114,13 @@ class OrbitCommentsPlugin extends Plugin {
     }));
     // Identity (re)loads announce themselves; register the provider before the views refresh.
     for (const event of ["orbit-identity:loaded", "orbit-identity:changed"]) this.registerEvent(this.app.workspace.on(event, () => this.ensureProvider()));
-    for (const event of ["layout-change", "active-leaf-change", "orbit-comments:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed"]) this.registerEvent(this.app.workspace.on(event, () => this.updateBubbles()));
-    this.registerEvent(this.app.workspace.on("file-open", () => this.updateBubbles()));
+    for (const event of ["layout-change", "active-leaf-change", "file-open", "orbit-comments:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed"]) this.registerEvent(this.app.workspace.on(event, () => this.scheduleBubbles()));
+    // A popout window closed: its selection pill and Reading controller go with it.
+    this.registerEvent(this.app.workspace.on("window-close", (_win, window) => this.windowClosed(window?.document)));
     this.registerMarkdownPostProcessor((el, context) => {
       if (el.closest?.(".orbit-discussion, .orbit-live-editor, .orbit-comment-render, .orbit-comment-panel, .orbit-comments-popover, .orbit-comments-margin, .orbit-board-rich")) return;
       const info = context.getSectionInfo(el);
-      if (!info || !this.provider()?.comments.documents().some(doc => doc.path === context.sourcePath)) return;
+      if (!info || !documentOf(this.provider()?.comments, context.sourcePath)) return;
       context.addChild(new PassageBubble(el, this, context.sourcePath, { text: info.text, lineStart: info.lineStart, lineEnd: info.lineEnd }));
     });
     const comments = () => this.requireProvider().comments;
@@ -130,8 +132,9 @@ class OrbitCommentsPlugin extends Plugin {
       edit: (id, patch, options) => comments().edit(id, patch, options),
       // Deletes your own comment with its replies and reactions from every view; restorable (see Identity's restore).
       remove: (id, options) => comments().remove(id, options),
-      // Opens the note at a thread's passage, flashes it and opens its margin card: reveal({ topicId, commentId }) (a
-      // topic ID string still works) → { ok, status: "attached" | "moved" | "detached" }.
+      // Opens the note at a thread's passage, flashes it and opens its margin card: reveal({ topicId, commentId, leaf }) (a
+      // topic ID string still works) → { ok, status: "attached" | "moved" | "detached" }. `leaf` is "tab", "split",
+      // "window" or "current"; without it a pane that shows the note, else the most recent one, is used.
       reveal: request => { this.ensureProvider(); return this.reveal(request); },
       // Display Markdown of the thread's current passage.
       displayQuote: topicId => comments().displayQuote(topicId),
@@ -281,8 +284,13 @@ class OrbitCommentsPlugin extends Plugin {
     }
   }
   toolbar(doc) {
-    if (!this.toolbars.has(doc)) this.toolbars.set(doc, new SelectionToolbar(doc, this));
+    if (!this.toolbars.get(doc) || this.toolbars.get(doc).disposed) this.toolbars.set(doc, new SelectionToolbar(doc, this));
     return this.toolbars.get(doc);
+  }
+  windowClosed(doc) {
+    if (!doc) return;
+    this.readingMarks?.get(doc)?.dispose();
+    this.toolbars.get(doc)?.dispose(); this.toolbars.delete(doc);
   }
   // Older callers: a topic opens like reveal(); a path opens that note and its margin. Never a sidebar.
   async open({ path = "", topicId = "", commentId = "", focus = true } = {}) {
@@ -297,7 +305,8 @@ class OrbitCommentsPlugin extends Plugin {
   // found again by content; one that is gone opens the note where it was last seen. Resolves { ok, status }.
   async reveal(request = {}) {
     if (!this.active) throw new Error("Orbit Comments is disabled.");
-    const { topicId: given = "", commentId = "" } = typeof request === "string" ? { topicId: request } : request || {};
+    const { topicId: given = "", commentId = "", leaf = "" } = typeof request === "string" ? { topicId: request } : request || {};
+    if (leaf && !LEAVES.includes(leaf)) throw new Error("Choose where to open the note: tab, split, window or current.");
     const api = this.requireProvider();
     const topicId = given || api.get("comment", commentId)?.values.documentId || "";
     const root = topicId ? api.get("comment", topicId) : null;
@@ -310,9 +319,26 @@ class OrbitCommentsPlugin extends Plugin {
     const status = whole || (attached && location.exact) ? "attached" : attached ? "moved" : "detached";
     const target = whole ? { path, flash: false } : attached ? { path, from: location.from, to: location.to, quote: location.quote, line: location.line, flash: false }
       : { path, line: Number.isInteger(location.lastLine) ? location.lastLine : undefined, quote: anchor.quote, flash: true };
-    await revealInNote(this.app, target, { focus: true });
+    await this.openAt(target, leaf);
     await this.focusThread(topicId, { path, commentId, flash: attached });
     return { ok: true, status };
+  }
+  // revealInNote opens the note in a pane that shows it or the most recent one (a new tab when `newLeaf`). A split or a
+  // new window is opened here first; revealInNote then lands on the passage in the pane that is now active.
+  async openAt(target, leaf) {
+    if (leaf === "split" || leaf === "window") {
+      const file = this.app.vault.getAbstractFileByPath(target.path);
+      if (!file || file.children !== undefined) throw new Error("Document thread is unavailable.");
+      const pane = this.app.workspace.getLeaf(leaf);
+      await pane.openFile(file, { active: true, eState: Number.isInteger(target.line) ? { line: target.line } : undefined });
+      try { this.app.workspace.setActiveLeaf(pane, { focus: true }); } catch { /* Older host signature. */ }
+      return;
+    }
+    if (leaf === "current") {
+      const current = this.app.workspace.getMostRecentLeaf?.(), file = this.app.vault.getAbstractFileByPath(target.path);
+      if (current && file && current.view?.file !== file) await current.openFile(file, { active: true });
+    }
+    await revealInNote(this.app, target, { focus: true, newLeaf: leaf === "tab" });
   }
   // Once the note shows the thread (its editor or Reading view settles within about a second): flash the passage and
   // expand its margin card, or show the thread in a popover when no margin can.
@@ -397,7 +423,6 @@ class OrbitCommentsPlugin extends Plugin {
     new Notice(t("Select the new passage in the document, then click “Use as the new range”."));
     return true;
   }
-  startReattach(id, path) { return this.startRangeChange(id, path); }
   cancelRangeChange() { if (!this.reattaching) return; this.reattaching = null; this.rangeChanged(); }
   rangeChanged() {
     for (const rail of this.rails) rail.requestSync();
@@ -484,8 +509,7 @@ class OrbitCommentsPlugin extends Plugin {
       if (!current()) throw new Error(CHANGED);
       if (normalized(saved) !== normalized(raw)) throw new Error("Save the source before capturing a comment.");
     }
-    const doc = api.comments.documents().find(doc => doc.path === path);
-    if (!doc) throw new Error("Save and reindex the document before capturing a comment.");
+    if (!documentOf(api.comments, path)) throw new Error("Save and reindex the document before capturing a comment.");
     const anchor = await api.comments.capture({ path, expectedHash: digest(saved), from, to });
     if (!current()) throw new Error(CHANGED);
     await this.stageCapture(anchor, api, actor, { view, kind: "editor", ref: from + (raw.startsWith("\uFEFF") ? 1 : 0), geometry });
@@ -499,8 +523,7 @@ class OrbitCommentsPlugin extends Plugin {
   async captureDocument(view) {
     if (!view?.file) throw new Error("Open a Markdown document first.");
     const api = this.requireProvider(), file = view.file, path = file.path, actor = api.getActor();
-    const doc = api.comments.documents().find(doc => doc.path === path);
-    const anchor = await api.comments.capture({ path, expectedHash: doc?.documentHash });
+    const anchor = await api.comments.capture({ path, expectedHash: documentOf(api.comments, path)?.documentHash });
     if (this.provider() !== api || api.getActor() !== actor || view.file !== file || file.path !== path || this.app.vault.getAbstractFileByPath(path) !== file) throw new Error(CHANGED);
     await this.stageCapture(anchor, api, actor, { view, kind: "reading", geometry: view.contentEl });
   }
@@ -512,7 +535,7 @@ class OrbitCommentsPlugin extends Plugin {
   }
   async capturePassage(path, info, geometry = null, expectedFile = null) {
     const api = this.requireProvider(), actor = api.getActor();
-    const doc = api.comments.documents().find(doc => doc.path === path), file = this.app.vault.getAbstractFileByPath(path);
+    const doc = documentOf(api.comments, path), file = this.app.vault.getAbstractFileByPath(path);
     if (!doc || !file || (expectedFile && expectedFile !== file)) throw new Error("Source is unavailable or excluded.");
     const raw = await this.app.vault.read(file), text = normalized(raw), lines = text.split("\n");
     if (text !== normalized(info.text) || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd) || info.lineStart < 0 || info.lineEnd < info.lineStart || info.lineEnd >= lines.length) throw new Error("Rendered passage is stale. Reopen the source before commenting.");
@@ -545,7 +568,8 @@ class OrbitCommentsPlugin extends Plugin {
   sectionTop(entry, snapshot, from) { return sectionTop(entry.el, entry.info, snapshot, from); }
   // Reading views get a rail on comment documents and on any other note that other members changed (its changes button);
   // editing views have one on every note.
-  syncReadingRails(allowed = this.readingAllowed || new Set()) {
+  // Only rails of `dirty` notes (all when null) take a data refresh; new rails always do.
+  syncReadingRails(allowed = this.readingAllowed || new Set(), dirty = null) {
     this.readingAllowed = allowed;
     const wanted = new Set();
     if (this.active && this.settings.margin) for (const { view } of this.app.workspace.getLeavesOfType("markdown")) {
@@ -556,8 +580,8 @@ class OrbitCommentsPlugin extends Plugin {
       wanted.add(view);
       let rail = this.readingRails.get(view);
       if (rail && (!rail.alive || rail.adapter.scroller !== scroller)) { rail.destroy(); rail = null; }
-      if (!rail) { rail = readingRail(this, view, scroller); this.readingRails.set(view, rail); }
-      rail.requestSync();
+      if (!rail) { rail = readingRail(this, view, scroller); this.readingRails.set(view, rail); rail.requestSync(); }
+      else if (!dirty || dirty.has(path)) rail.requestSync();
     }
     for (const [view, rail] of this.readingRails) if (!wanted.has(view)) { rail.destroy(); this.readingRails.delete(view); }
   }
@@ -594,11 +618,14 @@ class OrbitCommentsPlugin extends Plugin {
   // keeps the bubble.
   railShown(view) { return Boolean(this.railOf(view)?.shown); }
   syncBubbles() { if (this.active) for (const [view, entry] of this.bubbles) entry.button.hidden = this.railShown(view); }
+  // Team settings go to data.json, which Orbit Sync may share; showResolved is this device's own choice (local storage),
+  // so the margin's Unresolved/All switch never writes a team setting.
   async updateSettings(patch) {
-    this.settings = settingsFrom({ ...this.settings, ...patch });
+    this.settings = { ...settingsFrom({ ...this.settings, ...patch }), ...saveDeviceSettings(this.app, { ...this.settings, ...patch }) };
     this.applySettings();
+    if (Object.keys(patch).every(key => !Object.hasOwn(teamValues(this.settings), key))) return this.saving;
     // Saves run in order and always write the newest values.
-    this.saving = (this.saving || Promise.resolve()).then(() => this.active && typeof this.saveData === "function" ? this.saveData(this.settings) : undefined)
+    this.saving = (this.saving || Promise.resolve()).then(() => this.active && typeof this.saveData === "function" ? this.saveData(teamValues(this.settings)) : undefined)
       .catch(() => { if (this.active) new Notice(t("{field}: {value}", { field: t("Document comments"), value: t("Comments settings were not saved.") })); });
     return this.saving;
   }
@@ -607,7 +634,7 @@ class OrbitCommentsPlugin extends Plugin {
   async onExternalSettingsChange() {
     if (!this.active || typeof this.loadData !== "function") return;
     let next;
-    try { next = settingsFrom(await this.loadData()); } catch { return; }
+    try { const data = await this.loadData(); next = { ...settingsFrom(data), ...deviceSettings(this.app, data) }; } catch { return; }
     if (!this.active || JSON.stringify(next) === JSON.stringify(this.settings)) return;
     this.settings = next;
     this.applySettings();
@@ -618,62 +645,85 @@ class OrbitCommentsPlugin extends Plugin {
     for (const rail of this.rails) { rail.requestSync(); rail.schedule(); }
     this.refreshCommentEditors?.(); this.updateBubbles();
   }
-  async updateSnapshots() {
-    const token = this.snapshotToken = {}, api = this.provider();
-    const allowed = new Map((api?.comments.documents() || []).map(doc => [doc.path, doc]));
-    const next = new Map();
+  // Snapshots of the saved text of the notes shown, for proving editor ranges and mapping Reading sections. A note is
+  // read only when its saved text changed since its snapshot; `dirty` notes then refresh their editors and margins.
+  async updateSnapshots(docs, dirty) {
+    const token = this.snapshotToken = {}, api = this.provider(), next = new Map();
     for (const { view } of this.app.workspace.getLeavesOfType("markdown")) {
-      const file = view.file, path = file?.path, doc = allowed.get(path); if (!doc) continue;
+      const file = view.file, path = file?.path, doc = docs.get(path); if (!doc || next.has(path)) continue;
+      const old = this.sourceSnapshots.get(path);
+      if (old?.file === file && old.hash === doc.documentHash) { next.set(path, old); continue; }
       try {
         const raw = await this.app.vault.read(file);
         if (this.active && this.provider() === api && view.file === file && file.path === path && this.app.vault.getAbstractFileByPath(path) === file && digest(raw) === doc.documentHash) {
-          const old = this.sourceSnapshots.get(path);
-          next.set(path, old?.file === file && old.hash === doc.documentHash ? old : { file, hash: doc.documentHash, text: normalized(raw) });
+          next.set(path, { file, hash: doc.documentHash, text: normalized(raw) });
         }
       } catch { /* Unavailable source has no selection marks. */ }
     }
     if (this.active && this.snapshotToken === token && this.provider() === api) {
-      this.sourceSnapshots = next; this.refreshCommentEditors?.();
+      this.sourceSnapshots = next; this.refreshCommentEditors?.(dirty);
       for (const refresh of this.readingRefresh || []) refresh();
-      for (const rail of this.rails) if (rail.adapter.kind === "reading") rail.place();
+      for (const rail of this.rails) if (rail.adapter.kind === "reading" && dirty.has(rail.path)) rail.place();
     }
   }
+  scheduleBubbles() {
+    if (!this.active) return;
+    clearTimeout(this.viewsTimer);
+    this.viewsTimer = setTimeout(() => { this.viewsTimer = null; this.updateBubbles(); }, VIEWS_DELAY);
+  }
+  // The notes on screen follow comment, journal, identity and workspace changes. Only notes whose saved text changed are
+  // refreshed, unless something every note shows changed (comments, their places, people, settings). While Identity
+  // reports a passing problem everything stays as it is.
   updateBubbles() {
     if (!this.active) return;
-    const api = this.provider(), allowed = new Set(api?.comments.documents().map(doc => doc.path) || []);
-    for (const path of this.sourceSnapshots.keys()) if (!allowed.has(path)) this.sourceSnapshots.delete(path);
-    for (const toolbar of this.toolbars.values()) toolbar.hide();
-    this.refreshCommentEditors?.(); void this.updateSnapshots();
-    this.syncReadingRails(allowed);
-    const leaves = this.app.workspace.getLeavesOfType("markdown"), live = new Set(leaves.map(leaf => leaf.view));
+    clearTimeout(this.viewsTimer); this.viewsTimer = null;
+    const api = this.provider(), comments = api?.comments;
+    if (comments && typeof comments.healthy === "function" && !comments.healthy()) return;
+    const leaves = this.app.workspace.getLeavesOfType("markdown"), docs = new Map();
+    for (const { view } of leaves) { const path = view?.file?.path; if (path && !docs.has(path)) { const doc = documentOf(comments, path); if (doc) docs.set(path, doc); } }
+    let members = [];
+    try { members = (api?.getMembers?.() || []).map(member => [member?.id, member?.label]); } catch { members = []; }
+    let shared = "";
+    try { shared = JSON.stringify([Boolean(api), comments?.index?.().signature ?? api?.journalRevision?.() ?? null, comments?.locationsVersion ?? null, api?.getActor?.() || "", api?.admins?.() || [], members, this.settings, language()]); }
+    catch { shared = String(Math.random()); }
+    const dirty = new Set(), keys = new Map();
+    for (const [path, doc] of docs) { keys.set(path, doc.documentHash); if (shared !== this.sharedKey || this.pathKeys?.get(path) !== doc.documentHash) dirty.add(path); }
+    this.sharedKey = shared; this.pathKeys = keys;
+    for (const path of this.sourceSnapshots.keys()) if (!docs.has(path)) this.sourceSnapshots.delete(path);
+    void this.updateSnapshots(docs, dirty);
+    this.syncReadingRails(new Set(docs.keys()), dirty);
+    const live = new Set(leaves.map(leaf => leaf.view));
     const current = this.app.workspace.getActiveViewOfType(MarkdownView); if (current?.file) this.lastMarkdown = current;
-    for (const [view, entry] of this.bubbles) if (!live.has(view) || !allowed.has(view.file?.path) || view.file?.path !== entry.path) { entry.button.remove(); entry.host.classList.remove("orbit-comments-source"); this.bubbles.delete(view); }
+    for (const [view, entry] of this.bubbles) if (!live.has(view) || !docs.has(view.file?.path) || view.file?.path !== entry.path) { entry.button.remove(); entry.host.classList.remove("orbit-comments-source"); this.bubbles.delete(view); }
     for (const { view } of leaves) {
-      if (!allowed.has(view.file?.path)) continue;
+      if (!docs.has(view.file?.path)) continue;
       let entry = this.bubbles.get(view);
       if (!entry) {
         const path = view.file.path, host = view.contentEl || view.containerEl;
         host.classList.add("orbit-comments-source");
         // Without a margin, the note's threads are listed in Board's Posts.
         const control = button(host, "Document comments", () => { void this.run(() => this.openBoard(path)); });
-        control.className = "orbit-comments-bubble"; entry = { path, host, button: control }; this.bubbles.set(view, entry);
+        control.className = "orbit-comments-bubble"; entry = { path, host, button: control, counted: false }; this.bubbles.set(view, entry);
       }
-      const count = api.comments.query({ path: entry.path }).filter(topic => topic.kind === "document" && !topic.resolved).length;
-      entry.button.textContent = t("Comments ({count})", { count }); entry.button.setAttribute("aria-label", entry.button.textContent);
+      if (!entry.counted || dirty.has(entry.path)) {
+        const count = api.comments.query({ path: entry.path }).filter(topic => topic.kind === "document" && !topic.resolved).length;
+        entry.counted = true; entry.button.textContent = t("Comments ({count})", { count }); entry.button.setAttribute("aria-label", entry.button.textContent);
+      }
       entry.button.hidden = this.railShown(view);
     }
   }
   onunload() {
     // Consumers lose the API first and re-render without comment controls; then every tracked thread,
     // margin and bubble is removed, and only then the provider leaves Identity's slot.
-    this.api = undefined; this.active = false; this.popover?.close();
+    this.api = undefined; this.active = false; this.popover?.close(); clearTimeout(this.viewsTimer);
     void this.logger?.dispose().catch(() => {});
     this.app.workspace.trigger("orbit-comments:unload");
     for (const cleanup of [...(this.discussions || [])]) { try { cleanup(); } catch { /* Its owner already removed it. */ } }
     this.discussions?.clear();
     for (const rail of [...(this.rails || [])]) rail.destroy();
     this.readingRails?.clear(); this.readingSections?.clear(); this.orbitDiscussion?.();
-    this.sourceSnapshots.clear(); for (const toolbar of this.toolbars.values()) toolbar.hide(); this.toolbars.clear(); this.drafts.clear(); this.composeDrafts?.clear();
+    for (const marks of [...(this.readingMarks?.values() || [])]) marks.dispose();
+    this.sourceSnapshots.clear(); for (const toolbar of this.toolbars.values()) toolbar.dispose(); this.toolbars.clear(); this.drafts.clear(); this.composeDrafts?.clear();
     for (const entry of this.bubbles.values()) { entry.button.remove(); entry.host.classList.remove("orbit-comments-source"); } this.bubbles.clear(); this.lastMarkdown = null;
     const unregister = this.unregister; this.unregister = null; this.registeredWith = null; this.service = null; this.announced = null;
     try { unregister?.(); } catch { /* Identity unloaded first and disposed the service. */ }
@@ -735,9 +785,11 @@ module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChang
 //     log/              the append-only log: events/<YYYY-MM>/, history/<YYYY-MM>/, packs/events/, packs/history/,
 //                       purged/, flags/, admin/<YYYY-MM>/ (admin receipts; layout 1: admin/), documents/<YYYY-MM>/
 //                       (document lifecycle records, from Orbit Collab 0.1.0; layout 1: documents/), diagnostics/<YYYY-MM>/
-//                       (JSONL diagnostics per device, from 0.1.0)
+//                       (JSONL diagnostics per device, from 0.1.0), explorer/<YYYY-MM>/ (Orbit Split View's history, JSONL
+//                       per device, from 0.1.0; layout 1: explorer-history/)
 //     catalog.json      a machine-readable map of the store for agents (from 0.1.0)
-//     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/
+//     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/,
+//                       boards/ (whiteboard positions, one JSONL file per device, from 0.1.0)
 //     reports/          agent run reports
 //
 // A vault uses layout 2 once collaboration/store.json exists. The maintainer's device writes it last, after it moved the
@@ -805,6 +857,14 @@ const PLACES = Object.freeze({
   // The store catalog (store-catalog.js, from Orbit Collab 0.1.0): a machine-readable map of these places for agents,
   // written by the maintainers' devices when it differs. Builds before 0.1.0 never read it.
   catalog: ["catalog.json", "catalog.json"],
+  // Places of Orbit Collab 0.1.0-dev.5. Builds before it never read or list them: they resolve places by key, so a
+  // path below an unknown place is only "inside the store" to them.
+  // Orbit Split View's change history: <place>/<YYYY-MM>/<device>.jsonl, one JSON Lines file per device and month,
+  // appended by that device.
+  explorer: ["explorer-history", "log/explorer"],
+  // Whiteboard positions (Board): <place>/default/<login>--<device>.jsonl, one file per device; a device rewrites only
+  // its own.
+  boards: ["boards", "state/boards"],
 });
 // The group folders of layout 2, each with its README, in the order the store's README lists them.
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
@@ -1000,7 +1060,7 @@ Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: t
 const catalogs = [__orbitUse("orbit-collab-core/locales/ui-dialogs.js"), __orbitUse("orbit-collab-core/locales/common.js"), __orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/identity.js"), __orbitUse("orbit-collab-core/locales/decisions.js"), __orbitUse("orbit-collab-core/locales/comments.js"),
   __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"), __orbitUse("orbit-collab-core/locales/reviews.js"),
   __orbitUse("orbit-collab-core/locales/notify.js"), __orbitUse("orbit-collab-core/locales/sync.js"), __orbitUse("orbit-collab-core/locales/sync-config.js"), __orbitUse("orbit-collab-core/locales/storage.js"), __orbitUse("orbit-collab-core/locales/board-links.js"),
-  __orbitUse("orbit-collab-core/locales/notify-sections.js"), __orbitUse("orbit-collab-core/locales/changes.js"), __orbitUse("orbit-collab-core/locales/properties.js")];
+  __orbitUse("orbit-collab-core/locales/notify-sections.js"), __orbitUse("orbit-collab-core/locales/changes.js"), __orbitUse("orbit-collab-core/locales/properties.js"), __orbitUse("orbit-collab-core/locales/projects.js")];
 let localeProvider = () => "zh-CN";
 function configureI18n(provider) { localeProvider = provider; }
 function language() { return localeProvider() === "en" ? "en" : "zh-CN"; }
@@ -1014,11 +1074,200 @@ function t(source, values = {}) {
 module.exports = { t, language, configureI18n };
 
 },
+"orbit-collab-core/locales/projects.js": (module, exports) => {
+"use strict";
+
+// Orbit Projects (Orbit Collab 0.1.0): the projects view, the GitHub connection, publishing and the bindings. Words the
+// suite already translates (Open, Closed, All, Approve, Request changes, Copy link, Refresh, Loading…) live in their
+// own catalogs. GitHub's terms follow GitHub's Chinese interface: 拉取请求, 议题.
+module.exports = {
+  // View and lists.
+  "Projects": "项目",
+  "Open projects": "打开项目",
+  "Pull requests": "拉取请求",
+  "Issues": "议题",
+  "Published": "已发布",
+  "Everyone": "所有人",
+  "Merged": "已合并",
+  "Review requested": "请你审阅",
+  "Checks passed": "检查通过",
+  "Checks failed": "检查未通过",
+  "Checks running": "检查进行中",
+  "Create a task": "创建任务",
+  "Task created.": "任务已创建。",
+  "Link copied.": "链接已复制。",
+  "The link could not be copied.": "无法复制链接。",
+  "Open on GitHub": "在 GitHub 上打开",
+  "Show the project folder": "显示项目文件夹",
+  "The folder does not exist.": "文件夹不存在。",
+  "folder missing": "文件夹缺失",
+  "Not connected": "未连接",
+  "Connected to GitHub": "已连接 GitHub",
+  "Try again": "重试",
+  "Updated {time}": "{time}更新",
+  "updated {time}": "{time}更新",
+  "opened {time}": "{time}创建",
+  "Nothing here involves you.": "这里没有与你相关的条目。",
+  "Nothing here.": "这里没有条目。",
+  "No page of this project is published yet.": "这个项目还没有发布过页面。",
+  "Changed since publishing": "发布后已修改",
+  "In step": "与发布一致",
+  "Pull request open": "拉取请求未关闭",
+  "GitHub's rate limit is reached until {time}.": "GitHub 的请求次数已用完，{time}后恢复。",
+  "No project folder is bound to a repository yet.": "还没有项目文件夹绑定到仓库。",
+  "No project folder is bound to a repository yet. Bind one in the Orbit Projects settings.": "还没有项目文件夹绑定到仓库。请在 Orbit Projects 设置中绑定。",
+  "No project folder is bound to a repository yet. Maintainers bind them in the Orbit Projects settings.": "还没有项目文件夹绑定到仓库。维护者可在 Orbit Projects 设置中绑定。",
+  "Connect GitHub to see this project's issues and pull requests and to review with your own account.": "连接 GitHub 后，可以查看这个项目的议题和拉取请求，并用你自己的账号审阅。",
+  "Paste a token: kept in Obsidian's secret storage on this device.": "粘贴令牌：保存在本设备 Obsidian 的密钥存储中。",
+  "Use the GitHub CLI: the account that gh auth login signed in.": "使用 GitHub CLI：gh auth login 登录的账号。",
+  "Use the Git credential: the github.com login that syncs this vault.": "使用 Git 凭据：同步这个库所用的 github.com 登录。",
+  // Detail and composer.
+  "Back to the list": "返回列表",
+  "Checks ({count})": "检查（{count}）",
+  "Files ({count})": "文件（{count}）",
+  "Passed": "通过",
+  "Failed": "未通过",
+  "Running": "进行中",
+  "{count} more lines on GitHub.": "另有 {count} 行，请在 GitHub 上查看。",
+  "No text diff.": "没有文本差异。",
+  "Write on GitHub…": "写到 GitHub…",
+  "Post to GitHub as @{login}?": "以 @{login} 的身份发布到 GitHub？",
+  "Write a comment first.": "请先写评论。",
+  "Say what should change.": "请说明需要修改什么。",
+  "Only an open pull request by someone else can be reviewed here.": "这里只能审阅他人发起、尚未关闭的拉取请求。",
+  "Unknown action.": "未知操作。",
+  // Connection.
+  "Connect GitHub": "连接 GitHub",
+  "Connect GitHub…": "连接 GitHub…",
+  "Connect GitHub first.": "请先连接 GitHub。",
+  "Connect": "连接",
+  "Disconnect": "断开",
+  "Checking with GitHub…": "正在向 GitHub 核对…",
+  "Orbit Projects reads issues and pull requests and posts your reviews with your own GitHub account. The token stays on this device and is sent only to {host}.": "Orbit Projects 用你自己的 GitHub 账号读取议题和拉取请求、发布你的审阅。令牌只留在本设备，只发送给 {host}。",
+  "Paste a token": "粘贴令牌",
+  "A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing.": "细粒度令牌：议题、拉取请求和内容的读取权限；如需发布，还要拉取请求和内容的写入权限。",
+  "Use the GitHub CLI": "使用 GitHub CLI",
+  "Uses the account that gh auth login signed in on this computer.": "使用这台电脑上 gh auth login 登录的账号。",
+  "Use the Git credential": "使用 Git 凭据",
+  "Uses the github.com credential that Git keeps for syncing this vault. No password prompt opens.": "使用 Git 为同步这个库保存的 github.com 凭据。不会弹出密码输入框。",
+  "Works only with github.com.": "仅适用于 github.com。",
+  "Connected as @{login}.": "已连接为 @{login}。",
+  "Connected as @{login} for this session; Obsidian cannot keep the token.": "已连接为 @{login}，仅限本次运行：Obsidian 无法保存令牌。",
+  "Choose how to connect to GitHub.": "请选择连接 GitHub 的方式。",
+  "The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.": "GitHub CLI 和 Git 凭据只适用于 github.com。请为 {host} 粘贴令牌。",
+  "Paste a GitHub token.": "请粘贴 GitHub 令牌。",
+  "No token is saved for {host}. Connect GitHub again.": "本设备没有保存 {host} 的令牌。请重新连接 GitHub。",
+  "The GitHub CLI gave no token. Run gh auth login in a terminal first.": "GitHub CLI 没有返回令牌。请先在终端运行 gh auth login。",
+  "Git has no saved credential for github.com.": "Git 没有保存 github.com 的凭据。",
+  "This GitHub account is @{viewer}, but you are @{actor} in the vault. Connect with your own account.": "这个 GitHub 账号是 @{viewer}，而你在库中是 @{actor}。请用你自己的账号连接。",
+  "Enable Orbit Identity first: it says who you are in the vault.": "请先启用 Orbit Identity：它确定你在库中的身份。",
+  "The GitHub API address is not valid.": "GitHub API 地址无效。",
+  // GitHub answers.
+  "GitHub did not accept the token.": "GitHub 不接受这个令牌。",
+  "GitHub's rate limit is reached.": "GitHub 的请求次数已用完。",
+  "The repository is private or does not exist for this account.": "仓库是私有的，或对这个账号不存在。",
+  "GitHub refused the request.": "GitHub 拒绝了这个请求。",
+  "GitHub could not be reached.": "无法连接 GitHub。",
+  "GitHub answered with an error.": "GitHub 返回了错误。",
+  // Settings.
+  "GitHub connection": "GitHub 连接",
+  "Connected as @{login} through {source}.": "已通过{source}连接为 @{login}。",
+  "Connects through {source} when the projects view opens.": "打开项目视图时通过{source}连接。",
+  "Not connected. Nothing is read from GitHub until you connect.": "未连接。连接之前不会从 GitHub 读取任何内容。",
+  "a pasted token": "粘贴的令牌",
+  "the GitHub CLI": " GitHub CLI ",
+  "the Git credential": " Git 凭据",
+  "GitHub API address": "GitHub API 地址",
+  "{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token.": "github.com 使用 {base}。GitHub Enterprise 服务器需要填写它自己的地址，并粘贴令牌。",
+  "Open the projects view in": "项目视图打开位置",
+  "A tab": "标签页",
+  "The right sidebar": "右侧边栏",
+  "Clear the GitHub cache": "清除 GitHub 缓存",
+  "Lists and items from GitHub are kept on this device only. Clearing them loads everything again.": "来自 GitHub 的列表和条目只保存在本设备。清除后会重新加载。",
+  "The GitHub cache is cleared.": "GitHub 缓存已清除。",
+  "Orbit Projects settings were not saved.": "Orbit Projects 设置未保存。",
+  "The projects file is invalid and binds nothing: {reason}": "项目文件无效，没有绑定任何项目：{reason}",
+  "Only maintainers bind project folders.": "只有维护者可以绑定项目文件夹。",
+  "Bind a folder": "绑定文件夹",
+  "Id (lowercase letters, digits and hyphens), name, vault folder, repository as owner/name, and optionally the repository folder for published pages.": "标识（小写字母、数字和连字符）、名称、库中的文件夹、仓库（owner/name），以及可选的发布页面所在的仓库文件夹。",
+  "Name": "名称",
+  "Vault folder": "库中的文件夹",
+  // Bindings file.
+  "Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.": "项目标识“{id}”须为 1 到 40 个小写字母、数字或连字符。",
+  "Project {id} must be an object.": "项目 {id} 必须是一个对象。",
+  "Project {id} needs a name of 1 to 60 characters.": "项目 {id} 需要 1 到 60 个字符的名称。",
+  "Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.": "项目 {id} 需要一个库中的文件夹，且不在 Archive、隐藏文件夹或协作存储中。",
+  "Project {id} needs a repository as owner/name.": "项目 {id} 需要 owner/name 形式的仓库。",
+  "Project {id} has an invalid repository folder for published pages.": "项目 {id} 的发布文件夹无效。",
+  "The projects file needs schema 1 and a projects object.": "项目文件需要 schema 1 和 projects 对象。",
+  "At most {count} projects can be bound.": "最多可以绑定 {count} 个项目。",
+  "Two projects bind the same folder.": "两个项目绑定了同一个文件夹。",
+  "The projects file is larger than 16 KiB.": "项目文件超过 16 KiB。",
+  "The projects file is not valid JSON.": "项目文件不是有效的 JSON。",
+  // Publishing.
+  "Publish to the repository…": "发布到仓库…",
+  "Publish to the repository": "发布到仓库",
+  "Publish": "发布",
+  "Publishing…": "正在发布…",
+  "Repository": "仓库",
+  "Path in the repository": "仓库中的路径",
+  "The team's repositories keep pages for people under docs/human/<language>/.": "团队仓库把给人看的页面放在 docs/human/<语言>/ 下。",
+  "Pull request": "拉取请求",
+  "A new branch {branch}, or one of your open pull requests, so pages in two languages go into one pull request.": "新建分支 {branch}，或选择你尚未关闭的拉取请求，让两种语言的页面进入同一个拉取请求。",
+  "New branch and pull request": "新分支和拉取请求",
+  "Properties removed: {keys}": "移除的属性：{keys}",
+  "Comments removed: {count}": "移除的注释：{count} 处",
+  "Card link titles removed: {count}": "移除的卡片链接标题：{count} 处",
+  "Links to vault pages turned into text: {count}": "库内页面链接改为文字：{count} 处",
+  "Not published: {name}": "不发布：{name}",
+  "The page is published as it is.": "页面将原样发布。",
+  "Published to {repo} in pull request #{pr}.": "已发布到 {repo}，拉取请求 #{pr}。",
+  "Only Markdown pages can be published.": "只能发布 Markdown 页面。",
+  "This page is not inside a project folder bound to a repository.": "这个页面不在已绑定仓库的项目文件夹中。",
+  "This page is waiting for review. Publish it after the review.": "这个页面正在等待审阅，请在审阅后发布。",
+  "Choose a repository path that ends in .md.": "请选择以 .md 结尾的仓库路径。",
+  "That pull request is no longer open.": "这个拉取请求已经关闭。",
+  "The default branch was not found.": "找不到默认分支。",
+  "Every branch name for today is taken.": "今天可用的分支名都已被占用。",
+  "Publishing stopped at {step} on branch {branch}: {reason}": "发布在{step}这一步停止（分支 {branch}）：{reason}",
+  "the branch": "创建分支",
+  "the file": "写入文件",
+  "the pull request": "创建拉取请求",
+  "the page property": "写入页面属性",
+};
+
+},
 "orbit-collab-core/locales/properties.js": (module, exports) => {
 "use strict";
 
-// Orbit Collab 0.0.6: automatic document properties and contributions that follow the net change.
+// Orbit Collab 0.0.6: automatic document properties and contributions that follow the net change. 0.1.0-dev.5: the
+// canonical writer (properties.plan) and the report of 规范全部文档属性.
 module.exports = {
+  "a property appears twice": "有属性重复出现",
+  "a comment among the properties": "属性中有注释",
+  "a line that is not a property": "有一行不是属性",
+  "a value Orbit cannot read": "有 Orbit 读不懂的值",
+  "a drawing keeps its own properties": "绘图保留自己的属性",
+  "legacy key": "旧属性",
+  "changed value": "值已更改",
+  "empty, removed": "空值，已移除",
+  "property format": "属性格式",
+  "filled": "已补全",
+  "property order": "属性顺序",
+  "byte order mark": "字节顺序标记",
+  "blank lines": "空行",
+  "Working…": "处理中…",
+  "{files} documents checked · {changed} to change · {missing} with missing properties · {kept} with values to look at · {refused} left alone": "已检查 {files} 篇文档 · {changed} 篇需要调整 · {missing} 篇缺少属性 · {kept} 篇有待人工查看的值 · {refused} 篇保持原样",
+  "{written} documents changed; {skipped} skipped because they changed meanwhile or have unsaved text.": "已调整 {written} 篇文档；{skipped} 篇因期间有改动或有未保存的内容而跳过。",
+  "Every document's properties are already in order.": "所有文档的属性都已符合规范。",
+  "Only the properties change: the order, the format and legacy keys. Text, dates and people are never guessed; missing ones are only listed.": "只调整属性：顺序、格式和旧属性。正文不变，日期和人员从不猜测，缺少的只列出来。",
+  "Nothing to report.": "没有需要报告的内容。",
+  "Missing: {keys}": "缺少：{keys}",
+  "Look at: {keys}": "请查看：{keys}",
+  "Left alone: {reason}": "保持原样：{reason}",
+  "Skipped: it changed meanwhile or has unsaved text": "已跳过：期间有改动或有未保存的内容",
+  "Apply to {count} documents": "应用到 {count} 篇文档",
+  "A maintainer applies these changes.": "这些调整由维护者应用。",
 };
 
 },
@@ -1105,7 +1354,6 @@ module.exports = {
   "The mention was edited away or its note is gone.": "这条提及已被改掉，或所在笔记已不存在。",
   "Open the linked task": "打开关联的任务",
   "Link to task": "关联到任务",
-  "Linked to task": "已关联到任务",
   "Only tasks in member task notes can link mentions.": "只有成员任务笔记中的任务才能关联提及。",
   "This mention changed. Refresh and review it before linking it.": "这条提及已更改。请刷新并查看后再关联。",
   "This mention was converted to a task already.": "这条提及已经转为任务。",
@@ -1171,6 +1419,12 @@ module.exports = {
   "Orbit is moving its shared records to the new store layout. Try again in a moment.": "Orbit 正在把共享记录迁移到新的存储结构，请稍后再试。",
   "A page link needs an existing Markdown page outside archive, private and hidden folders and outside the Orbit store.": "页面链接需要指向一个已有的 Markdown 页面，且不在归档、私有、隐藏文件夹或 Orbit 存储中。",
   "insert.path must be a Markdown page outside archive, private and hidden folders and outside the Orbit store.": "insert.path 必须是不在归档、私有、隐藏文件夹或 Orbit 存储中的 Markdown 页面。",
+  // Orbit Collab 0.1.0: a note that cannot be indexed is set aside alone; history compaction.
+  "Orbit cannot index {path}, so it is not edited from here until the note is repaired: {error}": "Orbit 无法索引 {path}，修复这篇笔记之前不会从这里修改它：{error}",
+  "Only the people who may edit “{title}” can give it subtasks.": "只有可以编辑“{title}”的人才能给它添加子任务。",
+  "Relate up to 100 distinct tasks.": "最多关联 100 个不同的任务。",
+  "This device has no Orbit device ID yet. Reload Orbit Identity, then move the card again.": "这台设备还没有 Orbit 设备 ID。请重新加载 Orbit Identity，然后再移动卡片。",
+  "History compaction stopped before it finished: {error} Orbit Sync stays paused so that nothing half-done is shared. Run the compaction again, then resume the sync.": "任务历史压缩没有完成：{error} Orbit Sync 保持暂停，避免把做到一半的结果同步出去。请再次运行压缩，然后恢复同步。",
 };
 
 },
@@ -1230,6 +1484,11 @@ module.exports = {
     "你的外观更改只保留在本设备；其余外观仍使用团队设置。可在 Orbit Sync 设置中恢复为团队外观。",
   "{path} keeps changing on this device; Orbit Sync stopped writing your appearance changes until the team's appearance changes.":
     "{path} 在本设备上反复被修改；在团队外观再次变化前，Orbit Sync 不再写入你的外观更改。",
+  // Feature 11: an account that cannot be found, a plugin update that does not load, a contested .gitignore block.
+  "No account is known for this device (Orbit Identity gave none, and Git's e-mail is not a GitHub noreply address). The team settings apply; your changes to the team's files stay on this device, uncommitted.":
+    "无法确定本设备的账号（Orbit Identity 没有给出账号，Git 的邮箱也不是 GitHub noreply 地址）。团队设置照常应用；你对团队文件的修改只保留在本设备，不会提交。",
+  "{plugin} could not load its update; its previous build runs until the next update arrives.": "{plugin} 的更新无法加载；在下一次更新到来之前，继续运行上一个版本。",
+  "Another device keeps rewriting Orbit Sync's block in .gitignore; update Orbit Sync on every maintainer device.": "另一台设备在反复改写 .gitignore 中 Orbit Sync 管理的部分；请在维护者的每台设备上更新 Orbit Sync。",
   // Orbit Identity: Orbit Sync turned on but not loaded
 };
 
@@ -1331,7 +1590,7 @@ module.exports = {
   "Update Git to 2.38 or newer to use Orbit Sync": "请把 Git 更新到 2.38 或更高版本，才能使用 Orbit 同步",
   "The checked-out branch changed during sync": "同步过程中检出的分支变了",
   "A Git hook stopped the commit": "Git 钩子阻止了提交",
-  "A stale Git lock (index.lock) stops sync": "残留的 Git 锁文件（index.lock）阻止了同步",
+  "A stale Git lock stops sync": "残留的 Git 锁文件阻止了同步",
   "Remove stale lock": "删除残留的锁文件",
   "The Git lock is recent; another Git process may still be running.": "这个 Git 锁文件是新的，可能还有 Git 进程在运行。",
   "Delete the file": "删除这个文件",
@@ -1399,6 +1658,54 @@ module.exports = {
   "Unsaved text is open outside a note; save or close it, then apply the team layout.": "笔记之外还有未保存的文字；请保存或关闭后再应用团队布局。",
   "The team layout could not be applied; Obsidian refused the layout change.": "无法应用团队布局：Obsidian 拒绝了这次布局更改。",
   "{path} cannot be read or is invalid; the team layout is not captured until it is fixed.": "{path} 无法读取或无效；修复之前不会保存团队布局。",
+  // 0.1.0: files that only the maintainers change (protection.json), kept aside on members' devices.
+  "These files are managed by the maintainers; your changes were saved to {folder}. To change them, contact {maintainers}.": "这些文件由维护者管理，你的修改已另存到 {folder}；如需修改请联系 {maintainers}",
+  "New top-level files and folders are not synced ({paths}). Only the maintainers add them; contact {maintainers}.": "新的一级文件或文件夹不会同步（{paths}）。一级文件夹由维护者管理；如需添加请联系 {maintainers}",
+  "{count} changes kept aside": "{count} 处修改已另存",
+  "Kept aside (managed by the maintainers)": "已另存（由维护者管理）",
+  "Saved in {folder}": "保存在 {folder}",
+  "managed by the maintainers": "由维护者管理",
+  "new top-level entry; only the maintainers add these": "新的一级文件或文件夹，只有维护者可以添加",
+  "managed by the maintainers; could not be kept aside": "由维护者管理；无法另存，已留在原处",
+  "managed by the maintainers; it keeps changing on this device, so it stays uncommitted": "由维护者管理；它在这台设备上反复被修改，因此不会提交",
+  "managed by the maintainers; changed while it was kept aside": "由维护者管理；另存时又被修改，下次同步再处理",
+  "managed by the maintainers; could not be restored (locked or read-only)": "由维护者管理；无法还原（文件被锁定或只读），不会提交",
+  "could not be staged under the folder's spelling; tried again at the next sync": "无法按已有文件夹的大小写暂存，下次同步重试",
+  "protection rules could not be read; held for safety": "无法读取保护规则，为安全起见暂不提交",
+  "The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.": "无法读取保护规则（{path}）；对智能体文件夹的修改会等到能读取时再处理。",
+  "folder name differs from an existing folder only in letter case": "文件夹名与已有文件夹只差大小写",
+  // 0.1.0: the private folder (privateFolder). Ignored files move there; nothing inside it is ever committed.
+  "Moved {count} files that Git ignores into {folder}; they keep their paths there.": "已把 {count} 个被 Git 忽略的文件移到 {folder}，路径保持不变",
+  "Removed {count} folders that only system files kept.": "已删除 {count} 个只剩系统文件的旧文件夹",
+  "{count} credential files (.env, keys) that Git ignores stay where they are; move them out of the vault.": "{count} 个被 Git 忽略的凭证文件（.env、密钥）留在原处，请把它们移出这个库",
+  "inside the private folder": "位于私有文件夹中，不会同步",
+  // Feature 11: what stops a cycle, and files that are held.
+  "symbolic link": "符号链接，不会同步",
+  "{path} ({count} files)": "{path}（{count} 个文件）",
+  "The remote history was rewritten. Orbit Sync does not merge the old history back; ask a maintainer how to move this device to the new history.":
+    "远程的历史被改写了。Orbit 同步不会把旧的历史合并回去；请联系维护者，把这台设备切换到新的历史。",
+  "The branch's upstream changed. Orbit Sync syncs only with the upstream it started with on this device; set it back, or clear the synced branch in the settings to accept the new one.":
+    "分支的上游变了。Orbit 同步在这台设备上只和最初的上游同步；请改回去，或在设置中清空「同步的分支」以接受新的上游。",
+  "Git's index has unmerged files (for example after git stash pop). Resolve them with Git, then sync again.": "Git 的暂存区里有未合并的文件（例如执行过 git stash pop）。请先用 Git 处理，再同步。",
+  "The Git server's SSH host key could not be verified": "无法验证 Git 服务器的 SSH 主机密钥",
+  "A Git command took too long and was stopped": "一个 Git 命令运行太久，已被停止",
+  "A Git process is still running in this vault; the lock was not removed.": "这个库里还有 Git 进程在运行，没有删除锁文件。",
+  // Feature 11: many files deleted at once wait for a confirmation.
+  "Deletions waiting for you": "等待确认的删除",
+  "{count} deletions waiting": "{count} 个删除待确认",
+  "{count} files were deleted on this device at once. They are not deleted for the team until you confirm.": "这台设备上一次删除了 {count} 个文件。在你确认之前，团队的这些文件不会被删除。",
+  "{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.": "这台设备上一次删除了 {count} 个文件。在你到同步状态里确认之前，团队的这些文件不会被删除。",
+  "Confirm deletion": "确认删除",
+  "Restore the files": "恢复文件",
+  "Sync is paused; resume it, then restore the files.": "同步已暂停；请先恢复同步，再恢复文件。",
+  // Feature 11: a forgotten pause, and the cleanup of this device's leftovers.
+  "Sync has been paused since {time}, for more than a day. Nothing from this device reaches the team until you resume.": "同步从 {time} 起一直暂停，已超过一天。恢复之前，这台设备上的修改不会同步给团队。",
+  "Clean up Orbit Sync's files on this device": "清理同步的本机文件",
+  "Nothing to clean up.": "没有需要清理的文件。",
+  "{count} items, {size}. Notes and synced files are never touched.": "共 {count} 项，{size}。笔记和已同步的文件不会被改动。",
+  "Removed {count} items, {size}.": "已清理 {count} 项，{size}。",
+  "could not be removed": "无法删除",
+  "Clean up": "清理",
 };
 
 },
@@ -1731,6 +2038,43 @@ module.exports = {
   "This page's mentions go out again (round {round}) once Orbit Sync shares the change.": "Orbit Sync 共享这次修改后，本页的提及会再次发出（第 {round} 轮）。",
   // Deleted pages (0.1.0): a row archived because its page was deleted.
   "Document deleted by {name}": "{name} 删除了此文档",
+  // Paged panes (0.1.0): rows that arrived above while the member reads further down.
+  "{count} new": "新增 {count} 条",
+  // Where a click opens a note (0.1.0, a device setting).
+  "When you click a notification": "点击通知时",
+  "Go to the tab that shows it, else use the current tab": "跳到已打开的标签页，否则用当前标签页",
+  "Open in the current tab": "在当前标签页打开",
+  "Open in a new tab": "在新标签页打开",
+  "Cmd/Ctrl-click or a middle click always opens a new tab.": "按住 Cmd/Ctrl 点击或用鼠标中键点击时，总在新标签页打开。",
+  // The team activity board (0.1.0): what the others did since the member's last visit.
+  "Team activity": "团队动态",
+  "Open team activity": "打开团队动态",
+  "Loading team activity…": "正在读取团队动态…",
+  "Team activity is unavailable.": "团队动态暂时无法读取。",
+  "Team activity needs a vault that is a Git repository with commits.": "团队动态需要一个已有提交的 Git 仓库。",
+  "Since your last visit": "自上次访问",
+  "7 days": "7 天",
+  "By member": "按成员",
+  "By folder": "按文件夹",
+  "Include my own": "包括我自己的",
+  "Mark all as seen": "全部标为已看",
+  "Since {time}": "自 {time} 起",
+  "Nothing new since your last visit.": "自上次访问以来没有新动态。",
+  "Nothing new in this range.": "这段时间没有新动态。",
+  "And older changes: only the newest {count} commits were read.": "还有更早的改动：只读取了最新的 {count} 个提交。",
+  "Releases": "版本发布",
+  "Tasks and decisions": "任务与决策",
+  "Written by an agent": "Agent 撰写",
+  "Created the page": "新建",
+  "Deleted the page": "删除",
+  "Edited {count} times": "修改 {count} 次",
+  "Completed the task": "完成了任务",
+  "Closed the decision": "结束了决策",
+  "Closed the decision: {outcome}": "结束了决策：{outcome}",
+  "Released an update": "发布了更新",
+  "View changes": "查看改动",
+  "Show team activity on start": "启动时显示团队动态",
+  "After the first sync of a session, the team activity board opens as a tab when others changed something since your last visit.": "每次启动后第一次同步完成时，如果自上次访问以来别人有改动，团队动态会在新标签页中打开。",
 };
 
 },
@@ -1850,7 +2194,6 @@ module.exports = {
   "Quote": "引用",
   "Document": "文档",
   "Untitled document": "未命名文档",
-  "Converted to task": "已转为任务",
   "Open the created task": "打开已创建的任务",
   "No mentions match these filters. Choose All or clear the search.": "没有匹配的提及。可选择“全部”或清空搜索。",
   "Contains {count} tasks": "含 {count} 个任务",
@@ -1882,6 +2225,12 @@ module.exports = {
   "Document deleted": "文档已删除",
   "{name} deleted its page {time}": "{name} {time}删除了它的页面",
   "Its page was deleted {time}": "它的页面已于{time}删除",
+  // Precise "Related to me" and lists drawn in pages (0.1.0-dev.5).
+  "Include @all": "含 @all",
+  "All I am involved in": "我参与的全部",
+  "Show {count} more": "再显示 {count} 条",
+  "These notes cannot be read and are skipped until they are fixed: {names}": "以下笔记无法读取，修复前暂不计入：{names}",
+  "Saves the current filters, grouping and sort for the whole team; @me means each reader.": "为全队保存当前的筛选、分组和排序；@me 指每位查看者自己。",
 };
 
 },
@@ -1963,6 +2312,48 @@ module.exports = {
   "Source note “{from}” was restored": "来源文档「{from}」已恢复",
   "Related document “{from}” was deleted": "关联文档「{from}」已删除",
   "Related document “{from}” was restored": "关联文档「{from}」已恢复",
+  // Relations and the whiteboard (0.1.0-dev.5).
+  "Relations": "关系",
+  "Related tasks": "关联任务",
+  "New subtask title": "新子任务标题",
+  "Remove subtask": "移除子任务",
+  "Choose subtasks": "选择子任务",
+  "Remove related task": "移除关联任务",
+  "Add related tasks": "添加关联任务",
+  "Add existing tasks": "添加已有任务",
+  "Stored on the other task: remove it there.": "记录在另一项任务上，请在那里移除。",
+  "Update Orbit Identity to save related tasks and subtasks.": "请更新 Orbit Identity，才能保存关联任务和子任务。",
+  "Created the task. These subtasks could not be attached: {items}": "任务已创建，但以下子任务未能加入：{items}",
+  "These tasks could not become subtasks: {items}": "以下任务未能成为子任务：{items}",
+  "Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks.": "这两项任务都无法由你记录这条关联：你无权编辑它们，或它们是行内待办或旧版任务。",
+  "You may not edit “{title}”.": "你无权编辑“{title}”。",
+  "You may not add subtasks to “{title}”.": "你无权为“{title}”添加子任务。",
+  "“{title}” changed since it was displayed. Review it and try again.": "“{title}”在显示后已被修改，请查看后重试。",
+  "A task cannot be related to itself.": "任务不能与自身建立关系。",
+  "This task has unresolved conflicts. Resolve them first.": "该任务有未解决的冲突，请先解决。",
+  "Only formal tasks can be related.": "只有正式任务可以建立关系。",
+  "This to-do takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.": "这条待办的父任务由它在笔记中的列表缩进决定。请在笔记中调整缩进，或先把它转为任务。",
+  "This would close a cycle of subtasks and prerequisites.": "这会让子任务和前置任务形成循环。",
+  "A task cannot wait for its own parent or subtask.": "任务不能等待自己的父任务或子任务。",
+  "Whiteboard": "白板",
+  "Zoom out": "缩小",
+  "Zoom in": "放大",
+  "Fit to window": "适应窗口",
+  "Tidy layout": "整理布局",
+  "Press again to arrange every task shown": "再按一次，整理所有显示的任务",
+  "The layout is not saved: update Orbit Identity to share it.": "布局未保存：更新 Orbit Identity 后才能与团队共享。",
+  "Save layout": "保存布局",
+  "Drag to another card to connect them": "拖到另一张卡片上以建立关系",
+  "As subtask": "作为子任务",
+  "Finish this first": "先完成它",
+  "Relate": "关联",
+  "Related task": "关联任务",
+  "Subtask": "子任务",
+  "Prerequisite": "前置任务",
+  "This relation is part of a cycle of subtasks and prerequisites.": "这条关系处在子任务和前置任务的循环中。",
+  "Remove relation": "删除关系",
+  "Moved to {name}": "归入了“{name}”",
+  "Moved back to the task list": "移回了任务列表",
 };
 
 },
@@ -2450,7 +2841,9 @@ module.exports = {
   "Margin width": "页边宽度",
   "Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.": "评论页边的宽度（像素），范围为 {min} 至 {max}。窗格较窄时，正文会让出空间，或改为显示小标记。",
   "Show resolved threads": "显示已解决的讨论",
-  "Keep resolved threads as notes in the margin. Board's Posts lists them either way.": "在页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
+  "Keep resolved threads as notes in the margin on this device. Board's Posts lists them either way.": "在这台设备的页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
+  "Comments in the margin are turned off in the Orbit Comments settings.": "页边评论已在 Orbit Comments 设置中关闭。",
+  "Choose where to open the note: tab, split, window or current.": "请选择打开笔记的位置：tab、split、window 或 current。",
   "Comments settings were not saved.": "评论设置未保存。",
   // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost.
   "Enable Orbit Comments to open document comments.": "请启用 Orbit Comments 以打开文档评论。",
@@ -2507,7 +2900,7 @@ module.exports = {
   "Not met": "未达到",
   "{count} not counted; review More": "{count} 张选票未计入，请查看“更多”",
   "Single choice · a click saves your vote": "单选 · 点击选项即投票",
-  "Multiple choice · each click saves": "多选 · 每次点击立即保存",
+  "Multiple choice · saves a moment after your last click": "多选 · 停止点选片刻后保存",
   "Voting has not started. Start it when the options are ready.": "投票尚未开始。选项确定后，点击“开始投票”。",
   "Voting has not started yet.": "投票尚未开始。",
   "Voting has ended.": "投票已结束。",
@@ -2900,6 +3293,21 @@ module.exports = {
   // Deleted pages (0.1.0): archived because its page was deleted.
   "Document deleted · {name} {time}": "文档已删除 · {name} {time}",
   "Document deleted · {time}": "文档已删除 · {time}",
+  // Decision format 2 (0.1.0-dev.5): the grace period after a deadline, at most three extensions, and "Other" in the lead.
+  "Counting": "计票中",
+  "Counting votes": "正在计票",
+  "Result at {time}": "{time} 出结果",
+  "The deadline has passed. The votes are being counted; the result follows at {time}.": "截止时间已过，正在计票，{time} 出结果。",
+  "The deadline has passed and the votes are being counted.": "截止时间已过，正在计票。",
+  "The deadline has passed and the votes are being counted until {time}; then they decide the result.": "截止时间已过，计票至 {time}，之后由票数决定结果。",
+  "Voting ended without enough votes after three extensions, so it has no result. Its owner can reopen it with a new deadline.": "投票已延长三次，票数仍然不足，因此没有结果。发起人可以设定新的截止时间重新开始投票。",
+  "Other leads, waiting for the owner": "「其他」领先，等待发起人决定",
+  "Other leads, and its answers differ, so the votes give no result. {name} chooses the result.": "「其他」领先，但各人的回答不同，票数无法给出结果。由 {name} 选择结果。",
+  "Other leads: choose the result": "「其他」领先：请选择结果",
+  "Other has the most votes, but its answers differ (see Other answers). The option you choose becomes the result.": "「其他」票数最多，但各人的回答不同（见“其他”的回答）。你选择的选项即为结果。",
+  "Choose the result": "选择结果",
+  "Other leads, and its answers differ. Choose the result among the options: {options}.": "「其他」领先，但各人的回答不同。请从以下选项中选择结果：{options}。",
+  "Choose one of the options: {options}.": "请选择其中一个选项：{options}。",
 };
 
 },
@@ -3292,6 +3700,123 @@ module.exports = {
   "Weekly folder": "周报文件夹",
   "Where a member's weekly folder is created: {member} is the member folder, {name} is “<alias> (@<login>)”. Default: 团队/进展汇报/周报/{name}; for a weekly folder inside the member folder: {member}/周报.": "新建成员周报文件夹的位置：{member} 表示成员文件夹，{name} 表示“<别名> (@<账号>)”。默认：团队/进展汇报/周报/{name}；周报文件夹放在成员文件夹内时：{member}/周报。",
   "Two folders carry the same member-folder binding. Preserve both and resolve ownership before retrying.": "两个文件夹带有同一个成员文件夹绑定。请保留两者，确认归属后再重试。",
+  // 0.1.0-dev.5: the canonical property writer, 规范全部文档属性 and 重建缓存并清理.
+  "Normalize all document properties": "规范全部文档属性",
+  "Rebuild caches and clean up": "重建缓存并清理",
+  "The properties of {path} were left as they are because of {reason}. Fix them by hand.": "{path} 的属性保持原样，原因是{reason}。请手动修正。",
+  "Orbit set today's date in {path} but did not add you to its Author property: that property holds something other than GitHub logins. Fix it by hand.": "Orbit 已把 {path} 的日期更新为今天，但没有把你加入 Author 属性：该属性含有 GitHub 账号以外的内容。请手动修正。",
+  "Only a maintainer can compact the task history.": "只有维护者可以压缩任务历史。",
+  "History compaction is unavailable. Update the collaboration plugins together.": "无法压缩历史。请同时更新所有协作插件。",
+  "Orbit Sync is synchronizing. Try again when it has finished.": "Orbit Sync 正在同步，请在同步结束后重试。",
+  "Fix the collaboration journal's diagnostics before cleaning up.": "请先修复协作日志的诊断问题，再进行清理。",
+  "maintenance.clean takes dryRun and shared (true or false).": "maintenance.clean 接受 dryRun 和 shared（true 或 false）。",
+  "Only a maintainer can clean up shared files.": "只有维护者可以清理共享文件。",
+  "Orbit is already cleaning up. Please wait.": "Orbit 正在清理，请稍候。",
+  "Orbit Sync must sync this device to clean up shared files, so the team receives them as one commit.": "清理共享文件需要由 Orbit Sync 同步本设备，这样团队会以一次提交收到这些改动。",
+  "Orbit Sync did not pause, so nothing was removed.": "Orbit Sync 没有暂停，因此没有移除任何文件。",
+  "Previous plugin build left by an installer": "安装脚本留下的旧插件版本",
+  "Temporary file of an interrupted write": "中断写入留下的临时文件",
+  "Index snapshot of another login": "其他账号的索引快照",
+  "Earlier reminder receipts (now in your account)": "旧的提醒回执（已迁入你的账号）",
+  "Journal cache": "日志缓存",
+  "Task history cache": "任务历史缓存",
+  "Path checks": "路径检查",
+  "Document lifecycle index": "文档生命周期索引",
+  "Store catalog": "存储目录",
+  "Obsidian's trash ({count} items)": "Obsidian 回收站（{count} 项）",
+  "Index snapshot that no build reads any more": "已没有版本读取的索引快照",
+  "File of a device silent for 180 days ({device})": "180 天无活动设备的文件（{device}）",
+  "{removed} removed; {failed} could not be removed: {files}": "已移除 {removed} 项；{failed} 项无法移除：{files}",
+  "{removed} removed; caches rebuilt.": "已移除 {removed} 项；缓存已重建。",
+  "Only this device's leftovers go and only caches are rebuilt. Shared history, records, other devices' files and your settings stay.": "只移除本设备的遗留文件，只重建缓存。共享历史、记录、其他设备的文件和你的设置都会保留。",
+  "This device": "本设备",
+  "Rebuilt": "将重建",
+  "Empty it yourself when you no longer need what it holds.": "确认不再需要其中内容后，请自行清空。",
+  "Show in folder": "在文件夹中显示",
+  "Shared files (maintainers)": "共享文件（维护者）",
+  "{count} index snapshot(s) stay until these devices run this build: {devices}": "{count} 个索引快照会保留到这些设备运行本版本：{devices}",
+  "Nothing to remove.": "没有需要移除的内容。",
+  "Remove {count} shared file(s) in one commit": "以一次提交移除 {count} 个共享文件",
+  "Clean up this device": "清理本设备",
+  "document.normalizeAll takes dryRun (true or false), folder (a vault folder) and limit (a positive whole number).": "document.normalizeAll 接受 dryRun（true 或 false）、folder（库中的文件夹）和 limit（正整数）。",
+  "Only a maintainer can normalize the properties of all documents.": "只有维护者可以规范全部文档的属性。",
+  "Document properties are already being normalized. Please wait.": "正在规范文档属性，请稍候。",
+  "Orbit Sync did not pause, so no document was changed.": "Orbit Sync 没有暂停，因此没有改动任何文档。",
+  // 0.1.0-dev.5 part B: owners and permissions, the getting started guide.
+  "Open the getting started guide": "打开新手指南",
+  "Owners and permissions of this note": "本笔记的负责人与权限",
+  "{count} note(s) could not be read for tasks and are set aside, so their tasks may be out of date: {files}": "有 {count} 篇笔记无法读取任务，已暂时搁置，其中的任务可能不是最新的：{files}",
+  "Update Orbit Identity to save the whiteboard layout.": "请更新 Orbit Identity 后再保存白板布局。",
+  "{count} rule(s) in {path} are invalid and restrict nothing.": "{path} 中有 {count} 条规则无效，不限制任何人。",
+  "Only a maintainer can change owners and permissions.": "只有维护者可以修改负责人与权限。",
+  "Choose a vault folder (ending in /) or a note outside hidden, private and store folders.": "请选择库中的文件夹（以 / 结尾）或笔记，不能是隐藏、私有或协作存储中的位置。",
+  "A rule takes owners and editors (GitHub logins; editors may be [\"*\"]) and a duty of at most 200 characters.": "一条规则包含负责人和编辑者（GitHub 账号；编辑者可以是 [\"*\"]），以及不超过 200 字的职责。",
+  "enforce takes true or false.": "enforce 只接受 true 或 false。",
+  "access.check takes action (edit, create, rename, move, delete or manage), path, and optionally actor and to.": "access.check 接受 action（edit、create、rename、move、delete 或 manage）、path，以及可选的 actor 和 to。",
+  "{owners} in charge · you cannot edit this note": "由 {owners} 负责 · 你没有编辑权限",
+  "You cannot edit this note": "你没有编辑权限",
+  "A notice only for now": "当前仅提示",
+  "Ask to edit": "申请编辑",
+  "Owners and permissions": "负责人与权限",
+  "Nobody is in charge here; ask a maintainer.": "这里没有负责人，请联系维护者。",
+  "Asked @{login} for edit access.": "已向 @{login} 申请编辑。",
+  "No owners are set here yet.": "这里还没有设置负责人。",
+  "Editors: inherited": "编辑者：沿用上级",
+  "Editors: every member": "编辑者：所有成员",
+  "Editors: owners only": "编辑者：仅负责人",
+  "Editors: {people}": "编辑者：{people}",
+  "Nobody": "无",
+  "from {path}": "来自 {path}",
+  "Owners": "负责人",
+  "Every member": "所有成员",
+  "Owners only": "仅负责人",
+  "Duty": "职责",
+  "You may edit here.": "你可以在这里编辑。",
+  "You cannot edit here.": "你不能在这里编辑。",
+  "You could not edit here once the team enforces the rules; for now it is a notice.": "团队启用规则后你将不能在这里编辑；目前只是提示。",
+  "The team enforces these rules.": "团队已启用这些规则。",
+  "The rules are shown, not enforced.": "这些规则目前只显示，不强制执行。",
+  "This note's own policy": "本笔记自己的权限",
+  "Owner: {owner} · Permission: {permission}": "所有者：{owner} · 权限：{permission}",
+  "This is a collaboration guard, not confidentiality: every member's device holds the whole vault. Keep confidential material in the private folder.": "这是协作约束，不是保密：每位成员的设备上都有完整的库。需要保密的内容放在私有文件夹。",
+  "Rule for this place": "此处的规则",
+  "Add a rule for this place": "为此处添加规则",
+  "Inherited": "沿用上级",
+  "Chosen people": "指定成员",
+  "What the owners are responsible for here": "负责人在这里负责什么",
+  "Remove rule": "移除规则",
+  "Save rule": "保存规则",
+  "Reading the history…": "正在读取历史…",
+  "No changes here yet.": "这里还没有改动。",
+  "{who} · {when} · permission change": "{who} · {when} · 权限变更",
+  "{who} · {when} · {count} note(s) · +{added} −{removed}": "{who} · {when} · {count} 篇笔记 · +{added} −{removed}",
+  "Your identity is recognized": "身份已识别",
+  "Orbit knows you by the GitHub login of this vault's Git email; teammates see your display name.": "Orbit 通过本库 Git 邮箱中的 GitHub 账号认出你；队友看到的是你的显示名。",
+  "Set display name": "设置显示名",
+  "Sync is working": "同步正常",
+  "Orbit Sync saves and shares your changes every few seconds.": "Orbit Sync 每隔几秒保存并共享你的改动。",
+  "Orbit Sync is not running on this device.": "本设备没有运行 Orbit Sync。",
+  "Open sync status": "打开同步状态",
+  "Orbit tells you when someone mentions you or assigns you work.": "有人提及你或给你分配工作时，Orbit 会通知你。",
+  "Send a test notification": "发送测试通知",
+  "Get to know the three panes": "认识三栏",
+  "The upper and middle panes hold the folders for people; the lower pane holds the agents' files. The switches on the right of each pane show logs, agent documents and the pages waiting for your review.": "上、中两栏是给人看的文件夹，下栏是 Agent 的文件；每栏右侧的开关可以显示日志、Agent 文档和待我审阅的页面。",
+  "Your first task": "第一个任务",
+  "Tasks live in your member folder and on the Board.": "任务保存在你的成员文件夹中，也显示在看板上。",
+  "Your first comment": "第一条评论",
+  "Select text in a note and press the comment button beside it to start a thread there.": "在笔记中选中文字，点击旁边的评论按钮，就能在那里开始讨论。",
+  "See what everyone is doing": "看看大家在做什么",
+  "The team activity board lists what changed since your last visit.": "团队动态列出你上次查看之后的变化。",
+  "Getting started": "新手指南",
+  "Full guide": "完整指南",
+  "New members": "新成员",
+  "Full guide page": "完整指南页面",
+  "The vault note that “Full guide” in the getting started guide opens, for example 知识与指南/使用说明.md. Empty: no link.": "新手指南中“完整指南”打开的库内笔记，例如 知识与指南/使用说明.md。留空则不显示链接。",
+  "Who is in charge of which folders, from {path}. A guard in the interface, not confidentiality: every member's device holds the whole vault.": "谁负责哪些文件夹，来自 {path}。这是界面中的协作约束，不是保密：每位成员的设备上都有完整的库。",
+  "Enforce the rules": "启用规则",
+  "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, and Orbit Split View refuses to create, move, rename or delete there. {count} rule(s) are set.": "关闭：笔记显示负责人和提示，不锁定任何内容。开启：没有编辑权限的成员打开笔记时为只读，Orbit Split View 也会拒绝在那里新建、移动、重命名或删除。已设置 {count} 条规则。",
+  "Other leads at the deadline: decide the outcome": "截止时“其他”领先：请决定结果",
+  "The index folder, which no build uses any more": "已没有版本使用的索引文件夹",
 };
 
 },
@@ -3359,7 +3884,6 @@ module.exports = {
   "Shared view": "共享视图",
   "Unsaved view": "未保存的视图",
   "Save view…": "保存视图…",
-  "Include archived": "包含已归档",
   "Reset filters": "重置筛选",
   "{done} / {count} complete": "已完成 {done} / {count}",
   "All members": "全部成员",
@@ -3433,7 +3957,6 @@ module.exports = {
   "Local collaboration rules, not a repository access control.": "这是本地执行的协作规则，不是仓库访问控制。",
   "Rank": "顺序值",
   "Finite number; lower ranks appear first in Manual rank order.": "填写数字；手动排序时，数值越小越靠前。",
-  "Hidden from the board unless Include archived is enabled.": "默认不在看板显示，开启“包含已归档”后可见。",
   "Inline tasks keep their original Markdown. Advanced fields belong to task notes; editing never silently converts a note.": "行内任务保留原始 Markdown。其他字段只适用于任务笔记；编辑不会自动把行内任务转成任务笔记。",
   "Choose every conflicting field explicitly": "逐项选择冲突字段要保留的值",
   "Pick a recorded version or confirm your edited value. All versions remain in history.": "选择一个已记录的版本，或确认你编辑后的值。所有版本都会保留在历史记录中。",
@@ -3463,7 +3986,6 @@ module.exports = {
   "Open voting controls": "前往投票",
   "Open decision's linked task": "打开决策关联的任务",
   "Save a shared view": "保存共享视图",
-  "Shares the filters, grouping and sort captured when this dialog opened. Include archived is local and is not saved. @me means each reader's own identity.": "共享打开此对话框时的筛选、分组和排序。“包含已归档”仅在本地生效，不会保存。@me 代表每位读者自己的身份。",
   "View name": "视图名称",
   "Update the selected view": "更新所选视图",
   "Only its owner can update it. Leave unchecked to save a copy.": "只有视图所有者可以更新它。不勾选则另存为副本。",
@@ -3705,12 +4227,12 @@ module.exports = {
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 // Preferences in this plugin's data.json, never written to the journal. Orbit Sync can share them as team settings
 // (tools/obsidian/sync.json); a change it writes applies live through the plugin's onExternalSettingsChange.
-// The margin's 未解决/全部 toggle is showResolved. listFilter/listSort belonged to the retired comments sidebar: still read
-// and kept so data.json stays as it was, but nothing uses them.
 // marginAutoFold folds the margin to markers at the right edge while it is not in use (off: always open, as before).
-const LIST_FILTERS = Object.freeze(["open", "resolved", "all"]), LIST_SORTS = Object.freeze(["position", "recent"]);
-const DEFAULT_SETTINGS = Object.freeze({ margin: true, marginAutoFold: true, marginWidth: 280, showResolved: false, listFilter: "open", listSort: "position" });
+// The margin's 未解决/全部 switch (showResolved) is this device's own choice, kept in local storage, so viewing resolved
+// threads never changes a team setting; a value an older build left in data.json is its first default.
+const DEFAULT_SETTINGS = Object.freeze({ margin: true, marginAutoFold: true, marginWidth: 280, showResolved: false });
 const MARGIN_WIDTH = Object.freeze({ min: 220, max: 400, step: 10 });
+const SHOW_RESOLVED = "orbit-comments-show-resolved";
 // Each missing or invalid value falls back to its default; unknown keys are dropped.
 function settingsFrom(data) {
   const source = data && typeof data === "object" && !Array.isArray(data) ? data : {}, width = source.marginWidth;
@@ -3719,9 +4241,21 @@ function settingsFrom(data) {
     marginAutoFold: typeof source.marginAutoFold === "boolean" ? source.marginAutoFold : DEFAULT_SETTINGS.marginAutoFold,
     marginWidth: Number.isInteger(width) && width >= MARGIN_WIDTH.min && width <= MARGIN_WIDTH.max ? width : DEFAULT_SETTINGS.marginWidth,
     showResolved: typeof source.showResolved === "boolean" ? source.showResolved : DEFAULT_SETTINGS.showResolved,
-    listFilter: LIST_FILTERS.includes(source.listFilter) ? source.listFilter : DEFAULT_SETTINGS.listFilter,
-    listSort: LIST_SORTS.includes(source.listSort) ? source.listSort : DEFAULT_SETTINGS.listSort,
   };
+}
+// The settings that live in data.json (and so may be the team's).
+function teamValues(settings) { const { showResolved, ...team } = settings; return team; }
+// This device's own settings: { showResolved } from local storage, else from `data` (an older build's data.json).
+function deviceSettings(app, data) {
+  let stored = null;
+  try { stored = app?.loadLocalStorage?.(SHOW_RESOLVED); } catch { stored = null; }
+  return { showResolved: typeof stored === "boolean" ? stored : settingsFrom(data).showResolved };
+}
+// Keeps this device's own settings from `settings` in local storage and returns them.
+function saveDeviceSettings(app, settings) {
+  const showResolved = Boolean(settings?.showResolved);
+  try { app?.saveLocalStorage?.(SHOW_RESOLVED, showResolved); } catch { /* This session keeps it. */ }
+  return { showResolved };
 }
 // Orbit Sync's view of a plugin's team settings ({managed, editable, maintainers, local}), or null without Orbit Sync.
 function teamSettings(app, id) {
@@ -3752,9 +4286,10 @@ function addSettingsTab(plugin) {
       new Setting(el).setName(t("Margin width"))
         .setDesc(t("Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.", { min: MARGIN_WIDTH.min, max: MARGIN_WIDTH.max }))
         .addSlider(slider => lock("marginWidth", slider.setLimits(MARGIN_WIDTH.min, MARGIN_WIDTH.max, MARGIN_WIDTH.step).setValue(settings.marginWidth).setDynamicTooltip().onChange(value => save({ marginWidth: value }))));
+      // This device's own choice: never locked, never shared.
       new Setting(el).setName(t("Show resolved threads"))
-        .setDesc(t("Keep resolved threads as notes in the margin. Board's Posts lists them either way."))
-        .addToggle(toggle => lock("showResolved", toggle.setValue(settings.showResolved).onChange(value => save({ showResolved: value }))));
+        .setDesc(t("Keep resolved threads as notes in the margin on this device. Board's Posts lists them either way."))
+        .addToggle(toggle => toggle.setValue(settings.showResolved).onChange(value => save({ showResolved: value })));
       el.createEl?.("p", { cls: "setting-item-description", text: t("Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own; otherwise these settings stay on this device.") });
     }
   }
@@ -3762,7 +4297,7 @@ function addSettingsTab(plugin) {
   plugin.addSettingTab(tab);
   return tab;
 }
-module.exports = { DEFAULT_SETTINGS, MARGIN_WIDTH, LIST_FILTERS, LIST_SORTS, settingsFrom, addSettingsTab };
+module.exports = { DEFAULT_SETTINGS, MARGIN_WIDTH, settingsFrom, teamValues, deviceSettings, saveDeviceSettings, addSettingsTab };
 
 },
 "orbit-comments/src/popover.js": (module, exports) => {
@@ -3773,17 +4308,11 @@ module.exports = { DEFAULT_SETTINGS, MARGIN_WIDTH, LIST_FILTERS, LIST_SORTS, set
 const { Component } = require("obsidian");
 const { anchoredPanel } = __orbitUse("orbit-collab-core/comment-panel.js");
 const { createLiveEditor, SUBMIT_SHORTCUT } = __orbitUse("orbit-collab-core/live-editor.js");
-const { renderDiscussion } = __orbitUse("orbit-collab-core/discussion.js");
+const { renderDiscussion, node } = __orbitUse("orbit-collab-core/discussion.js");
 const { liveMarkdown } = __orbitUse("orbit-collab-core/comment-render.js");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 
 const POST_ERRORS = ["Identity or view changed. Recapture the passage; your text is kept.", "Enter a comment first."];
-function node(parent, tag, className, text) {
-  const el = parent.ownerDocument.createElement(tag);
-  if (className) el.className = className;
-  if (text !== undefined) el.textContent = t(text);
-  parent.appendChild(el); return el;
-}
 function documentOf(anchor) {
   try { return (typeof anchor === "function" ? anchor.ownerDocument || anchor()?.ownerDocument : anchor?.ownerDocument) || null; } catch { return null; }
 }
@@ -3902,12 +4431,15 @@ const { t } = __orbitUse("orbit-collab-core/i18n.js");
 // Render off-DOM and publish only the newest completed native Markdown/math render.
 // Obsidian has no render AbortSignal: unload superseded children immediately and
 // again after settlement, so late work never installs stale output or resources.
+// The render on screen stays until its successor is published, so a body never flashes empty while it re-renders.
 function liveMarkdown(app, owner, target, sourcePath = "") {
-  let current = null, alive = true;
+  let current = null, shown = null, alive = true;
   const release = job => { if (job) { owner.removeChild(job.component); job.target.replaceChildren(); } };
+  const replaceShown = job => { if (shown && shown !== job) release(shown); shown = job; };
   async function update(text) {
     if (!alive) return false;
-    release(current);
+    // A render still in flight is superseded at once; the one on screen waits for this one.
+    if (current && current !== shown) release(current);
     const job = { component: new Component(), target: target.ownerDocument.createElement("div") };
     job.target.className = "orbit-comment-render markdown-rendered";
     current = job; owner.addChild(job.component);
@@ -3915,13 +4447,13 @@ function liveMarkdown(app, owner, target, sourcePath = "") {
     try {
       await MarkdownRenderer.render(app, text || "", job.target, typeof sourcePath === "function" ? sourcePath() : sourcePath, job.component);
       if (!alive || current !== job) { release(job); return false; }
-      target.replaceChildren(); target.appendChild(job.target); return true;
+      target.replaceChildren(); target.appendChild(job.target); replaceShown(job); return true;
     } catch {
-      if (alive && current === job) target.textContent = t("Preview unavailable. Your text is kept.");
+      if (alive && current === job) { target.textContent = t("Preview unavailable. Your text is kept."); replaceShown(null); }
       release(job); return false;
     } finally { if (alive && current === job) target.setAttribute("aria-busy", "false"); }
   }
-  function dispose() { if (!alive) return; alive = false; release(current); current = null; }
+  function dispose() { if (!alive) return; alive = false; if (current !== shown) release(current); release(shown); current = null; shown = null; }
   owner.register(dispose);
   return { update, dispose };
 }
@@ -3936,29 +4468,31 @@ const { liveMarkdown } = __orbitUse("orbit-collab-core/comment-render.js");
 const { createLiveEditor, SUBMIT_SHORTCUT } = __orbitUse("orbit-collab-core/live-editor.js");
 const { moveNode, reveal } = __orbitUse("orbit-collab-core/comment-panel.js");
 const { flashElement } = __orbitUse("orbit-collab-core/reveal.js");
-const { recentDeletion, topicState, adminAccess, adminsOf } = __orbitUse("orbit-collab-core/comments.js");
+const { recentDeletion, topicState, adminAccess, adminsOf } = __orbitUse("orbit-collab-core/comment-topics.js");
 const { newId } = __orbitUse("orbit-collab-core/core.js");
 const { canEdit } = __orbitUse("orbit-collab-core/permissions.js");
 const { commentTopic } = __orbitUse("orbit-collab-core/comment-anchor.js");
 const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
 const { t, language, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
 const { boundDecision } = __orbitUse("orbit-collab-core/notifications.js");
+const { deleteButton } = __orbitUse("orbit-collab-core/delete-button.js");
 // Only catalogued messages reach the UI: provider diagnostics may carry raw record identifiers.
 const catalogs = [__orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/comments.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/common.js")];
 
 // Posts rows may pass mention/request topics: they are task discussions.
 const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: "decision", document: "document" };
 // Each reply level indents by one avatar column up to MAX_DEPTH; deeper answers name the comment they answer. A root's
-// replies beyond REPLY_PEEK fold behind one control; an armed delete (deleteButton) waits ARM_MS for the second click.
-const MAX_DEPTH = 2, REPLY_PEEK = 2, ARM_MS = 4000;
+// replies beyond REPLY_PEEK fold behind one control.
+const MAX_DEPTH = 2, REPLY_PEEK = 2;
 const FOLD_STYLES = ["summary", "link", "none"];
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
 const revision = record => JSON.stringify(record?.heads || []);
 const known = message => catalogs.some(catalog => Object.hasOwn(catalog, message));
 const createdAt = record => String(record?.history?.[0]?.at || "");
 // One Board redraw refreshes every visible thread, and each used to list (and copy) every comment of the vault. Threads
-// now share one listing per provider, grouped by topic in journal order, while Identity's journal revision holds; each
-// thread gets its own copies of its topic's comments. Without a revision (an older Identity) every call lists again.
+// now share one listing per provider, grouped by topic in journal order, with reactions grouped by comment, while
+// Identity's journal revision holds; each thread gets its own copies of its topic's comments. Without a revision (an
+// older Identity) every call lists again.
 const listings = new WeakMap();
 function sharedListing(api) {
   let revision = null;
@@ -3966,20 +4500,28 @@ function sharedListing(api) {
   if (revision === null || revision === undefined) return null;
   const cached = listings.get(api);
   if (cached?.revision === revision) return cached;
-  const byTopic = new Map();
+  const byTopic = new Map(), reactionsOf = new Map();
   for (const record of api.list("comment") || []) {
     const topic = commentTopic(record.values), key = `${topic.kind}\0${topic.id}`;
     if (byTopic.has(key)) byTopic.get(key).push(record); else byTopic.set(key, [record]);
   }
-  const entry = { revision, byTopic, reactions: api.list("reaction") || [] };
+  for (const record of api.list("reaction") || []) {
+    const id = record.values?.commentId;
+    if (reactionsOf.has(id)) reactionsOf.get(id).push(record); else reactionsOf.set(id, [record]);
+  }
+  const entry = { revision, byTopic, reactionsOf };
   listings.set(api, entry);
   return entry;
 }
-// There is no floating panel any more; the shim keeps former panel callers harmless.
-const PANEL = Object.freeze({ get opened() { return false; }, show() {}, hide() {}, place() {}, setAnchor() {}, close() {}, dispose() {} });
+// What a rendered thread depends on in the journal: its comments' and their reactions' revisions, never the whole vault's.
+function threadSignature(api, list) {
+  const shared = sharedListing(api), ids = new Set(list.map(record => record.id));
+  const reactions = shared ? list.flatMap(record => shared.reactionsOf.get(record.id) || []) : (api?.list("reaction") || []).filter(record => ids.has(record.values?.commentId));
+  return [list.map(record => [record.id, record.heads, Object.keys(record.conflicts || {})]), reactions.map(record => [record.id, record.heads])];
+}
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag);
-  el.className = className;
+  if (className) el.className = className;
   if (text !== undefined) el.textContent = t(text);
   parent.appendChild(el);
   return el;
@@ -3990,27 +4532,6 @@ function action(parent, icon, label, callback, className = "") {
   const el = node(parent, "button", `orbit-ui-icon-btn mod-small orbit-discussion-action ${className}`.trim());
   el.type = "button"; named(el, t(label)); setIcon(el, icon);
   if (callback) el.addEventListener("click", callback);
-  return el;
-}
-// Two-step delete: the first click arms the button (solid red, it says what goes with it); a second click
-// within ARM_MS deletes. Blur, Escape or the timeout disarms it. Orbit Decisions deletes decisions with it.
-function deleteButton(parent, armedLabel, onConfirm) {
-  const el = action(parent, "trash-2", "Delete", null, "mod-delete");
-  const text = node(el, "span", "orbit-discussion-armed"); text.hidden = true;
-  let timer = null;
-  const disarm = () => {
-    if (timer === null) return;
-    clearTimeout(timer); timer = null;
-    el.classList.remove("is-armed"); text.hidden = true; named(el, t("Delete"));
-  };
-  el.addEventListener("click", event => {
-    event.stopPropagation?.();
-    if (timer !== null) { disarm(); onConfirm(); return; }
-    el.classList.add("is-armed"); text.hidden = false; text.textContent = armedLabel; named(el, armedLabel);
-    timer = setTimeout(disarm, ARM_MS);
-  });
-  el.addEventListener("blur", disarm);
-  el.addEventListener("keydown", event => { if (event.key === "Escape" && timer !== null) { event.preventDefault(); event.stopPropagation?.(); disarm(); } });
   return el;
 }
 // Owner actions behind ⋯ use Obsidian's menu (arrow keys, Enter and Escape are native), opened under the button.
@@ -4090,12 +4611,12 @@ const hiddenOf = (api, id) => { try { return api?.hidden?.("comment", id) || nul
 // scrolls to it and flashes it; the returned handle's `focus(commentId)` does the same later (without an ID it
 // focuses the composer, as before).
 function renderDiscussion(parent, options = {}) {
-  const { app, owner, topicId, sourcePath = "", drafts, notify = () => {}, onOpen = null, onToggle = null, initiallyOpen = false, showComposer = false, maxVisible = 0, placeholder = "" } = options;
+  const { app, owner, topicId, sourcePath = "", drafts, notify = () => {}, onToggle = null, initiallyOpen = false, showComposer = false, placeholder = "" } = options;
   const topicKind = TOPIC_KINDS[options.topicKind];
   if (!topicKind || !(drafts instanceof Map)) throw new Error("Invalid discussion context.");
   configureI18n(() => app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
-  const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : maxVisible > 0 ? maxVisible : 1;
-  const foldStyle = FOLD_STYLES.includes(options.foldStyle) ? options.foldStyle : maxVisible > 0 ? "link" : "summary";
+  const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : 1;
+  const foldStyle = FOLD_STYLES.includes(options.foldStyle) ? options.foldStyle : "summary";
   const foldedByDefault = options.collapsed !== false;
   const key = `${topicKind}:${topicId}`;
   if (!drafts.has(key)) drafts.set(key, { text: "", open: false, parentId: "" });
@@ -4103,7 +4624,7 @@ function renderDiscussion(parent, options = {}) {
   const component = new Component(); owner.addChild(component);
   let alive = true, busy = false, expanded = Boolean(draft.toggled ? draft.open : draft.open || initiallyOpen), actionError = "", rowError = null, count = 0;
   let commentsSignature = "", commentsOwner = null, editOwner = null, editEditor = null, editForm = null, editError = null, pendingRebuild = false;
-  let focusWanted = false, lastEditor = null, watching = false, times = [], clamps = [], measureFrame = null;
+  let focusWanted = false, lastEditor = null, watching = false, times = [], clamps = [], measureFrame = null, measurePending = false, refreshTimer = null;
   // Comments rendered last time (a fully deleted one leaves an undo row where it was); confirmation and focus targets.
   let lastShown = new Map(), confirmBox = null, releaseConfirm = () => {}, focusAfter = null;
   const rows = new Map(), articles = new Map(), undoButtons = new Map(), moreButtons = new Map();
@@ -4137,10 +4658,14 @@ function renderDiscussion(parent, options = {}) {
   const editorMain = node(editorBox, "div", "orbit-discussion-editor-main");
   const context = node(editorMain, "div", "orbit-discussion-context");
   const contextText = node(context, "span", "");
-  action(context, "x", "Cancel reply", () => { stopReply(); composer.focus(); });
+  action(context, "x", "Cancel reply", () => { stopReply(); composer?.focus(); });
   const stale = node(editorMain, "div", "orbit-discussion-stale"); stale.setAttribute("role", "status");
   const staleText = node(stale, "span", "");
   const review = node(stale, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-review", "Review latest topic (keep draft)"); review.type = "button";
+  // The composer (a full Markdown editor) is built on first use: writing, replying, or a kept draft to show. Cards that
+  // only show a thread never build one.
+  const composerSlot = node(editorMain, "div", "orbit-discussion-composer");
+  let composer = null;
 
   function release(child) { if (child) component.removeChild(child); }
   function renderPath() {
@@ -4151,16 +4676,20 @@ function renderDiscussion(parent, options = {}) {
   }
   function markdown(text, target, renderOwner) { return liveMarkdown(app, renderOwner, target, renderPath).update(text); }
   const topicRevision = api => api?.comments?.revision(topicKind, topicId) || {};
-  const composer = createLiveEditor(app, editorMain, {
-    owner: component, value: draft.text || "", sourcePath: renderPath, placeholder: placeholder || t("Comment… (Markdown and math supported)"),
-    className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-    onChange: text => {
-      if (!draft.text) { draft.actor = provider()?.getActor(); try { draft.topicRevision = topicRevision(provider()); } catch { draft.topicRevision = null; } }
-      draft.text = text; updateComposer();
-    },
-    onSubmit: () => submit(),
-    onEscape: () => cancelCompose(),
-  });
+  function ensureComposer() {
+    if (composer || !alive) return composer;
+    composer = createLiveEditor(app, composerSlot, {
+      owner: component, value: draft.text || "", sourcePath: renderPath, placeholder: placeholder || t("Comment… (Markdown and math supported)"),
+      className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
+      onChange: text => {
+        if (!draft.text) { draft.actor = provider()?.getActor(); try { draft.topicRevision = topicRevision(provider()); } catch { draft.topicRevision = null; } }
+        draft.text = text; updateComposer();
+      },
+      onSubmit: () => submit(),
+      onEscape: () => cancelCompose(),
+    });
+    return composer;
+  }
   let previewPath = renderPath();
   const footer = node(editorMain, "div", "orbit-discussion-submit");
   node(footer, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
@@ -4266,7 +4795,7 @@ function renderDiscussion(parent, options = {}) {
         taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "",
         parentId, text, deleted: false,
       });
-      if (draft.text === text) { draft.text = ""; if (alive) composer.setValue(""); }
+      if (draft.text === text) { draft.text = ""; if (alive) composer?.setValue(""); }
       if (draft.parentId === parentId) { draft.parentId = ""; draft.parentHeads = undefined; }
       // The composer closes after a post; focus moves to the control that opens it again.
       draft.compose = false; focusWanted = false;
@@ -4290,7 +4819,7 @@ function renderDiscussion(parent, options = {}) {
   function startReply(record) {
     draft.parentId = record.id; draft.parentHeads = record.heads ? [...record.heads] : undefined;
     expanded = true; draft.open = true; actionError = "";
-    refresh(); composer.layout(); composer.focus();
+    refresh(); ensureComposer()?.layout(); composer?.focus();
   }
   function stopReply() { draft.parentId = ""; draft.parentHeads = undefined; refresh(); }
   // Escape and Cancel close the composer; the text stays as a draft for the next reply or comment.
@@ -4300,12 +4829,12 @@ function renderDiscussion(parent, options = {}) {
     refresh();
     if (!start.hidden) start.focus?.({ preventScroll: true });
   }
-  function openComposer() { draft.compose = true; expanded = true; draft.open = true; refresh(); composer.layout(); composer.focus(); }
+  function openComposer() { draft.compose = true; expanded = true; draft.open = true; refresh(); ensureComposer()?.layout(); composer?.focus(); }
   // The one composer moves under the comment being answered, or back to the thread's end.
   function placeComposer() {
     const target = (draft.parentId && rows.get(draft.parentId)) || slot;
     if (editorBox.parentNode === target) return;
-    const focused = composer.hasFocus();
+    const focused = Boolean(composer?.hasFocus());
     moveNode(target, editorBox);
     if (focused && !composer.hasFocus()) composer.focus();
   }
@@ -4313,7 +4842,7 @@ function renderDiscussion(parent, options = {}) {
   // while the member works in it; wait until focus leaves that form or the delete confirmation.
   function editingInThread() {
     const active = doc.activeElement;
-    const replying = draft.parentId && thread.contains(editorBox) && (editorBox.contains(active) || composer.hasFocus() || composer.composing);
+    const replying = draft.parentId && thread.contains(editorBox) && (editorBox.contains(active) || composer?.hasFocus() || composer?.composing);
     const editing = draft.editId && editEditor && (editForm?.contains(active) || editEditor.hasFocus() || editEditor.composing);
     const confirming = draft.confirm && confirmBox?.contains(active);
     return Boolean(replying || editing || confirming);
@@ -4477,25 +5006,33 @@ function renderDiscussion(parent, options = {}) {
   }
 
   // Long comments clamp to about six lines, measured from the rendered height; "Show more" reveals the rest. Only a
-  // box that reaches the cap counts: inline math may hang a few pixels below a short line.
-  function measure(text, more, id) {
-    if (!alive || !text.isConnected) return;
-    const open = (draft.unclamped || []).includes(id);
-    text.classList.add("orbit-ui-clamp"); text.classList.toggle("is-expanded", open);
-    if (!open) {
+  // box that reaches the cap counts: inline math may hang a few pixels below a short line. All boxes are prepared
+  // first, then read, then written, so one pass costs one layout however many comments the thread has.
+  function measure(list) {
+    if (!alive) return;
+    const live = list.filter(([text]) => text.isConnected);
+    // A box measured while detached (hosts re-attach sections on render) is measured again on the next refresh.
+    measurePending = live.length < list.length;
+    const open = ([, , id]) => (draft.unclamped || []).includes(id);
+    for (const clamp of live) { clamp[0].classList.add("orbit-ui-clamp"); clamp[0].classList.toggle("is-expanded", open(clamp)); }
+    const sizes = live.map(clamp => {
+      if (open(clamp)) return null;
       let cap = NaN;
-      try { cap = parseFloat(win?.getComputedStyle?.(text).maxHeight); } catch { /* No layout: never clamp. */ }
-      const height = text.clientHeight || 0;
-      text.classList.toggle("orbit-ui-clamp", Number.isFinite(cap) && height >= cap - 1 && (text.scrollHeight || 0) - height > 2);
-    }
-    more.hidden = !open && !text.classList.contains("orbit-ui-clamp");
-    more.textContent = t(open ? "Show less" : "Show more"); more.setAttribute("aria-expanded", String(open));
+      try { cap = parseFloat(win?.getComputedStyle?.(clamp[0]).maxHeight); } catch { /* No layout: never clamp. */ }
+      return { cap, height: clamp[0].clientHeight || 0, scroll: clamp[0].scrollHeight || 0 };
+    });
+    live.forEach(([text, more, id], index) => {
+      const size = sizes[index], expanded = !size;
+      if (size) text.classList.toggle("orbit-ui-clamp", Number.isFinite(size.cap) && size.height >= size.cap - 1 && size.scroll - size.height > 2);
+      more.hidden = !expanded && !text.classList.contains("orbit-ui-clamp");
+      more.textContent = t(expanded ? "Show less" : "Show more"); more.setAttribute("aria-expanded", String(expanded));
+    });
   }
   // A short timer, not an animation frame: a window in the background runs no frames, yet a thread moved into it
   // (hosts re-render by re-attaching sections) must be measured before it is shown.
   function scheduleMeasure() {
     if (measureFrame !== null || !alive) return;
-    measureFrame = setTimeout(() => { measureFrame = null; for (const clamp of clamps) measure(...clamp); }, 30);
+    measureFrame = setTimeout(() => { measureFrame = null; measure(clamps); }, 30);
   }
   const resizes = win?.ResizeObserver ? new win.ResizeObserver(() => scheduleMeasure()) : null;
 
@@ -4548,7 +5085,7 @@ function renderDiscussion(parent, options = {}) {
     try { currentTopicRevision = topicRevision(api); } catch { /* Keep unavailable topic history readable. */ }
     const members = memberList(api), folded = isFolded(), { undo, ghosts } = pendingUndo(api, list);
     const actor = api?.getActor(), writable = available(api), archived = isArchived(api), access = adminAccess(api, actor);
-    const signature = JSON.stringify([list, ghosts.map(record => record.id), [...undo.keys()], renderPath(), sharedListing(api)?.reactions ?? api?.list("reaction"), actor, writable, archived, currentTopicRevision, access.readiness,
+    const signature = JSON.stringify([threadSignature(api, list), ghosts.map(record => record.id), [...undo.keys()], renderPath(), actor, writable, archived, currentTopicRevision, access.readiness,
       draft.editId, draft.confirm, busy, folded, draft.replies || [], rowError, members.map(member => [member?.id, member?.label])]);
     if (signature === commentsSignature) { placeComposer(); return; }
     if (editingInThread()) { pendingRebuild = true; return; }
@@ -4711,7 +5248,7 @@ function renderDiscussion(parent, options = {}) {
           more.addEventListener("click", () => {
             const open = new Set(draft.unclamped || []);
             if (open.has(record.id)) open.delete(record.id); else open.add(record.id);
-            draft.unclamped = [...open]; measure(text, more, record.id);
+            draft.unclamped = [...open]; measure([[text, more, record.id]]);
           });
           clamps.push([text, more, record.id]);
           void markdown(record.values.text, text, commentsOwner).then(() => {
@@ -4831,11 +5368,11 @@ function renderDiscussion(parent, options = {}) {
       if (!draft.text && writable) { draft.topicRevision = topicRevision(api); draft.actor = api?.getActor(); }
     } catch { /* Retain unsent text when a provider is unavailable. */ }
     const path = renderPath();
-    if (previewPath !== path) { previewPath = path; composer.refreshPreview(); editEditor?.refreshPreview(); }
-    if (composer.getValue() !== (draft.text || "") && !composer.hasFocus()) composer.setValue(draft.text || "");
+    if (previewPath !== path) { previewPath = path; composer?.refreshPreview(); editEditor?.refreshPreview(); }
+    if (composer && composer.getValue() !== (draft.text || "") && !composer.hasFocus()) composer.setValue(draft.text || "");
     // Deleted comments and placeholders are not comments: counts leave them out.
     count = list.filter(record => !record.values.deleted).length;
-    const open = expanded && !onOpen, hasDraft = Boolean((draft.text || "").trim());
+    const open = expanded, hasDraft = Boolean((draft.text || "").trim());
     body.hidden = !open; root.classList.toggle("is-open", open);
     root.classList.toggle("is-read-only", archived);
     toggle.setAttribute("aria-expanded", String(open));
@@ -4846,6 +5383,7 @@ function renderDiscussion(parent, options = {}) {
     const composing = writable && (showComposer || Boolean(draft.compose) || Boolean(draft.parentId));
     // An archived decision shows no composer; an unsent draft stays in memory until the decision is restored.
     editorBox.hidden = !(composing || (hasDraft && !writable && !archived));
+    if (open && !editorBox.hidden) ensureComposer();
     start.hidden = !editorBox.hidden || !writable || resolved;
     let closing = null;
     try { closing = open && writable && !archived ? closeTargets(api) : null; } catch { closing = null; }
@@ -4862,8 +5400,9 @@ function renderDiscussion(parent, options = {}) {
     // An open, writable thread with nothing to read says so above its "Write a comment" control.
     empty.hidden = !writable || resolved || !editorBox.hidden || thread.children.length > 0;
     for (const [time, at] of times) { const text = relativeTime(at); if (time.textContent !== text) time.textContent = text; }
-    // Hosts re-attach sections on every render (no resize to observe), so clamps are measured again.
-    if (open && clamps.length) scheduleMeasure();
+    // Hosts re-attach sections on every render (no resize to observe): boxes that were detached when measured are
+    // measured again.
+    if (open && measurePending) scheduleMeasure();
     showError(); restoreFocus();
   }
   function setOpen(next, { focus = false } = {}) {
@@ -4871,7 +5410,7 @@ function renderDiscussion(parent, options = {}) {
     expanded = Boolean(next); draft.open = expanded;
     if (!expanded) { focusWanted = false; watch(false); }
     refresh();
-    if (expanded) { composer.layout(); scheduleMeasure(); if (focus && !editorBox.hidden) composer.focus(); }
+    if (expanded) { composer?.layout(); scheduleMeasure(); if (focus && !editorBox.hidden) composer?.focus(); }
     // Hosts that frame the thread (margin notes) follow its open state.
     if (changed && alive && typeof onToggle === "function") { try { onToggle(expanded); } catch { /* A host callback never breaks the thread. */ } }
   }
@@ -4883,7 +5422,6 @@ function renderDiscussion(parent, options = {}) {
   }
   function openInline({ focus = true, scroll = false, reply = "" } = {}) {
     if (!alive) return;
-    if (onOpen) { onOpen(); return; }
     const target = reply && records(provider()).find(record => record.id === reply && !record.values.deleted);
     if (target) { draft.parentId = target.id; draft.parentHeads = target.heads ? [...target.heads] : undefined; }
     if (focus) composeIfEmpty();
@@ -4895,7 +5433,6 @@ function renderDiscussion(parent, options = {}) {
   // whether the comment itself was found.
   function focusComment(id) {
     if (!alive) return false;
-    if (onOpen) { onOpen(); return false; }
     let list = [];
     try { list = records(provider()); } catch { list = []; }
     const byId = new Map(list.map(record => [record.id, record])), target = byId.get(id);
@@ -4912,7 +5449,6 @@ function renderDiscussion(parent, options = {}) {
     return Boolean(row);
   }
   toggle.addEventListener("click", () => {
-    if (onOpen) { onOpen(); return; }
     draft.toggled = true;
     if (!expanded) composeIfEmpty();
     setOpen(!expanded, { focus: true });
@@ -4937,13 +5473,15 @@ function renderDiscussion(parent, options = {}) {
     if (pendingRebuild) setTimeout(() => { if (alive && pendingRebuild && !editingInThread()) refresh(); }, 0);
   });
 
-  const refs = [];
+  // Several events usually arrive together (a save, the journal, the comment service): one refresh follows them.
+  const refs = [], later = () => { if (refreshTimer !== null || !alive) return; refreshTimer = setTimeout(() => { refreshTimer = null; refresh(); }, 16); };
   for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-comments:changed"]) {
-    if (app.workspace?.on) refs.push(app.workspace.on(event, () => refresh()));
+    if (app.workspace?.on) refs.push(app.workspace.on(event, later));
   }
-  const handle = { key, root, handoff: Boolean(onOpen), get alive() { return alive; }, open: openInline, close: () => setOpen(false) };
+  const handle = { key, root, get alive() { return alive; }, open: openInline, close: () => setOpen(false) };
   const teardown = () => {
     for (const ref of refs) app.workspace?.offref?.(ref);
+    if (refreshTimer !== null) { clearTimeout(refreshTimer); refreshTimer = null; }
     watch(false); releaseConfirm(); if (root.orbitDiscussion === handle) root.orbitDiscussion = null;
     resizes?.disconnect();
     if (measureFrame !== null) { clearTimeout(measureFrame); measureFrame = null; }
@@ -4956,16 +5494,16 @@ function renderDiscussion(parent, options = {}) {
   root.orbitDiscussion = handle;
   // Board may move `toggle` into its icon rail; this component still owns its handler and body.
   Object.assign(cleanup, {
-    refresh, toggle, root, panel: PANEL, open: openInline, close: () => setOpen(false),
-    reply: id => openInline({ reply: id }), focus: commentId => commentId ? focusComment(commentId) : composer.focus(), compose: () => openComposer(),
+    refresh, toggle, root, open: openInline, close: () => setOpen(false),
+    reply: id => openInline({ reply: id }), focus: commentId => commentId ? focusComment(commentId) : ensureComposer()?.focus(), compose: () => openComposer(),
     fold: folded => { draft.folded = Boolean(folded); commentsSignature = ""; refresh(); },
   });
   Object.defineProperties(cleanup, {
-    isOpen: { get: () => expanded && !onOpen },
+    isOpen: { get: () => expanded },
     isFolded: { get: () => isFolded() },
     count: { get: () => count },
-    editing: { get: () => Boolean(composer.hasFocus() || composer.composing || editEditor?.hasFocus() || editEditor?.composing) },
-    composing: { get: () => Boolean(composer.composing || editEditor?.composing) },
+    editing: { get: () => Boolean(composer?.hasFocus() || composer?.composing || editEditor?.hasFocus() || editEditor?.composing) },
+    composing: { get: () => Boolean(composer?.composing || editEditor?.composing) },
   });
   refresh();
   if (options.focusCommentId) setTimeout(() => focusComment(options.focusCommentId), 0);
@@ -4980,7 +5518,7 @@ function elementOf(anchor) {
 }
 function findDiscussion(key, anchor, docs) {
   const visible = entry => { try { return entry.root.getClientRects ? entry.root.getClientRects().length > 0 : true; } catch { return true; } };
-  const within = scope => [...(scope?.querySelectorAll?.(".orbit-discussion") || [])].map(el => el.orbitDiscussion).filter(entry => entry?.key === key && entry.alive && !entry.handoff);
+  const within = scope => [...(scope?.querySelectorAll?.(".orbit-discussion") || [])].map(el => el.orbitDiscussion).filter(entry => entry?.key === key && entry.alive);
   const local = anchor ? within(anchor) : [];
   if (local.length) return local[0];
   const all = docs.flatMap(doc => within(doc.body));
@@ -5016,7 +5554,51 @@ function openDiscussion({ app, owner, anchor = null, container = null, drafts = 
   dispose.root = cleanup.root;
   return dispose;
 }
-module.exports = { renderDiscussion, openDiscussion, relativeTime, excerpt, deleteButton };
+// The small view helpers are shared with Orbit Comments' margin, popover and plugin.
+module.exports = { renderDiscussion, openDiscussion, relativeTime, excerpt, deleteButton, node, memberList, labelOf, conflicted, createdAt };
+
+},
+"orbit-collab-core/delete-button.js": (module, exports) => {
+"use strict";
+
+// The two-step delete button on its own, so that Orbit Decisions can use it without bundling the comment service that
+// discussion.js brings along. discussion.js re-exports it for older callers.
+const { setIcon } = require("obsidian");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+
+// An armed button waits ARM_MS for the second click.
+const ARM_MS = 4000;
+
+// Two-step delete: the first click arms the button (solid red, it says what goes with it); a second click within
+// ARM_MS deletes. Blur, Escape or the timeout disarms it. Icon-only, so aria-label names it (Obsidian shows it as the
+// tooltip).
+function deleteButton(parent, armedLabel, onConfirm) {
+  const doc = parent.ownerDocument;
+  const el = doc.createElement("button");
+  el.className = "orbit-ui-icon-btn mod-small orbit-discussion-action mod-delete";
+  el.type = "button"; el.setAttribute("aria-label", t("Delete")); setIcon(el, "trash-2");
+  parent.appendChild(el);
+  const text = doc.createElement("span");
+  text.className = "orbit-discussion-armed"; text.hidden = true;
+  el.appendChild(text);
+  let timer = null;
+  const disarm = () => {
+    if (timer === null) return;
+    clearTimeout(timer); timer = null;
+    el.classList.remove("is-armed"); text.hidden = true; el.setAttribute("aria-label", t("Delete"));
+  };
+  el.addEventListener("click", event => {
+    event.stopPropagation?.();
+    if (timer !== null) { disarm(); onConfirm(); return; }
+    el.classList.add("is-armed"); text.hidden = false; text.textContent = armedLabel; el.setAttribute("aria-label", armedLabel);
+    timer = setTimeout(disarm, ARM_MS);
+  });
+  el.addEventListener("blur", disarm);
+  el.addEventListener("keydown", event => { if (event.key === "Escape" && timer !== null) { event.preventDefault(); event.stopPropagation?.(); disarm(); } });
+  return el;
+}
+
+module.exports = { deleteButton, ARM_MS };
 
 },
 "orbit-collab-core/notifications.js": (module, exports) => {
@@ -5384,7 +5966,8 @@ class NotificationDelivery {
     this.queue = Promise.resolve(); this.disposed = false;
   }
   serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
-  async persist(next) { validateState(next); const saved = clone(next); saved.kinds = storedKinds(saved.kinds); await this.save(saved); this.state = next; }
+  // One validated copy goes to the file (validateState returns it); `next` becomes the state.
+  async persist(next) { const saved = validateState(next); saved.kinds = storedKinds(saved.kinds); await this.save(saved); this.state = next; }
   cursor(actor) { return this.state.actors[actor]?.cursor || null; }
   receipt(actor, id) { return this.state.actors[actor]?.receipts[id] || null; }
   inbox(actor) { const bucket = this.state.actors[actor]; return bucket ? bucket.inbox.map(row => ({ ...clone(row), delivery: bucket.receipts[row.id]?.status || "" })) : []; }
@@ -5477,9 +6060,11 @@ class NotificationDelivery {
       // analyzed(path) tells whether the Git feed reads that page at all; candidates on other pages keep their banners.
       // held(path): another member is still editing that page; its mention reminders wait for the feed's row instead.
       const { reminders = [], feedHealthy = false, analyzed = () => true, held = () => false } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
-      const rows = validRows(reminders), now = this.clock(), next = clone(this.state);
-      let dirty = !Object.hasOwn(next.actors, actor), baseline = false;
-      const bucket = next.actors[actor] || (next.actors[actor] = emptyActor());
+      // Copy on write (0.1.0): only this actor's bucket and its receipts and folds are copied for the cycle, never the whole
+      // state; the inbox and the other buckets are shared with the current state, which nothing here changes.
+      const rows = validRows(reminders), now = this.clock(), dirty0 = !Object.hasOwn(this.state.actors, actor), own = this.state.actors[actor] || emptyActor();
+      const bucket = { ...own, receipts: { ...own.receipts }, folds: { ...own.folds } }, next = { ...this.state, actors: { ...this.state.actors, [actor]: bucket } };
+      let dirty = dirty0, baseline = false;
       // First activation per identity and the schema migration record current reminders quietly. A returning
       // device keeps its receipts, so work that arrived while Obsidian was closed is not baselined.
       if (bucket.rebaseline) {
@@ -5593,21 +6178,6 @@ class NotificationDelivery {
       await this.persist(next);
     });
   }
-  // Read state is device-local, like the rest of this file; null marks every row of the actor.
-  setRead(actor, ids, read, context) {
-    return this.serial(async () => {
-      if (!validLogin(actor) || !this.current(actor, context)) throw new Error("Identity changed. Refresh before acting on notifications.");
-      if (ids !== null && (!Array.isArray(ids) || ids.length > INBOX || ids.some(id => typeof id !== "string" || !HASH.test(id)))) throw new Error("Invalid notification IDs.");
-      const next = clone(this.state), wanted = ids && new Set(ids);
-      let changed = 0;
-      for (const row of next.actors[actor]?.inbox || []) if (row.read !== read && (!wanted || wanted.has(row.id))) { row.read = read; changed++; }
-      if (changed) await this.persist(next);
-      return { changed };
-    });
-  }
-  markRead(actor, ids, context) { return this.setRead(actor, ids, true, context); }
-  markUnread(actor, ids, context) { if (!Array.isArray(ids)) return Promise.reject(new Error("Invalid notification IDs.")); return this.setRead(actor, ids, false, context); }
-  markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
 
@@ -5742,14 +6312,16 @@ function safePath(path, extension = "md") {
       && !/^(private|archive|archives|archived|私有|私人|归档)$/i.test(part));
 }
 // Every check walks the path with synchronous lstat/realpath calls, and one scan, refresh or comment pass asks for the
-// same paths thousands of times. A result (pass, or the outside-the-vault error) is reused for PHYSICAL_TTL ms per
-// base, path and hidden roots; Identity forgets all of them on every vault create, delete and rename, so a link that
-// Obsidian sees appear is checked again at once. Unexpected filesystem errors are never cached.
-const PHYSICAL_TTL = 2000, PHYSICAL_MAX = 20000, physicalChecks = new Map();
+// same paths thousands of times. A result (pass, or the outside-the-vault error) is reused per base, path and hidden
+// roots until Identity forgets all of them, which it does on every vault create, delete and rename: a link that Obsidian
+// sees appear is checked again at once, and scans that follow edits (which change no path) check nothing again. Dot
+// folders raise no vault events, so a path through one is reused for PHYSICAL_TTL ms only; PHYSICAL_BACKSTOP bounds
+// every other result, for a change that Obsidian's file watcher missed. Unexpected filesystem errors are never cached.
+const PHYSICAL_TTL = 2000, PHYSICAL_BACKSTOP = 600000, PHYSICAL_MAX = 20000, physicalChecks = new Map();
 function forgetPhysicalPaths() { physicalChecks.clear(); }
 function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
   const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`, now = Date.now(), cached = physicalChecks.get(key);
-  if (cached && now - cached.at < PHYSICAL_TTL) { if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path."); return; }
+  if (cached && now - cached.at < (hiddenPath(relative) ? PHYSICAL_TTL : PHYSICAL_BACKSTOP)) { if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path."); return; }
   let outside = false;
   try { checkPhysicalPath(base, relative, allowHiddenRoots); }
   catch (error) { if (error?.physical !== true) throw error; outside = true; }
@@ -5840,8 +6412,10 @@ function memberAliases(members) {
 function mentionSpans(text, members = []) {
   const masked = maskLiterals(text), names = memberAliases(members), result = [];
   // A token followed by "/" is a package scope or path (@orbit/sdk), never a person.
-  const re = members.length ? /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]))/gu
-    : /(^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-])/g;
+  // A token directly followed by "." and a letter or digit is a file name or a domain (@name.md, @name.example), never a
+  // person; a full stop that ends the sentence ("ask @name.") still leaves the mention.
+  const re = members.length ? /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}]))/gu
+    : /(^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-]|\.[\p{L}\p{N}])/gu;
   for (const match of masked.matchAll(re)) {
     const token = members.length ? match[2] || match[3] : match[2], key = token.normalize("NFKC").toLowerCase();
     const choices = names.get(key), from = match.index + match[1].length, to = match.index + match[0].length;
@@ -5854,7 +6428,7 @@ function mentionSpans(text, members = []) {
   }
   if (members.length) return result;
   // The login pattern cannot see @所有人 or @{all}; this zero-width pass resumes right after each "@", as that pattern does.
-  for (const match of masked.matchAll(/(^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+))/gu)) {
+  for (const match of masked.matchAll(/(^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}]))/gu)) {
     if (!isBroadcastToken(match[2] ?? match[3])) continue;
     const from = match.index + match[1].length;
     result.push({ login: "", all: true, from, to: from + 1 + (match[2] === undefined ? match[3].length : match[2].length + 2) });
@@ -5863,6 +6437,27 @@ function mentionSpans(text, members = []) {
 }
 // A broadcast names every member in roster order, deduplicated with the other logins; without a roster it names nobody.
 function mentions(text, members = []) { return [...new Set(mentionSpans(text, members).flatMap(item => item.all ? memberIds(members) : [item.login]))]; }
+// The people a text names itself: explicit logins in order, and whether it holds a broadcast. A broadcast is never
+// expanded here, so "related to me" (relevance.js) can tell a personal mention from @all.
+function ownPeople(text, members = []) {
+  const logins = []; let all = false;
+  for (const span of mentionSpans(text, members)) { if (span.all) all = true; else if (!logins.includes(span.login)) logins.push(span.login); }
+  return { logins, all };
+}
+// The same for an `orbit_assignees` value, which resolveAssignments expands.
+function ownAssignments(value, members = []) {
+  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
+  const names = memberAliases(members), logins = []; let all = false;
+  for (const item of entries) {
+    if (typeof item !== "string") continue;
+    if (item.startsWith("@")) { const own = ownPeople(item, members); all ||= own.all; logins.push(...own.logins); continue; }
+    if (isBroadcastToken(item)) { all = true; continue; }
+    const tokens = item.trim().split(/\s+/), alias = names.has(item.trim().normalize("NFKC").toLowerCase());
+    if (!alias && tokens.some(isBroadcastToken)) { all = true; logins.push(...resolveAssignments(tokens.filter(token => !isBroadcastToken(token)), members)); }
+    else logins.push(...resolveAssignments([item], members));
+  }
+  return { logins: [...new Set(logins)], all };
+}
 function resolveAssignments(value, members = []) {
   if (!members.length) return loginList(value);
   const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
@@ -5990,9 +6585,19 @@ const PRIORITY_EMOJI = [["🔺", "urgent"], ["⏫", "high"], ["🔼", "medium"],
 function emojiPriority(text) { return PRIORITY_EMOJI.find(([emoji]) => text.includes(emoji))?.[1] || ""; }
 const TASK_KINDS = new Set(["task", "todo", "document-task"]);
 // Direct children for indentation; progress counts open or done task-like children, never mentions or canceled work.
+// relatedIds (0.1.0-dev.5) are the tasks a task is related to, in both directions: a related edge is stored once
+// (`values.related` of one side), and the other side learns it here. A task keeps what it stores even when the other
+// task is not among the records (a journal task, a note that is not indexed).
 function linkChildren(records) {
   const byId = new Map(records.map(record => [record.id, record]));
-  for (const record of records) { record.childIds = []; record.progress = { done: 0, total: 0 }; }
+  for (const record of records) { record.childIds = []; record.progress = { done: 0, total: 0 }; record.relatedIds = []; }
+  const relate = (record, id) => { if (id !== record.id && !record.relatedIds.includes(id)) record.relatedIds.push(id); };
+  for (const record of records) for (const id of Array.isArray(record.values.related) ? record.values.related : []) {
+    if (typeof id !== "string" || !id) continue;
+    relate(record, id);
+    const other = byId.get(id);
+    if (other && TASK_KINDS.has(other.nativeKind)) relate(other, record.id);
+  }
   for (const record of records) {
     const parent = byId.get(record.parentId || record.values.parentId || "");
     if (!parent || parent === record) continue;
@@ -6020,6 +6625,8 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     permission: fm.orbit_permission || "team", editors: loginList(fm.orbit_editors), parentId: "", labels: Array.isArray(fm.orbit_labels) ? fm.orbit_labels.filter(v => typeof v === "string") : [],
     project: String(fm.orbit_project || ""), cycle: String(fm.orbit_cycle || ""), due: String(fm.orbit_due || "").slice(0, 10), note: path,
     decisionId: ID.test(fm.orbit_decision || "") ? fm.orbit_decision : "", blockedBy: Array.isArray(fm.orbit_blocked_by) ? fm.orbit_blocked_by.filter(v => ID.test(v)) : [], archived: fm.orbit_archived === true };
+  // Related tasks of a task note or a document task (`orbit_related`); inline items store none.
+  const relatedTasks = Array.isArray(fm.orbit_related) ? [...new Set(fm.orbit_related.filter(v => ID.test(v)))] : [];
   const makeRecord = (id, kind, assignees, values, source) => ({ id, kind: "task", nativeKind: kind, assignees, parentId: values.parentId || "", depth: 0,
     values: { ...defaults, ...values, assignee: assignees[0] || "" }, source: { path, documentHash, editorHash, ...source }, heads: [documentHash], conflicts: {}, history: [] });
   const personal = (isPersonalTaskPath(path) || fm.orbit_kind === "personal-tasks" || raw.includes("<!-- orbit-tasks:")) ? parsePersonalTasks(raw) : null;
@@ -6040,6 +6647,9 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
   const declared = mentions(declaration, members);
   const isDeclaration = !managed && !personal && declared.length && /^[\s,，;；、]*$/.test(replaceMentions(declaration, [], members));
   if (isDeclaration) assignedDocument.push(...declared.filter(login => !assignedDocument.includes(login)));
+  // What the document's own assignment names: `orbit_assignees` and the declaration line, broadcasts not expanded.
+  const documentOwn = ownAssignments(fm.orbit_assignees, members);
+  if (isDeclaration) { const own = ownPeople(declaration, members); documentOwn.all ||= own.all; documentOwn.logins = [...new Set([...documentOwn.logins, ...own.logins])]; }
   let document = null;
   if (!managed && !personal && (assignedDocument.length || documentTask) && body.trim()) {
     document = { type: "document", start: 0, end: lines.length - 1, ownText: String(fm.orbit_title || path.split("/").at(-1).replace(/\.md$/i, "")), parent: null };
@@ -6085,6 +6695,9 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     }
     if (container) {
       for (const login of mentions(ownText, members)) if (!container.record.assignees.includes(login)) folded.add(container), (container.folded ||= new Set()).add(login);
+      // The container shows this prose as its own text, so the people it names are the container's own mentions too.
+      const own = ownPeople(ownText, members);
+      if (own.logins.length || own.all) { folded.add(container); container.foldedOwn = [...(container.foldedOwn || []), ...own.logins]; container.foldedAll ||= own.all; }
       continue;
     }
     // A block that only inherits people is already inside its assigned parent's text. Count it above so surviving
@@ -6104,16 +6717,27 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     const target = node.type === "heading" ? node : trail.at(-1), priority = !managed && checkbox !== null ? emojiPriority(assignmentLines[node.start]) : "";
     const record = makeRecord(id, wholeTask ? "document-task" : managed ? "task" : checkbox !== null ? "todo" : ownRequest || (node.type === "document" && fm.type === "decision") ? "request" : "mention", assignees,
       { title, status, due: managed || wholeTask ? defaults.due : /📅\s*(\d{4}-\d\d-\d\d)/.exec(node.ownText)?.[1] || "", description: managed || wholeTask ? String(fm.orbit_description || "") : "",
-        note: managed ? String(fm.orbit_related_note || "") : path, parentId: managed || wholeTask ? String(fm.orbit_parent_id || "") : "", rank: Number.isFinite(fm.orbit_rank) ? fm.orbit_rank : offset + node.start, ...(priority ? { priority } : {}) },
+        note: managed ? String(fm.orbit_related_note || "") : path, parentId: managed || wholeTask ? String(fm.orbit_parent_id || "") : "", rank: Number.isFinite(fm.orbit_rank) ? fm.orbit_rank : offset + node.start, ...(priority ? { priority } : {}),
+        ...((managed || wholeTask) && relatedTasks.length ? { related: relatedTasks.filter(other => other !== id) } : {}) },
       { line: offset + node.start, primaryLine: offset + node.start, anchorLine, endLine: offset + node.end, blockId: anchor, text: block, hash: digest(block), checkbox, managed, documentTask: wholeTask, stable: Boolean(explicit || managed), checkStatus, structure: node.type,
         headings: trail.map(headingText).filter(Boolean), headingLink: target ? headingLink(target) : "" });
+    // A mention, a request and an inline to-do also say who their own lines name (never inherited people, never the
+    // expansion of a broadcast) and whether they hold a broadcast; `assignees` stays as every build reads it.
+    if (!managed && !wholeTask) {
+      const own = node.type === "document" ? documentOwn : ownPeople(assignmentText, members);
+      record.ownMentions = [...own.logins]; if (own.all) record.broadcast = true;
+    }
     node.record = record; records.push(record);
     if (!managed && !explicit) provisional.push({ record, key, nth });
     if (managed) primaryFound = true;
   }
   if (managed && !primaryFound) throw new Error("Task note is missing its matching primary checkbox anchor; no substitute task was selected.");
   // People mentioned inside a listed container follow its own assignees, so member filters still find it.
-  for (const node of folded) node.record.assignees = [...new Set([...node.record.assignees, ...node.folded])];
+  for (const node of folded) {
+    node.record.assignees = [...new Set([...node.record.assignees, ...(node.folded || [])])];
+    node.record.ownMentions = [...new Set([...node.record.ownMentions, ...(node.foldedOwn || [])])];
+    if (node.foldedAll) node.record.broadcast = true;
+  }
   // Reserve pinned IDs before allocating transient siblings, even when they moved or changed text.
   const persistent = records.filter(record => record.source.stable).map(record => record.id), used = new Set(persistent);
   if (used.size !== persistent.length) throw new Error("Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.");
@@ -6176,7 +6800,7 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
   lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
   return lines.join(eol);
 }
-module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
+module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, ownPeople, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
 
 },
 "orbit-collab-core/vault-paths.js": (module, exports) => {
@@ -6399,7 +7023,23 @@ function stableJson(value) {
 // (0.1.0; builds before 0.1.0 knew only 团队/成员与分工/<member>/).
 const MEMBER_FILE = name => new RegExp(`^(?:[^/]+/)*[^/]+ \\(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\\)/${name}$`, "i");
 const TASK_FILE = MEMBER_FILE("任务与待办\\.md");
-function isPersonalTaskPath(path) { return typeof path === "string" && TASK_FILE.test(path); }
+// A period page beside it (0.1.0-dev.5): "已完成任务 <YYYY> Q<n>.md" holds the closed tasks that the owner's device rolled
+// out of the live file, as a whole member task document (`orbit_kind: personal-tasks`, the same region and blocks), so
+// every build indexes them with the same IDs. Vault data, not UI text; the name holds no archive word, because sources
+// under an archive segment are never scanned.
+const ROLLED_NAME = "已完成任务", ROLLED_FILE = MEMBER_FILE(`${ROLLED_NAME} \\d{4} Q[1-4]\\.md`);
+function isLiveTaskPath(path) { return typeof path === "string" && TASK_FILE.test(path); }
+function isRolledTaskPath(path) { return typeof path === "string" && ROLLED_FILE.test(path); }
+// A member task document by its path: the live file or one of its period pages.
+function isPersonalTaskPath(path) { return isLiveTaskPath(path) || isRolledTaskPath(path); }
+// The period page of a task last changed at `at` (ms), beside the member task document `path`: by quarter, on the team
+// clock (UTC+08:00), so every device of the member names the same page.
+function rolledTaskPath(path, at) {
+  const time = new Date(at + TEAM_OFFSET_MS), folder = path.slice(0, path.lastIndexOf("/") + 1);
+  return `${folder}${ROLLED_NAME} ${time.getUTCFullYear()} Q${Math.floor(time.getUTCMonth() / 3) + 1}.md`;
+}
+// A period page's own name, for its heading.
+function rolledTitle(path) { return path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, ""); }
 function validateMetadata(data) {
   if (!data || data.version !== 1 || !ID.test(data.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
   if (!STATUSES.includes(data.status)) throw new Error("Personal task has an unsupported orbit_status.");
@@ -6415,6 +7055,10 @@ function validateMetadata(data) {
   // Optional linked mentions (Orbit Collab 0.0.6): candidate IDs in the member's chosen order. Builds before 0.0.6 do
   // not read the field, and keep it when they rewrite the metadata ({ ...data, ...patch }).
   if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
+  // Optional related tasks (0.1.0-dev.5): task IDs, stored once on the task the member was editing; the index gives both
+  // sides `relatedIds`. The readable meta line never shows them. Builds before 0.1.0-dev.5 do not read the field and
+  // keep it when they rewrite the metadata ({ ...data, ...patch }).
+  if (data.related !== undefined && (!Array.isArray(data.related) || data.related.length > 100 || data.related.some(id => !ID.test(id) || id === data.id) || new Set(data.related).size !== data.related.length)) throw new Error("Invalid personal task related tasks.");
   if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
   if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
   // When and by whom the task was created and last changed through Orbit (0.1.0). Builds before 0.1.0 do not read these
@@ -6536,6 +7180,30 @@ function updatePersonalTask(raw, id, patch, context = {}) {
   }
   return raw.slice(0, task.start) + block + raw.slice(task.end);
 }
+// Takes whole task blocks out of a member task document: { raw, blocks } with the text that remains and the blocks
+// ({ data, text }) in their order. A block leaves with the separator line that insertion added, like a status move.
+function removeBlocks(raw, ids) {
+  const parsed = parsePersonalTasks(raw), wanted = new Set(ids), tasks = (parsed?.tasks || []).filter(task => wanted.has(task.data.id));
+  if (tasks.length !== wanted.size) throw new Error("A task block to move is no longer in its note.");
+  let next = raw;
+  for (const task of [...tasks].reverse()) {
+    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
+    next = next.slice(0, task.start) + next.slice(end);
+  }
+  return { raw: next, blocks: tasks.map(task => ({ data: task.data, text: task.text })) };
+}
+// Puts whole blocks (from removeBlocks) into a member task document, each in the section of its status, in their order.
+// The text of a block is kept byte for byte: description, comments and their digest move as they are.
+function insertBlocks(raw, blocks) {
+  const parsed = parsePersonalTasks(raw);
+  if (!parsed) throw new Error("Missing task region or invalid status.");
+  const known = new Set(parsed.tasks.map(task => task.data.id));
+  if (blocks.some(block => known.has(block.data.id))) throw new Error("Task already exists; nothing was overwritten.");
+  if (blocks.some(block => block.text.includes("\r\n") !== (eolOf(raw) === "\r\n") && block.text.includes("\n"))) throw new Error("The two task notes use different line endings; nothing was moved.");
+  let next = raw;
+  for (const block of [...blocks].reverse()) next = insertBlock(next, block.text, block.data.status);
+  return next;
+}
 function projectComments(comments, taskId, eol = "\n") {
   const items = comments.filter(record => record.values.taskId === taskId);
   if (items.some(record => Object.keys(record.conflicts || {}).length)) throw new Error("Resolve comment conflicts before projection.");
@@ -6602,7 +7270,7 @@ function syncComments(raw, id, comments) {
   const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
   return raw.slice(0, start) + next + raw.slice(end);
 }
-module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonalTaskPath, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
+module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, syncComments, projectComments };
 
 },
 "orbit-collab-core/core.js": (module, exports) => {
@@ -6610,6 +7278,8 @@ module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonal
 
 const { randomUUID } = require("node:crypto");
 const { execFile } = require("node:child_process");
+const fs = require("node:fs");
+const paths = require("node:path");
 const { assertPhysicalPath, safePath } = __orbitUse("orbit-collab-core/markdown.js");
 const { PERMISSIONS, assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
 const { validateAnchor } = __orbitUse("orbit-collab-core/comment-anchor.js");
@@ -6705,6 +7375,11 @@ const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible",
 // Decision format 2 (rule 7): a vote that nobody, or fewer voters than its quorum, answered by its deadline runs on in
 // steps of 3 days. Every device computes the steps; nothing is written for them.
 const EXTENSION_DAYS = 3;
+// Decision format 2 only (0.1.0-dev.5). A vote steps at most this many times; when the last step ends unanswered too, the
+// vote ends and waits for its owner. And a deadline settles only after this grace period, so a ballot cast just before it
+// on another device can sync first: until then the vote is being counted (decisionState `counting`), nothing extends and
+// no ballot is taken. Orbit Decisions waits the same two minutes before a tie-break (results.js GRACE_MS).
+const MAX_EXTENSIONS = 3, VOTE_GRACE_MS = 2 * 60 * 1000;
 const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId"] : [];
 // Option IDs, ballot choices and outcomes share one shape.
 const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -6714,6 +7389,20 @@ const MAX_LINKS = 50;
 const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const clone = (value) => JSON.parse(JSON.stringify(value));
+// Freezes a JSON value and everything in it; returns the value.
+function freeze(value) {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const item of Array.isArray(value) ? value : Object.values(value)) freeze(item);
+  }
+  return value;
+}
+// The journal reads files that are new, changed or have no stat this many at a time (READ_BATCH). Its device-local cache
+// (Journal.cacheDir) is written a few seconds after the load that changed it, and the files taken from it are read again
+// in the background once a session (Journal.verify).
+const READ_BATCH = 32, CACHE_SCHEMA = 1, CACHE_WRITE_MS = 5000, VERIFY_MS = 15000, NONE = Object.freeze([]);
+// Runs `work` over `items`, `size` at a time. `work` handles its own failures.
+async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
 const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
   && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 function ensure(condition, message) { if (!condition) throw new Error(message); }
@@ -7041,7 +7730,10 @@ function voidReason(values, actor, choices, at, deadline = values.closesAt) {
 // the vote yields: a single-choice vote's unique top option (`winner`) or its top options (`tied`), only when someone
 // voted (`empty`) and the quorum is met (`belowQuorum`); a multiple-choice vote's result is its counts. `deadline` is
 // when voting ends ("" for never), by default the stored one; decisionState passes the computed one (voteDeadline).
-function tallyDecision(decision, ballots, now = Date.now(), { deadline } = {}) {
+// `format` is the team's decision format (1 by default). Under format 2 "Other" never wins or ties as one answer, because
+// it counts different answers under one key: when it leads a single-choice vote, alone or level with an option, the
+// result has `other: true` and neither `winner` nor `tied`, and the owner decides (decisionState `waiting: "owner"`).
+function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1 } = {}) {
   const values = decision.values;
   const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
     result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
@@ -7082,7 +7774,8 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline } = {}) {
     // Explicit order (options, then Other): object keys would put numeric option IDs first.
     const order = [...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])];
     const top = Math.max(...order.map((id) => tally.counts[id])), leaders = order.filter((id) => tally.counts[id] === top);
-    if (leaders.length === 1) result.winner = leaders[0]; else result.tied = leaders;
+    if (format >= DECISION_FORMAT && leaders.includes("other")) result.other = true;
+    else if (leaders.length === 1) result.winner = leaders[0]; else result.tied = leaders;
   }
   return tally;
 }
@@ -7091,19 +7784,22 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline } = {}) {
 // change), the next step 3 days later, up to the first step after `now`. A vote whose owner changed what it counts
 // (TALLY_FIELDS) after the step that ends it ends at that change instead, so the ballots cast until then count. Returns
 // `deadline` ("" for none), the number of steps taken (`extensions`) and why the last one was taken (`unanswered`:
-// "empty", "quorum" or "").
+// "empty", "quorum" or ""). A step is decided only once its grace period has passed (VOTE_GRACE_MS): until then the
+// deadline stays where it is, so no ballot of the next step is taken while a ballot cast in time may still arrive. After
+// MAX_EXTENSIONS steps the vote ends at its last deadline, answered or not (`unanswered` then says why it waits).
 function voteDeadline(record, ballots, format, now) {
   const values = record.values, closesAt = values.closesAt;
   if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
   const times = tallyDecision(record, ballots, now, { deadline: "" }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
   const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
   let at = Date.parse(closesAt), extensions = 0, unanswered = "", counted = 0;
-  while (at <= now) {
+  while (at + VOTE_GRACE_MS <= now) {
     while (counted < times.length && times[counted] <= at) counted++;
     if (counted > 0 && counted >= values.quorum) break;
     unanswered = counted ? "quorum" : "empty";
-    // After the last ballot nothing changes any more: straight on to the first step after now.
-    const steps = at >= last ? Math.floor((now - at) / length) + 1 : 1;
+    if (extensions >= MAX_EXTENSIONS) break;
+    // After the last ballot nothing changes any more: straight on to the first step whose grace period has not passed.
+    const steps = Math.min(MAX_EXTENSIONS - extensions, at >= last ? Math.floor((now - VOTE_GRACE_MS - at) / length) + 1 : 1);
     at += steps * length; extensions += steps;
   }
   return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
@@ -7117,12 +7813,15 @@ function voteDeadline(record, ballots, format, now) {
 // counts (`outcome` ""). `decidedBy` says where the result came from: "votes", "tiebreak", "owner" or "" (none yet).
 // `waiting` names who has to act: "tiebreak" (the tie-breaker, for a tie without a tie-break that counts) or "owner" (for
 // a vote that nobody or too few answered by its deadline under decision format 1, which never moves its deadline, or for
-// a record with unresolved conflicts, `conflicted`). `team` is Identity's `team()` (format 1 without one); `now` is a time
-// in milliseconds or a Date.
+// a record with unresolved conflicts, `conflicted`; under decision format 2 also for a vote that stayed unanswered through
+// its last step, and for a single-choice vote that "Other" leads, `result.other`). `counting` is true under decision
+// format 2 for the grace period after the deadline (VOTE_GRACE_MS): the phase stays "voting", yet no ballot is taken and
+// nothing is settled or extended until it has passed. `team` is Identity's `team()` (format 1 without one); `now` is a
+// time in milliseconds or a Date.
 function decisionState(record, ballots = [], { team = null, now = Date.now() } = {}) {
   const settings = teamOf(team), time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
   const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
-    outcome: "", decidedBy: "", waiting: "", conflicted: Object.keys(record.conflicts || {}).length > 0 };
+    outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0 };
   if (state.conflicted || values.status === "draft") {
     state.tally = tallyDecision(record, ballots, time); state.result = state.tally.result;
     if (values.status === "draft") state.phase = "draft";
@@ -7134,14 +7833,16 @@ function decisionState(record, ballots = [], { team = null, now = Date.now() } =
   // A closed vote counts as it stood when its owner ended it, also the ballots of a step then running.
   const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
   Object.assign(state, voteDeadline(record, ballots, settings.decisionFormat, closedAt < time ? closedAt : time));
-  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline });
+  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline, format: settings.decisionFormat });
   const result = state.result = state.tally.result;
   if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
+  else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
   else if (state.deadline && time >= Date.parse(state.deadline)) {
     state.phase = "ended";
     if (result.empty || result.belowQuorum) state.waiting = "owner";
     else if (result.kind === "multiple") state.decidedBy = "votes";
     else if (result.winner) Object.assign(state, { outcome: result.winner, decidedBy: "votes" });
+    else if (result.other) state.waiting = "owner";
     else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
     else state.waiting = "tiebreak";
   }
@@ -7151,7 +7852,7 @@ function decisionState(record, ballots = [], { team = null, now = Date.now() } =
 function tiedAt(record, ballots, team, time) {
   const { deadline } = voteDeadline(record, ballots, teamOf(team).decisionFormat, time);
   if (!deadline || time < Date.parse(deadline)) return [];
-  return tallyDecision(record, ballots, time, { deadline }).result.tied || [];
+  return tallyDecision(record, ballots, time, { deadline, format: teamOf(team).decisionFormat }).result.tied || [];
 }
 // When the current round of voting started: the latest event that set the status to open ("" when none did).
 function openedAt(record) {
@@ -7328,7 +8029,7 @@ function gitIgnores(base, paths) {
 }
 
 class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null, logger = null }) {
+  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null, logger = null, configDir = ".obsidian" }) {
     // Diagnostics (diagnostics.js): journal loads are timed; a load that fails is recorded once per message.
     this.logger = logger;
     this.adapter = adapter;
@@ -7368,6 +8069,19 @@ class Journal {
     this.looseFiles = new Map(); this.metaFiles = new Map(); this.bodies = new Map(); this.projections = new Map();
     this.generations = { loose: 0, meta: 0, thawed: 0, ids: 0, content: 0 };
     this.loads = 0; this.lastIds = new Set(); this.snapshot = null; this.verified = new WeakMap(); this.packListing = ""; this.coldCache = null;
+    // What the last complete load listed besides the loose events (receipts, flags, packs, admin receipts and their
+    // notices): the journal's own next event joins it without listing anything again (loadInner).
+    this.listed = null;
+    // The device-local cache of parsed journal files (0.1.0-dev.5), so a start reads no file that it already read in an
+    // earlier session: <vault>/<configDir>/plugins/orbit-identity/journal-cache/, one file per store folder (a month of
+    // events is one file, which is rewritten only when a file of that month changes). `cacheGroups` holds one group per
+    // store folder of this load's layout; `links` the symbolic links among the files listed by the current load; and
+    // `unverified` counts the files taken from the cache that verify() has not read again yet.
+    this.configDir = typeof configDir === "string" && configDir ? configDir : ".obsidian";
+    this.cacheGroups = new Map(); this.cacheLayout = ""; this.cacheListed = false; this.cacheTimer = null; this.cacheFailure = ""; this.disposed = false;
+    this.links = new Set(); this.unverified = 0; this.verifyTimer = null; this.verifying = false; this.counts = { read: 0, cached: 0 };
+    // Copies for callers by record object (attributed), and the records by kind (list); both follow the projections.
+    this.copies = new WeakMap(); this.byKind = null; this.receiptIndex = null;
     // Non-blocking notices: of the last load (skipped pack files, oversized records) and of the last packing pass.
     this.notes = []; this.passNotes = []; this.packFailures = new Map();
     // Topics warmed in this session stay warm until restart; a failed automatic thaw waits for the pack files to change.
@@ -7410,17 +8124,40 @@ class Journal {
   }
   // A copy of a record for callers: history entries that an admin wrote in the owner's name gain `by: <admin>` (the
   // `actor` stays the owner). Only copies are annotated; the journal's own events, which packing and write-back compare
-  // with files, never carry `by`.
+  // with files, never carry `by`. The copy is made once per projected record and frozen, so list() and get() hand the
+  // same object to every caller until the record changes, or until the admins behind its events do (the team's admins
+  // can change without a load). A caller that wants to change a record copies what it changes.
   attributed(record) {
-    const copy = clone(record);
-    if (this.adminReceipts.size && Array.isArray(copy.history)) for (const event of copy.history) { const by = this.authorOf(event.id); if (by) event.by = by; }
-    if (this.adminReceipts.size) for (const list of Object.values(copy.conflicts || {})) for (const item of list) { const by = this.authorOf(item.event); if (by) item.by = by; }
+    const receipts = this.adminReceipts.size ? this.receiptsOf(`${record.kind}/${record.id}`) : NONE;
+    const authors = receipts.map((receipt) => this.authorOf(receipt.event)), key = authors.join(","), hit = this.copies.get(record);
+    if (hit && hit.key === key) return hit.copy;
+    const copy = clone(record), by = new Map(receipts.map((receipt, index) => [receipt.event, authors[index]]));
+    if (by.size && Array.isArray(copy.history)) for (const event of copy.history) if (by.get(event.id)) event.by = by.get(event.id);
+    if (by.size) for (const list of Object.values(copy.conflicts || {})) for (const item of list) if (by.get(item.event)) item.by = by.get(item.event);
+    this.copies.set(record, { key, copy: freeze(copy) });
     return copy;
+  }
+  // The admin receipts that name record `key`: authorOf accepts a receipt only for an event of the record it names.
+  receiptsOf(key) {
+    if (this.receiptIndex?.source !== this.adminReceipts) {
+      const map = new Map();
+      for (const receipt of this.adminReceipts.values()) { const name = `${receipt.entity}/${receipt.entityId}`; if (!map.has(name)) map.set(name, []); map.get(name).push(receipt); }
+      this.receiptIndex = { source: this.adminReceipts, map };
+    }
+    return this.receiptIndex.map.get(key) || NONE;
   }
   teamSettings() { try { return teamOf(this.team()); } catch { return teamOf(null); } }
   // Non-blocking notices ({path, message, detail?}): skipped pack files, oversized records and packing stops.
   notices() { return clone([...this.notes, ...this.passNotes]); }
-  list(kind) { return [...this.records.values()].filter((record) => record.kind === kind).map((record) => this.attributed(record)); }
+  // A new array on every call (a caller may sort or filter it in place) of the shared frozen copies.
+  list(kind) {
+    if (this.byKind?.source !== this.records) {
+      const map = new Map();
+      for (const record of this.records.values()) { if (!map.has(record.kind)) map.set(record.kind, []); map.get(record.kind).push(record); }
+      this.byKind = { source: this.records, map };
+    }
+    return (this.byKind.map.get(kind) || NONE).map((record) => this.attributed(record));
+  }
   // A miss on a packed record warms its topics in the background; the reload's onChange lets views render it.
   get(kind, id) {
     const key = `${kind}/${id}`, record = this.records.get(key);
@@ -7457,38 +8194,61 @@ class Journal {
     return null;
   }
   refresh() { return this.serialize(() => this.load()); }
-  // Loads never overlap, also for callers outside the write queue, so the caches stay consistent.
-  load() {
-    const run = this.loading.then(() => this.loadOnce());
+  // Loads never overlap, also for callers outside the write queue, so the caches stay consistent. `written` is the
+  // journal's own new event file ({path, event, info, receipt}), which joins the last complete load without a listing.
+  load(written = null) {
+    const run = this.loading.then(() => this.loadOnce(written));
     this.loading = run.catch(() => {});
     return run;
   }
-  async loadOnce() {
+  async loadOnce(written) {
     const span = this.logger?.span?.("journal.load");
-    try { return await this.loadInner(); }
-    finally { span?.end({ events: this.loose?.size ?? 0 }); }
+    this.counts = { read: 0, cached: 0 };
+    try { return await this.loadInner(written); }
+    finally {
+      span?.end({ events: this.loose?.size ?? 0, ...this.counts });
+      this.scheduleCache(); this.scheduleVerify();
+    }
   }
-  async loadInner() {
-    const errors = [], load = ++this.loads;
-    const purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), notes = [], adminReceipts = new Map();
+  async loadInner(written = null) {
+    const errors = [], load = ++this.loads, notes = [];
+    let purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), adminReceipts = new Map();
     // The team settings decide which tie-break flags count, so a change of them projects the flags again.
     const team = this.teamSettings(), teamKey = `${team.tieBreaker}:${team.decisionFormat}`;
     let loose = null, next = null;
     try {
-      await this.readReceipts(errors, load, receipts, purged, hiddenBy);
-      await this.readFlags(errors, load, flagged);
-      await this.readPacks(errors, load, packs, notes);
-      await this.readAdminReceipts(load, adminReceipts, notes);
-      this.sweep(this.metaFiles, load, "meta");
-      loose = await this.readLoose(errors, load);
-      const snapshot = this.snapshot;
-      if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed
-        && snapshot.team === teamKey) {
-        // Nothing changed on disk or in this session: the last complete projection stands.
-        this.diagnostics = []; this.adminReceipts = adminReceipts;
-        this.notes = [...notes, ...snapshot.notes];
-        if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
-        return;
+      if (written) {
+        // Nothing is listed again for the journal's own event: the receipts, flags and packs of the load that the write
+        // just validated against stand, and the next load reads whatever else changed meanwhile.
+        ({ purged, receipts, hiddenBy, flagged, packs, adminReceipts } = this.listed);
+        notes.push(...this.listed.notes);
+        if (written.receipt) adminReceipts = new Map(adminReceipts).set(written.receipt.event, written.receipt);
+        loose = this.insertLoose(written, load);
+      } else {
+        this.links = new Set();
+        // A layout switch or a store root spelled another way moves every folder: the cache groups start again.
+        const layout = `${currentLayout()}:${ROOT_OF()}`;
+        if (layout !== this.cacheLayout) { this.cacheLayout = layout; this.cacheGroups.clear(); this.cacheListed = false; }
+        try {
+          await this.readReceipts(errors, load, receipts, purged, hiddenBy);
+          await this.readFlags(errors, load, flagged);
+          await this.readPacks(errors, load, packs, notes);
+          await this.readAdminReceipts(load, adminReceipts, notes);
+          this.sweep(this.metaFiles, load, "meta");
+          loose = await this.readLoose(errors, load);
+          this.cacheListed = true;
+        } finally { this.releaseCache(); }
+        if (!errors.length) this.listed = { purged, receipts, hiddenBy, flagged, packs, adminReceipts, notes: [...notes] };
+        const snapshot = this.snapshot;
+        if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed
+          && snapshot.team === teamKey) {
+          // Nothing changed on disk or in this session: the last complete projection stands, and so does the Map of
+          // admin receipts (the same files hold the same values), so revision() keeps its value.
+          this.diagnostics = [];
+          this.notes = [...notes, ...snapshot.notes];
+          if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
+          return;
+        }
       }
       next = await this.assemble({ purged, flagged, packs, loose, team }, errors);
     } catch (error) { errors.push({ path: ROOT_OF(), message: error.message }); }
@@ -7510,27 +8270,65 @@ class Journal {
       this.packedEvents = next.packed; this.packedTopics = next.packedTopics; this.packFiles = packs; this.coldTopicInfo = next.cold.topics; this.recordTopics = next.cold.byRecord;
       this.warm = next.warm; this.stats = next.stats;
       this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature, notes: next.notes };
+      if (written) this.listed = { ...this.listed, adminReceipts };
     }
     if (signature !== this.signature) { this.signature = signature; this.onChange(); }
     const failure = errors.length ? errors[0].message : "";
     if (failure !== this.loggedFailure) { this.loggedFailure = failure; if (failure) this.logger?.warn?.("journal.load-failed", { count: errors.length, path: errors[0].path, error: failure }); }
     if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
   }
-  // Stat of a file without reading it: Obsidian's index when given, else the adapter's stat, else undefined.
+  // Stat of a file without reading it: Obsidian's index when it has the file, else the adapter's stat (a file the index
+  // has not seen yet, or a dot folder it never lists), else undefined. The stat is kept with the parsed file, so the next
+  // load recognizes the file whichever source answers then.
   syncStat(path) { try { return this.fileStat(path) || undefined; } catch { return undefined; } }
-  async statOf(path) { return this.fileStat ? this.syncStat(path) : this.adapter.stat ? await this.adapter.stat(path) : undefined; }
-  // Reads a file that a size limit guards; Obsidian's index may lag behind the disk, so the adapter's stat checks.
+  async statOf(path) { return (this.fileStat && this.syncStat(path)) || (this.adapter.stat ? await this.adapter.stat(path) || undefined : undefined); }
+  // Reads a file that a size limit guards. A stat in hand answers the limit before the read, without one the adapter's
+  // stat does, and the text is measured after the read either way (the index may lag behind the disk).
   async readFile(path, limit, tooLarge, info) {
-    if (this.adapter.stat) ensure((this.fileStat || !info ? await this.adapter.stat(path) : info)?.size <= limit, tooLarge);
+    if (info || this.adapter.stat) ensure((info || await this.adapter.stat(path))?.size <= limit, tooLarge);
     const body = await this.adapter.read(path);
     ensure(Buffer.byteLength(body, "utf8") <= limit, tooLarge);
+    this.counts.read++;
     return body;
+  }
+  // The vault's folder on disk, or "" for an adapter without one (tests, a synthetic base path).
+  diskBase() {
+    if (this.disk === undefined) {
+      try { const base = this.adapter.getBasePath?.(); this.disk = typeof base === "string" && base && fs.existsSync(base) ? base : ""; }
+      catch { this.disk = ""; }
+    }
+    return this.disk;
+  }
+  // The files and folders of a store folder (vault paths), or null when it does not exist. On disk one directory read
+  // answers, without a stat per entry. An entry that is a symbolic link is remembered in `links` and checked on its own
+  // when it is read (readEvent); every other entry lies in the folder that the caller checked, so it needs no check.
+  async entries(root) {
+    const base = this.diskBase();
+    if (!base) {
+      if (!await this.adapter.exists(root)) return null;
+      const listing = await this.adapter.list(root);
+      return { files: listing.files, folders: listing.folders };
+    }
+    let list;
+    try { list = await fs.promises.readdir(paths.join(base, ...root.split("/")), { withFileTypes: true }); }
+    catch (error) { if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return null; throw error; }
+    const files = [], folders = [];
+    for (const entry of list) {
+      const path = `${root}/${entry.name}`;
+      let folder = entry.isDirectory();
+      if (entry.isSymbolicLink()) {
+        this.links.add(path);
+        try { folder = (await fs.promises.stat(paths.join(base, ...path.split("/")))).isDirectory(); } catch { folder = false; }
+      }
+      (folder ? folders : files).push(path);
+    }
+    return { files, folders };
   }
   // Layout 2 files events by month: the root holds only month folders (and its README), each month folder only files.
   async monthListing(root, nested) {
     assertPhysicalPath(this.adapter.getBasePath?.(), root);
-    if (!await this.adapter.exists(root)) return [];
-    const listing = await this.adapter.list(root), out = [];
+    const listing = await this.entries(root), out = [];
+    if (!listing) return out;
     ensure(listing.folders.every((folder) => monthFolder(folder.slice(root.length + 1))), nested);
     out.push(...listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`));
     for (const folder of [...listing.folders].sort()) out.push(...await this.listing(folder, nested));
@@ -7538,85 +8336,257 @@ class Journal {
   }
   async listing(root, nested, options) {
     assertPhysicalPath(this.adapter.getBasePath?.(), root, options);
-    if (!await this.adapter.exists(root)) return [];
-    const listing = await this.adapter.list(root);
+    const listing = await this.entries(root);
+    if (!listing) return [];
     ensure(!listing.folders.length, nested);
     return listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`);
   }
-  // Receipts, flags and pack indexes are parsed once and reused while their stat is unchanged. A file without a stat is
-  // read again on every load and keeps its cached value while unchanged; a failure is never cached.
-  async cachedMeta(path, load, limit, tooLarge, parse) {
+
+  // ---- The device-local cache -----------------------------------------------------------------------------------------
+  // The cache folder (an absolute path), or "" where there is none: the vault needs a folder on disk in which Identity
+  // is installed. Everything in it is derived from the journal's files and may be deleted at any time (resetCache).
+  cacheDir() {
+    if (this.cacheRoot === undefined) {
+      this.cacheRoot = "";
+      try {
+        const base = this.diskBase(), home = base ? paths.join(base, ...this.configDir.split("/"), "plugins", "orbit-identity") : "";
+        if (home && fs.existsSync(home)) this.cacheRoot = paths.join(home, "journal-cache");
+      } catch { this.cacheRoot = ""; }
+    }
+    return this.cacheRoot;
+  }
+  // The cache group of a store folder, read from <name>.json when the folder is first listed in a session:
+  // {schema: 1, folder, entries: {<file>: [size, mtime, value]}}. `entries` are only candidates: one is used when the
+  // file's stat is the same, and its value then passes every check that the file's text passes (readEvent, cachedMeta).
+  // A cache file that is missing, unreadable, of another schema or of another folder gives no candidates and is written
+  // again after the load.
+  async cacheGroup(folder, name) {
+    let group = this.cacheGroups.get(folder);
+    if (!group) {
+      group = { name, entries: null, adopted: 0, dirty: false };
+      this.cacheGroups.set(folder, group);
+      const dir = this.cacheDir();
+      if (dir) {
+        try {
+          const value = JSON.parse(await fs.promises.readFile(paths.join(dir, `${name}.json`), "utf8"));
+          ensure(plain(value) && value.schema === CACHE_SCHEMA && value.folder === folder && plain(value.entries), "Unexpected cache file.");
+          group.entries = new Map(Object.entries(value.entries).filter(([, entry]) => Array.isArray(entry) && entry.length === 3 && Number.isFinite(entry[0]) && Number.isFinite(entry[1])));
+        } catch (error) {
+          group.dirty = true;
+          if (error?.code !== "ENOENT") this.logger?.warn?.("journal.cache-ignored", { file: `${name}.json`, error: error?.name || "Error" });
+        }
+      }
+    }
+    return group;
+  }
+  // The cached value of a file whose stat is `info`, or null.
+  cachedValue(path, info) {
+    const group = this.cacheGroups.get(parentOf(path)), entry = info && group?.entries?.get(path.slice(path.lastIndexOf("/") + 1));
+    return entry && entry[0] === info.size && entry[1] === info.mtime ? entry : null;
+  }
+  // A parsed file of `path` changed, came or went: its folder's cache file is written again.
+  touch(path) { const group = this.cacheGroups.get(parentOf(path)); if (group) group.dirty = true; }
+  // After a listing the candidates are no longer needed; a cache file that held more than the load took is stale.
+  releaseCache() {
+    for (const group of this.cacheGroups.values()) {
+      if (group.entries && group.adopted !== group.entries.size) group.dirty = true;
+      group.entries = null;
+    }
+  }
+  scheduleCache() {
+    if (this.cacheTimer || this.disposed || !this.cacheDir() || ![...this.cacheGroups.values()].some((group) => group.dirty)) return;
+    this.cacheTimer = setTimeout(() => { this.cacheTimer = null; void this.writeCache(); }, CACHE_WRITE_MS);
+    this.cacheTimer.unref?.();
+  }
+  // Writes the cache files of the folders that changed: the text goes to a temporary name and replaces the file in one
+  // rename, so a reader never sees half a file. A folder without files loses its cache file, and after a complete
+  // listing so does every file in the cache folder that belongs to no folder of this session (a month whose events were
+  // all packed, the other layout's folders, a temporary file of an interrupted write).
+  async writeCache() {
+    const dir = this.cacheDir();
+    if (!dir) return;
+    try {
+      const texts = new Map();
+      for (const cache of [this.looseFiles, this.metaFiles]) for (const [path, entry] of cache) {
+        const folder = parentOf(path);
+        if (!this.cacheGroups.get(folder)?.dirty || entry.local || !Number.isFinite(entry.size) || !Number.isFinite(entry.mtime)) continue;
+        if (!texts.has(folder)) texts.set(folder, {});
+        texts.get(folder)[path.slice(folder.length + 1)] = [entry.size, entry.mtime, cache === this.looseFiles ? entry.event : entry.value];
+      }
+      const groups = [...this.cacheGroups].filter(([, group]) => group.dirty), names = new Set([...this.cacheGroups.values()].map((group) => `${group.name}.json`));
+      for (const [folder, group] of groups) { group.dirty = false; texts.set(folder, texts.has(folder) ? JSON.stringify({ schema: CACHE_SCHEMA, folder, entries: texts.get(folder) }) : ""); }
+      await fs.promises.mkdir(dir, { recursive: true });
+      for (const [folder, group] of groups) {
+        const file = paths.join(dir, `${group.name}.json`);
+        if (!texts.get(folder)) { await fs.promises.rm(file, { force: true }); continue; }
+        await fs.promises.writeFile(`${file}.tmp`, texts.get(folder), "utf8");
+        await fs.promises.rename(`${file}.tmp`, file);
+      }
+      if (this.cacheListed) for (const name of await fs.promises.readdir(dir)) if (!names.has(name)) await fs.promises.rm(paths.join(dir, name), { force: true, recursive: true });
+      this.cacheFailure = "";
+    } catch (error) {
+      // The cache only saves time: a failure is reported once and the next load writes again.
+      const message = error?.code || error?.name || "Error";
+      if (message !== this.cacheFailure) { this.cacheFailure = message; this.logger?.warn?.("journal.cache-write-failed", { error: message }); }
+    }
+  }
+  scheduleVerify() {
+    if (this.verifyTimer || this.verifying || this.disposed || !this.unverified) return;
+    this.verifyTimer = setTimeout(() => { this.verifyTimer = null; void this.verify(); }, VERIFY_MS);
+    this.verifyTimer.unref?.();
+  }
+  // Reads every file that a load took from the cache once more, off the critical path, and compares it with the cached
+  // value. A file that differs is read by the next load like a file that changed in place: its record is projected
+  // again and views are told. So each session still reads every journal file once. Resolves with the number of files
+  // that differed.
+  async verify() {
+    if (this.verifying || this.disposed) return 0;
+    this.verifying = true;
+    const span = this.logger?.span?.("journal.verify"), items = [];
+    let differing = 0;
+    try {
+      for (const cache of [this.looseFiles, this.metaFiles]) for (const [path, entry] of cache) if (entry.unverified) items.push([path, entry, cache === this.looseFiles ? entry.event : entry.value]);
+      this.unverified = 0;
+      await inBatches(items, READ_BATCH, async ([path, entry, value]) => {
+        delete entry.unverified;
+        let text;
+        // A file that went or cannot be read now is the next load's matter.
+        try { text = await this.adapter.read(path); } catch { return; }
+        let same = false;
+        try { same = stable(JSON.parse(text)) === stable(value); } catch { same = false; }
+        // No stat equals NaN, so the next load reads the file.
+        if (!same) { differing++; entry.size = NaN; this.touch(path); }
+      });
+      if (differing) {
+        this.logger?.warn?.("journal.cache-mismatch", { files: differing, checked: items.length });
+        try { await this.refresh(); } catch { /* Diagnostics stay visible to the next refresh. */ }
+      }
+    } finally { this.verifying = false; span?.end({ files: items.length, differing }); }
+    return differing;
+  }
+  // Stops the background work of this journal and writes its cache now (Identity calls it when it unloads).
+  async dispose() {
+    this.disposed = true;
+    clearTimeout(this.verifyTimer); clearTimeout(this.cacheTimer); this.verifyTimer = this.cacheTimer = null;
+    await this.writeCache();
+  }
+  // Removes the device-local cache and reads every journal file again (Identity's "rebuild caches"). Views are told
+  // once, whether or not anything differs.
+  resetCache() {
+    return this.serialize(async () => {
+      clearTimeout(this.cacheTimer); this.cacheTimer = null;
+      const dir = this.cacheDir();
+      if (dir) await fs.promises.rm(dir, { recursive: true, force: true });
+      this.cacheGroups.clear(); this.looseFiles.clear(); this.metaFiles.clear(); this.bodies.clear(); this.packFailures.clear();
+      this.lastLoose = null; this.snapshot = null; this.listed = null; this.unverified = 0;
+      this.generations.loose++; this.generations.meta++; this.generations.content++;
+      await this.load();
+    });
+  }
+
+  // Receipts, flags, admin receipts and pack indexes are parsed once and reused while their stat is unchanged. A file
+  // without a stat is read again on every load and keeps its cached value while unchanged; a failure is never cached.
+  // `check(value, text)` validates the parsed JSON and returns what is kept; a value from the device-local cache passes
+  // the same check with `text` null (`cacheable` false for a check that needs the text).
+  async cachedMeta(path, load, limit, tooLarge, check, cacheable = true) {
     const info = await this.statOf(path), hit = this.metaFiles.get(path);
     if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return hit.value; }
-    const value = parse(await this.readFile(path, limit, tooLarge, info));
-    if (hit && stable(hit.value) === stable(value)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); return hit.value; }
-    this.metaFiles.set(path, { size: info?.size, mtime: info?.mtime, value, load });
+    const cached = cacheable && !hit && info?.size <= limit ? this.cachedValue(path, info) : null;
+    let value, unverified = false;
+    if (cached) { try { value = check(cached[2], null); unverified = true; } catch { unverified = false; } }
+    if (!unverified) { const text = await this.readFile(path, limit, tooLarge, info); value = check(JSON.parse(text), text); }
+    if (hit && stable(hit.value) === stable(value)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); this.touch(path); return hit.value; }
+    this.metaFiles.set(path, { size: info?.size, mtime: info?.mtime, value, load, ...(unverified ? { unverified } : {}), ...(cacheable ? {} : { local: true }) });
     this.generations.meta++;
+    this.adopt(path, unverified);
     return value;
+  }
+  // Counts a parsed file that is new to this session: one from the cache waits for verify(), one from its file makes its
+  // folder's cache file stale.
+  adopt(path, unverified) {
+    if (!unverified) { this.touch(path); return; }
+    const group = this.cacheGroups.get(parentOf(path));
+    if (group) group.adopted++;
+    this.unverified++; this.counts.cached++;
+  }
+  // Reads the meta files of one listing in parallel batches: path → {value} or {error}, for the caller to apply in its
+  // own order.
+  async metaBatch(list, read) {
+    const out = new Map();
+    await inBatches(list, READ_BATCH, async (path) => { try { out.set(path, { value: await read(path) }); } catch (error) { out.set(path, { error }); } });
+    return out;
   }
   // A path that left its listing leaves the cache.
   sweep(cache, load, generation) {
     let gone = false;
-    for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); gone = true; }
+    for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); this.touch(path); gone = true; }
     if (gone) this.generations[generation]++;
   }
   async readReceipts(errors, load, receipts, purged, hiddenBy) {
-    for (const path of (await this.listing(PURGED_OF(), "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort()) {
-      try {
-        const file = path.slice(PURGED_OF().length + 1);
-        ensure(path.startsWith(`${PURGED_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
-        const receipt = await this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (text) => {
-          const value = JSON.parse(text);
-          receiptEnvelope(value);
-          ensure(file === `${value.id}.json`, "Deletion receipt ID does not match filename.");
-          return value;
-        });
-        receipts.set(receipt.id, receipt);
-        for (const [entity, entityId] of receipt.entities) {
-          const key = `${entity}/${entityId}`;
-          purged.add(key);
-          if (!hiddenBy.has(key) || receipts.get(hiddenBy.get(key)).at > receipt.at) hiddenBy.set(key, receipt.id);
-        }
-      } catch (error) { errors.push({ path, message: error.message }); }
+    const list = (await this.listing(PURGED_OF(), "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort();
+    if (list.length) await this.cacheGroup(PURGED_OF(), "purged");
+    const read = await this.metaBatch(list, (path) => {
+      const file = path.slice(PURGED_OF().length + 1);
+      ensure(path.startsWith(`${PURGED_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
+      return this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (value) => {
+        receiptEnvelope(value);
+        ensure(file === `${value.id}.json`, "Deletion receipt ID does not match filename.");
+        return value;
+      });
+    });
+    for (const path of list) {
+      const { value: receipt, error } = read.get(path);
+      if (error) { errors.push({ path, message: error.message }); continue; }
+      receipts.set(receipt.id, receipt);
+      for (const [entity, entityId] of receipt.entities) {
+        const key = `${entity}/${entityId}`;
+        purged.add(key);
+        if (!hiddenBy.has(key) || receipts.get(hiddenBy.get(key)).at > receipt.at) hiddenBy.set(key, receipt.id);
+      }
     }
   }
   async readFlags(errors, load, flagged) {
-    for (const path of (await this.listing(FLAGS_OF(), "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort()) {
-      try {
-        const file = path.slice(FLAGS_OF().length + 1);
-        ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
-        const flag = await this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (text) => {
-          const value = JSON.parse(text);
-          flagEnvelope(value);
-          ensure(file === `${value.id}.json`, "Flag ID does not match filename.");
-          return value;
-        });
-        // Two devices may archive one record before syncing; the earliest flag names it, unarchiving removes all.
-        const key = `${flag.entities[0][0]}/${flag.entities[0][1]}`;
-        flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
-      } catch (error) { errors.push({ path, message: error.message }); }
+    const list = (await this.listing(FLAGS_OF(), "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort();
+    if (list.length) await this.cacheGroup(FLAGS_OF(), "flags");
+    const read = await this.metaBatch(list, (path) => {
+      const file = path.slice(FLAGS_OF().length + 1);
+      ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
+      return this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (value) => {
+        flagEnvelope(value);
+        ensure(file === `${value.id}.json`, "Flag ID does not match filename.");
+        return value;
+      });
+    });
+    for (const path of list) {
+      const { value: flag, error } = read.get(path);
+      if (error) { errors.push({ path, message: error.message }); continue; }
+      // Two devices may archive one record before syncing; the earliest flag names it, unarchiving removes all.
+      const key = `${flag.entities[0][0]}/${flag.entities[0][1]}`;
+      flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
     }
   }
   // Admin receipts by event ID. They only attribute events, so nothing about them blocks the journal: a folder or file
   // that cannot be read is a notice and is skipped. Layout 2 files them by month, like events.
   async readAdminReceipts(load, adminReceipts, notes) {
     const root = ADMIN_OF(), nested = "Unexpected nested admin receipt folder.";
-    let paths = [];
-    try { paths = currentLayout() === 2 ? await this.monthListing(root, nested) : await this.listing(root, nested); }
-    catch (error) { notes.push({ path: root, message: ADMIN_RECEIPT_SKIPPED, detail: error.message }); return; }
-    for (const path of paths.sort()) {
-      try {
-        const file = path.slice(path.lastIndexOf("/") + 1);
-        if (file.startsWith(".")) continue;
-        ensure(/^[0-9a-f-]{36}\.json$/.test(file), "Unexpected admin receipt filename.");
-        const receipt = await this.cachedMeta(path, load, MAX_BYTES, "Admin receipt is too large.", (text) => {
-          const value = JSON.parse(text);
-          adminReceiptEnvelope(value);
-          ensure(file === `${value.event}.json` && path === recordAt("admin", value.event, value.at), "Admin receipt is not filed under its event.");
-          return value;
-        });
-        if (!adminReceipts.has(receipt.event)) adminReceipts.set(receipt.event, receipt);
-      } catch (error) { notes.push({ path, message: ADMIN_RECEIPT_SKIPPED, detail: error.message }); }
+    let list = [];
+    try {
+      list = (currentLayout() === 2 ? await this.monthListing(root, nested) : await this.listing(root, nested)).filter((path) => !path.slice(path.lastIndexOf("/") + 1).startsWith(".")).sort();
+      for (const folder of new Set(list.map(parentOf))) await this.cacheGroup(folder, folder === root ? "admin" : `admin-${folder.slice(root.length + 1)}`);
+    } catch (error) { notes.push({ path: root, message: ADMIN_RECEIPT_SKIPPED, detail: error.message }); return; }
+    const read = await this.metaBatch(list, (path) => {
+      const file = path.slice(path.lastIndexOf("/") + 1);
+      ensure(/^[0-9a-f-]{36}\.json$/.test(file), "Unexpected admin receipt filename.");
+      return this.cachedMeta(path, load, MAX_BYTES, "Admin receipt is too large.", (value) => {
+        adminReceiptEnvelope(value);
+        ensure(file === `${value.event}.json` && path === recordAt("admin", value.event, value.at), "Admin receipt is not filed under its event.");
+        return value;
+      });
+    });
+    for (const path of list) {
+      const { value: receipt, error } = read.get(path);
+      if (error) notes.push({ path, message: ADMIN_RECEIPT_SKIPPED, detail: error.message });
+      else if (!adminReceipts.has(receipt.event)) adminReceipts.set(receipt.event, receipt);
     }
   }
   // Pack indexes (bodies are only listed); a body without its index, left by a crash between the two renames, is read
@@ -7624,8 +8594,9 @@ class Journal {
   // an index-less body that cannot be read is a notice, never a diagnostic: the pack is skipped and kept for review
   // (an unreadable index falls back to its body).
   async readPacks(errors, load, packs, notes) {
-    const names = [];
-    for (const path of (await this.listing(PACKS_OF(), "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort()) {
+    const names = [], list = (await this.listing(PACKS_OF(), "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort();
+    if (list.length) await this.cacheGroup(PACKS_OF(), "packs");
+    for (const path of list) {
       const file = path.slice(PACKS_OF().length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
       if (path.startsWith(`${PACKS_OF()}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
       if (!path.startsWith(`${PACKS_OF()}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
@@ -7633,7 +8604,7 @@ class Journal {
       if (!packs.has(match[1])) packs.set(match[1], {});
       const pack = packs.get(match[1]);
       if (!match[2]) { pack.body = true; continue; }
-      try { pack.index = await this.cachedPack(path, load, MAX_INDEX_BYTES + 1, "History pack index is too large.", (text) => packIndex(JSON.parse(text), file)); }
+      try { pack.index = await this.cachedPack(path, load, MAX_INDEX_BYTES + 1, "History pack index is too large.", (value) => packIndex(value, file)); }
       catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
     }
     if (names.join("|") !== this.packListing) { this.packListing = names.join("|"); this.generations.meta++; }
@@ -7641,44 +8612,50 @@ class Journal {
       if (!pack.body || pack.index) continue;
       const path = `${PACKS_OF()}/${id}.json`;
       try {
-        pack.index = await this.cachedPack(path, load, MAX_PACK_BYTES + 1, "History pack is too large.", (text) => {
-          const body = packBody(JSON.parse(text), text, `${id}.json`);
+        pack.index = await this.cachedPack(path, load, MAX_PACK_BYTES + 1, "History pack is too large.", (value, text) => {
+          const body = packBody(value, text, `${id}.json`);
           return { schema: VERSION, id, actor: body.actor, at: body.at, topics: body.topics, count: body.events.length, bytes: textBytes(text) };
-        });
+        }, false);
         pack.derived = true;
       } catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
     }
   }
   // A pack file read like the other meta files; a failure is remembered while the file's stat is unchanged, so a skipped
   // file is not parsed again on every poll.
-  async cachedPack(path, load, limit, tooLarge, parse) {
+  async cachedPack(path, load, limit, tooLarge, check, cacheable = true) {
     const failed = this.packFailures.get(path), info = await this.statOf(path);
     if (failed && info && failed.size === info.size && failed.mtime === info.mtime) throw new Error(failed.message);
-    try { const value = await this.cachedMeta(path, load, limit, tooLarge, parse); this.packFailures.delete(path); return value; }
+    try { const value = await this.cachedMeta(path, load, limit, tooLarge, check, cacheable); this.packFailures.delete(path); return value; }
     catch (error) { this.packFailures.set(path, { size: info?.size, mtime: info?.mtime, message: error.message }); throw error; }
   }
   async readLoose(errors, load) {
-    const base = this.adapter.getBasePath?.(), failures = [], listed = [];
+    const failures = [], listed = [], pending = [];
     let files = 0, kept = 0;
     // Unchanged files are not read again; with Obsidian's index the check is synchronous, so an unchanged reload costs
-    // a listing and one lookup per file.
+    // one directory read per folder and one lookup per file.
     for (const root of [LEGACY_ROOT, ROOT_OF()]) {
       const nested = "Unexpected nested journal folder. Preserve it and inspect before writing.";
-      const paths = root === LEGACY_ROOT || currentLayout() !== 2 ? await this.listing(root, nested, { allowHiddenRoots: [".orbit-collab"] }) : await this.monthListing(root, nested);
-      listed.push(paths);
-      for (const path of paths) {
+      const list = root === LEGACY_ROOT || currentLayout() !== 2 ? await this.listing(root, nested, { allowHiddenRoots: [".orbit-collab"] }) : await this.monthListing(root, nested);
+      listed.push(list);
+      for (const path of list) {
         files++;
-        const hit = this.looseFiles.get(path), info = this.fileStat ? this.syncStat(path) : await this.statOf(path);
+        const hit = this.looseFiles.get(path), info = this.fileStat ? this.syncStat(path) : undefined;
         if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; kept++; continue; }
-        try { await this.readEvent(root, path, hit, info, base, load); kept++; }
-        catch (error) { failures.push({ path, message: error.message }); }
+        pending.push({ root, path, hit, info });
       }
     }
+    // What is left is new, changed or has no stat in Obsidian's index: these files are read in parallel batches, or taken
+    // from the cache of their folder (a month of events, the flat events folder of layout 1, or the legacy folder).
+    for (const folder of new Set(pending.map((item) => parentOf(item.path)))) await this.cacheGroup(folder, this.eventsCacheName(folder));
+    await inBatches(pending, READ_BATCH, async (item) => {
+      try { await this.readEvent(item, load); kept++; }
+      catch (error) { failures.push({ path: item.path, message: error.message }); }
+    });
     if (kept !== this.looseFiles.size) this.sweep(this.looseFiles, load, "loose");
     if (!failures.length && this.lastLoose?.generation === this.generations.loose) return this.lastLoose;
     const events = new Map(), rootPaths = new Map(), legacy = new Set();
-    listed.forEach((paths, index) => {
-      for (const path of paths) {
+    listed.forEach((list, index) => {
+      for (const path of list) {
         const hit = this.looseFiles.get(path);
         if (hit?.load !== load) continue;
         const event = hit.event, copy = events.get(event.id);
@@ -7695,21 +8672,47 @@ class Journal {
     this.lastLoose = failures.length ? null : result;
     return result;
   }
-  // One event file, read because it is new, changed or has no stat. A file without a stat (an adapter without one, or a
-  // dot folder Obsidian does not index) keeps its cached event while its content is the same.
-  async readEvent(root, path, hit, info, base, load) {
-    const file = root === LEGACY_ROOT ? path.slice(root.length + 1) : recordName("events", path);
-    ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
-    assertPhysicalPath(base, path, { allowHiddenRoots: [".orbit-collab"] });
-    const event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info));
+  // The cache file of an events folder: the month of a month folder, "events" for layout 1's one folder, "legacy".
+  eventsCacheName(folder) { return folder === LEGACY_ROOT ? "legacy" : folder === ROOT_OF() ? "events" : folder.slice(folder.lastIndexOf("/") + 1); }
+  // The checks of an event file's content, the same for a file's text and for a value from the device-local cache.
+  checkEvent(event, file) {
     ensure(plain(event) && typeof event.id === "string" && Array.isArray(event.parents) && event.parents.every((parent) => typeof parent === "string"), "Invalid event envelope.");
     envelope(event);
     ensure(file === `${event.id}.json`, "Event ID does not match filename.");
-    if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); return; }
+  }
+  // One event file that is new, changed or has no stat in Obsidian's index. A file without any stat (an adapter without
+  // one) is read on every load and keeps its cached event while its content is the same.
+  async readEvent({ root, path, hit, info }, load) {
+    const file = root === LEGACY_ROOT ? path.slice(root.length + 1) : recordName("events", path);
+    ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
+    // The listing checked the folder; only a symbolic link can lead elsewhere.
+    if (this.links.has(path)) assertPhysicalPath(this.adapter.getBasePath?.(), path, { allowHiddenRoots: [".orbit-collab"] });
+    if (!info && this.adapter.stat) info = await this.adapter.stat(path) || undefined;
+    if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return; }
+    if (info || this.adapter.stat) ensure(info?.size <= MAX_BYTES, "Event is too large.");
+    // A cached event passes every check that a file's text passes; only the read is saved. One that fails is read.
+    const cached = hit ? null : this.cachedValue(path, info);
+    let event = null;
+    if (cached) { try { this.checkEvent(cached[2], file); event = cached[2]; } catch { event = null; } }
+    const unverified = Boolean(event);
+    if (!event) { event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info)); this.checkEvent(event, file); }
+    if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); this.touch(path); return; }
     // Event files are immutable; one changed in place re-projects its record and notifies views.
     if (hit) this.generations.content++;
+    this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load, ...(unverified ? { unverified } : {}) });
+    this.generations.loose++;
+    this.adopt(path, unverified);
+  }
+  // The journal's own new event file joins the loose events as a listing would find it (load `written`).
+  insertLoose({ path, event, info }, load) {
+    const last = this.lastLoose;
     this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load });
     this.generations.loose++;
+    // The first event of a new month opens that month's cache file.
+    const folder = parentOf(path);
+    if (!this.cacheGroups.has(folder)) this.cacheGroups.set(folder, { name: this.eventsCacheName(folder), entries: null, adopted: 0, dirty: true });
+    this.touch(path);
+    return (this.lastLoose = { generation: this.generations.loose, events: new Map(last.events).set(event.id, event), rootPaths: new Map(last.rootPaths).set(event.id, path), legacy: last.legacy, files: last.files + 1 });
   }
   // Packed topics from the indexes, deduplicated across packs, and the topics of each packed record (one name, or an
   // array for a record packed under several); rebuilt only when pack files change.
@@ -8047,18 +9050,20 @@ class Journal {
         const policy = previous && !Object.keys(previous.conflicts || {}).length && previous.values.owner !== actor && this.isAdmin(actor)
           ? Object.keys(patch).filter((field) => ["permission", "editors"].includes(field)) : [];
         if (policy.length && policy.length < Object.keys(patch).length) {
-          await this.writeRecord(kind, id, Object.fromEntries(Object.entries(patch).filter(([field]) => !policy.includes(field))), options);
+          await this.writeRecord(kind, id, Object.fromEntries(Object.entries(patch).filter(([field]) => !policy.includes(field))), options, true);
           return this.writeRecord(kind, id, Object.fromEntries(policy.map((field) => [field, patch[field]])), { ...options, expectedHeads: undefined });
         }
+        // The load above is this write's load: nothing ran in between.
+        return this.writeRecord(kind, id, patch, options, true);
       }
       return this.writeRecord(kind, id, patch, options);
     });
   }
   // One event of mutate(), inside its serialized action; an admin's write into another member's record also writes its
-  // admin receipt.
-  writeRecord(kind, id, patch, { resolve = false, expectedHeads, beforeWrite, notBefore } = {}) {
+  // admin receipt. `prepared`: the caller loaded the journal and warmed this write's records just before.
+  writeRecord(kind, id, patch, { resolve = false, expectedHeads, beforeWrite, notBefore } = {}, prepared = false) {
     return (async () => {
-      await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
+      if (!prepared) await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
       const actor = this.actor();
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       ensure(has(FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
@@ -8202,7 +9207,7 @@ class Journal {
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the journal append.");
       checkComment(); checkReaction();
-      await this.unpack(touchKeys(kind, id, values));
+      const unpacked = await this.unpack(touchKeys(kind, id, values));
       // The admin receipt goes first, so no device sees the event without it for long; a failed event write removes it.
       let receiptPath = "";
       if (receipt) {
@@ -8217,7 +9222,12 @@ class Journal {
         if (receiptPath) { try { await this.adapter.remove(receiptPath); } catch { /* An orphan receipt names no loaded event and counts for nothing. */ } }
         throw error;
       }
-      await this.load();
+      // The load that validated this write is seconds old at most: the new event joins it without a second listing,
+      // unless packed events went back to loose files, which only a listing finds.
+      let info;
+      try { info = this.adapter.stat ? await this.adapter.stat(path) || undefined : undefined; } catch { info = undefined; }
+      const joins = !unpacked && this.listed && this.lastLoose?.generation === this.generations.loose && !this.looseFiles.has(path);
+      await this.load(joins ? { path, event: JSON.parse(body), info, receipt } : null);
       return this.get(kind, id);
     })();
   }
@@ -8733,7 +9743,7 @@ class Journal {
 module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision, definitionChangedAt,
   STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, adminReceiptEnvelope, LEGACY_ROOT, PURGEABLE, FLAGGABLE,
   MAX_ACTIVE_EVENTS, gitIgnores, DEFINITION, RECHECK_FIELDS, LINK_RELATIONS, DECISION_FORMAT, TEAM_DEFAULTS, validateTeam, validateDevice,
-  tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS, eventPath };
+  tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, eventPath };
 // The store paths by the active layout, read at access time; `const { ROOT } = require(...)` keeps the value it read, so
 // code that runs after a plugin loaded calls the functions or reads these properties when it needs them.
 for (const [name, get] of Object.entries({ ROOT: ROOT_OF, PURGED_ROOT: PURGED_OF, FLAGS_ROOT: FLAGS_OF, PACKS_ROOT: PACKS_OF, TEAM_PATH: TEAM_OF, DEVICES_ROOT: DEVICES_OF, ADMIN_ROOT: ADMIN_OF })) {
@@ -9039,6 +10049,9 @@ function locateBasis(text, basis, matterEnd, memo) {
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
     }
   }
+  // A moved paragraph leaves its old neighbours meeting where it was: that point must never read as "deleted" while the
+  // quote itself still occurs verbatim (and is long enough not to occur by chance).
+  if (!short && [...candidates.values()].some(item => item.exact)) for (const [key, item] of candidates) if (item.from === item.to) candidates.delete(key);
   // Text typed at a passage's edges never extends it: a recovered span that holds an exact occurrence of the quote with
   // only additions around it is that occurrence (which then carries the span's context score).
   for (const hit of [...candidates.values()].filter(item => item.exact)) for (const [key, item] of candidates) {
@@ -9106,21 +10119,26 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
   if (strict) return strictly(text, bases);
   const matterEnd = frontMatterEnd(text), memo = new Map();
-  let ambiguous = false, best = null;
+  let ambiguous = false, best = null, verbatim = null;
   for (const basis of bases) {
     const found = locateBasis(text, basis, matterEnd, memo);
     if (found?.ambiguous) ambiguous = true;
     // Bases are in tie order already, so only a strictly better score replaces the current best.
     else if (found && (!best || found.found.score > best.score)) best = found.found;
-    // A place where this basis's whole recorded context survived cannot be beaten in a meaningful way.
-    if (best && found?.found === best && best.score >= basis.prefix.length + basis.suffix.length + LIKENESS) break;
+    if (found?.found?.exact && found.found.to > found.found.from && (!verbatim || found.found.score > verbatim.score)) verbatim = found.found;
+    // A place where this basis's whole recorded context survived cannot be beaten in a meaningful way (a point can: the
+    // passage may have moved, see below).
+    if (best && found?.found === best && best.to > best.from && best.score >= basis.prefix.length + basis.suffix.length + LIKENESS) break;
   }
+  // The place of a deleted passage (a hint written after a cut, or the old neighbours meeting) never wins over the quote
+  // found verbatim elsewhere: the paragraph moved.
+  if (best && best.from === best.to && verbatim) best = verbatim;
   return best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
 }
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
 }
-module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash };
+module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
 
 },
 "orbit-collab-core/person-style.js": (module, exports) => {
@@ -9148,31 +10166,21 @@ function personColor(login, members) {
 module.exports = { personHue, personColor, PERSON_HUES };
 
 },
-"orbit-collab-core/comments.js": (module, exports) => {
+"orbit-collab-core/comment-topics.js": (module, exports) => {
 "use strict";
 
-const { newId, validateFields, validLogin } = __orbitUse("orbit-collab-core/core.js");
-const { digest, mentions, archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
-const { canEdit, assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
-const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash } = __orbitUse("orbit-collab-core/comment-anchor.js");
-const anchorHints = __orbitUse("orbit-collab-core/anchor-hints.js");
-const { AnchorHints, makeHint } = anchorHints;
-const { quoteMarkdown } = __orbitUse("orbit-collab-core/excerpt.js");
-const clone = value => JSON.parse(JSON.stringify(value));
+// Pure helpers about comment topics, shared by the comment service (comments.js), the discussion view (discussion.js)
+// and Board's Posts. Nothing here touches the vault, so the discussion view no longer bundles the comment service.
+const { validLogin } = __orbitUse("orbit-collab-core/core.js");
+const { mentions } = __orbitUse("orbit-collab-core/markdown.js");
+const { commentTopic } = __orbitUse("orbit-collab-core/comment-anchor.js");
+
 const conflict = record => Object.keys(record?.conflicts || {}).length > 0;
-const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
-const heads = (actual, expected) => Array.isArray(expected) && equal([...(actual || [])].sort(), [...expected].sort());
-const reviewedOptions = options => ({ ...options, ...Object.fromEntries(["expectedHeads", "expectedTopicHeads", "expectedParentHeads"].filter(key => Array.isArray(options[key])).map(key => [key, [...options[key]]])) });
+const createdAt = record => record?.history?.[0]?.at || "";
+const touchedAt = record => record?.history?.at(-1)?.at || "";
 // How long a deletion stays undoable in place ("Deleted · Undo") before the row settles.
 const UNDO_MS = 8000;
-// What a thread may still change while its document is deleted, detached or ambiguous: its state, never its words,
-// replies or range (those need the located page).
-const LIFECYCLE_FIELDS = Object.freeze(["resolved", "deleted"]);
-// Position hints: an editor's mapped range is written ~2 s after it settles, at most once per thread every 10 s; a strong
-// content match the owner's device saw on two refreshes is written too, re-checked after CONFIRM_MS, unless another
-// device wrote a hint for the thread within QUIET_MS (its editor may have followed the text; that hint is on its way).
-const HINT_DELAY = 2000, HINT_INTERVAL = 10000, CONFIRM_MS = 5000, QUIET_MS = 600000, DEVICE_KEY = "orbit-comments-device";
+
 // The actor's own deletion of one comment that is still undoable in place: a soft delete the actor wrote (the record
 // keeps `deleted: true`; its text stays in the journal; an admin's soft delete of another member's comment is written in
 // the owner's name and names the admin as `by`) or a deletion receipt hiding it (`hidden` from journal.hidden). Times
@@ -9189,636 +10197,10 @@ function recentDeletion(record, hidden, actor, now = Date.now()) {
   return hidden?.receipt && hidden.actor === actor && at + UNDO_MS > now && at <= now + UNDO_MS ? { mode: "receipt", until: at + UNDO_MS, receipt: hidden.receipt } : null;
 }
 
-// One journal; this service owns only disposable source bindings/resolution caches.
-// A document topic UUID is its first comment ID, never a path-derived ID.
-class CommentsService {
-  constructor(plugin) {
-    this.version = 1; this.plugin = plugin; this.app = plugin.app;
-    this.bindings = new Map(); this.locations = new Map(); this.disposed = false;
-    // Shared position hints (anchor-hints.js), queued hint writes, the owner's fuzzy results awaiting confirmation,
-    // and the last line where each thread was attached (a detached thread opens there).
-    this.hints = new AnchorHints(this.app, { onChange: () => this.schedule() });
-    this.hintQueue = new Map(); this.hintWritten = new Map(); this.confirmations = new Map(); this.lastLines = new Map();
-    // When this device last changed each thread's range by hand: hints queued before it are of the old passage.
-    this.chosen = new Map();
-    // Comment IDs whose state change (LIFECYCLE_FIELDS) is being written without a located document (journalSource).
-    this.lifecycleWrites = new Map();
-  }
-  get workspace() { return this.plugin.workspaceService; }
-  get journal() { return this.plugin.journal; }
-  // Orbit Comments registers this service with Identity, which can replace it while the host stays loaded:
-  // start once, never after dispose, and release the listeners on dispose (the host also drops them on unload).
-  start() {
-    if (this.started || this.disposed) return;
-    this.started = true;
-    // Moves (Identity's PathMoves) let threads of a renamed or moved note find it again, also after a reload.
-    this.refs = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-moves:changed", "orbit-identity:lifecycle"].map(event => this.app.workspace.on(event, () => this.schedule()));
-    // Hints arrive from other members through Git as file changes in their own folder.
-    const vault = this.app.vault;
-    if (typeof vault?.on === "function") {
-      this.fileRefs = [
-        vault.on("create", file => this.hints.changed(file?.path)), vault.on("modify", file => this.hints.changed(file?.path)),
-        vault.on("delete", file => this.hints.changed(file?.path, true)),
-        vault.on("rename", (file, oldPath) => { this.hints.changed(oldPath, true); this.hints.changed(file?.path); }),
-      ];
-      for (const ref of this.fileRefs) this.plugin.registerEvent(ref);
-    }
-    for (const ref of this.refs) this.plugin.registerEvent(ref);
-    void this.hints.load();
-    this.schedule();
-  }
-  schedule() {
-    if (this.disposed) return;
-    clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(() => {}); }, 150);
-  }
-  // Identity's document moves (path-moves.js): where the note a thread was captured in lives now, or null.
-  // A page that Git's moves do not reach but the document lifecycle does (a page whose orbit_document_id lives on at
-  // another path) is followed too.
-  movedPath(path) {
-    try {
-      const moves = this.plugin.moves || this.plugin.api?.moves; const found = typeof moves?.resolve === "function" ? moves.resolve(path) : null;
-      if (typeof found === "string" && found) return found;
-      const status = this.lifecycleStatus(path);
-      return status?.state === "moved" && typeof status.path === "string" && status.path !== path ? status.path : null;
-    } catch { return null; }
-  }
-  // Identity's document lifecycle (document-lifecycle.js): { state, path, from, at, by, commit } or null without one.
-  lifecycleStatus(path) {
-    try {
-      const lifecycle = this.plugin.lifecycle || this.plugin.api?.documentLifecycle;
-      const status = typeof path === "string" && path && typeof lifecycle?.status === "function" ? lifecycle.status(path) : null;
-      return status && typeof status.state === "string" ? status : null;
-    } catch { return null; }
-  }
-  // The deletion of a detached thread's document: { path, at, by, commit } when the page it was bound to (or captured
-  // in) was deleted on the shared branch and no move explains it, else null.
-  documentDeleted(id, anchor = this.journal.get("comment", id)?.values.anchor) {
-    if (!anchor?.path) return null;
-    for (const path of [...new Set([this.bindings.get(id)?.path, anchor.path].filter(Boolean))]) {
-      const status = this.lifecycleStatus(path);
-      if (status?.state === "deleted") return { path: status.path || path, at: status.at ?? null, by: status.by || null, commit: status.commit || null };
-    }
-    return null;
-  }
-  healthy() { return !this.disposed && !this.plugin.disposed && !this.workspace.scopeError && !this.workspace.diagnostics.length && !this.journal.errors().length && this.plugin.settingsTrusted !== false; }
-  locate(id, anchor) {
-    if (!this.healthy() || !anchor) return { status: "detached" };
-    const signature = JSON.stringify(anchor), binding = this.bindings.get(id);
-    const docs = [...this.workspace.documents.values()];
-    if (anchor.documentKey) {
-      const matches = docs.filter(doc => doc.documentKey === anchor.documentKey);
-      if (matches.length > 1) return { status: "ambiguous" };
-      if (matches.length === 1 && (!binding || binding.signature !== signature || binding.file === matches[0].file)) {
-        const doc = matches[0];
-        if (this.validDocument(doc)) { this.bindings.set(id, { signature, file: doc.file, path: doc.source.path }); return { status: "located", doc }; }
-      }
-    } else if (binding?.signature === signature) {
-      const doc = docs.find(doc => doc.file === binding.file);
-      if (doc && this.validDocument(doc)) return { status: "located", doc };
-      // A rename that Obsidian saw as a new file (a Git pull) is followed only along a proven move away from the bound
-      // path; identity never transfers to a replacement, even when the path is reused.
-      const moved = binding.path ? this.movedPath(binding.path) : null, next = moved && moved !== binding.path ? this.workspace.documents.get(moved) : null;
-      if (next && this.validDocument(next)) { this.bindings.set(id, { signature, file: next.file, path: next.source.path }); return { status: "located", doc: next }; }
-      return { status: "detached" };
-    } else {
-      // After a reload or on another device, the page at the captured path keeps its threads through later edits; a page
-      // that was renamed or moved since (Git rename detection or this session's renames, folders included) is followed
-      // to where it lives now. This binds the page only: the passage is then found by resolveAnchor.
-      const moved = this.workspace.documents.has(anchor.path) ? null : this.movedPath(anchor.path);
-      const doc = this.workspace.documents.get(anchor.path) || (moved ? this.workspace.documents.get(moved) : null);
-      if (doc && this.validDocument(doc)) {
-        this.bindings.set(id, { signature, file: doc.file, path: doc.source.path }); return { status: "located", doc };
-      }
-    }
-    return { status: "detached" };
-  }
-  validDocument(doc) {
-    return doc.file.path === doc.source.path && this.app.vault.getAbstractFileByPath(doc.source.path) === doc.file && this.workspace.allowedSource(doc.source.path);
-  }
-  sourceFor(values, id) {
-    const root = values.parentId ? this.journal.get("comment", values.documentId) : { id, values };
-    if (!root || conflict(root)) return null;
-    return this.locate(root.id, root.values.anchor).doc || null;
-  }
-  // The topic the journal checks a document comment write against: the located page, or, only while this service writes
-  // a state change (LIFECYCLE_FIELDS) of a thread whose page is gone, the thread itself, editable by its owner (and
-  // admins). Every other journal check stays.
-  journalSource(values, id) {
-    const doc = this.sourceFor(values, id);
-    if (doc) return doc;
-    const owner = this.lifecycleWrites.get(id);
-    return owner ? { id: values.documentId, values: { owner, permission: "owner" }, conflicts: {} } : null;
-  }
-  location(id) {
-    const root = this.journal.get("comment", id);
-    const found = this.locate(id, root?.values.anchor);
-    if (!found.doc) {
-      // A thread whose page was deleted (not moved) says so, with when and by whom.
-      const deleted = found.status === "detached" && this.healthy() ? this.documentDeleted(id, root?.values.anchor) : null;
-      return deleted ? { status: "deleted", path: deleted.path, at: deleted.at, by: deleted.by } : { status: found.status };
-    }
-    const cached = this.locations.get(id);
-    if (!cached || cached.documentHash !== found.doc.source.documentHash || cached.path !== found.doc.source.path || cached.anchor !== JSON.stringify(root.values.anchor)) return { status: "pending", path: found.doc.source.path };
-    const { anchor, ...result } = cached; return clone(result);
-  }
-  // Valid hints for a thread on its located document: for the same document identity, written by a member who may
-  // edit the document. resolveAnchor drops hints of another anchor revision (`anchorHash`).
-  hintsFor(root, doc) {
-    const key = root.values.anchor?.documentKey || "", members = this.plugin.getMembers?.() || [];
-    return this.hints.get(root.id).filter(hint => (!key || !hint.documentKey || hint.documentKey === key)
-      && (!members.length || members.some(member => member?.id === hint.writer)) && canEdit(doc, hint.writer));
-  }
-  // A stable random ID for this device, kept only on this device: hint files are per device, so two devices of one
-  // member never write the same file.
-  deviceId() {
-    if (this.device) return this.device;
-    let id = "";
-    try { id = String(this.app.loadLocalStorage?.(DEVICE_KEY) || ""); } catch { id = ""; }
-    if (!/^[0-9a-f]{8}$/.test(id)) {
-      id = newId().replace(/-/g, "").slice(0, 8);
-      try { this.app.saveLocalStorage?.(DEVICE_KEY, id); } catch { /* This session keeps it. */ }
-    }
-    return (this.device = id);
-  }
-  // Whether this member may record where a thread's passage is (members who may edit its document).
-  canHint(topicId) {
-    const root = this.journal.get("comment", topicId), doc = root ? this.locate(topicId, root.values.anchor).doc : null;
-    return Boolean(doc && this.healthy() && canEdit(doc, this.plugin.getActor?.()));
-  }
-  async refresh({ scan = false } = {}) {
-    if (scan) await this.workspace.scan();
-    if (this.running) { this.pending = true; return this.running; }
-    this.running = (async () => {
-      do {
-        this.pending = false;
-        // Each note is read and hashed once per refresh, whatever its number of threads.
-        const next = new Map(), texts = new Map();
-        for (const root of this.journal.list("comment").filter(record => record.values.documentId === record.id && !record.values.parentId && !conflict(record))) {
-          if (this.disposed) return;
-          const found = this.locate(root.id, root.values.anchor);
-          if (!found.doc) continue;
-          const doc = found.doc;
-          if (!texts.has(doc.file)) { const raw = await this.app.vault.read(doc.file); texts.set(doc.file, { raw, hash: digest(raw) }); }
-          const { raw, hash } = texts.get(doc.file);
-          if (!this.healthy() || !this.validDocument(doc) || hash !== doc.source.documentHash) continue;
-          const anchor = root.values.anchor, result = resolveAnchor(anchor, raw, this.hintsFor(root, doc));
-          if (result.status === "attached") this.lastLines.set(root.id, result.line);
-          // A thread that lost its passage opens where it was last seen, else where its anchor once started.
-          else result.lastLine = this.lastLines.get(root.id) ?? lineAt(normalized(raw), anchor.from);
-          this.confirm(root, result, doc, hash);
-          next.set(root.id, { ...result, path: doc.source.path, documentHash: hash, anchor: JSON.stringify(anchor) });
-        }
-        const changed = !equal([...next], [...this.locations]); this.locations = next;
-        if (changed && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
-        void this.cleanHints().catch(() => {});
-      } while (this.pending && !this.disposed);
-    })().finally(() => { this.running = null; });
-    return this.running;
-  }
-  // This device's own hint files that no longer serve: their thread is gone (deleted or purged) or was reattached since.
-  async cleanHints() {
-    const actor = this.plugin.getActor?.(), device = this.deviceId();
-    if (this.cleaning || this.disposed || !this.healthy() || !validLogin(actor)) return;
-    this.cleaning = true;
-    try {
-      for (const [topicId, files] of [...this.hints.byTopic]) for (const hint of [...files.values()]) {
-        if (hint.writer !== actor || hint.device !== device) continue;
-        const root = this.journal.get("comment", topicId);
-        let hidden = null; if (!root) { try { hidden = this.journal.hidden?.("comment", topicId) || null; } catch { hidden = null; } }
-        // A thread deleted a moment ago may still come back with Undo: its hint stays until the undo window ends (a later
-        // restore finds the passage from its anchor).
-        const undoable = hidden && !(Date.parse(hidden.at || "") + UNDO_MS < Date.now());
-        const stale = root ? root.values.anchor?.kind !== "range" || anchorHash(root.values.anchor) !== hint.anchorHash : !undoable;
-        if (stale && !this.disposed) await this.hints.remove(topicId, actor, device);
-      }
-    } finally { this.cleaning = false; }
-  }
-  // The owner's device persists a passage that was found again by content once two refreshes agree on it, so drift
-  // never accumulates on top of an old anchor. Only strong matches (both contexts, or a well-anchored quote) of unresolved
-  // threads count, and never while another device's hint is fresh: an editor that followed the text knows better.
-  confirm(root, result, doc, hash) {
-    const device = this.deviceId(), recent = this.hints.get(root.id).some(hint => hint.device !== device && Date.now() - Date.parse(hint.at) < QUIET_MS);
-    if (result.status !== "attached" || result.exact || !result.strong || recent || root.values.resolved || root.values.anchor?.kind !== "range" || root.values.owner !== this.plugin.getActor()
-      || this.reproducible(root, doc, result)) { this.confirmations.delete(root.id); return; }
-    const key = `${hash}:${result.from}:${result.to}`, seen = this.confirmations.get(root.id);
-    if (seen?.key !== key) {
-      this.confirmations.set(root.id, { key, count: 1 });
-      setTimeout(() => this.schedule(), CONFIRM_MS);
-    } else if (++seen.count === 2) this.queueHint(root.id, { path: doc.source.path, documentHash: hash, from: result.from, to: result.to, source: "confirmed" }, 0);
-  }
-  // A place the stored bases find again on their own: one of them quotes exactly this text (it only moved), so recording
-  // it adds nothing.
-  reproducible(root, doc, result) {
-    return result.status === "attached" && (result.exact || [root.values.anchor, ...this.hintsFor(root, doc)].some(basis => basis.quote === result.quote));
-  }
-  // This device's editor followed a thread's passage through the member's own edits: `from`..`to` are offsets in the
-  // LF-normalized, BOM-free text whose raw hash is `documentHash` (the saved file). Writes a hint unless the stored bases
-  // already resolve there (exactly or by content) or the thread is resolved.
-  noteMapped(topicId, { path, documentHash, from, to } = {}) {
-    if (this.disposed || typeof path !== "string" || typeof documentHash !== "string" || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from) return;
-    const known = this.locations.get(topicId);
-    if (known?.status === "attached" && known.exact && known.documentHash === documentHash && known.from === from && known.to === to) return;
-    if (this.journal.get("comment", topicId)?.values.resolved) return;
-    this.queueHint(topicId, { path, documentHash, from, to, source: "mapped" }, HINT_DELAY);
-  }
-  queueHint(topicId, target, delay) {
-    clearTimeout(this.hintQueue.get(topicId)?.timer);
-    target = { ...target, queuedAt: Date.now() };
-    const wait = Math.max(delay, (this.hintWritten.get(topicId) || 0) + HINT_INTERVAL - Date.now());
-    // A queued editor mapping is never replaced by a confirmation.
-    if (target.source === "confirmed" && this.hintQueue.get(topicId)?.target.source === "mapped") return;
-    const timer = setTimeout(() => { this.hintQueue.delete(topicId); void this.persistHint(topicId, target).catch(() => {}); }, wait);
-    this.hintQueue.set(topicId, { target, timer });
-  }
-  async persistHint(topicId, target) {
-    const actor = this.plugin.getActor?.();
-    if (this.disposed || !this.healthy() || !validLogin(actor)) return false;
-    const root = this.journal.get("comment", topicId);
-    if (!root || conflict(root) || root.values.parentId || root.values.documentId !== topicId || root.values.anchor?.kind !== "range" || root.values.resolved) return false;
-    if (Number(target.queuedAt) <= (this.chosen.get(topicId) || 0)) return false;
-    const doc = this.locate(topicId, root.values.anchor).doc;
-    if (!doc || !this.validDocument(doc) || doc.source.path !== target.path || !canEdit(doc, actor)) return false;
-    const raw = await this.app.vault.read(doc.file);
-    // The text moved on since: a newer mapping follows.
-    if (this.disposed || digest(raw) !== target.documentHash) return false;
-    const current = resolveAnchor(root.values.anchor, raw, this.hintsFor(root, doc));
-    // Nothing to record where the stored bases already find this very place on their own.
-    if (current.from === target.from && current.to === target.to && this.reproducible(root, doc, current)) return false;
-    // A range this device chose by hand stays "selected" while its editor follows it, so the choice keeps retiring the
-    // older hints of other devices (see resolveAnchor).
-    const own = this.hints.get(topicId).find(item => item.writer === actor && item.device === this.deviceId() && item.anchorHash === anchorHash(root.values.anchor));
-    const source = own?.source === "selected" ? "selected" : target.source === "confirmed" ? "confirmed" : "mapped";
-    const hint = makeHint({ topicId, writer: actor, device: this.deviceId(), source, anchor: root.values.anchor,
-      path: doc.source.path, documentKey: doc.documentKey || "", raw, from: target.from, to: target.to });
-    if (!hint) return false;
-    await this.hints.write(hint);
-    this.hintWritten.set(topicId, Date.now()); this.schedule();
-    return true;
-  }
-  // Display Markdown of a document thread's current passage (excerpt.quoteMarkdown: inline code, math and links are
-  // never cut, later lines dedented); the stored quote when the passage is not attached.
-  async displayQuote(topicId) {
-    const root = this.journal.get("comment", topicId), anchor = root?.values.anchor;
-    if (!anchor || anchor.kind !== "range") return "";
-    const fallback = quoteMarkdown(anchor.quote, 0, anchor.quote.length) || anchor.quote;
-    try {
-      const location = this.location(topicId), doc = this.locate(topicId, anchor).doc;
-      if (location.status !== "attached" || !doc || location.to <= location.from) return fallback;
-      const raw = await this.app.vault.read(doc.file);
-      return digest(raw) === location.documentHash ? quoteMarkdown(raw, location.from, location.to) || fallback : fallback;
-    } catch { return fallback; }
-  }
-  documents() {
-    if (!this.healthy()) return [];
-    return [...this.workspace.documents.values()].filter(doc => this.validDocument(doc)).map(doc => ({ path: doc.source.path, documentHash: doc.source.documentHash, documentKey: doc.documentKey }));
-  }
-  query(filters = {}) {
-    const api = this.plugin.api;
-    if (!api || this.disposed) return [];
-    return discussionTopics({ tasks: api.list("task"), decisions: api.list("decision"), comments: api.list("comment"), actor: api.getActor(), members: api.getMembers(),
-      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id), admins: adminsOf(api) }, filters);
-  }
-  // The actor's admin role for views: { admin, ready, waiting } (adminAccess).
-  admin() { return adminAccess(this.plugin.api); }
-  // A thread whose source moved into an archive (or Obsidian's Excluded files), or whose page was deleted on the shared
-  // branch, is not surfaced in Posts, the Comments sidebar or reminders; its journal events stay untouched, and a
-  // restored page brings it back. Only paths are compared; archived files are never read.
-  archived(kind, id) {
-    if (kind === "task") return Boolean(this.workspace.archivedIds?.has(id)) && !this.plugin.api?.get("task", id);
-    if (kind !== "document") return false;
-    const root = this.journal.get("comment", id), anchor = root?.values.anchor;
-    if (!anchor?.path || this.locate(id, anchor).status !== "detached") return false;
-    const bound = this.bindings.get(id)?.file, moved = this.movedPath(anchor.path);
-    return archivedPath(anchor.path, this.app) || Boolean(moved && archivedPath(moved, this.app)) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path))
-      || ["archived", "deleted"].includes(this.lifecycleStatus(anchor.path)?.state) || Boolean(this.healthy() && this.documentDeleted(id, anchor));
-  }
-  revision(kind, id) {
-    const record = kind === "document" ? this.journal.get("comment", id) : this.plugin.api.get(kind, id);
-    if (!record || (conflict(record) && !(kind === "document" && record.values.owner === this.plugin.getActor() && Object.keys(record.conflicts).every(field => ["text", "deleted"].includes(field))))) throw new Error("The comment topic is unavailable or conflicted.");
-    const source = kind === "document" ? this.sourceFor(record.values, record.id)?.source : record.source;
-    return { expectedTopicHeads: [...record.heads], ...(source ? { expectedSourceHash: source.documentHash } : {}) };
-  }
-  canWrite(kind, id) {
-    if (!this.healthy()) return false;
-    const record = kind === "document" ? this.journal.get("comment", id) : this.plugin.api.get(kind, id);
-    return kind === "document" ? Boolean(record && (!conflict(record) || record.values.owner === this.plugin.getActor() && Object.keys(record.conflicts).every(field => ["text", "deleted"].includes(field))) && canEdit(this.sourceFor(record.values, id), this.plugin.getActor())) : canEdit(record, this.plugin.getActor());
-  }
-  async capture({ path, expectedHash, from = 0, to = 0 }) {
-    const actor = this.plugin.getActor(), doc = this.workspace.documents.get(path);
-    if (!doc || !this.healthy() || doc.source.documentHash !== expectedHash) throw new Error("Save and reindex the document before capturing a comment.");
-    await this.verify(doc, actor, expectedHash);
-    const raw = await this.app.vault.read(doc.file);
-    this.workspace.assertSourceEditor(doc, doc.file, actor);
-    if (digest(raw) !== expectedHash) throw new Error("Source changed before capturing the comment.");
-    return captureAnchor(path, raw, { from, to, documentKey: doc.documentKey });
-  }
-  async verify(doc, actor, expectedHash) {
-    if (!this.healthy() || typeof expectedHash !== "string" || expectedHash !== doc.source.documentHash) throw new Error("Source revision changed. Refresh and review before commenting.");
-    this.workspace.assertSourceEditor(doc, doc.file, actor); assertCanEdit(doc, actor);
-    const raw = await this.app.vault.read(doc.file);
-    this.workspace.assertSourceEditor(doc, doc.file, actor);
-    if (!this.healthy() || digest(raw) !== expectedHash) throw new Error("Source revision changed. Refresh and review before commenting.");
-    assertCanEdit(this.workspace.documentSnapshot(doc.source.path, raw), actor);
-    return raw;
-  }
-  async mutate(id, patch, options = {}) {
-    validateFields("comment", patch); patch = clone(patch); options = reviewedOptions(options);
-    const actor = this.plugin.getActor(), previous = this.journal.get("comment", id);
-    if (!Array.isArray(options.expectedHeads)) throw new Error("Provide expectedHeads for a comment write.");
-    if (!heads(previous?.heads, options.expectedHeads)) throw new Error("Comment changed. Refresh and review before saving.");
-    // An admin may change another member's comment in everything but its words (the journal writes it in the owner's
-    // name with an admin receipt).
-    if (previous && previous.values.owner !== actor && !(!Object.hasOwn(patch, "text") && adminAccess(this.plugin.api, actor).admin)) throw new Error("Only the comment owner can edit it.");
-    if (previous && ["taskId", "decisionId", "documentId", "parentId"].some(field => Object.hasOwn(patch, field) && patch[field] !== (previous.values[field] || ""))) throw new Error("Comment topic and parent are immutable.");
-    const values = { ...previous?.values, ...clone(patch) };
-    const doc = this.sourceFor(values, id);
-    if (!doc) {
-      // Resolve, reopen, delete and restore need no page: a thread whose page was deleted or lost stays manageable.
-      if (previous && Object.keys(patch).length && Object.keys(patch).every(field => LIFECYCLE_FIELDS.includes(field))) return this.mutateDetached(id, patch, options, previous, actor);
-      throw new Error("Document identity is detached or ambiguous. Explicitly reattach it before writing.");
-    }
-    const raw = await this.verify(doc, actor, options.expectedSourceHash);
-    if (patch.anchor) {
-      validateAnchor(patch.anchor);
-      const expected = captureAnchor(doc.source.path, raw, { from: patch.anchor.from, to: patch.anchor.to, documentKey: doc.documentKey });
-      if (!equal(expected, patch.anchor)) throw new Error("The captured document anchor changed. Capture it again.");
-    }
-    const check = async () => {
-      if (this.plugin.commentsService !== this || this.disposed) throw new Error("Comments provider changed. Review before saving.");
-      if (values.parentId) {
-        const root = this.journal.get("comment", values.documentId);
-        if (!root || !heads(root.heads, options.expectedTopicHeads)) throw new Error("Document thread changed. Review it before replying.");
-        if (!previous && root.values.resolved) throw new Error("Reopen the resolved thread before replying.");
-        if (!previous && !heads(this.journal.get("comment", values.parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review it before replying.");
-      }
-      await this.verify(doc, actor, options.expectedSourceHash);
-      if (this.sourceFor(values, id)?.file !== doc.file) throw new Error("Document identity changed before commenting.");
-      await options.beforeWrite?.();
-    };
-    await check();
-    const result = await this.plugin.withJournal(() => this.journal.mutate("comment", id, patch, { ...options, beforeWrite: check }));
-    this.schedule(); return result;
-  }
-  // A state change (resolve, reopen, soft delete, restore) of a document thread whose page is deleted, detached or
-  // ambiguous: the thread's owner or an admin, with the journal's revision checks, and without the page's source hash.
-  async mutateDetached(id, patch, options, previous, actor) {
-    const rootOf = values => values.parentId ? this.journal.get("comment", values.documentId) : this.journal.get("comment", id);
-    const root = rootOf(previous.values), admin = adminAccess(this.plugin.api, actor).admin;
-    if (!root || conflict(root) || !this.healthy()) throw new Error("The comment topic is unavailable or conflicted.");
-    if (root.values.owner !== actor && !admin) throw new Error("Only the thread owner or an admin can change a comment whose document is gone.");
-    const check = async () => {
-      if (this.plugin.commentsService !== this || this.disposed || this.plugin.getActor?.() !== actor) throw new Error("Comments provider changed. Review before saving.");
-      const current = rootOf(previous.values);
-      if (!current || conflict(current) || (current.values.owner !== actor && !adminAccess(this.plugin.api, actor).admin)) throw new Error("The comment topic is unavailable or conflicted.");
-      await options.beforeWrite?.();
-    };
-    await check();
-    this.lifecycleWrites.set(id, root.values.owner);
-    try {
-      const result = await this.plugin.withJournal(() => this.journal.mutate("comment", id, patch, { ...options, beforeWrite: check }));
-      this.schedule(); return result;
-    } finally { this.lifecycleWrites.delete(id); }
-  }
-  async add({ topicKind, topicId, text, parentId = "", anchor, ...options }) {
-    validateFields("comment", { text, parentId });
-    options = reviewedOptions(options);
-    const id = newId();
-    if (topicKind === "document") {
-      if (anchor && topicId) throw new Error("New document threads cannot reuse a topic ID.");
-      if (!topicId && parentId) throw new Error("A new document thread cannot have a parent.");
-      const root = topicId ? this.journal.get("comment", topicId) : null;
-      if (topicId && (!root || conflict(root) || !heads(root.heads, options.expectedTopicHeads))) throw new Error("Document thread changed. Review it before replying.");
-      return this.mutate(id, { taskId: "", decisionId: "", documentId: topicId || id, parentId: topicId ? parentId || topicId : "", anchor: topicId ? null : anchor, text, deleted: false, resolved: false }, { ...options, expectedHeads: [] });
-    }
-    if (!["task", "decision"].includes(topicKind)) throw new Error("Unknown comment topic.");
-    const api = this.plugin.api, actor = api.getActor();
-    let topic = api.get(topicKind, topicId);
-    if (!topic || !heads(topic.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before commenting.");
-    if (parentId && !heads(this.journal.get("comment", parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review before replying.");
-    if (topic.source) {
-      if (topic.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before commenting.");
-      await this.workspace.verifyCandidate(topic, actor);
-      topic = await this.workspace.pinTask(topicId, { expectedHeads: options.expectedTopicHeads });
-    }
-    const beforeWrite = async () => {
-      if (this.plugin.api !== api || this.plugin.commentsService !== this || this.disposed || api.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
-      const current = api.get(topicKind, topicId);
-      if (!current || !heads(current.heads, topic.heads)) throw new Error("Topic changed. Review before commenting.");
-      assertCanEdit(current, actor);
-      if (parentId && !heads(this.journal.get("comment", parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review before replying.");
-      if (topic.source) await this.workspace.verifyCandidate(topic, actor);
-    };
-    await beforeWrite();
-    return this.plugin.mutate("comment", id, { taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "", parentId, text, deleted: false }, { expectedHeads: [], beforeWrite });
-  }
-  async edit(id, patch, options) {
-    if (!patch || Object.keys(patch).some(key => !["text", "deleted"].includes(key))) throw new Error("Comment edits support text and deleted only.");
-    const record = this.journal.get("comment", id);
-    if (!record || !Array.isArray(options?.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
-    // Admins delete and restore others' comments but never change their words.
-    if (record.values.owner !== this.plugin.api?.getActor?.() && (Object.hasOwn(patch, "text") || !adminAccess(this.plugin.api).admin)) throw new Error("Only the comment owner can edit it.");
-    return this.update(id, patch, options);
-  }
-  async update(id, patch, options) {
-    validateFields("comment", patch); patch = clone(patch); options = reviewedOptions(options);
-    const record = this.journal.get("comment", id), api = this.plugin.api, actor = api.getActor();
-    if (record.values.documentId) return this.plugin.mutate("comment", id, patch, options);
-    const topic = commentTopic(record.values), target = api.get(topic.kind, topic.id);
-    const beforeWrite = async () => {
-      if (this.disposed || this.plugin.commentsService !== this || this.plugin.api !== api || api.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
-      const current = api.get(topic.kind, topic.id);
-      if (!current || !heads(current.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before commenting.");
-      assertCanEdit(current, actor);
-      if (target?.source) {
-        if (target.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before commenting.");
-        await this.workspace.verifyCandidate(target, actor);
-      }
-      await options.beforeWrite?.();
-    };
-    await beforeWrite();
-    return this.plugin.mutate("comment", id, patch, { ...options, beforeWrite });
-  }
-  async resolve(id, resolved, options) {
-    const record = this.journal.get("comment", id);
-    if (!record || record.values.parentId || typeof resolved !== "boolean" || !Array.isArray(options?.expectedHeads)) throw new Error("Resolve a root comment with explicit expectedHeads.");
-    // Another member's root: only an admin.
-    const actor = this.plugin.api?.getActor?.();
-    if (record.values.owner !== actor && !adminAccess(this.plugin.api, actor).admin) throw new Error("Only the comment owner can resolve it.");
-    return this.update(id, { resolved }, options);
-  }
-  // Full deletion of the actor's own comment (an admin's: anyone's) through Identity: a deletion receipt hides it from every view with its
-  // replies (a document root takes the whole thread) and their reactions. The events stay in the vault and Git, so
-  // `undo(id)` or an agent can restore them. Bindings and resolved locations of hidden roots are dropped at once, so
-  // margins and underlines update without waiting for the next refresh.
-  async remove(id, options = {}) {
-    const record = this.journal.get("comment", id);
-    if (!record) throw new Error("This item no longer exists. Refresh to see the current list.");
-    if (!Array.isArray(options.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
-    if (record.values.owner !== this.plugin.getActor() && !adminAccess(this.plugin.api).admin) throw new Error("Only the comment owner can delete it.");
-    if (typeof this.plugin.purge !== "function") throw new Error("Update Orbit Identity to delete comments.");
-    const keys = await this.plugin.purge("comment", id, { expectedHeads: [...options.expectedHeads] });
-    let moved = false;
-    for (const key of Array.isArray(keys) ? keys : []) {
-      if (!String(key).startsWith("comment/")) continue;
-      const removed = String(key).slice("comment/".length), located = this.locations.delete(removed);
-      this.bindings.delete(removed); moved ||= located;
-    }
-    if (moved && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
-    this.schedule();
-    return keys;
-  }
-  // The newest of the actor's deletions among `ids` that is still undoable in place ({ id, mode, until, receipt? }),
-  // or null. Views that list threads keep a vanished thread on screen while it returns a value.
-  pendingUndo(ids, now = Date.now()) {
-    if (this.disposed) return null;
-    const actor = this.plugin.getActor();
-    let best = null;
-    for (const id of ids || []) {
-      const record = this.journal.get("comment", id);
-      let hidden = null;
-      if (!record) { try { hidden = this.journal.hidden?.("comment", id) || null; } catch { hidden = null; } }
-      const found = recentDeletion(record, hidden, actor, now);
-      if (found && (!best || found.until > best.until)) best = { id, ...found };
-    }
-    return best;
-  }
-  // Undoes the actor's own deletion of comment `id` (an admin: anyone's): removes the deletion receipt that hides it
-  // (its events return), or clears the soft delete with the reviewed comment and topic revisions.
-  async undo(id) {
-    const record = this.journal.get("comment", id), actor = this.plugin.getActor(), admin = adminAccess(this.plugin.api, actor).admin;
-    if (!record) {
-      const hidden = this.journal.hidden?.("comment", id);
-      if (!hidden) throw new Error("This item no longer exists. Refresh to see the current list.");
-      if (hidden.actor !== actor && !admin) throw new Error("Only the member who deleted these items can restore them.");
-      if (typeof this.plugin.restore !== "function") throw new Error("Update Orbit Identity to delete comments.");
-      const keys = await this.plugin.restore(hidden.receipt);
-      this.schedule(); return keys;
-    }
-    if (record.values.owner !== actor && !admin) throw new Error("Only the comment owner can edit it.");
-    if (!record.values.deleted) return record;
-    const topic = commentTopic(record.values);
-    return this.edit(id, { deleted: false }, { ...this.revision(topic.kind, topic.id), expectedHeads: record.heads });
-  }
-  async reattach(id, anchor, options) {
-    const root = this.journal.get("comment", id);
-    if (!root || root.values.documentId !== id || root.values.parentId) throw new Error("Select a document thread root.");
-    return this.mutate(id, { anchor }, options);
-  }
-  // The re-select tool (R7): thread `id`'s passage becomes `anchor`, a range captured in the thread's current document
-  // (capture()). The root's owner, or an admin, moves the journal anchor, which every build follows and which retires the
-  // old anchor's position hints; any other member who may edit the document writes a "selected" position hint, which
-  // outranks every older basis on every device and reload (builds before Comments 0.0.3 ignore it). Neither creates an
-  // activity row or notification: Notify announces comment events only for new comments and new mentions.
-  async changeRange(id, anchor, options = {}) {
-    const root = this.journal.get("comment", id), actor = this.plugin.getActor?.();
-    if (!root || root.values.documentId !== id || root.values.parentId) throw new Error("Select a document thread root.");
-    validateAnchor(anchor);
-    if (anchor.kind !== "range") throw new Error("Select the new passage first.");
-    if (root.values.anchor?.kind !== "range") throw new Error("A comment on the whole document has no range to change.");
-    if (conflict(root)) throw new Error("The comment topic is unavailable or conflicted.");
-    const doc = this.locate(id, root.values.anchor).doc;
-    if (!doc || !this.healthy() || !this.validDocument(doc) || doc.source.path !== anchor.path) throw new Error("Select the new passage in the thread's document.");
-    if (!canEdit(doc, actor)) throw new Error("Only members who may edit the document can change a comment's range.");
-    // A queued position hint of the old range must never land after the choice (also one queued while this runs).
-    clearTimeout(this.hintQueue.get(id)?.timer); this.hintQueue.delete(id); this.confirmations.delete(id); this.chosen.set(id, Date.now());
-    if (root.values.owner === actor || adminAccess(this.plugin.api, actor).admin) {
-      const result = await this.reattach(id, anchor, { expectedSourceHash: anchor.documentHash, expectedHeads: [...root.heads], ...reviewedOptions(options) });
-      this.chosen.set(id, Date.now());
-      return { id, mode: "anchor", record: result };
-    }
-    const raw = await this.app.vault.read(doc.file);
-    if (this.disposed || digest(raw) !== anchor.documentHash || !validLogin(actor)) throw new Error("Source revision changed. Refresh and review before commenting.");
-    const hint = makeHint({ topicId: id, writer: actor, device: this.deviceId(), source: "selected", anchor: root.values.anchor,
-      path: doc.source.path, documentKey: doc.documentKey || "", raw, from: anchor.from, to: anchor.to });
-    if (!hint) throw new Error("This passage is too long to keep as a comment range.");
-    await this.hints.write(hint);
-    this.hintWritten.set(id, Date.now()); this.chosen.set(id, Date.now()); this.schedule();
-    return { id, mode: "hint" };
-  }
-  // Whether the actor may change thread `id`'s range: a range thread on a located note the actor may edit.
-  canChangeRange(id) {
-    const root = this.journal.get("comment", id);
-    return Boolean(root && !conflict(root) && root.values.documentId === id && !root.values.parentId && root.values.anchor?.kind === "range" && this.canHint(id));
-  }
-  reactions(id) {
-    const { reactionSummary } = __orbitUse("orbit-collab-core/comment-reactions.js");
-    return reactionSummary(this.journal.list("reaction"), id, this.plugin.getActor());
-  }
-  async react(id, value, options = {}) {
-    validateFields("reaction", { commentId: id, value }); options = reviewedOptions(options);
-    const api = this.plugin.api, actor = this.plugin.getActor(), reactionId = `${id}--${actor}`;
-    const record = this.journal.get("comment", id);
-    if (!record || !Array.isArray(options.expectedHeads) || !Array.isArray(options.expectedCommentHeads)) throw new Error("Review comment and own reaction revisions before reacting.");
-    const expectedCommentHeads = [...options.expectedCommentHeads], topic = commentTopic(record.values);
-    const check = async () => {
-      if (!this.healthy() || this.plugin.api !== api || this.plugin.commentsService !== this || this.plugin.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
-      const current = this.journal.get("comment", id);
-      if (!current || conflict(current) || current.values.deleted || !heads(current.heads, expectedCommentHeads)) throw new Error("Comment changed. Review before reacting.");
-      const target = topic.kind === "document" ? this.journal.get("comment", topic.id) : api.get(topic.kind, topic.id);
-      if (!target || conflict(target) || !heads(target.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before reacting.");
-      if (topic.kind === "document") {
-        const doc = this.sourceFor(current.values, id);
-        if (!doc) throw new Error("Document identity is unavailable.");
-        await this.verify(doc, actor, options.expectedSourceHash);
-      } else {
-        assertCanEdit(target, actor);
-        if (target.source) {
-          if (target.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before reacting.");
-          await this.workspace.verifyCandidate(target, actor);
-        }
-      }
-    };
-    await check();
-    return this.plugin.withJournal(() => this.journal.mutate("reaction", reactionId, { commentId: id, value }, {
-      expectedHeads: options.expectedHeads, resolve: options.resolve === true, beforeWrite: check,
-    }));
-  }
-  // Opens comment `id` where it lives (the suite's navigation matrix): a document thread's passage with its margin card
-  // (Orbit Comments reveal), a task's details dialog (Board) or a decision's details (Decisions), with that comment
-  // scrolled into view. `source: true` opens only the document at the thread's line (or a task's source line).
-  async open(id, { source = false, anchor = null } = {}) {
-    const record = this.journal.get("comment", id);
-    if (!record) throw new Error("Comment is unavailable.");
-    const topic = commentTopic(record.values);
-    if (topic.kind !== "document") {
-      if (source && topic.kind === "task") return this.workspace.openSource(topic.id);
-      const consumer = this.app.plugins.plugins[topic.kind === "task" ? "orbit-board" : "orbit-decisions"]?.api;
-      if (consumer?.version !== 1) throw new Error("Enable the topic plugin before opening this discussion.");
-      const details = topic.kind === "task" ? consumer.openTask : consumer.openDecision;
-      if (typeof details === "function") return details.call(consumer, topic.id, { commentId: id });
-      if (typeof consumer.openDiscussion !== "function") throw new Error("Update the topic plugin to open adjacent discussions.");
-      return consumer.openDiscussion(topic.id, { anchor });
-    }
-    if (!source) {
-      const api = this.app.plugins.plugins["orbit-comments"]?.api;
-      if (api?.version !== 1) throw new Error("Enable Orbit Comments to open document comments.");
-      if (typeof api.reveal === "function") return api.reveal({ topicId: topic.id, commentId: id });
-      return api.open({ topicId: topic.id, anchor });
-    }
-    await this.refresh(); const location = this.location(topic.id), root = this.journal.get("comment", topic.id);
-    const doc = this.sourceFor(root?.values || {}, topic.id);
-    if (!doc || !["attached", "detached", "ambiguous"].includes(location.status)) throw new Error("Source identity is unavailable. No other file was opened.");
-    if (digest(await this.app.vault.read(doc.file)) !== location.documentHash || !this.validDocument(doc)) throw new Error("Source changed. Refresh before opening.");
-    // Detached/ambiguous ranges open only the proven document, at the line where the passage was last seen.
-    const leaf = this.app.workspace.getLeavesOfType?.("markdown").find(leaf => leaf.view.file === doc.file) || this.app.workspace.getLeaf("tab");
-    return leaf.openFile(doc.file, { eState: { line: location.status === "attached" ? location.line : location.lastLine || 0 } });
-  }
-  dispose() {
-    if (this.disposed) return;
-    this.disposed = true; clearTimeout(this.timer);
-    for (const ref of this.refs || []) this.app.workspace.offref?.(ref);
-    for (const ref of this.fileRefs || []) this.app.vault.offref?.(ref);
-    for (const { timer } of this.hintQueue.values()) clearTimeout(timer);
-    this.hintQueue.clear(); this.confirmations.clear(); this.hints.dispose();
-    this.bindings.clear(); this.locations.clear();
-  }
-}
-
 // Heading breadcrumb from the store's source record; accepts strings or {text|heading|title}.
 const headingsOf = source => (Array.isArray(source?.headings) ? source.headings : [])
   .map(item => typeof item === "string" ? item : item?.text ?? item?.heading ?? item?.title ?? "").map(item => String(item).trim()).filter(Boolean);
-const createdAt = record => record?.history?.[0]?.at || "";
-const touchedAt = record => record?.history?.at(-1)?.at || "";
+
 // A topic's state for every kind: resolved when it has live root comments and every one of them is resolved. A
 // document thread has one root (its record, also when soft-deleted with live replies); task and decision topics have
 // one root per conversation started there. `roots` lists the live roots ({ id, owner, resolved, heads, at }) so a view
@@ -9851,30 +10233,37 @@ function topicState(kind, record, comments, { admins = [] } = {}) {
 // in charge of task and decision topics, and an admin may resolve or reopen another member's document thread
 // (`adminResolve: { allowed: true, waiting: [] }`, else null; the shape of 0.0.9, when it could wait for members'
 // builds). `adminReadiness` is accepted and ignored.
+// Records are looked up by ID once and a `path` filter applies before people and mentions are computed, so a margin
+// that asks for one note pays for that note's threads only.
 function discussionTopics({ tasks = [], decisions = [], comments = [], actor, members = [], location = () => ({ status: "detached" }), archived = () => false, admins = [] }, { member = "", text = "", path = "" } = {}) {
   const groups = new Map(), who = member === "@me" ? actor : member, admin = Array.isArray(admins) && admins.includes(actor);
+  const roots = new Map(), byId = { task: new Map(tasks.map(record => [record.id, record])), decision: new Map(decisions.map(record => [record.id, record])) };
   for (const comment of comments) {
     const topic = commentTopic(comment.values); if (!topic.id) continue;
     const key = `${topic.kind}:${topic.id}`;
     if (!groups.has(key)) groups.set(key, { ...topic, comments: [] });
     groups.get(key).comments.push(comment);
+    if (topic.kind === "document" && comment.id === topic.id && !comment.values.parentId && !roots.has(comment.id)) roots.set(comment.id, comment);
   }
-  for (const [key, group] of groups) if (archived(group.kind, group.id)) groups.delete(key);
-  const query = text.trim().toLocaleLowerCase();
-  return [...groups.values()].map(group => {
-    const record = group.kind === "document" ? comments.find(r => r.id === group.id && !r.values.parentId) : (group.kind === "task" ? tasks : decisions).find(r => r.id === group.id);
+  const query = text.trim().toLocaleLowerCase(), result = [];
+  for (const group of groups.values()) {
+    const record = group.kind === "document" ? roots.get(group.id) : byId[group.kind].get(group.id);
     const source = group.kind === "document" ? { ...location(group.id) } : record?.source || { path: record?.values.note || "" };
     const originalPath = group.kind === "document" ? record?.values.anchor?.path || "" : source.path || "";
+    if (path && (source.path || originalPath) !== path) continue;
+    if (archived(group.kind, group.id)) continue;
     // A document thread is titled by its passage as it reads now (it follows edits and re-selections).
     const title = group.kind === "document" ? (source.status === "attached" && !source.deleted && source.quote) || record?.values.anchor?.quote || originalPath : record?.values.title;
     const participants = group.kind === "decision" ? [...(record?.values.eligible || []), ...(record?.values.editors || [])]
       : record?.assignees || (record?.values.assignee ? [record.values.assignee] : []);
     // Legacy tombstones (`deleted`) are not comments: they add no author, activity or count.
-    const valid = group.comments.filter(r => !conflict(r)), live = valid.filter(r => !r.values.deleted);
+    const live = group.comments.filter(r => !conflict(r) && !r.values.deleted);
+    if (query && ![title, source.path, originalPath, ...live.map(r => r.values.text)].some(value => (value || "").toLocaleLowerCase().includes(query))) continue;
     const authors = [...new Set(live.map(r => r.values.owner).filter(Boolean))], mentioned = new Set();
     for (const comment of live) for (const login of mentions(comment.values.text || "", members)) mentioned.add(login);
     if (group.kind !== "document") for (const login of mentions([record?.values.title, record?.source?.text].filter(value => typeof value === "string").join("\n"), members)) mentioned.add(login);
     const people = new Set([record?.values.owner, ...participants, ...authors, ...mentioned].filter(Boolean));
+    if (member && !(who && (member === "@unassigned" ? !participants.length : people.has(who)))) continue;
     const ordered = [...live].sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
     const lastActivity = live.map(touchedAt).reduce((latest, at) => at > latest ? at : latest, "");
     const target = who && who !== "@unassigned" ? who : actor;
@@ -9886,12 +10275,11 @@ function discussionTopics({ tasks = [], decisions = [], comments = [], actor, me
     const kind = group.kind === "task" && ["mention", "request"].includes(record?.nativeKind) ? record.nativeKind : group.kind;
     const adminResolve = group.kind === "document" && actor && admin && record && record.values.owner !== actor
       ? { allowed: true, waiting: [] } : null;
-    return { ...group, kind, topicKind: group.kind, record, source, originalPath, path: source.path || originalPath || "", headings: headingsOf(group.kind === "document" ? null : record?.source),
+    result.push({ ...group, kind, topicKind: group.kind, record, source, originalPath, path: source.path || originalPath || "", headings: headingsOf(group.kind === "document" ? null : record?.source),
       title: title || "Unavailable topic", people: [...people], participants, authors, mentioned: [...mentioned],
-      commentCount: live.length, lastActivity, latest: ordered.at(-1) || null, relevance, relevantTo: target || "", adminResolve, ...topicState(group.kind, record, group.comments, { admins }) };
-  }).filter(group => (!path || (group.source.path || group.originalPath) === path)
-    && (!member || (who && (member === "@unassigned" ? !group.participants.length : group.people.includes(who))))
-    && (!query || [group.title, group.source.path, group.originalPath, ...group.comments.filter(r => !r.values.deleted && !conflict(r)).map(r => r.values.text)].some(value => (value || "").toLocaleLowerCase().includes(query))));
+      commentCount: live.length, lastActivity, latest: ordered.at(-1) || null, relevance, relevantTo: target || "", adminResolve, ...topicState(group.kind, record, group.comments, { admins }) });
+  }
+  return result;
 }
 // The admin role (Identity API 0.0.9, the team's maintainers; older Identity builds name none). An admin closes any task
 // or decision discussion with a closing note and changes another member's comment in everything but its words: the
@@ -9905,378 +10293,7 @@ function adminAccess(api, actor) {
   try { actor = actor === undefined ? api?.getActor?.() : actor; admin = Boolean(actor) && typeof api?.isAdmin === "function" && api.isAdmin(actor) === true; } catch { admin = false; }
   return { admin, ready: admin, waiting: [], readiness: admin ? { ready: true, waiting: [] } : null };
 }
-module.exports = { CommentsService, discussionTopics, topicState, recentDeletion, adminAccess, adminsOf, UNDO_MS };
-Object.defineProperty(module.exports, "HINTS_ROOT", { get: () => anchorHints.HINTS_ROOT, enumerable: true });
-
-},
-"orbit-collab-core/comment-reactions.js": (module, exports) => {
-"use strict";
-const { validLogin } = __orbitUse("orbit-collab-core/core.js");
-// A member has exactly one actor-owned record per comment, not a counter on it.
-function reactionSummary(records, commentId, actor) {
-  const result = { like: 0, dislike: 0, own: "neutral", excluded: 0 };
-  const groups = new Map();
-  for (const record of records) {
-    if (record.values?.commentId !== commentId) continue;
-    const owner = record.values.owner;
-    if (!validLogin(owner) || record.id !== `${commentId}--${owner}`) { result.excluded++; continue; }
-    if (!groups.has(owner)) groups.set(owner, new Map());
-    groups.get(owner).set(JSON.stringify([record.heads, record.values, record.conflicts]), record);
-  }
-  for (const [owner, versions] of groups) {
-    const record = [...versions.values()][0], value = record.values.value;
-    if (versions.size !== 1 || Object.keys(record.conflicts || {}).length || !["like", "dislike", "neutral"].includes(value)) { result.excluded++; continue; }
-    if (value !== "neutral") result[value]++;
-    if (owner === actor) result.own = value;
-  }
-  return result;
-}
-module.exports = { reactionSummary };
-
-},
-"orbit-collab-core/excerpt.js": (module, exports) => {
-"use strict";
-
-// Markdown fragments that render as they do in their note. A span of a note is widened to whole Markdown blocks (a list
-// item, a paragraph, a quote or callout, a table, a fenced code, math, HTML or %% comment block) and made self-contained:
-// the indentation that a nested item, a continuation or a quote gives its lines is removed, so a nested item never turns
-// into an indented code block, and math, code and HTML keep both delimiters. Orbit's own markers stay out.
-// Offsets and lines refer to the note text with CRLF turned into LF and without a leading BOM (`normalize`), the text
-// CodeMirror and the comment anchors use. Lines are 0-based.
-
-const TAB = 4, MAX_CHARS = 4000;
-const LIST = /^(\s*)([-*+]|\d{1,9}[.)])(?=\s|$)/;
-const FENCE = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/;
-const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
-const QUOTE = /^\s{0,3}>/;
-const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
-const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
-
-const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^﻿/, "");
-// Leading whitespace as columns: a tab moves to the next multiple of four.
-function columns(line) {
-  let width = 0;
-  for (const char of line) { if (char === " ") width++; else if (char === "\t") width += TAB - (width % TAB); else break; }
-  return width;
-}
-// Removes `count` columns of leading whitespace; a tab that spans the cut keeps its remaining columns as spaces.
-function dedentLine(line, count) {
-  let width = 0, index = 0;
-  while (index < line.length && width < count) {
-    const char = line[index];
-    if (char === " ") width++; else if (char === "\t") width += TAB - (width % TAB); else break;
-    index++;
-  }
-  return " ".repeat(Math.max(0, width - count)) + line.slice(index);
-}
-const blank = line => !line.trim();
-const mathOpens = line => /^\s*(?:>\s*)*\$\$/.test(line);
-// "$$ x $$" on one line is a whole block; "$$" or "$$ x" opens one.
-const mathClosedOnLine = line => { const body = line.replace(/^\s*(?:>\s*)*\$\$/, ""); return /\$\$\s*$/.test(body); };
-const tableStart = (lines, i) => lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && DELIMITER_ROW.test(lines[i + 1]);
-const blockStart = (lines, i) => HEADING.test(lines[i]) || QUOTE.test(lines[i]) || FENCE.test(lines[i]) || mathOpens(lines[i]) || LIST.test(lines[i]) || tableStart(lines, i);
-
-// The note as blocks: { type, start, end } with inclusive 0-based lines, in order; blank lines belong to no block.
-// Types: frontmatter, code, math, html, comment, quote, table, heading, item (a list item's own lines, not its nested
-// items), continuation (indented lines that continue the list item above after a blank line), indented (an indented
-// code block), paragraph.
-function blocks(text) {
-  const lines = normalize(text).split("\n"), result = [], n = lines.length;
-  let i = 0, lastItemIndent = -1;
-  const push = (type, start, end, extra = {}) => { result.push({ type, start, end, ...extra }); i = end + 1; };
-  if (lines[0] === "---") {
-    let j = 1; while (j < n && lines[j] !== "---" && lines[j] !== "...") j++;
-    if (j < n) push("frontmatter", 0, j);
-  }
-  while (i < n) {
-    const line = lines[i];
-    if (blank(line)) { i++; continue; }
-    const fence = FENCE.exec(line);
-    if (fence) {
-      const marker = fence[2], close = new RegExp(`^\\s*(?:>\\s*)*${marker[0] === "`" ? "`" : "~"}{${marker.length},}\\s*$`);
-      let j = i + 1; while (j < n && !close.test(lines[j])) j++;
-      push("code", i, Math.min(j, n - 1)); continue;
-    }
-    if (mathOpens(line)) {
-      if (mathClosedOnLine(line)) { push("math", i, i); continue; }
-      let j = i + 1; while (j < n && !/\$\$/.test(lines[j])) j++;
-      push("math", i, Math.min(j, n - 1)); continue;
-    }
-    if (/^\s*<!--/.test(line) && !/-->/.test(line)) { let j = i + 1; while (j < n && !/-->/.test(lines[j])) j++; push("html", i, Math.min(j, n - 1)); continue; }
-    if (/^\s*%%/.test(line) && (line.match(/%%/g) || []).length % 2 === 1) { let j = i + 1; while (j < n && !/%%/.test(lines[j])) j++; push("comment", i, Math.min(j, n - 1)); continue; }
-    if (QUOTE.test(line)) { let j = i; while (j + 1 < n && QUOTE.test(lines[j + 1])) j++; lastItemIndent = -1; push("quote", i, j); continue; }
-    if (HEADING.test(line)) { lastItemIndent = -1; push("heading", i, i); continue; }
-    if (tableStart(lines, i)) { let j = i + 1; while (j + 1 < n && !blank(lines[j + 1]) && lines[j + 1].includes("|")) j++; lastItemIndent = -1; push("table", i, j); continue; }
-    const item = LIST.exec(line);
-    if (item) {
-      const indent = columns(item[1]);
-      let j = i;
-      while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
-      lastItemIndent = indent; push("item", i, j, { indent }); continue;
-    }
-    const indent = columns(line);
-    if (lastItemIndent >= 0 && indent > lastItemIndent) {
-      let j = i; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
-      push("continuation", i, j, { indent: lastItemIndent }); continue;
-    }
-    if (indent >= TAB) { let j = i; while (j + 1 < n && (blank(lines[j + 1]) ? j + 2 < n && columns(lines[j + 2]) >= TAB : columns(lines[j + 1]) >= TAB)) j++; push("indented", i, j); continue; }
-    lastItemIndent = -1;
-    let j = i; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
-    push("paragraph", i, j);
-  }
-  return result;
-}
-
-// The lines of the blocks that meet lines `start`..`end` (inclusive); a range of blank lines widens to nothing.
-function widenLines(text, start, end = start) {
-  const list = blocks(text), from = Math.min(start, end), to = Math.max(start, end), hit = list.filter(block => block.end >= from && block.start <= to);
-  if (!hit.length) return null;
-  return { start: Math.min(...hit.map(block => block.start)), end: Math.max(...hit.map(block => block.end)), types: [...new Set(hit.map(block => block.type))] };
-}
-function lineOf(text, offset) { let line = 0; for (let index = text.indexOf("\n"); index !== -1 && index < offset; index = text.indexOf("\n", index + 1)) line++; return line; }
-function lineStart(lines, line) { let offset = 0; for (let index = 0; index < line; index++) offset += lines[index].length + 1; return offset; }
-
-// Self-contained Markdown for whole lines of a note: one quote level and the common indentation are removed, a callout
-// header becomes its bold title, Orbit markers are dropped, and an unclosed fence or $$ block is closed. Front matter
-// shows as YAML code.
-function displayLines(lines, types = []) {
-  if (types.includes("frontmatter")) return "```yaml\n" + lines.filter(line => !/^(?:---|\.\.\.)$/.test(line)).join("\n") + "\n```";
-  let out = lines.map(line => line.replace(ORBIT_MARKERS, "").replace(ORBIT_BLOCK_ID, ""));
-  if (out.filter(line => !blank(line)).every(line => QUOTE.test(line))) {
-    out = out.map(line => line.replace(/^\s{0,3}>\s?/, ""));
-    out = out.map(line => line.replace(/^\[!([\w-]+)\][+-]?\s*(.*)$/, (match, kind, title) => `**${(title || kind).trim()}**`));
-  }
-  const indent = Math.min(...out.filter(line => !blank(line)).map(columns));
-  if (Number.isFinite(indent) && indent > 0) out = out.map(line => dedentLine(line, indent));
-  return balance(out.join("\n").replace(/\s+$/, ""));
-}
-// Closes what a cut left open: a code fence, then a $$ math block outside code.
-function balance(markdown) {
-  let open = null, math = 0;
-  for (const line of markdown.split("\n")) {
-    const fence = FENCE.exec(line);
-    if (open) { if (fence && fence[2][0] === open[0] && fence[2].length >= open.length && !line.slice(fence[0].length).trim()) open = null; continue; }
-    if (fence) { open = fence[2]; continue; }
-    math += (line.replace(/\\\$/g, "").match(/\$\$/g) || []).length;
-  }
-  if (open) return `${markdown}\n${open}`;
-  return math % 2 ? `${markdown}\n$$` : markdown;
-}
-// Cuts long fragments at a line boundary and marks the cut.
-function cap(markdown, maxChars) {
-  if (markdown.length <= maxChars) return markdown;
-  const cut = markdown.lastIndexOf("\n", maxChars);
-  return `${balance(markdown.slice(0, cut > maxChars / 2 ? cut : maxChars).replace(/\s+$/, ""))}\n\n…`;
-}
-
-// The whole blocks around lines `start`..`end` of `text`, as display Markdown with their line span.
-// Returns { markdown, start, end, from, to, types } or null when the lines are blank or outside the note.
-function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
-  const source = normalize(text), lines = source.split("\n");
-  if (!Number.isInteger(start) || start < 0 || start >= lines.length) return null;
-  const span = widenLines(source, start, Math.min(Math.max(end, start), lines.length - 1));
-  if (!span) return null;
-  const markdown = cap(displayLines(lines.slice(span.start, span.end + 1), span.types), maxChars);
-  const from = lineStart(lines, span.start);
-  return markdown.trim() ? { markdown, start: span.start, end: span.end, from, to: from + lines.slice(span.start, span.end + 1).join("\n").length, types: span.types } : null;
-}
-// The same for a character range [from, to).
-function excerptRange(text, from, to = from, options) {
-  const source = normalize(text);
-  return excerptLines(source, lineOf(source, Math.max(0, from)), lineOf(source, Math.max(from, to - 1)), options);
-}
-
-// Inline constructs a selection must not cut when it is shown on its own: code spans, $…$ math, wikilinks, Markdown links
-// and highlights. Returns the [start, end) spans of `line`.
-function inlineSpans(line) {
-  const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g];
-  for (const pattern of patterns) for (const match of line.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
-  return spans;
-}
-// A quoted passage (an exact selection, as a comment anchor stores it) as display Markdown. The shown span grows only
-// to whole inline constructs at its two ends; the first line stays as it starts, later lines lose their common indentation
-// and quote markers, and a passage inside a code or math block keeps its fence or $$ delimiters.
-function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
-  const source = normalize(text), lines = source.split("\n");
-  from = Math.max(0, Math.min(from, source.length)); to = Math.max(from, Math.min(to, source.length));
-  const first = lineOf(source, from), last = lineOf(source, Math.max(from, to - 1));
-  const grow = (line, offset, side) => {
-    const base = lineStart(lines, line), column = offset - base;
-    for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) return base + (side < 0 ? start : end);
-    return offset;
-  };
-  const start = grow(first, from, -1), end = grow(last, to, 1);
-  const owner = blocks(source).find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
-  let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(line => line.replace(ORBIT_BLOCK_ID, ""));
-  if (owner?.type === "code" && owner.start < first && owner.end > last) {
-    const fence = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(fence[0].length).trim();
-    return cap(`${fence[2]}${info}\n${body.join("\n")}\n${fence[2]}`, maxChars);
-  }
-  if (owner?.type === "math" && owner.start < first && owner.end > last) return cap(`$$\n${body.join("\n").trim()}\n$$`, maxChars);
-  let rest = body.slice(1);
-  if (rest.length) {
-    if (rest.filter(line => !blank(line)).every(line => QUOTE.test(line))) rest = rest.map(line => line.replace(/^\s{0,3}>\s?/, ""));
-    const indent = Math.min(...rest.filter(line => !blank(line)).map(columns));
-    if (Number.isFinite(indent) && indent > 0) rest = rest.map(line => dedentLine(line, indent));
-  }
-  body = [body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
-  return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);
-}
-
-module.exports = { normalize, blocks, widenLines, excerptLines, excerptRange, quoteMarkdown, displayLines, balance, dedentLine, columns };
-
-},
-"orbit-collab-core/anchor-hints.js": (module, exports) => {
-"use strict";
-
-// Position hints: where a comment thread's passage is now, written by any member whose editor followed the text
-// (R4, R7). The journal anchor is owner-only (core.js projects only the owner's comment events), so another member's
-// edit could never move it; a hint can. Each thread, writer and device has one file, `<topicId>--<login>--<device>.json`,
-// so no two devices ever write the same file and Git never conflicts on it. Old builds ignore this folder. A hint is a
-// resolve basis (comment-anchor.js resolveAnchor), never a journal record, and a bad one only ever costs a fallback.
-//
-// `source` says how the place was learned: "selected" (a member chose the range by hand with the re-select tool; it
-// retires the anchor and every older hint, see resolveAnchor) outranks "mapped" (an editor followed the member's own
-// typing), which outranks "confirmed" (the thread owner's device saw the same content match twice). Builds before
-// 0.0.3 of Orbit Comments reject "selected" files and simply keep showing the earlier range. `anchorHash` binds the hint to one revision of the
-// thread's anchor, so a reattach retires every older hint whatever the writers' clocks say.
-const { safePath, digest, assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
-const { place } = __orbitUse("orbit-collab-core/store-layout.js");
-const { normalized, anchorHash } = __orbitUse("orbit-collab-core/comment-anchor.js");
-
-const HINTS_ROOT_OF = () => place("anchors");
-const HASH = /^[0-9a-f]{64}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/, DEVICE = /^[0-9a-f]{8}$/;
-const FILE = /^([0-9a-f-]{36})--([a-z0-9-]{1,39})--([0-9a-f]{8})\.json$/;
-const KEYS = "anchorHash,at,device,documentHash,documentKey,from,path,prefix,quote,schema,source,suffix,textHash,to,topicId,writer";
-const SOURCES = new Set(["selected", "mapped", "confirmed"]);
-const MAX_OFFSET = 1048576, MAX_QUOTE = 4000, CONTEXT = 64, MAX_BYTES = 16384, DAY = 864e5, READ_BATCH = 16;
-
-const hintPath = (topicId, writer, device) => `${HINTS_ROOT_OF()}/${topicId}--${writer}--${device}.json`;
-// Canonical ISO time (the journal's rule), never more than a day ahead of this device's clock.
-function canonicalTime(value, now = Date.now()) {
-  try { return typeof value === "string" && new Date(value).toISOString() === value && Date.parse(value) <= now + DAY; } catch { return false; }
-}
-// Strict: exactly these keys and types, a point (from === to, empty quote) or a range whose quote is its length.
-function validateHint(value, name = "") {
-  const fail = () => { throw new Error("Invalid comment position hint."); };
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join(",") !== KEYS) fail();
-  if (value.schema !== 1 || !UUID.test(value.topicId) || !LOGIN.test(value.writer) || !DEVICE.test(value.device) || !SOURCES.has(value.source) || !canonicalTime(value.at)) fail();
-  if (!safePath(value.path) || !(value.documentKey === "" || UUID.test(value.documentKey)) || ![value.documentHash, value.textHash, value.anchorHash].every(hash => HASH.test(hash))) fail();
-  if (!Number.isInteger(value.from) || !Number.isInteger(value.to) || value.from < 0 || value.to < value.from || value.to > MAX_OFFSET) fail();
-  if (["quote", "prefix", "suffix"].some(key => typeof value[key] !== "string" || value[key].includes("\0"))) fail();
-  if (value.quote.length > MAX_QUOTE || value.prefix.length > CONTEXT || value.suffix.length > CONTEXT || value.to - value.from !== value.quote.length) fail();
-  if (name) { const match = FILE.exec(name); if (!match || match[1] !== value.topicId || match[2] !== value.writer || match[3] !== value.device) fail(); }
-  return value;
-}
-// A hint for offsets `from`..`to` of the LF-normalized, BOM-free text of `raw`, for the thread whose anchor is `anchor`;
-// null when the note or the passage is too long to keep (such notes simply get no hints).
-function makeHint({ topicId, writer, device, source = "mapped", anchor, path, documentKey = "", raw, from, to, at = new Date().toISOString() }) {
-  const text = normalized(raw);
-  if (text.length > MAX_OFFSET || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to > text.length || to - from > MAX_QUOTE) return null;
-  try {
-    return validateHint({ schema: 1, topicId, writer, device, source, anchorHash: anchorHash(anchor), at, path, documentKey, documentHash: digest(raw), textHash: digest(text), from, to,
-      quote: text.slice(from, to), prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT) });
-  } catch { return null; }
-}
-const fileName = path => typeof path === "string" && path.startsWith(`${HINTS_ROOT_OF()}/`) ? path.slice(HINTS_ROOT_OF().length + 1) : "";
-
-// The hints of the vault, kept in memory and updated from vault events. `onChange` runs after any change.
-class AnchorHints {
-  constructor(app, { onChange = () => {} } = {}) {
-    this.app = app; this.onChange = onChange; this.byTopic = new Map(); this.loading = null; this.disposed = false;
-    // Reads of one file may finish out of order: only the newest started read may store its result.
-    this.generations = new Map();
-  }
-  get adapter() { return this.app.vault.adapter; }
-  // Hints of one thread (resolveAnchor orders them).
-  get(topicId) { return [...(this.byTopic.get(topicId)?.values() || [])]; }
-  set(name, hint) {
-    if (!this.byTopic.has(hint.topicId)) this.byTopic.set(hint.topicId, new Map());
-    const files = this.byTopic.get(hint.topicId), old = files.get(name);
-    if (old && JSON.stringify(old) === JSON.stringify(hint)) return false;
-    files.set(name, hint); return true;
-  }
-  drop(name) {
-    const match = FILE.exec(name), files = match && this.byTopic.get(match[1]);
-    if (!files?.delete(name)) return false;
-    if (!files.size) this.byTopic.delete(match[1]);
-    return true;
-  }
-  // Reads every hint once, a few files at a time; later changes arrive through `changed`.
-  load() {
-    if (!this.loading) this.loading = (async () => {
-      if (this.disposed || !await this.adapter.exists(HINTS_ROOT_OF())) return;
-      const files = ((await this.adapter.list(HINTS_ROOT_OF())).files || []).filter(path => FILE.test(fileName(path)));
-      for (let index = 0; index < files.length && !this.disposed; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
-      if (!this.disposed) this.onChange();
-    })().catch(() => { this.loading = null; });
-    return this.loading;
-  }
-  // An oversized, invalid, unreadable or orphan-named file is ignored (and forgotten if it held a hint before).
-  async read(path, notify = true) {
-    const name = fileName(path);
-    if (!FILE.test(name) || this.disposed) return;
-    const generation = (this.generations.get(name) || 0) + 1;
-    this.generations.set(name, generation);
-    let hint = null;
-    try {
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
-      if (stat && !(stat.size <= MAX_BYTES)) throw new Error("Hint too large.");
-      const raw = await this.adapter.read(path);
-      if (raw.length > MAX_BYTES) throw new Error("Hint too large.");
-      hint = validateHint(JSON.parse(raw), name);
-    } catch { hint = null; }
-    if (this.disposed || this.generations.get(name) !== generation) return;
-    const changed = hint ? this.set(name, hint) : this.drop(name);
-    if (changed && notify) this.onChange();
-  }
-  // Vault events: create, modify, delete, rename (with the old path).
-  changed(path, removed = false) {
-    const name = fileName(path);
-    if (!FILE.test(name) || this.disposed) return;
-    if (removed) { this.generations.set(name, (this.generations.get(name) || 0) + 1); if (this.drop(name)) this.onChange(); return; }
-    void this.read(path);
-  }
-  // Replaces this device's hint of a thread. The text goes to a temporary name first (`*.tmp` stays out of Git), then
-  // replaces the file in one rename, so a reader never sees half a hint.
-  async write(hint) {
-    validateHint(hint);
-    const adapter = this.adapter, path = hintPath(hint.topicId, hint.writer, hint.device), text = `${JSON.stringify(hint, null, 2)}\n`;
-    const base = adapter.getBasePath?.();
-    assertPhysicalPath(base, path);
-    if (!await adapter.exists(HINTS_ROOT_OF())) { try { await adapter.mkdir(HINTS_ROOT_OF()); } catch { /* Created meanwhile. */ } }
-    let written = false;
-    if (base) {
-      // Obsidian's adapter.rename refuses an existing target; the file system replaces it atomically (also on Windows).
-      try {
-        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/")), temporary = `${target}.tmp`;
-        await fs.promises.writeFile(temporary, text, "utf8");
-        try { await fs.promises.rename(temporary, target); written = true; }
-        finally { if (!written) await fs.promises.rm(temporary, { force: true }).catch(() => {}); }
-      } catch { written = false; }
-    }
-    if (!written) await adapter.write(path, text);
-    const name = fileName(path);
-    this.generations.set(name, (this.generations.get(name) || 0) + 1);
-    this.set(name, hint);
-    return path;
-  }
-  // Removes one of this device's own hint files (a deleted thread, or a hint for an older anchor revision).
-  async remove(topicId, writer, device) {
-    const path = hintPath(topicId, writer, device), name = fileName(path);
-    assertPhysicalPath(this.adapter.getBasePath?.(), path);
-    this.generations.set(name, (this.generations.get(name) || 0) + 1);
-    if (await this.adapter.exists(path)) await this.adapter.remove(path);
-    if (this.drop(name)) this.onChange();
-  }
-  dispose() { this.disposed = true; this.byTopic.clear(); }
-}
-module.exports = { AnchorHints, hintPath, validateHint, makeHint, canonicalTime };
-// Read at access time: the place follows the vault's store layout.
-Object.defineProperty(module.exports, "HINTS_ROOT", { get: HINTS_ROOT_OF, enumerable: true });
+module.exports = { discussionTopics, topicState, recentDeletion, adminAccess, adminsOf, UNDO_MS };
 
 },
 "orbit-collab-core/reveal.js": (module, exports) => {
@@ -10291,7 +10308,7 @@ Object.defineProperty(module.exports, "HINTS_ROOT", { get: HINTS_ROOT_OF, enumer
 // short SHA-256 digests of the text with Orbit markers removed and all whitespace runs collapsed, so indentation, trailing
 // spaces, re-wrapped markers and moves never change them, while any edit of the words does.
 const { createHash } = require("node:crypto");
-const { normalize, blocks, widenLines } = __orbitUse("orbit-collab-core/excerpt.js");
+const { normalize, lineStarts, lineAt, blocks, widenLines } = __orbitUse("orbit-collab-core/excerpt.js");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 
 const FLASH_MS = 1800, STYLE_ID = "orbit-reveal-style", FLASH = "orbit-reveal-flash";
@@ -10323,12 +10340,6 @@ function contentKeys(text, start, end = start) {
   return result;
 }
 
-const lineStarts = text => { const starts = [0]; for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; };
-function lineAt(starts, offset) {
-  let low = 0, high = starts.length - 1;
-  while (low < high) { const middle = (low + high + 1) >> 1; if (starts[middle] <= offset) low = middle; else high = middle - 1; }
-  return low;
-}
 const integer = value => Number.isSafeInteger(value) && value >= 0;
 const nearest = (hits, line) => hits.length ? hits.reduce((best, hit) => Math.abs(hit - line) < Math.abs(best - line) ? hit : best) : null;
 const sameQuote = (a, b) => a === b || normalize(a).replace(/\s+/g, " ").trim() === normalize(b).replace(/\s+/g, " ").trim();
@@ -10596,31 +10607,91 @@ async function flashPreview(view, { line, endLine }, flashMs) {
   return sections.length > 0;
 }
 
-// A leaf for the note: one that shows it already, else the most recent main-area Markdown or empty leaf unless pinned,
-// else a new tab.
+// Where a note opens (0.1.0). `newLeaf` takes a mode: falsy or "reuse" (a leaf that shows the note, else the most recent
+// main-area Markdown or empty leaf unless pinned, else a new tab), "current" (that most recent leaf even when another
+// tab shows the note; a new tab when it is pinned), true or "tab" (a new tab), "split" or "window". A leaf that shows the
+// note counts also while it is a deferred background tab that has not loaded yet; leaves in the main area come first.
+const MODES = new Set(["reuse", "current", "tab", "split", "window"]);
+function leafMode(newLeaf) { return newLeaf === true ? "tab" : MODES.has(newLeaf) ? newLeaf : "reuse"; }
 function leafFor(app, file, newLeaf) {
-  const workspace = app.workspace;
-  if (!newLeaf) {
-    const showing = workspace.getLeavesOfType?.("markdown").find(leaf => leaf.view?.file?.path === file.path);
-    if (showing) return showing;
+  const workspace = app.workspace, mode = leafMode(newLeaf);
+  if (mode === "reuse") {
+    const showing = (workspace.getLeavesOfType?.("markdown") || []).filter(leaf => {
+      if (leaf.view?.file?.path === file.path) return true;
+      try { return leaf.getViewState?.()?.state?.file === file.path; } catch { return false; }
+    });
+    const main = showing.find(leaf => leaf.getRoot?.() === workspace.rootSplit);
+    if (main || showing[0]) return main || showing[0];
+  }
+  if (mode === "reuse" || mode === "current") {
     const recent = workspace.getMostRecentLeaf?.(workspace.rootSplit) || workspace.getMostRecentLeaf?.();
     const type = recent?.view?.getViewType?.();
     const pinned = recent && (recent.pinned === true || recent.getViewState?.().pinned === true);
-    if (recent && !pinned && ["markdown", "empty"].includes(type) && recent.getRoot?.() === workspace.rootSplit) return recent;
+    if (recent && !pinned && recent.getRoot?.() === workspace.rootSplit && (mode === "current" || ["markdown", "empty"].includes(type))) return recent;
   }
-  return workspace.getLeaf("tab");
+  return workspace.getLeaf(mode === "split" || mode === "window" ? mode : "tab");
+}
+// The mode of one click: a modifier click (Cmd/Ctrl, with Alt for a split and Shift for a window: Obsidian's Keymap) or
+// a middle click opens apart whatever the setting; otherwise the member's setting ("reuse", "current" or "tab").
+function clickMode(event, setting = "reuse") {
+  if (event && event.button === 1) return "tab";
+  let mod = false;
+  try { mod = event ? require("obsidian").Keymap?.isModEvent?.(event) : false; } catch { mod = false; }
+  if (mod) return mod === true ? "tab" : MODES.has(mod) ? mod : "tab";
+  return MODES.has(setting) ? setting : "reuse";
+}
+// openPlace(app, target, { mode, event, ...options }): the one way a surface opens a place in a note by a click, in the
+// leaf that clickMode(event, mode) names; target and options as revealInNote's.
+function openPlace(app, target, { mode = "reuse", event = null, ...options } = {}) {
+  return revealInNote(app, target, { ...options, newLeaf: clickMode(event, mode) });
 }
 
-// Opens `path` and lands on the target: reuses a leaf that shows the file, else the most recent Markdown leaf unless it
-// is pinned, else a new tab. Scrolls the target into the vertical middle, flashes it, and resolves
+// Folded headings and collapsed callouts that hide lines line..endLine are opened first, so the flash can be seen.
+function unfoldEditor(cm, from, to) {
+  try {
+    const { foldedRanges, unfoldEffect } = require("@codemirror/language"), effects = [];
+    foldedRanges(cm.state).between(0, cm.state.doc.length, (start, end) => { if (start <= to && end >= from) effects.push(unfoldEffect.of({ from: start, to: end })); });
+    if (effects.length) cm.dispatch({ effects });
+  } catch { /* A host without the fold API. */ }
+  expandCallouts(cm.contentDOM, element => { try { const pos = cm.posAtDOM(element); return pos >= from - 1 && pos <= to; } catch { return false; } });
+}
+// A collapsed callout in Live Preview or Reading view: a click on its title opens it, as the member's own click would.
+function expandCallouts(root, within) {
+  for (const callout of root?.querySelectorAll?.(".callout.is-collapsed") || []) {
+    if (!within(callout)) continue;
+    try { callout.querySelector(".callout-title")?.click(); } catch { /* Decoration only. */ }
+  }
+}
+// Reading view: when the line's section is hidden (zero height) under a folded heading, the nearest folded heading above
+// it opens through its own fold toggle; a collapsed callout that holds the line opens too.
+function unfoldPreview(view, line) {
+  const sections = (view.previewMode?.renderer?.sections || []).map(section => ({ el: section?.el, span: sectionLines(section) })).filter(item => item.el && item.span);
+  const own = sections.find(item => item.span.start <= line && item.span.end >= line);
+  if (own && !own.el.offsetHeight) {
+    const folded = sections.filter(item => item.span.start < line && item.el.offsetHeight > 0 && item.el.querySelector?.(".is-collapsed .heading-collapse-indicator, .heading-collapse-indicator.is-collapsed")).at(-1);
+    try { folded?.el.querySelector(".heading-collapse-indicator")?.click(); } catch { /* Decoration only. */ }
+  }
+  if (own) expandCallouts(own.el, () => true);
+}
+const nextFrame = win => new Promise(resolve => (win?.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
+// Whether the document position is inside the editor's visible area.
+function inView(cm, pos) {
+  try { const at = cm.coordsAtPos(pos), box = cm.scrollDOM.getBoundingClientRect(); return Boolean(at) && at.top >= box.top && at.bottom <= box.bottom; } catch { return true; }
+}
+
+// Opens `path` and lands on the target in the leaf leafFor picks (`newLeaf`, above). Opens what hides the target (a
+// folded heading, a collapsed callout), scrolls it into the vertical middle, flashes it, checks one frame later that it
+// is still in view (Obsidian's own scroll to the opened line may land later) and resolves
 // { ok: true, from, to, exact, line, endLine, found } (offsets in LF-normalized text; lines 0-based; exact=false when found
-// again by content or fell back; found is "range" | "blockId" | "key" | "quote" | "line" | "heading" | "top").
-// Throws Error(user-facing message) only when the file itself is unavailable.
+// again by content or fell back; found is "range" | "blockId" | "key" | "quote" | "line" | "heading" | "top"). The leaf
+// is the result's non-enumerable `leaf`. Throws Error(user-facing message) only when the file itself is unavailable.
 async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading, flash = true } = {},
   { flashMs = FLASH_MS, newLeaf = false, focus = true } = {}) {
   const file = typeof path === "string" && path ? app.vault.getAbstractFileByPath(path) : null;
   if (!file || file.children !== undefined || typeof file.extension !== "string") throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path: path || "?" }));
-  const leaf = leafFor(app, file, newLeaf), already = leaf.view?.file?.path === file.path;
+  const leaf = leafFor(app, file, newLeaf);
+  try { await leaf.loadIfDeferred?.(); } catch { /* Opened below. */ }
+  const already = leaf.view?.file?.path === file.path;
   // Resolve against the saved text first, to open Reading view at the right line; the editor text, which may hold unsaved
   // edits, decides the final place in Source and Live Preview.
   let text;
@@ -10634,19 +10705,227 @@ async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey
   if (mode === "source" && view.editor?.cm) {
     const cm = view.editor.cm, live = normalize(cm.state.doc.toString());
     if (live !== normalize(text)) found = resolveTarget(live, target);
-    if (flash) flashEditor(cm, found, flashMs);
-    else cm.dispatch({ effects: flashKit().EditorView.scrollIntoView(Math.min(cm.state.doc.length, found.from), { y: "center" }) });
+    const span = () => { const doc = cm.state.doc, first = Math.min(doc.lines, found.line + 1), last = Math.min(doc.lines, found.endLine + 1); return [doc.line(first).from, doc.line(last).to]; };
+    try { unfoldEditor(cm, ...span()); } catch { /* Nothing folded. */ }
+    const scroll = () => cm.dispatch({ effects: flashKit().EditorView.scrollIntoView(Math.min(cm.state.doc.length, found.range ? found.from : span()[0]), { y: "center" }) });
+    if (flash) flashEditor(cm, found, flashMs); else scroll();
+    // A leaf that was just revealed or opened may not have its final size yet: one frame later, scroll again if needed.
+    await nextFrame(cm.dom?.ownerDocument?.defaultView);
+    try { if (!inView(cm, Math.min(cm.state.doc.length, found.range ? found.from : span()[0]))) scroll(); } catch { /* Destroyed editor. */ }
   } else if (mode === "preview") {
     if (already) { try { view.setEphemeralState?.({ line: found.line }); } catch { /* Scroll below. */ } }
+    try { unfoldPreview(view, found.line); } catch { /* Nothing folded. */ }
     if (flash) await flashPreview(view, found, flashMs);
     else { try { view.previewMode?.applyScroll?.(found.line); } catch { /* Opened at the line already. */ } }
   } else if (already) {
     try { view?.setEphemeralState?.({ line: found.line }); } catch { /* Unknown view: the note is open. */ }
   }
-  return { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
+  const result = { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
+  Object.defineProperty(result, "leaf", { value: leaf, enumerable: false });
+  return result;
 }
 
-module.exports = { revealInNote, flashElement, flashChanges, flashSections, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH, CHANGE, CHANGE_MS };
+module.exports = { revealInNote, openPlace, clickMode, leafFor, flashElement, flashChanges, flashSections, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH, CHANGE, CHANGE_MS };
+
+},
+"orbit-collab-core/excerpt.js": (module, exports) => {
+"use strict";
+
+// Markdown fragments that render as they do in their note. A span of a note is widened to whole Markdown blocks (a list
+// item, a paragraph, a quote or callout, a table, a fenced code, math, HTML or %% comment block) and made self-contained:
+// the indentation that a nested item, a continuation or a quote gives its lines is removed, so a nested item never turns
+// into an indented code block, and math, code and HTML keep both delimiters. Orbit's own markers stay out.
+// Offsets and lines refer to the note text with CRLF turned into LF and without a leading BOM (`normalize`), the text
+// CodeMirror and the comment anchors use. Lines are 0-based.
+
+const TAB = 4, MAX_CHARS = 4000;
+const LIST = /^(\s*)([-*+]|\d{1,9}[.)])(?=\s|$)/;
+const FENCE = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/;
+const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
+const QUOTE = /^\s{0,3}>/;
+const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
+const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
+
+const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^﻿/, "");
+// Where each line of a text starts (offsets), and the line (0-based) of an offset: shared by navigation, the activity
+// feed and Notify's excerpts.
+const lineStarts = text => { const starts = [0]; for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; };
+function lineAt(starts, offset) {
+  let low = 0, high = starts.length - 1;
+  while (low < high) { const middle = (low + high + 1) >> 1; if (starts[middle] <= offset) low = middle; else high = middle - 1; }
+  return low;
+}
+// Leading whitespace as columns: a tab moves to the next multiple of four.
+function columns(line) {
+  let width = 0;
+  for (const char of line) { if (char === " ") width++; else if (char === "\t") width += TAB - (width % TAB); else break; }
+  return width;
+}
+// Removes `count` columns of leading whitespace; a tab that spans the cut keeps its remaining columns as spaces.
+function dedentLine(line, count) {
+  let width = 0, index = 0;
+  while (index < line.length && width < count) {
+    const char = line[index];
+    if (char === " ") width++; else if (char === "\t") width += TAB - (width % TAB); else break;
+    index++;
+  }
+  return " ".repeat(Math.max(0, width - count)) + line.slice(index);
+}
+const blank = line => !line.trim();
+const mathOpens = line => /^\s*(?:>\s*)*\$\$/.test(line);
+// "$$ x $$" on one line is a whole block; "$$" or "$$ x" opens one.
+const mathClosedOnLine = line => { const body = line.replace(/^\s*(?:>\s*)*\$\$/, ""); return /\$\$\s*$/.test(body); };
+const tableStart = (lines, i) => lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && DELIMITER_ROW.test(lines[i + 1]);
+const blockStart = (lines, i) => HEADING.test(lines[i]) || QUOTE.test(lines[i]) || FENCE.test(lines[i]) || mathOpens(lines[i]) || LIST.test(lines[i]) || tableStart(lines, i);
+
+// The note as blocks: { type, start, end } with inclusive 0-based lines, in order; blank lines belong to no block.
+// Types: frontmatter, code, math, html, comment, quote, table, heading, item (a list item's own lines, not its nested
+// items), continuation (indented lines that continue the list item above after a blank line), indented (an indented
+// code block), paragraph.
+function blocks(text) {
+  const lines = normalize(text).split("\n"), result = [], n = lines.length;
+  let i = 0, lastItemIndent = -1;
+  const push = (type, start, end, extra = {}) => { result.push({ type, start, end, ...extra }); i = end + 1; };
+  if (lines[0] === "---") {
+    let j = 1; while (j < n && lines[j] !== "---" && lines[j] !== "...") j++;
+    if (j < n) push("frontmatter", 0, j);
+  }
+  while (i < n) {
+    const line = lines[i];
+    if (blank(line)) { i++; continue; }
+    const fence = FENCE.exec(line);
+    if (fence) {
+      const marker = fence[2], close = new RegExp(`^\\s*(?:>\\s*)*${marker[0] === "`" ? "`" : "~"}{${marker.length},}\\s*$`);
+      let j = i + 1; while (j < n && !close.test(lines[j])) j++;
+      push("code", i, Math.min(j, n - 1)); continue;
+    }
+    if (mathOpens(line)) {
+      if (mathClosedOnLine(line)) { push("math", i, i); continue; }
+      let j = i + 1; while (j < n && !/\$\$/.test(lines[j])) j++;
+      push("math", i, Math.min(j, n - 1)); continue;
+    }
+    if (/^\s*<!--/.test(line) && !/-->/.test(line)) { let j = i + 1; while (j < n && !/-->/.test(lines[j])) j++; push("html", i, Math.min(j, n - 1)); continue; }
+    if (/^\s*%%/.test(line) && (line.match(/%%/g) || []).length % 2 === 1) { let j = i + 1; while (j < n && !/%%/.test(lines[j])) j++; push("comment", i, Math.min(j, n - 1)); continue; }
+    if (QUOTE.test(line)) { let j = i; while (j + 1 < n && QUOTE.test(lines[j + 1])) j++; lastItemIndent = -1; push("quote", i, j); continue; }
+    if (HEADING.test(line)) { lastItemIndent = -1; push("heading", i, i); continue; }
+    if (tableStart(lines, i)) { let j = i + 1; while (j + 1 < n && !blank(lines[j + 1]) && lines[j + 1].includes("|")) j++; lastItemIndent = -1; push("table", i, j); continue; }
+    const item = LIST.exec(line);
+    if (item) {
+      const indent = columns(item[1]);
+      let j = i;
+      while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
+      lastItemIndent = indent; push("item", i, j, { indent }); continue;
+    }
+    const indent = columns(line);
+    if (lastItemIndent >= 0 && indent > lastItemIndent) {
+      let j = i; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
+      push("continuation", i, j, { indent: lastItemIndent }); continue;
+    }
+    if (indent >= TAB) { let j = i; while (j + 1 < n && (blank(lines[j + 1]) ? j + 2 < n && columns(lines[j + 2]) >= TAB : columns(lines[j + 1]) >= TAB)) j++; push("indented", i, j); continue; }
+    lastItemIndent = -1;
+    let j = i; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
+    push("paragraph", i, j);
+  }
+  return result;
+}
+
+// The lines of the blocks that meet lines `start`..`end` (inclusive); a range of blank lines widens to nothing.
+function widenLines(text, start, end = start) {
+  const list = blocks(text), from = Math.min(start, end), to = Math.max(start, end), hit = list.filter(block => block.end >= from && block.start <= to);
+  if (!hit.length) return null;
+  return { start: Math.min(...hit.map(block => block.start)), end: Math.max(...hit.map(block => block.end)), types: [...new Set(hit.map(block => block.type))] };
+}
+function lineOf(text, offset) { let line = 0; for (let index = text.indexOf("\n"); index !== -1 && index < offset; index = text.indexOf("\n", index + 1)) line++; return line; }
+function lineStart(lines, line) { let offset = 0; for (let index = 0; index < line; index++) offset += lines[index].length + 1; return offset; }
+
+// Self-contained Markdown for whole lines of a note: one quote level and the common indentation are removed, a callout
+// header becomes its bold title, Orbit markers are dropped, and an unclosed fence or $$ block is closed. Front matter
+// shows as YAML code.
+function displayLines(lines, types = []) {
+  if (types.includes("frontmatter")) return "```yaml\n" + lines.filter(line => !/^(?:---|\.\.\.)$/.test(line)).join("\n") + "\n```";
+  let out = lines.map(line => line.replace(ORBIT_MARKERS, "").replace(ORBIT_BLOCK_ID, ""));
+  if (out.filter(line => !blank(line)).every(line => QUOTE.test(line))) {
+    out = out.map(line => line.replace(/^\s{0,3}>\s?/, ""));
+    out = out.map(line => line.replace(/^\[!([\w-]+)\][+-]?\s*(.*)$/, (match, kind, title) => `**${(title || kind).trim()}**`));
+  }
+  const indent = Math.min(...out.filter(line => !blank(line)).map(columns));
+  if (Number.isFinite(indent) && indent > 0) out = out.map(line => dedentLine(line, indent));
+  return balance(out.join("\n").replace(/\s+$/, ""));
+}
+// Closes what a cut left open: a code fence, then a $$ math block outside code.
+function balance(markdown) {
+  let open = null, math = 0;
+  for (const line of markdown.split("\n")) {
+    const fence = FENCE.exec(line);
+    if (open) { if (fence && fence[2][0] === open[0] && fence[2].length >= open.length && !line.slice(fence[0].length).trim()) open = null; continue; }
+    if (fence) { open = fence[2]; continue; }
+    math += (line.replace(/\\\$/g, "").match(/\$\$/g) || []).length;
+  }
+  if (open) return `${markdown}\n${open}`;
+  return math % 2 ? `${markdown}\n$$` : markdown;
+}
+// Cuts long fragments at a line boundary and marks the cut.
+function cap(markdown, maxChars) {
+  if (markdown.length <= maxChars) return markdown;
+  const cut = markdown.lastIndexOf("\n", maxChars);
+  return `${balance(markdown.slice(0, cut > maxChars / 2 ? cut : maxChars).replace(/\s+$/, ""))}\n\n…`;
+}
+
+// The whole blocks around lines `start`..`end` of `text`, as display Markdown with their line span.
+// Returns { markdown, start, end, from, to, types } or null when the lines are blank or outside the note.
+function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
+  const source = normalize(text), lines = source.split("\n");
+  if (!Number.isInteger(start) || start < 0 || start >= lines.length) return null;
+  const span = widenLines(source, start, Math.min(Math.max(end, start), lines.length - 1));
+  if (!span) return null;
+  const markdown = cap(displayLines(lines.slice(span.start, span.end + 1), span.types), maxChars);
+  const from = lineStart(lines, span.start);
+  return markdown.trim() ? { markdown, start: span.start, end: span.end, from, to: from + lines.slice(span.start, span.end + 1).join("\n").length, types: span.types } : null;
+}
+// The same for a character range [from, to).
+function excerptRange(text, from, to = from, options) {
+  const source = normalize(text);
+  return excerptLines(source, lineOf(source, Math.max(0, from)), lineOf(source, Math.max(from, to - 1)), options);
+}
+
+// Inline constructs a selection must not cut when it is shown on its own: code spans, $…$ math, wikilinks, Markdown links
+// and highlights. Returns the [start, end) spans of `line`.
+function inlineSpans(line) {
+  const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g];
+  for (const pattern of patterns) for (const match of line.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
+  return spans;
+}
+// A quoted passage (an exact selection, as a comment anchor stores it) as display Markdown. The shown span grows only
+// to whole inline constructs at its two ends; the first line stays as it starts, later lines lose their common indentation
+// and quote markers, and a passage inside a code or math block keeps its fence or $$ delimiters.
+function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
+  const source = normalize(text), lines = source.split("\n");
+  from = Math.max(0, Math.min(from, source.length)); to = Math.max(from, Math.min(to, source.length));
+  const first = lineOf(source, from), last = lineOf(source, Math.max(from, to - 1));
+  const grow = (line, offset, side) => {
+    const base = lineStart(lines, line), column = offset - base;
+    for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) return base + (side < 0 ? start : end);
+    return offset;
+  };
+  const start = grow(first, from, -1), end = grow(last, to, 1);
+  const owner = blocks(source).find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
+  let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(line => line.replace(ORBIT_BLOCK_ID, ""));
+  if (owner?.type === "code" && owner.start < first && owner.end > last) {
+    const fence = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(fence[0].length).trim();
+    return cap(`${fence[2]}${info}\n${body.join("\n")}\n${fence[2]}`, maxChars);
+  }
+  if (owner?.type === "math" && owner.start < first && owner.end > last) return cap(`$$\n${body.join("\n").trim()}\n$$`, maxChars);
+  let rest = body.slice(1);
+  if (rest.length) {
+    if (rest.filter(line => !blank(line)).every(line => QUOTE.test(line))) rest = rest.map(line => line.replace(/^\s{0,3}>\s?/, ""));
+    const indent = Math.min(...rest.filter(line => !blank(line)).map(columns));
+    if (Number.isFinite(indent) && indent > 0) rest = rest.map(line => dedentLine(line, indent));
+  }
+  body = [body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
+  return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);
+}
+
+module.exports = { normalize, lineStarts, lineAt, blocks, widenLines, excerptLines, excerptRange, quoteMarkdown, displayLines, balance, dedentLine, columns };
 
 },
 "orbit-collab-core/comment-panel.js": (module, exports) => {
@@ -11002,12 +11281,18 @@ module.exports = { createLiveEditor, markdownEditorClass, SUBMIT_SHORTCUT, PREVI
 // Record (JSONL, schema v1):
 //   {"v":1,"ts":"2026-11-09T04:00:00.000Z","login":"yhyfhgs","device":"dd0a0f1d","plugin":"orbit-sync",
 //    "build":"0.0.9+2026.11.09-dev.4","level":"perf","event":"sync.cycle","ms":312,"data":{"phase":"merge"}}
-// Levels: error and warn are always kept; perf is kept when it took at least `slowMs` (250 ms by default) and otherwise
-// counted in the `perf.summary` record of the next flush; info stays in memory unless `keep: true`.
+// Levels: error and warn are always kept; perf is kept when it took at least `slowMs` (250 ms by default) and is among the
+// three slowest records of its event in a flush (SLOWEST), and otherwise counted in the `perf.summary` record of that
+// flush; info stays in memory unless `keep: true`.
+// The files stay bounded (fileWriter): above three quarters of a month file's size limit only errors, warnings and kept
+// info records are written, and the writing device removes its own files of months that ended over three months ago.
+// A perf record never includes time the device slept (sleepGuard).
 // Privacy: callers MUST NOT pass note text, front matter values, tokens or e-mail addresses. Vault paths, counts, timings,
 // error names, messages and stacks are allowed. Strings are cut to 300 characters (messages 500, stacks 2000).
 // Before a record is kept, the sink redacts local details that error messages and stacks carry: the vault's absolute path
 // becomes `<vault>` (configure's `base`), the home directory `~`, and anything shaped like an e-mail address `<email>`.
+// Credentials go too, which a Git error message can carry: the user part of a URL (`https://user:token@host/…`,
+// `https://token@host/…`) becomes `<credentials>`, and a GitHub token (`ghp_…`, `gho_…`, `github_pat_…`) `<token>`.
 
 const SINK_VERSION = 1;
 const LEVELS = Object.freeze(["error", "warn", "perf", "info"]);
@@ -11020,15 +11305,25 @@ const DEFAULTS = Object.freeze({
   maxPending: 1000, // records waiting for a writer; older ones are dropped first
 });
 const MAX_STRING = 300, MAX_MESSAGE = 500, MAX_STACK = 2000, MAX_DEPTH = 3, MAX_ITEMS = 20, MAX_KEYS = 30;
+// Per flush and event the slowest perf records are written, the rest only counted. A device's month file takes perf
+// records up to PERF_BYTES and everything else up to FILE_BYTES, so errors and warnings always have room; a device keeps
+// its files of the current month and the KEEP_MONTHS before it. A perf record that spans a sleep of the device (the wall
+// clock ran SLEEP_MS or more ahead of the monotonic one) is dropped.
+const SLOWEST = 3, FILE_BYTES = 4 * 1048576, PERF_BYTES = 3 * 1048576, KEEP_MONTHS = 3, SLEEP_MS = 60 * 1000;
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
 const now = () => Date.now();
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+// The user part of a URL's authority (everything between `scheme://` and `@`), and GitHub's token shapes (personal,
+// OAuth, user, server and refresh tokens, and fine-grained personal tokens), also when a cut string holds only a part.
+const URL_USER = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/gi, TOKEN = /\b(?:gh[pousr]_[A-Za-z0-9]{4,}|github_pat_[A-Za-z0-9_]{4,})/g;
 function homeDirectory() {
   try { const home = require("os").homedir(); if (typeof home === "string" && home.length > 1) return home; } catch { /* No os module. */ }
   try { const home = typeof process !== "undefined" ? process.env?.HOME || process.env?.USERPROFILE : ""; if (typeof home === "string" && home.length > 1) return home; } catch { /* No process. */ }
   return "";
 }
-// A redactor for strings: each local path (and its forward-slash form) by its placeholder, longest first, then e-mails.
+// A redactor for strings: each local path (and its forward-slash form) by its placeholder, longest first, then the
+// credentials of URLs (before e-mails, which would take `token@host` and the host with it), tokens and e-mails.
 function redactor(base, home) {
   const pairs = [];
   for (const [path, mark] of [[base, "<vault>"], [home, "~"]]) {
@@ -11040,6 +11335,8 @@ function redactor(base, home) {
   return text => {
     let out = text;
     for (const [path, mark] of pairs) if (out.includes(path)) out = out.split(path).join(mark);
+    if (out.includes("@")) out = out.replace(URL_USER, "$1<credentials>@");
+    if (out.includes("_")) out = out.replace(TOKEN, "<token>");
     return out.includes("@") ? out.replace(EMAIL, "<email>") : out;
   };
 }
@@ -11083,6 +11380,50 @@ function errorFields(error) {
   if (error.code !== undefined) fields.code = cut(String(error.code), 60);
   if (typeof error.stack === "string") fields.stack = cut(error.stack, MAX_STACK);
   return fields;
+}
+
+// The records worth writing of one flush: every record that is not a perf record, of each event the SLOWEST perf
+// records, and one `perf.summary` that also counts the perf records left out ({n, total, max, slow: how many of them
+// were at or above slowMs}). The order of the kept records stays; applying it twice changes nothing.
+function thin(records) {
+  const byEvent = new Map(), kept = new Set(), summaries = [];
+  for (const record of records) {
+    if (record?.level !== "perf") continue;
+    if (record.event === "perf.summary") { summaries.push(record); continue; }
+    if (!byEvent.has(record.event)) byEvent.set(record.event, []);
+    byEvent.get(record.event).push(record);
+  }
+  let data = null;
+  const count = (event, entry) => {
+    data ||= {};
+    const sum = data[event] || (data[event] = { n: 0, total: 0, max: 0 });
+    sum.n += Number(entry.n) || 0; sum.total += Number(entry.total) || 0; sum.max = Math.max(sum.max, Number(entry.max) || 0);
+    if (entry.slow || sum.slow) sum.slow = (sum.slow || 0) + (Number(entry.slow) || 0);
+  };
+  for (const summary of summaries) for (const [event, entry] of Object.entries(summary.data || {})) count(event, entry || {});
+  for (const [event, list] of byEvent) {
+    const slowest = [...list].sort((a, b) => (b.ms || 0) - (a.ms || 0)).slice(0, SLOWEST);
+    for (const record of slowest) kept.add(record);
+    for (const record of list) if (!kept.has(record)) count(event, { n: 1, total: record.ms || 0, max: record.ms || 0, slow: 1 });
+  }
+  const out = records.filter(record => record?.level !== "perf" || kept.has(record));
+  const from = summaries.at(-1) || records.at(-1);
+  if (data) out.push({ v: 1, ts: from.ts, login: from.login, device: from.device, plugin: "orbit", level: "perf", event: "perf.summary", data });
+  return out;
+}
+
+// Whether a perf record of `ms` milliseconds, ending now, spans a sleep of the device. Between two calls a sleep shows as
+// the wall clock running ahead of the monotonic one (performance.now stands still while macOS or Linux sleeps; where it
+// does not, as on Windows, nothing is detected). A caller that measured with the wall clock (Date.now) across the sleep
+// reports a duration at least as long as the sleep, from before it began: that record says nothing about the code.
+function sleepGuard(wallClock = now, ticks = () => (typeof performance !== "undefined" && performance.now ? performance.now() : NaN)) {
+  let wall = wallClock(), mono = ticks(), sleep = null;
+  return ms => {
+    const nextWall = wallClock(), nextMono = ticks(), gap = (nextWall - wall) - (nextMono - mono);
+    if (gap >= SLEEP_MS) sleep = { until: nextWall, ms: gap };
+    wall = nextWall; mono = nextMono;
+    return Boolean(sleep) && ms >= sleep.ms && nextWall - ms <= sleep.until - sleep.ms;
+  };
 }
 
 // The shared sink of an app, created by the first plugin that asks for it.
@@ -11176,16 +11517,18 @@ function createSink(options = {}) {
       if (flushing) return flushing;
       if (!writer || !pending.length && !summary.size && !dropped) return 0;
       flushing = (async () => {
-        const batch = pending.splice(0, settings.maxPerFlush);
-        if (pending.length) { dropped += pending.length; pending.length = 0; }
-        const time = now();
+        const time = now(), waiting = pending.splice(0);
         if (summary.size) {
           const data = {};
           for (const [event, entry] of summary) data[event] = { n: entry.n, total: Math.round(entry.total), max: Math.round(entry.max) };
           summary.clear();
-          batch.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
-            plugin: "orbit", level: "perf", event: "perf.summary", data: clean(data) });
+          waiting.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
+            plugin: "orbit", level: "perf", event: "perf.summary", data });
         }
+        // Of each event only the slowest perf records are written, so slow paths never crowd out errors.
+        const all = thin(waiting), batch = all.slice(0, settings.maxPerFlush);
+        for (const entry of batch) if (entry.event === "perf.summary") entry.data = clean(entry.data);
+        dropped += all.length - batch.length;
         if (dropped) {
           batch.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
             plugin: "orbit", level: "warn", event: "diagnostics.dropped", data: { count: dropped } });
@@ -11198,7 +11541,8 @@ function createSink(options = {}) {
         }
         let written = 0;
         for (const [month, text] of byMonth) {
-          try { await writer(month, text); written += text.split("\n").length - 1; }
+          // A writer may leave lines out (fileWriter) and then answers with the number it wrote.
+          try { const count = await writer(month, text); written += Number.isInteger(count) ? count : text.split("\n").length - 1; }
           catch (error) { remember({ v: 1, ts: iso(now()), plugin: "orbit", level: "warn", event: "diagnostics.write-failed", data: scrubDeep(errorFields(error), scrub) }); }
         }
         counts.written += written;
@@ -11222,9 +11566,10 @@ function createSink(options = {}) {
 
 // A plugin's logger. `build` is the suite build this plugin reports (Identity's `<version>+<BUILD>`, else the manifest version).
 function createLogger(app, { plugin, build } = {}) {
-  const sink = sinkOf(app), name = String(plugin || "orbit");
+  const sink = sinkOf(app), name = String(plugin || "orbit"), asleep = sleepGuard();
   sink.attach(name);
-  const push = (level, event, extra = {}) => sink.push({ plugin: name, build, level, event, ...extra });
+  // A perf record that spans a sleep of the device is not recorded at all.
+  const push = (level, event, extra = {}) => level === "perf" && asleep(Number(extra.ms) || 0) ? null : sink.push({ plugin: name, build, level, event, ...extra });
   const logger = {
     sink,
     info(event, data, { keep = false } = {}) { return push("info", event, { data, keep }); },
@@ -11260,13 +11605,52 @@ function createLogger(app, { plugin, build } = {}) {
 
 // The path of a device's diagnostics file for a month, relative to the store's log folder: diagnostics/<YYYY-MM>/<login>--<device>.jsonl.
 function diagnosticsFile(month, login, device) {
-  if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
+  if (!MONTH.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
   const who = String(login || "unknown").toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 39) || "unknown";
   const id = String(device || "device").replace(/[^A-Za-z0-9-]/g, "").slice(0, 36) || "device";
   return `diagnostics/${month}/${who}--${id}.jsonl`;
 }
 
-module.exports = { SINK_VERSION, LEVELS, DEFAULTS, sinkOf, createSink, createLogger, diagnosticsFile, errorFields, clean };
+
+// The writer that the store's owner gives the sink (`configure({write})`): it appends a flush's lines to this device's
+// file of a month and keeps the files bounded. `adapter` is the vault's adapter; `folder()` returns the store's
+// diagnostics place now; `check(path)` runs before a path is touched and throws when it must not be (the store is
+// moving, the path leaves the vault); `mkdir(path)` creates the parent folders of a new file. The writer
+// - thins the lines again (thin), for a sink that an earlier build of another plugin created and that is still in use;
+// - writes no perf line once the file has reached PERF_BYTES, and nothing above FILE_BYTES (the write then fails, as
+//   before), so errors and warnings keep their room for the rest of the month;
+// - once per month and session removes this device's own files of months before the KEEP_MONTHS that precede it.
+// It resolves with the number of lines written.
+function fileWriter({ adapter, folder, login, device, check = () => {}, mkdir = async () => {} }) {
+  let pruned = "";
+  const own = month => diagnosticsFile(month, login, device).slice("diagnostics/".length);
+  return async (month, text) => {
+    const root = folder(), path = `${root}/${own(month)}`;
+    await check(path);
+    const exists = await adapter.exists(path), size = exists && typeof adapter.stat === "function" ? Number((await adapter.stat(path))?.size) || 0 : 0;
+    if (size > FILE_BYTES) throw new Error("This month's diagnostics file is full.");
+    const parsed = [];
+    for (const line of String(text).split("\n")) { if (!line) continue; try { parsed.push(JSON.parse(line)); } catch { /* A line that is not JSON is not a record. */ } }
+    const records = thin(parsed).filter(record => size < PERF_BYTES || record.level !== "perf"), lines = records.map(record => `${JSON.stringify(record)}\n`).join("");
+    if (lines && exists) await adapter.append(path, lines);
+    else if (lines) { await mkdir(path); await adapter.write(path, lines); }
+    if (pruned !== month && typeof adapter.list === "function" && typeof adapter.remove === "function") {
+      pruned = month;
+      try {
+        const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 - KEEP_MONTHS, oldest = `${String(Math.floor(index / 12)).padStart(4, "0")}-${String(index % 12 + 1).padStart(2, "0")}`;
+        for (const sub of (await adapter.list(root)).folders || []) {
+          const name = sub.slice(sub.lastIndexOf("/") + 1), old = `${root}/${name}/${own(month).slice(month.length + 1)}`;
+          if (!MONTH.test(name) || name >= oldest) continue;
+          await check(old);
+          if (await adapter.exists(old)) await adapter.remove(old);
+        }
+      } catch { /* Old files are removed with a later month's first write. */ }
+    }
+    return records.length;
+  };
+}
+
+module.exports = { SINK_VERSION, LEVELS, DEFAULTS, sinkOf, createSink, createLogger, diagnosticsFile, errorFields, clean, thin, sleepGuard, fileWriter, FILE_BYTES, PERF_BYTES, KEEP_MONTHS };
 
 },
 "orbit-collab-core/git-history.js": (module, exports) => {
@@ -11449,12 +11833,23 @@ let gitLogger = null;
 function useGitLogger(logger) { gitLogger = logger || null; }
 class GitHistory {
   // `logger` (diagnostics.js; by default the one this bundle set with useGitLogger) times each Git command (perf
-  // "git.<command>") and records failures.
-  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576, logger = gitLogger } = {}) {
+  // "git.<command>") and records failures. `remember` (0.1.0): keep the answers of isAncestor and mergeBase for two full
+  // SHAs, which never change, for the reader's life (at most 512), so a long-lived reader plans a batch without asking again.
+  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576, logger = gitLogger, remember = false } = {}) {
     this.root = root; this.gitPath = gitPath; this.execFile = execFile; this.spawn = spawn; this.logger = logger;
     this.timeout = Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 15000;
     this.maxBlob = Number.isSafeInteger(maxBlob) && maxBlob >= 0 ? maxBlob : 1048576;
-    this.children = new Set(); this.disposed = false;
+    this.children = new Set(); this.disposed = false; this.answers = remember ? new Map() : null;
+  }
+  // A kept answer for two full SHAs, else Git's (a missing commit, HEAD or a short name always asks Git).
+  async remembered(name, a, b, ask) {
+    if (!this.answers || !SHA.test(a || "") || !SHA.test(b || "")) return ask();
+    const key = `${name}\0${a}\0${b}`;
+    if (this.answers.has(key)) return this.answers.get(key);
+    const answer = await ask();
+    if (this.answers.size >= 512) this.answers.clear();
+    this.answers.set(key, answer);
+    return answer;
   }
   ready() {
     if (this.disposed) throw disposedError();
@@ -11502,41 +11897,80 @@ class GitHistory {
     return (await this.run(["rev-parse", "--verify", "--quiet", `${revision(sha, false)}^{commit}`], { codes: [1] })).code === 0;
   }
   async isAncestor(a, b) {
-    return (await this.run(["merge-base", "--is-ancestor", revision(a), revision(b)], { codes: [1] })).code === 0;
+    return this.remembered("isAncestor", a, b, async () => (await this.run(["merge-base", "--is-ancestor", revision(a), revision(b)], { codes: [1] })).code === 0);
   }
   async mergeBase(a, b) {
-    const { code, stdout } = await this.run(["merge-base", revision(a), revision(b)], { codes: [1] });
-    const sha = code ? "" : stdout.toString("utf8").trim().split("\n")[0];
-    return SHA.test(sha) ? sha : null;
+    return this.remembered("mergeBase", a, b, async () => {
+      const { code, stdout } = await this.run(["merge-base", revision(a), revision(b)], { codes: [1] });
+      const sha = code ? "" : stdout.toString("utf8").trim().split("\n")[0];
+      return SHA.test(sha) ? sha : null;
+    });
   }
-  // details: true adds `parents` (SHAs) and `message` (the full commit message, for editing-session trailers).
-  async log(base, head, { details = false } = {}) {
+  // details: true adds `parents` (SHAs) and `message` (the full commit message, for editing-session trailers). paths
+  // (optional, 0.1.0) limits the log to commits that touch those repository paths (both names of a rename keep it paired).
+  async log(base, head, { details = false, paths: only = [] } = {}) {
     const format = details ? `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B` : `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
+    const limit = [...new Set(Array.from(only || [], repoPath))].map(path => `:(literal)${path}`);
     const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--name-status", "-z", "-M", "--no-color", "--no-show-signature",
-      format, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
+      format, `${revision(base)}..${revision(head)}`, "--", ...limit], { maxBuffer: LARGE });
     return parseLog(stdout.toString("utf8"), details);
+  }
+  // Non-merge commits that touch Markdown files, oldest first, in git.log's details shape without messages ({ sha, email,
+  // login, at, parents, message: "", paths }): those of base..head (base null for all of head's history), committed at or
+  // after `since` (ms, 0 for no limit), at most `max` of the newest. `more` says that older ones were left out (0.1.0:
+  // Notify's team activity, one read when its view opens).
+  async markdownLog({ base = null, head = "HEAD", since = 0, max = 2000 } = {}) {
+    const count = Number.isSafeInteger(max) && max > 0 ? Math.min(max, 20000) : 2000, range = base ? `${revision(base)}..${revision(head)}` : revision(head);
+    const after = Number.isSafeInteger(since) && since > 0 ? [`--since=${Math.floor(since / 1000)}`] : [];
+    const { stdout } = await this.run(["log", "--no-merges", "--name-status", "-z", "-M", "--no-color", "--no-show-signature", `-n${count + 1}`,
+      `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00`, ...after, range, "--", ":(glob,icase)**/*.md"], { maxBuffer: LARGE });
+    const commits = parseLog(stdout.toString("utf8"), true), more = commits.length > count;
+    return { commits: commits.slice(0, count).reverse(), more };
+  }
+  // Every commit of base..head, merges included, with its parents, children before parents (Git's topological order):
+  // Map(sha → [parent SHAs]). One process; callers compute reachability from it instead of asking Git per pair (0.1.0).
+  async graph(base, head) {
+    const { stdout } = await this.run(["rev-list", "--parents", "--topo-order", `${revision(base, false)}..${revision(head, false)}`, "--"], { maxBuffer: LARGE });
+    const graph = new Map();
+    for (const line of stdout.toString("utf8").split("\n")) {
+      const [sha, ...parents] = line.trim().split(" ");
+      if (SHA.test(sha || "")) graph.set(sha, parents.filter(parent => SHA.test(parent)));
+    }
+    return graph;
   }
   // Every commit reachable from HEAD that changed one path, oldest first, without following renames or simplifying
   // history: { sha, email, login, at, status } (A, M, D, R or T; "merge" for a merge whose result for that path differs
   // from every parent, i.e. a merge that wrote its own content there). Used to check who wrote a release record.
-  async pathHistory(path) {
-    const file = repoPath(path), format = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
+  async pathHistory(path) { return (await this.histories(repoPath(path))).get(path) || []; }
+  // pathHistory for every file below `folder` in one pair of walks (0.1.0: the release records are checked together):
+  // Map(path → the same list).
+  async folderHistory(folder) {
+    const spec = repoPath(folder), prefix = `${spec}/`, found = new Map();
+    for (const [path, list] of await this.histories(spec)) if (path.startsWith(prefix)) found.set(path, list);
+    return found;
+  }
+  async histories(spec) {
+    const format = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, found = new Map();
+    const add = (path, entry) => { if (!found.has(path)) found.set(path, []); found.get(path).push(entry); };
     const [plain, merges] = await Promise.all([
-      this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE }),
-      // --cc (dense combined) names the path only for merges that differ from all parents there.
-      this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE }),
+      this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${spec}`], { maxBuffer: LARGE }),
+      // --cc (dense combined) names a path only for merges that differ from all parents there.
+      this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${spec}`], { maxBuffer: LARGE }),
     ]);
-    const list = parseLog(plain.stdout.toString("utf8")).map(commit => ({ sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: commit.paths.find(entry => entry.path === file)?.status || "" }));
+    for (const commit of parseLog(plain.stdout.toString("utf8"))) {
+      for (const entry of commit.paths) add(entry.path, { sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: entry.status || "" });
+    }
     const tokens = merges.stdout.toString("utf8").split("\0");
     for (let i = 0; i < tokens.length; i++) {
       if (tokens[i].replace(/^\n+/, "") !== MARK) continue;
       const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
       if (!SHA.test(sha || "")) throw unexpected("log");
-      let changed = false;
-      while (i + 1 < tokens.length && tokens[i + 1].replace(/^\n+/, "") !== MARK) { if (tokens[i + 1].replace(/^\n+/, "") === file) changed = true; i++; }
-      if (changed) list.push({ sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, status: "merge" });
+      const changed = new Set();
+      while (i + 1 < tokens.length && tokens[i + 1].replace(/^\n+/, "") !== MARK) { const name = tokens[i + 1].replace(/^\n+/, ""); if (name) changed.add(name); i++; }
+      for (const path of changed) add(path, { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, status: "merge" });
     }
-    return list.sort((a, b) => a.at - b.at);
+    for (const list of found.values()) list.sort((a, b) => a.at - b.at);
+    return found;
   }
   // Every addition, deletion and rename of non-merge commits, oldest first in Git's topological order, with blob IDs:
   // [{ sha, email, login, at, changes: [{ status: "A"|"D"|"R", path, oldPath, oldBlob, newBlob }] }]. Rename detection
@@ -11842,9 +12276,12 @@ module.exports = { GitHistory, gitBinary, useGitLogger, watchHead, movesOf, pars
 //
 // revealChange(app, change, options?) → Promise<boolean>
 //   Opens `change.path` (reusing a leaf that shows it) and flashes the passages that base → head added or changed for a
-//   few seconds, the first one scrolled into view. Resolves false, after opening the note at `options.line` (0-based,
-//   as reveal.js counts lines; else its top), when the commits are unavailable or nothing changed; the note is opened in
-//   every case where it exists, so callers never open it again.
+//   few seconds, the first one scrolled into view. The note opens at the first passage as it reads now (head's lines
+//   mapped to the current text). Resolves false, after opening the note at `options.line` (0-based, as reveal.js counts
+//   lines; else its top), when the commits are unavailable, nothing changed or no changed line is still there; the note
+//   is opened in every case where it exists, so callers never open it again. Options (0.1.0, all optional): `path`, where
+//   the note lives now when it moved after head (Git still reads change.path); `newLeaf`, where it opens (reveal.js
+//   leafFor); `focus`; `flashMs`; `git`, a caller's long-lived GitHistory, used and left open.
 // openChanges(app, path, options?) → Promise<void>
 //   Opens the diff view of a note: its changes by editor and time, newest first, and the net diff of the selected one.
 //   `options.change` selects a change first.
@@ -11869,7 +12306,8 @@ function validChange(change) {
   return Boolean(change) && typeof change === "object" && typeof change.path === "string" && change.path.length > 0
     && (change.base === "" || SHA.test(change.base || "")) && SHA.test(change.head || "");
 }
-async function withGit(app, work) {
+async function withGit(app, work, given = null) {
+  if (given) return work(given);
   const root = app?.vault?.adapter?.getBasePath?.();
   if (typeof root !== "string" || !root) throw new Error(t("Changes need a desktop vault that is a Git repository."));
   const git = new GitHistory({ root, gitPath: await gitBinary(app) });
@@ -11914,8 +12352,9 @@ async function listChanges(app, path, { limit = LIMIT } = {}) {
   });
 }
 // Both versions of a change as LF text: { before, after, oldPath } (before is "" for a created note, after null when
-// head no longer has the note). The name at base comes from the change, else from Git's rename detection.
-async function readChange(app, change) {
+// head no longer has the note). The name at base comes from the change, else from Git's rename detection. options.git: a
+// caller's reader, left open.
+async function readChange(app, change, { git: given = null } = {}) {
   if (!validChange(change)) throw new Error(t("This change is unavailable."));
   return withGit(app, async git => {
     let oldPath = typeof change.oldPath === "string" ? change.oldPath : change.path;
@@ -11929,7 +12368,7 @@ async function readChange(app, change) {
     const before = change.base && oldPath ? blobText(blobs, `${change.base}:${oldPath}`) : "", after = blobText(blobs, `${change.head}:${change.path}`);
     if (before === null && blobs.get(`${change.base}:${oldPath}`)?.tooLarge) throw new Error(t("This note is over 1 MiB, so its changes are not shown."));
     return { before: before ?? "", after, oldPath };
-  });
+  }, given);
 }
 // The sizes of many changes in one Git read: Map(change → { added, removed }); a change whose versions cannot be read
 // (a rename not recorded in the change, a large file) is left out.
@@ -12016,35 +12455,43 @@ function markSeen(app, actor, path, at = Date.now()) {
 // ----- Highlight in the note -----
 async function revealChange(app, change, options = {}) {
   const line = Number.isSafeInteger(options?.line) && options.line >= 0 ? options.line : undefined;
+  const path = typeof options?.path === "string" && options.path ? options.path : change?.path;
+  const open = { focus: options?.focus !== false, ...(options?.newLeaf ? { newLeaf: options.newLeaf } : {}) };
+  const file = () => (path ? app?.vault?.getAbstractFileByPath?.(path) : null);
   const fallback = async () => {
-    try { if (change?.path && app.vault.getAbstractFileByPath(change.path)) await revealInNote(app, { path: change.path, line, flash: line !== undefined }); }
+    try { if (file()) await revealInNote(app, { path, line, flash: line !== undefined }, open); }
     catch { /* The note is gone; the caller says so. */ }
     return false;
   };
-  if (!validChange(change) || !app?.vault?.getAbstractFileByPath?.(change.path)) return fallback();
+  if (!validChange(change) || !file()) return fallback();
   let texts;
-  try { texts = await readChange(app, change); } catch { return fallback(); }
+  try { texts = await readChange(app, change, { git: options?.git || null }); } catch { return fallback(); }
   if (texts.after === null) return fallback();
   const diff = lineDiff(texts.before, texts.after), found = headMarks(diff);
   if (!found.lines.length && !found.marks.length && !found.gaps.length) return fallback();
-  const first = Math.min(...[...found.lines, ...found.marks.map(mark => mark.line), ...found.gaps]);
-  // Open at the first change without the ordinary flash; the change highlight follows once the view shows the note.
+  // Head's changed lines in a text as it reads now; a deletion shows where the text was (the line after it, or before it
+  // at the end), only when nothing was added.
+  const place = current => {
+    const map = lineMap(diff.b, current.split("\n")), lines = found.lines.map(item => map.get(item)).filter(Number.isInteger);
+    for (const gap of found.gaps) { const at = map.get(Math.min(gap, diff.b.length - 1)) ?? map.get(gap - 1); if (Number.isInteger(at) && !found.lines.length && !found.marks.length) lines.push(at); }
+    const marks = found.marks.map(mark => ({ ...mark, line: map.get(mark.line) })).filter(mark => Number.isInteger(mark.line));
+    return { lines, marks, first: Math.min(...lines, ...marks.map(mark => mark.line)) };
+  };
+  // The saved text decides where the note opens (before 0.1.0 it opened at head's line, which is off when the note
+  // changed above the passage); an open editor's text, which may hold unsaved edits, decides the highlight.
+  let saved;
+  try { saved = normalize(await app.vault.cachedRead(file())); } catch { saved = texts.after; }
+  let spot = place(saved);
+  if (!Number.isFinite(spot.first)) return fallback();
   let opened;
-  try { opened = await revealInNote(app, { path: change.path, line: first, flash: false }, { focus: options.focus !== false }); } catch { return fallback(); }
+  try { opened = await revealInNote(app, { path, line: spot.first, flash: false }, open); } catch { return fallback(); }
   if (!opened?.ok) return fallback();
-  const leaf = app.workspace.getLeavesOfType?.("markdown").find(item => item.view?.file?.path === change.path), view = leaf?.view, mode = view?.getMode?.();
-  let current;
-  if (mode === "source" && view.editor?.cm) current = normalize(view.editor.cm.state.doc.toString());
-  else { try { current = normalize(await app.vault.cachedRead(view?.file || app.vault.getAbstractFileByPath(change.path))); } catch { current = texts.after; } }
-  const map = lineMap(diff.b, current.split("\n"));
-  const lines = found.lines.map(item => map.get(item)).filter(Number.isInteger);
-  // A deletion shows where the text was: the line after it (or before it at the end).
-  for (const gap of found.gaps) { const at = map.get(Math.min(gap, diff.b.length - 1)) ?? map.get(gap - 1); if (Number.isInteger(at) && !found.lines.length && !found.marks.length) lines.push(at); }
-  const marks = found.marks.map(mark => ({ ...mark, line: map.get(mark.line) })).filter(mark => Number.isInteger(mark.line));
+  const view = opened.leaf?.view || app.workspace.getLeavesOfType?.("markdown").find(item => item.view?.file?.path === path)?.view, mode = view?.getMode?.();
+  if (mode === "source" && view.editor?.cm) { const live = normalize(view.editor.cm.state.doc.toString()); if (live !== saved) spot = place(live); }
   const ms = Number.isSafeInteger(options?.flashMs) ? options.flashMs : CHANGE_MS;
   try {
-    if (mode === "source" && view.editor?.cm) return flashChanges(view.editor.cm, { lines, marks }, ms) > 0;
-    if (mode === "preview") return (await flashSections(view, [...lines, ...marks.map(mark => mark.line)], ms)) > 0;
+    if (mode === "source" && view.editor?.cm) return flashChanges(view.editor.cm, { lines: spot.lines, marks: spot.marks }, ms) > 0;
+    if (mode === "preview") return (await flashSections(view, [...spot.lines, ...spot.marks.map(mark => mark.line)], ms)) > 0;
   } catch { /* The note is open; nothing to flash. */ }
   return false;
 }
@@ -12467,39 +12914,27 @@ module.exports = { diffKeys, words, wordRanges, lineDiff, MAX_EDITS };
 const { Component, setIcon } = require("obsidian");
 const { liveMarkdown } = __orbitUse("orbit-collab-core/comment-render.js");
 const { createLiveEditor, SUBMIT_SHORTCUT } = __orbitUse("orbit-collab-core/live-editor.js");
-const { renderDiscussion, relativeTime } = __orbitUse("orbit-collab-core/discussion.js");
+const { renderDiscussion, relativeTime, node, memberList, labelOf, conflicted, createdAt } = __orbitUse("orbit-collab-core/discussion.js");
 const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
 const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
 const { readingThreadsAt } = __orbitUse("orbit-comments/src/reading-selection.js");
 
 const GAP = 8, GUTTER = 16, COMPACT_BELOW = 640, MARKER = 24, ESTIMATE = 96, DRAFT = "orbit-comments-draft";
 // Folding: the hot zone along the pane's right edge and how long the pointer rests there before the rail opens, how
-// long the pointer stays away before it folds, how long after a scroll the header stays hidden, and how long the text
-// column glides (the CSS transition of --orbit-comments-glide; the place is kept a little longer).
+// long the pointer stays away before it folds, how long after a scroll the header stays hidden, and how long notes
+// slide in after the text column moved aside (the CSS animation).
 const HOT_ZONE = 40, HOT_DELAY = 150, FOLD_DELAY = 1200, SCROLL_QUIET = 600, GLIDE_MS = 220;
 // The header bar: the margin around its box that shows it, and how long it stays after the pointer left that band.
 const BAR_BAND = 20, BAR_HIDE = 350;
-const now = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
 const POST_ERRORS = ["Identity or view changed. Recapture the passage; your text is kept.", "Enter a comment first."];
 // What is still in use inside an expanded note's thread: a reply or edit composer, a delete confirmation, an armed
 // delete button or an undo row.
 const IN_USE = ".orbit-discussion-editor:not([hidden]), .orbit-discussion-edit, .orbit-discussion-confirm, .orbit-discussion-undo, .is-armed";
-const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
-const memberList = api => { try { return api?.getMembers?.() || []; } catch { return []; } };
-const createdAt = record => String(record?.history?.[0]?.at || "");
-// Aliases are user content: never pass them through t().
-const labelOf = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
 // What a note says about its passage when it is not simply attached; anyone who may edit the note can give a lost
 // thread a new passage (the re-select tool).
 const PASSAGE_STATES = Object.freeze({ deleted: "The commented text was deleted.", ambiguous: "This passage appears more than once in the document.", detached: "The commented text was changed or removed." });
 const passageState = topic => topic.record?.values.anchor?.kind !== "range" ? "" : topic.source?.status === "attached" ? (topic.source.deleted ? "deleted" : "")
   : ["ambiguous", "detached"].includes(topic.source?.status) ? topic.source.status : "";
-function node(parent, tag, className, text) {
-  const el = parent.ownerDocument.createElement(tag);
-  if (className) el.className = className;
-  if (text !== undefined) el.textContent = t(text);
-  parent.appendChild(el); return el;
-}
 // Icon-only buttons are named by aria-label, which Obsidian shows as their tooltip.
 function iconButton(parent, icon, label, callback, className = "") {
   const el = node(parent, "button", `orbit-ui-icon-btn mod-small ${className}`.trim()); el.type = "button";
@@ -12720,11 +13155,11 @@ class MarginRail {
     // Folding state: opened in place, the thread under the text cursor, timers, the last pointer position (client
     // coordinates, from pointer events) and the geometry of the last layout (with the header bar's box), so pointer checks
     // read no layout.
-    this.unfolded = false; this.cursorTopic = ""; this.openCount = 0; this.timers = { hot: null, fold: null, bar: null }; this.pointerFrame = null; this.listeners = [];
+    this.unfolded = false; this.cursorTopic = ""; this.openCount = 0; this.timers = { hot: null, fold: null, bar: null, slide: null }; this.pointerFrame = null; this.listeners = [];
     this.pointer = { x: -1, y: -1, buttons: 0, inside: false, moved: false }; this.scrolledAt = 0; this.scrollTop = 0; this.geometry = null;
-    // A glide of the text column: requested by a fold change (applied in the next write, after the reader's place was
-    // measured), then running with that place until the transition ends.
-    this.pendingGlide = null; this.glide = null; this.glideFrame = null; this.afterGlide = null;
+    // A move of the text column: requested by a fold change (applied in the next write, after the reader's place was
+    // measured), then kept for one more measure that scrolls the reader's line back where it was.
+    this.pendingGlide = null; this.glide = null; this.afterGlide = null;
     const scroller = adapter.scroller; this.doc = scroller.ownerDocument; this.win = this.doc.defaultView;
     this.owner = new Component();
     if (typeof plugin.addChild === "function") plugin.addChild(this.owner); else this.owner.load();
@@ -12922,14 +13357,15 @@ class MarginRail {
     // Markers start below the chip, or below the changes button when it stands alone.
     const markers = this.markersShown, chip = markers && !this.chip.hidden ? m.chip || 22 : markers && !this.changes.hidden ? 24 : 0;
     const left = markers ? m.width - MARKER - 4 : this.mode === "wide" ? m.contentRight + Math.min(48, Math.max(GUTTER, (m.width - m.contentRight - width) / 2)) : m.width - width - GUTTER;
-    // A fold change in reserve mode starts the glide now that the reader's place is known. Opening notes start just
-    // right of the still centered text and slide in with it. During the glide the place is kept by scrolling back by
-    // how far it moved; notes settle with their anchors each frame.
+    // A fold change in reserve mode moves the text column now that the reader's place is known, and measures again at
+    // once. The next pass scrolls the reader's line back by how far it moved, places the notes with their anchors and
+    // ends the move. Opening notes slide in from just right of where the text was.
     if (this.pendingGlide) {
       const glide = this.pendingGlide; this.pendingGlide = null;
-      if (this.mode === "reserve") this.startGlide(glide.open, m.mark, glide.open ? Math.max(0, m.contentRight + GUTTER - left) : 0);
-    } else if (Math.abs(m.drift) >= 0.5) this.adapter.scroller.scrollTop += m.drift;
-    if (this.glide?.last) this.endGlide();
+      if (this.mode === "reserve") { this.startGlide(glide.open, m.mark, glide.open ? Math.max(0, m.contentRight + GUTTER - left) : 0); return true; }
+    }
+    const ending = Boolean(this.glide);
+    if (ending && Math.abs(m.drift) >= 0.5) this.adapter.scroller.scrollTop += m.drift;
     const railLeft = Math.max(0, Math.round(left)), railWidth = markers ? MARKER : width;
     this.el.style.left = `${railLeft}px`; this.el.style.width = `${railWidth}px`;
     // The folded chip sits where the text starts; markers stack below it. The changes button sits left of the chip.
@@ -12967,6 +13403,7 @@ class MarginRail {
     this.geometry = { ...m.box, railLeft, railWidth, scrollLeft: m.scrollLeft, inset: m.inset, headerHeight: m.headerHeight,
       bar: { left: clientX(barLeft), right: clientX(barRight), top: m.box.capTop, bottom: m.box.capTop + m.headerHeight * m.box.sy } };
     if (this.draft?.wantsFocus && tops.has(DRAFT)) { const draft = this.draft; draft.wantsFocus = false; this.defer(() => { if (this.draft === draft) draft.editor.focus(); }); }
+    if (ending) this.endGlide();
     return false;
   }
   setMode(mode, key, width) {
@@ -13001,38 +13438,29 @@ class MarginRail {
     const token = this.instantToken = {};
     if (instant) this.win?.requestAnimationFrame?.(() => { if (this.instantToken === token) root.classList.remove("orbit-comments-glide-instant"); });
   }
-  // Opening or folding in reserve mode: the text column glides (CSS) and, frame by frame, the rail measures how far
-  // the reader's line moved and scrolls it back. Automatic folding and opening wait until the glide ends.
+  // Opening or folding in reserve mode: the text column moves at once (one layout, instead of one per frame of an
+  // animation) and the rail's next measure scrolls the reader's line back. Reading bars hide until it is done.
   startGlide(open, mark, slide = 0) {
-    this.glideTo(open ? 1 : 0);
-    if (this.glideFrame !== null) this.win?.cancelAnimationFrame?.(this.glideFrame);
+    this.glideTo(open ? 1 : 0, { instant: true });
     if (!this.glide) this.plugin.pauseMarks = (this.plugin.pauseMarks || 0) + 1;
-    this.glide = { mark, until: now() + GLIDE_MS + 60, last: false };
-    // Notes ride the same animated value as the text (CSS), starting `slide` px to the right; meanwhile they follow
-    // their anchors frame by frame (`is-gliding` turns off their own top transition, which would trail the text).
+    this.glide = { mark };
+    // `is-gliding` turns off the notes' own top transition, which would trail the text.
     this.el.classList.add("is-gliding");
-    this.el.classList.toggle("is-sliding", open && slide > 0); this.el.style.setProperty("--orbit-comments-slide", `${Math.round(slide)}px`);
+    this.clear("slide");
+    this.el.classList.toggle("is-sliding", open && slide > 0);
+    if (open && slide > 0) this.el.style.setProperty("--orbit-comments-slide", `${Math.round(slide)}px`); else this.el.style.removeProperty("--orbit-comments-slide");
     if (mark) this.adapter.holdAnchor?.(true);
-    // One measure per frame; the last one ends the glide in write(), or the next frame does when that measure ended early.
-    const tick = () => {
-      this.glideFrame = null;
-      if (!this.alive || !this.glide) return;
-      if (this.glide.last) { this.endGlide(); return; }
-      if (now() >= this.glide.until) this.glide.last = true;
-      this.glideFrame = this.win.requestAnimationFrame(tick);
-      this.schedule();
-    };
-    if (this.win?.requestAnimationFrame) this.glideFrame = this.win.requestAnimationFrame(tick); else this.endGlide();
   }
   endGlide() {
-    if (this.glideFrame !== null) this.win?.cancelAnimationFrame?.(this.glideFrame);
+    if (!this.glide) return;
     const after = this.afterGlide; this.afterGlide = null;
-    this.glideFrame = null; this.glide = null; this.adapter.holdAnchor?.(false); this.el.classList.remove("is-sliding", "is-gliding");
+    this.glide = null; this.adapter.holdAnchor?.(false); this.el.classList.remove("is-gliding");
+    // The notes' slide-in animation keeps its start offset until it ran.
+    this.timers.slide = this.later(GLIDE_MS, () => { this.timers.slide = null; this.el.classList.remove("is-sliding"); this.el.style.removeProperty("--orbit-comments-slide"); });
     // Reading underlines were paused while the text moved (they follow client rectangles): draw them once now.
     this.plugin.pauseMarks = Math.max(0, (this.plugin.pauseMarks || 0) - 1);
     if (!this.plugin.pauseMarks) for (const redraw of this.plugin.readingRefresh || []) redraw();
-    // The thread an opening activated expands now (its discussion is heavy to build while the text moves); the pointer
-    // may have moved meanwhile: open, fold or show the header.
+    // The thread an opening activated expands now; the pointer may have moved meanwhile: open, fold or show the header.
     this.defer(() => { after?.(); this.track(); });
   }
   // The line to keep while the text rewraps: the activated thread's anchor when it is on screen, else the adapter's
@@ -13214,7 +13642,7 @@ class MarginRail {
     for (const [other, entry] of this.cards) if (other !== id) entry.expand(false);
     this.activeId = id;
     for (const entry of this.cards.values()) entry.el.classList.toggle("is-active", entry.id === id);
-    // While the text column glides, the thread expands once it has arrived (building a discussion mid-glide stalls it).
+    // While the text column moves, the thread expands once it has arrived (building a discussion mid-move stalls it).
     const expand = () => { if (this.alive && this.activeId === id && this.cards.get(id) === card) { card.expand(true, { focus }); this.place(); } };
     if (this.pendingGlide || this.glide) { this.afterGlide = expand; this.place(); } else expand();
     return true;
@@ -13308,7 +13736,6 @@ class MarginRail {
     if (this.syncFrame !== null) this.win?.cancelAnimationFrame?.(this.syncFrame);
     if (this.frame !== null) this.win?.cancelAnimationFrame?.(this.frame);
     if (this.pointerFrame !== null) this.win?.cancelAnimationFrame?.(this.pointerFrame);
-    if (this.glideFrame !== null) this.win?.cancelAnimationFrame?.(this.glideFrame);
     if (this.glide) { this.glide = null; this.adapter.holdAnchor?.(false); this.plugin.pauseMarks = Math.max(0, (this.plugin.pauseMarks || 0) - 1); }
     this.afterGlide = null;
     for (const name of Object.keys(this.timers)) this.clear(name);
@@ -13442,10 +13869,10 @@ function readingRail(plugin, markdownView, scroller) {
       }
       return tops;
     },
-    // One read-then-write pass per frame; a changed geometry is measured again in the same frame.
+    // One read-then-write pass per frame; a changed geometry (a mode change, a moved text column) is measured once more.
     request(rail) {
       if (rail.frame !== null || !rail.win?.requestAnimationFrame) return;
-      rail.frame = rail.win.requestAnimationFrame(() => { rail.frame = null; for (let i = 0; i < 4 && rail.write(rail.read()); i++); });
+      rail.frame = rail.win.requestAnimationFrame(() => { rail.frame = null; for (let i = 0; i < 3 && rail.write(rail.read()); i++); });
     },
     highlight: id => {
       for (const line of scroller.ownerDocument.body?.querySelectorAll?.(".orbit-comment-reading-line") || []) line.classList.toggle("is-hovered", Boolean(id) && (line.dataset.orbitTopics || "").split(" ").includes(id));
@@ -13483,7 +13910,7 @@ module.exports = { layoutNotes, pickThread, MarginRail, editorRail, readingRail,
 "orbit-comments/src/reading-selection.js": (module, exports) => {
 "use strict";
 const { normalized } = __orbitUse("orbit-collab-core/comment-anchor.js");
-const { exactSectionMap, stackedRanges, attachedRanges, documentAnchors } = __orbitUse("orbit-collab-core/comment-ranges.js");
+const { exactSectionMap, stackedRanges, attachedRanges, documentAnchors, documentOf, lineStarts } = __orbitUse("orbit-collab-core/comment-ranges.js");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 function textNodes(container) {
   const doc = container.ownerDocument, walker = doc.createTreeWalker(container, 4), nodes = [];
@@ -13506,68 +13933,152 @@ function domRange(doc, nodes, from, to) {
   }
   return start && end ? range : null;
 }
-function trackReadingSelection(container, plugin, path, info, owner, expectedFile = null) {
-  const doc = container.ownerDocument, win = doc.defaultView, toolbar = plugin.toolbar(doc), source = {};
-  const overlay = doc.createElement("div"); overlay.className = "orbit-comment-reading-marks"; overlay.setAttribute("aria-hidden", "true"); doc.body.appendChild(overlay);
-  let alive = true, frame = null;
-  function context() {
-    const api = plugin.provider(), snapshot = plugin.sourceSnapshots.get(path);
-    if (!alive || !container.isConnected || !snapshot || (expectedFile && snapshot.file !== expectedFile) || !api?.comments.documents().some(d => d.path === path && d.documentHash === snapshot.hash)) return null;
-    const nodes = textNodes(container), rendered = nodes.map(n => n.textContent).join("");
-    const mapping = exactSectionMap(snapshot.text, { ...info, text: normalized(info.text) }, rendered);
-    return { api, snapshot, nodes, mapping };
+// A rendered section's text nodes and its exact place in the saved note ({ from, length }, or null when the rendered
+// text differs from its source). Kept per section while the note's snapshot and the section's DOM stay the same.
+const mappings = new WeakMap();
+function sectionMap(entry, snapshot, fresh = false) {
+  const cached = fresh ? null : mappings.get(entry);
+  if (cached && cached.snapshot === snapshot && cached.text === snapshot.text && cached.source === entry.info.text && cached.nodes.every(node => node.isConnected !== false)) return cached;
+  const nodes = textNodes(entry.el), result = { snapshot, text: snapshot.text, source: entry.info.text, nodes,
+    mapping: exactSectionMap(snapshot.text, { ...entry.info, text: normalized(entry.info.text) }, nodes.map(node => node.textContent).join("")) };
+  mappings.set(entry, result);
+  return result;
+}
+
+// One controller per window: every rendered section of a commentable note in that window registers with it, so a
+// selection change, a scroll or a resize runs one handler instead of one per section. It shows the selection toolbar for
+// exactly mapped sections and draws the authors' bars under commented passages in one overlay. The drawing side (the
+// overlay, scroll and resize listeners and one ResizeObserver) exists only while a registered note has threads, and a
+// frame draws only the sections in view.
+class ReadingMarks {
+  constructor(plugin, doc) {
+    this.plugin = plugin; this.doc = doc; this.win = doc.defaultView; this.entries = new Set(); this.source = {};
+    this.frame = null; this.overlay = null; this.drawing = null; this.alive = true;
+    this.toolbar = plugin.toolbar(doc);
+    const select = () => this.select();
+    this.listeners = [];
+    for (const event of ["selectionchange", "pointerup", "mouseup", "keyup"]) this.listen(doc, event, select);
+    this.redraw = () => { if (this.frame === null && this.alive && this.win?.requestAnimationFrame) this.frame = this.win.requestAnimationFrame(() => this.draw()); };
+    this.refs = ["orbit-comments:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-collab:changed"].map(event => plugin.app.workspace.on(event, () => { this.select(); this.redraw(); }));
+    plugin.readingRefresh ||= new Set(); plugin.readingRefresh.add(this.redraw);
   }
-  function select() {
-    const selection = doc.getSelection?.();
-    if (!selection?.rangeCount || selection.isCollapsed || !container.contains(selection.anchorNode) || !container.contains(selection.focusNode)) {
-      if (doc.activeElement !== toolbar.control || toolbar.snapshot?.source !== source) toolbar.hide(source);
-      return;
-    }
-    const range = selection.getRangeAt(0).cloneRange(), ctx = context();
+  listen(target, event, callback, capture) { target?.addEventListener?.(event, callback, capture); this.listeners.push(() => target?.removeEventListener?.(event, callback, capture)); }
+  add(entry) { this.entries.add(entry); this.drawing?.observer?.observe(entry.el); this.redraw(); }
+  remove(entry) {
+    if (!this.entries.delete(entry)) return;
+    try { this.drawing?.observer?.unobserve(entry.el); } catch { /* Disconnected. */ }
+    if (!this.entries.size) this.dispose(); else this.redraw();
+  }
+  // The registered section that holds a whole selection, if any.
+  entryAt(selection) {
+    for (const entry of this.entries) if (entry.el.contains(selection.anchorNode) && entry.el.contains(selection.focusNode)) return entry;
+    return null;
+  }
+  context(entry, fresh = false) {
+    const api = this.plugin.provider(), snapshot = this.plugin.sourceSnapshots.get(entry.path);
+    if (!this.alive || !entry.el.isConnected || !snapshot || (entry.file && snapshot.file !== entry.file) || documentOf(api?.comments, entry.path)?.documentHash !== snapshot.hash) return null;
+    return { api, snapshot, ...sectionMap(entry, snapshot, fresh) };
+  }
+  select() {
+    const doc = this.doc, toolbar = this.toolbar, source = this.source, selection = doc.getSelection?.();
+    const entry = selection?.rangeCount && !selection.isCollapsed ? this.entryAt(selection) : null;
+    if (!entry) { if (doc.activeElement !== toolbar.control || toolbar.snapshot?.source !== source) toolbar.hide(source); return; }
+    // The section's text is read again for a selection: it may have changed since the last frame.
+    const range = selection.getRangeAt(0).cloneRange(), ctx = this.context(entry, true);
     if (!ctx) { toolbar.hide(source); return; }
     const from = offsetOf(ctx.nodes, range.startContainer, range.startOffset), to = offsetOf(ctx.nodes, range.endContainer, range.endOffset);
     const valid = selection.rangeCount === 1 && ctx.mapping && from !== null && to !== null && to > from;
-    const anchor = () => alive && container.isConnected ? range.getBoundingClientRect() : null;
+    const anchor = () => this.alive && entry.el.isConnected ? range.getBoundingClientRect() : null;
     anchor.ownerDocument = doc;
-    toolbar.show({ source, path, anchor, refused: !valid, activate: () => { void plugin.run(async () => {
+    toolbar.show({ source, path: entry.path, anchor, refused: !valid, activate: () => { void this.plugin.run(async () => {
       if (!valid) throw new Error(t("This rendered selection cannot be mapped exactly. Select it in source mode instead."));
-      const current = context();
+      const current = this.context(entry, true);
       if (!current || current.snapshot !== ctx.snapshot || !current.mapping) throw new Error(t("Source or identity changed. Capture the passage again."));
-      await plugin.captureReading(path, ctx.snapshot, from + ctx.mapping.from, to + ctx.mapping.from, anchor, container);
+      await this.plugin.captureReading(entry.path, ctx.snapshot, from + ctx.mapping.from, to + ctx.mapping.from, anchor, entry.el);
     }); } });
   }
-  function draw() {
+  // The drawing side follows whether any registered note has threads.
+  setDrawing(on) {
+    if (Boolean(this.drawing) === on) return;
+    if (!on) {
+      for (const off of this.drawing.listeners) off();
+      this.drawing.observer?.disconnect(); this.overlay?.remove(); this.overlay = null; this.drawing = null;
+      return;
+    }
+    const overlay = this.overlay = this.doc.createElement("div");
+    overlay.className = "orbit-comment-reading-marks"; overlay.setAttribute("aria-hidden", "true"); this.doc.body.appendChild(overlay);
+    const listeners = [], listen = (target, event, capture) => { target?.addEventListener?.(event, this.redraw, capture); listeners.push(() => target?.removeEventListener?.(event, this.redraw, capture)); };
+    listen(this.doc, "scroll", true); listen(this.win, "resize");
+    const observer = this.win?.ResizeObserver ? new this.win.ResizeObserver(this.redraw) : null;
+    for (const entry of this.entries) observer?.observe(entry.el);
+    this.drawing = { listeners, observer };
+  }
+  draw() {
+    this.frame = null;
+    if (!this.alive) return;
+    const plugin = this.plugin, api = plugin.provider();
+    // While Identity reports a passing problem the bars stay as they are.
+    if (api?.comments && typeof api.comments.healthy === "function" && !api.comments.healthy()) return;
     // While a margin glides the text column, the bars hide (they follow client rectangles); the margin redraws them.
-    frame = null; overlay.hidden = Boolean(plugin.pauseMarks); if (overlay.hidden) return;
-    overlay.replaceChildren(); const ctx = context(); if (!ctx?.mapping) return;
-    const segments = stackedRanges(attachedRanges(ctx.api, path, ctx.snapshot.hash), ctx.snapshot.text.length), occupied = [];
-    for (const segment of segments) {
-      const from = Math.max(0, segment.from - ctx.mapping.from), to = Math.min(ctx.mapping.length, segment.to - ctx.mapping.from);
-      if (to <= from) continue;
-      const range = domRange(doc, ctx.nodes, from, to); if (!range) continue;
-      for (const rect of range.getClientRects()) for (const mark of segment.marks) {
-        if (!rect.width || rect.bottom < 0 || rect.top > win.innerHeight) continue;
-        let top = rect.bottom + mark.lane * 3;
-        // Wrapping can bring disjoint source segments to one visual row. Never
-        // paint over an existing author's bar even in that case.
-        while (occupied.some(r => Math.abs(r.top - top) < 3 && r.left < rect.right && r.right > rect.left)) top += 3;
-        occupied.push({ left: rect.left, right: rect.right, top });
-        const line = doc.createElement("span"); line.className = "orbit-comment-reading-line"; line.dataset.orbitTopics = mark.topicId;
-        // Bars redrawn (scroll, resize) while a thread is being shown keep its flash.
-        if (plugin.flashing?.id === mark.topicId && Date.now() < plugin.flashing.until) line.classList.add("is-flash");
-        Object.assign(line.style, { left: `${rect.left}px`, top: `${top}px`, width: `${rect.width}px`, backgroundColor: `hsl(${mark.hue} 65% 50%)` }); overlay.appendChild(line);
+    if (this.overlay) this.overlay.hidden = Boolean(plugin.pauseMarks);
+    if (plugin.pauseMarks) return;
+    // Reads first (ranges per note, then the rectangles of the sections in view), writes last.
+    const byPath = new Map(), lines = [], occupied = [], height = this.win?.innerHeight || 0;
+    for (const entry of this.entries) {
+      if (!byPath.has(entry.path)) {
+        const snapshot = plugin.sourceSnapshots.get(entry.path), hash = snapshot && documentOf(api?.comments, entry.path)?.documentHash === snapshot.hash ? snapshot.hash : null;
+        byPath.set(entry.path, hash ? stackedRanges(attachedRanges(api, entry.path, hash), snapshot.text.length) : []);
+      }
+      const segments = byPath.get(entry.path);
+      if (!segments.length || !entry.el.isConnected) continue;
+      const box = entry.el.getBoundingClientRect?.();
+      if (box && (box.bottom < 0 || box.top > height)) continue;
+      const ctx = this.context(entry);
+      if (!ctx?.mapping) continue;
+      for (const segment of segments) {
+        const from = Math.max(0, segment.from - ctx.mapping.from), to = Math.min(ctx.mapping.length, segment.to - ctx.mapping.from);
+        if (to <= from) continue;
+        const range = domRange(this.doc, ctx.nodes, from, to); if (!range) continue;
+        for (const rect of range.getClientRects()) for (const mark of segment.marks) {
+          if (!rect.width || rect.bottom < 0 || rect.top > height) continue;
+          let top = rect.bottom + mark.lane * 3;
+          // Wrapping can bring disjoint source segments to one visual row. Never paint over an existing author's bar.
+          while (occupied.some(r => Math.abs(r.top - top) < 3 && r.left < rect.right && r.right > rect.left)) top += 3;
+          occupied.push({ left: rect.left, right: rect.right, top });
+          lines.push({ topicId: mark.topicId, left: rect.left, top, width: rect.width, hue: mark.hue });
+        }
       }
     }
+    this.setDrawing([...byPath.values()].some(segments => segments.length));
+    if (!this.overlay) return;
+    this.overlay.replaceChildren(...lines.map(spec => {
+      const line = this.doc.createElement("span"); line.className = "orbit-comment-reading-line"; line.dataset.orbitTopics = spec.topicId;
+      // Bars redrawn (scroll, resize) while a thread is being shown keep its flash.
+      if (plugin.flashing?.id === spec.topicId && Date.now() < plugin.flashing.until) line.classList.add("is-flash");
+      Object.assign(line.style, { left: `${spec.left}px`, top: `${spec.top}px`, width: `${spec.width}px`, backgroundColor: `hsl(${spec.hue} 65% 50%)` });
+      return line;
+    }));
   }
-  function redraw() { if (frame === null && alive) frame = win.requestAnimationFrame(draw); }
-  const refs = [], listeners = [];
-  const listen = (target, event, callback, capture) => { target.addEventListener(event, callback, capture); listeners.push(() => target.removeEventListener(event, callback, capture)); };
-  for (const event of ["selectionchange", "pointerup", "mouseup", "keyup"]) listen(doc, event, select);
-  listen(doc, "scroll", redraw, true); listen(win, "resize", redraw);
-  for (const event of ["orbit-comments:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-collab:changed"]) refs.push(plugin.app.workspace.on(event, () => { select(); redraw(); }));
-  plugin.readingRefresh ||= new Set(); plugin.readingRefresh.add(redraw);
-  const resize = win.ResizeObserver ? new win.ResizeObserver(redraw) : null; resize?.observe(container); redraw();
-  owner.register(() => { alive = false; plugin.readingRefresh.delete(redraw); if (frame !== null) win.cancelAnimationFrame(frame); resize?.disconnect(); for (const off of listeners) off(); for (const ref of refs) plugin.app.workspace.offref(ref); overlay.remove(); toolbar.hide(source); });
+  dispose() {
+    if (!this.alive) return;
+    this.alive = false;
+    if (this.frame !== null) this.win?.cancelAnimationFrame?.(this.frame);
+    this.setDrawing(false);
+    for (const off of this.listeners) off();
+    for (const ref of this.refs) this.plugin.app.workspace.offref(ref);
+    this.plugin.readingRefresh?.delete(this.redraw); this.toolbar.hide(this.source);
+    if (this.plugin.readingMarks?.get(this.doc) === this) this.plugin.readingMarks.delete(this.doc);
+  }
+}
+// Registers a rendered section with its window's controller until `owner` unloads.
+function trackReadingSelection(container, plugin, path, info, owner, expectedFile = null) {
+  const doc = container.ownerDocument;
+  plugin.readingMarks ||= new Map();
+  let marks = plugin.readingMarks.get(doc);
+  if (!marks?.alive) { marks = new ReadingMarks(plugin, doc); plugin.readingMarks.set(doc, marks); }
+  const entry = { el: container, path, info, file: expectedFile };
+  marks.add(entry);
+  owner.register(() => marks.remove(entry));
 }
 // Underlined threads under a Reading caret, or meeting a selection, as [{id, from, to}] in source offsets. Uses the
 // same exact section mapping as the underlines: a section whose rendered text differs from its source never answers.
@@ -13575,7 +14086,7 @@ function readingThreadsAt(plugin, path, range) {
   const api = plugin.provider?.(), snapshot = plugin.sourceSnapshots?.get(path);
   const entry = api && snapshot && range ? [...(plugin.readingSections?.get(path) || [])].find(item => item.el.contains(range.startContainer)) : null;
   if (!entry) return [];
-  const nodes = textNodes(entry.el), mapping = exactSectionMap(snapshot.text, { ...entry.info, text: normalized(entry.info.text) }, nodes.map(text => text.textContent).join(""));
+  const { nodes, mapping } = sectionMap(entry, snapshot);
   const start = mapping ? offsetOf(nodes, range.startContainer, range.startOffset) : null;
   if (start === null) return [];
   const inside = !range.collapsed && entry.el.contains(range.endContainer) ? offsetOf(nodes, range.endContainer, range.endOffset) : null;
@@ -13585,22 +14096,23 @@ function readingThreadsAt(plugin, path, range) {
     .filter(anchor => anchor.status === "attached" && !anchor.resolved && anchor.owners.length && (from === to ? anchor.from <= from && from <= anchor.to : anchor.from < to && from < anchor.to))
     .map(anchor => ({ id: anchor.topicId, from: anchor.from, to: anchor.to }));
 }
-const lineCache = new WeakMap();
-function lineStarts(snapshot) {
-  let starts = lineCache.get(snapshot);
-  if (!starts) { starts = [0]; for (let at = snapshot.text.indexOf("\n"); at !== -1; at = snapshot.text.indexOf("\n", at + 1)) starts.push(at + 1); lineCache.set(snapshot, starts); }
-  return starts;
-}
 // Client top of source offset `from` inside a rendered section, or null unless the section's whole rendered
-// text equals its saved source lines: the same strict rule as Reading capture, never a phrase search.
+// text equals its saved source lines: the same strict rule as Reading capture, never a phrase search. The comparison and
+// the section's text nodes are kept per section and snapshot, so the margin's layout passes only measure.
+const tops = new WeakMap();
 function sectionTop(container, info, snapshot, from) {
-  const starts = lineStarts(snapshot);
+  const starts = lineStarts(snapshot.text);
   if (!Number.isInteger(from) || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd) || info.lineStart < 0 || info.lineEnd < info.lineStart || info.lineEnd >= starts.length) return null;
   const start = starts[info.lineStart], end = info.lineEnd + 1 < starts.length ? starts[info.lineEnd + 1] - 1 : snapshot.text.length;
   if (from < start || from >= end) return null;
-  const nodes = textNodes(container), rendered = nodes.map(node => node.textContent).join("");
-  if (rendered.length !== end - start || snapshot.text.slice(start, end) !== rendered) return null;
-  const rect = domRange(container.ownerDocument, nodes, from - start, from - start + 1)?.getClientRects?.()[0];
+  let cached = tops.get(container);
+  if (!cached || cached.snapshot !== snapshot || cached.start !== start || cached.end !== end || !cached.nodes.every(node => node.isConnected !== false)) {
+    const nodes = textNodes(container), rendered = nodes.map(node => node.textContent).join("");
+    cached = { snapshot, start, end, nodes, exact: rendered.length === end - start && snapshot.text.slice(start, end) === rendered };
+    tops.set(container, cached);
+  }
+  if (!cached.exact) return null;
+  const rect = domRange(container.ownerDocument, cached.nodes, from - start, from - start + 1)?.getClientRects?.()[0];
   return rect && Number.isFinite(rect.top) ? rect.top : null;
 }
 module.exports = { trackReadingSelection, readingThreadsAt, textNodes, offsetOf, domRange, sectionTop };
@@ -13638,21 +14150,39 @@ function underlineStyle(marks) {
   return `background-image:${marks.map(m => `linear-gradient(hsl(${m.hue} 65% 50%),hsl(${m.hue} 65% 50%))`).join(",")};background-size:${marks.map(() => "100% 2px").join(",")};background-position:${marks.map(m => `left bottom ${m.lane * 3}px`).join(",")};background-repeat:no-repeat;padding-bottom:${depth * 3}px;line-height:calc(1.5em + ${depth * 3}px)`;
 }
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
+// The service's facts about one note ({ path, documentHash, documentKey }) or null: one lookup where the service offers
+// it, else a scan of documents() (older services and test hosts).
+function documentOf(comments, path) {
+  if (!comments || typeof path !== "string" || !path) return null;
+  if (typeof comments.document === "function") return comments.document(path);
+  return comments.documents?.().find(doc => doc.path === path) || null;
+}
 // Distinct live authors of every conflict-free document thread: one underline lane each. Resolved
-// threads keep an entry without owners, so a margin card can still show them.
+// threads keep an entry without owners, so a margin card can still show them. Computed once per journal revision
+// (Identity's journalRevision): editors and Reading views ask on every refresh.
+const owned = new WeakMap();
 function threadOwners(api) {
+  let revision = null;
+  try { revision = typeof api?.journalRevision === "function" ? api.journalRevision() : null; } catch { revision = null; }
+  const cached = api && typeof api === "object" ? owned.get(api) : null;
+  if (revision !== null && revision !== undefined && cached?.revision === revision) return cached.result;
   const comments = api?.list?.("comment") || [], result = new Map();
   for (const root of comments) if (root.values.documentId === root.id && !root.values.parentId && !conflicted(root)) result.set(root.id, { resolved: Boolean(root.values.resolved), owners: new Set() });
   for (const record of comments) { const entry = result.get(record.values.documentId); if (entry && !entry.resolved && !record.values.deleted && !conflicted(record)) entry.owners.add(record.values.owner); }
-  return new Map([...result].map(([id, entry]) => [id, { resolved: entry.resolved, owners: [...entry.owners] }]));
+  const final = new Map([...result].map(([id, entry]) => [id, { resolved: entry.resolved, owners: [...entry.owners] }]));
+  if (revision !== null && revision !== undefined && api && typeof api === "object") owned.set(api, { revision, result: final });
+  return final;
 }
 // Display anchors of the threads on `path` at `rawHash` (offsets BOM-stripped, LF): `attached` with offsets (`exact`
 // when a stored basis matched this very text; `deleted` for the place of a deleted passage, from === to), `ambiguous`
 // or `detached` without offsets, or `pending` while the service rechecks a changed source. An editor that followed the
 // text keeps its own mapped range for anything not exact (editor-extension.js). Capture and writes never use these.
+// Only the threads the service bound to `path` are looked at when it can name them (topicsOn).
 function documentAnchors(api, path, rawHash) {
-  if (!api?.comments?.documents().some(doc => doc.path === path && doc.documentHash === rawHash)) return [];
-  return [...threadOwners(api)].flatMap(([topicId, { resolved, owners }]) => {
+  if (documentOf(api?.comments, path)?.documentHash !== rawHash) return [];
+  const owners = threadOwners(api), ids = typeof api.comments.topicsOn === "function" ? api.comments.topicsOn(path) : null;
+  const threads = ids ? ids.filter(id => owners.has(id)).map(id => [id, owners.get(id)]) : [...owners];
+  return threads.flatMap(([topicId, { resolved, owners }]) => {
     const location = api.comments.location(topicId);
     if (location.path !== path) return [];
     if (location.status === "pending") return [{ topicId, status: "pending", from: null, to: null, exact: false, deleted: false, resolved, owners }];
@@ -13667,24 +14197,30 @@ function attachedRanges(api, path, rawHash) {
   return documentAnchors(api, path, rawHash).filter(anchor => anchor.status === "attached" && !anchor.resolved && anchor.to > anchor.from)
     .flatMap(anchor => anchor.owners.map(owner => ({ id: `${anchor.topicId}:${owner}`, topicId: anchor.topicId, owner, from: anchor.from, to: anchor.to })));
 }
+// Offsets where each line of `text` starts. Every section of one note asks for the same text, so the last answer is kept.
+let starts = { text: null, list: [0] };
+function lineStarts(text) {
+  if (starts.text !== text) { const list = [0]; for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) list.push(at + 1); starts = { text, list }; }
+  return starts.list;
+}
 // Strict mapping: a rendered section's complete text must equal its source.
 // Markdown transforms (links, emphasis, math, embeds, hidden syntax) refuse the
 // selection; we never search for the selected phrase elsewhere in the document.
 function exactSectionMap(source, info, rendered) {
   if (source !== info.text || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd)) return null;
-  const lines = source.split("\n");
-  if (info.lineStart < 0 || info.lineEnd < info.lineStart || info.lineEnd >= lines.length) return null;
-  const section = lines.slice(info.lineStart, info.lineEnd + 1).join("\n");
-  if (section !== rendered) return null;
-  return { from: lines.slice(0, info.lineStart).reduce((n, line) => n + line.length + 1, 0), length: rendered.length };
+  const list = lineStarts(source);
+  if (info.lineStart < 0 || info.lineEnd < info.lineStart || info.lineEnd >= list.length) return null;
+  const from = list[info.lineStart], end = info.lineEnd + 1 < list.length ? list[info.lineEnd + 1] - 1 : source.length;
+  if (end - from !== rendered.length || source.slice(from, end) !== rendered) return null;
+  return { from, length: rendered.length };
 }
-module.exports = { stackedRanges, underlineStyle, attachedRanges, documentAnchors, threadOwners, exactSectionMap };
+module.exports = { stackedRanges, underlineStyle, attachedRanges, documentAnchors, threadOwners, exactSectionMap, documentOf, lineStarts };
 
 },
 "orbit-comments/src/editor-extension.js": (module, exports) => {
 "use strict";
-const { normalized } = __orbitUse("orbit-collab-core/comment-anchor.js");
-const { stackedRanges, documentAnchors, threadOwners, underlineStyle } = __orbitUse("orbit-collab-core/comment-ranges.js");
+const { normalized, commonPrefix, commonSuffix } = __orbitUse("orbit-collab-core/comment-anchor.js");
+const { stackedRanges, documentAnchors, threadOwners, underlineStyle, documentOf } = __orbitUse("orbit-collab-core/comment-ranges.js");
 const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
 const { editorRail, pickThread } = __orbitUse("orbit-comments/src/margin.js");
 // A replacement this much larger than the range, or inserting this much more, is a rewrite of the surrounding text (a
@@ -13693,29 +14229,35 @@ const SLACK = 64, GROWTH = 400, CONTEXT = 16, MIN_CONTEXT = 4;
 // Transactions that are the member's own typing in this editor (not a reload from disk or another plugin's edit).
 const USER_EVENTS = ["input", "delete", "undo", "redo", "move", "paste", "drop"];
 const localEdit = transactions => (transactions || []).some(tr => typeof tr.isUserEvent === "function" && USER_EVENTS.some(event => tr.isUserEvent(event)));
-function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
-function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
 // Follows one display range through a CodeMirror change set (R4). Typing inside extends it and typing at its edges
 // does not, except right after the range took inserted text (`grow`): then typing on at its end extends it, so a
 // retyped passage stays underlined. A change that replaces the whole range gives the range the inserted text; deleting
 // it leaves a point that remembers the deleted text, and inserting that text again (undo) restores exactly that range.
 // `mapped` marks a range this editor followed through the member's own edits (`local`); only such a range is ever kept
-// over the service's result and written as a hint. A reload from disk never counts as followed.
+// over the service's result and written as a hint. A reload from disk or another member's synced edit never counts as
+// followed, and a range followed before stops counting once such an edit reaches it.
 function mapRange(range, changes, before = null, after = null, local = true) {
-  const point = range.from === range.to;
+  const point = range.from === range.to, all = [];
   let whole = null, atEnd = true;
   changes.iterChanges((fromA, toA, fromB, toB) => {
-    if (!whole && (point ? fromA <= range.from && range.from <= toA : fromA <= range.from && toA >= range.to && toA > fromA)) whole = { fromA, toA, fromB, toB };
+    const change = { fromA, toA, fromB, toB };
+    all.push(change);
+    if (!whole && (point ? fromA <= range.from && range.from <= toA : fromA <= range.from && toA >= range.to && toA > fromA)) whole = change;
     if (toA !== range.to || fromA < range.from) atEnd = false;
   });
-  const mapped = Boolean(range.mapped) || local;
+  const mapped = local;
   if (whole) {
     const length = range.to - range.from, inserted = whole.toB - whole.fromB;
     const insertedText = after && inserted ? after.sliceString(whole.fromB, whole.toB) : "";
-    // The deleted passage comes back (undo, or the same paragraph pasted again): exactly its text, not the whole insert.
-    if (point && range.quote && insertedText) {
-      const at = insertedText.indexOf(range.quote);
-      if (at !== -1) return { from: whole.fromB + at, to: whole.fromB + at + range.quote.length, mapped, grow: false };
+    // The deleted passage comes back (undo, the same paragraph pasted again, or a drag that moved it in one transaction):
+    // exactly its text, not the whole insert. A drag-move deletes it in one change and inserts it in another.
+    const moving = point ? range.quote || "" : length >= 8 && before ? before.sliceString(range.from, range.to) : "";
+    if (moving && after && !(insertedText && !point && insertedText.includes(moving))) {
+      for (const change of [whole, ...all.filter(item => item !== whole)]) {
+        const text = change.toB > change.fromB ? (change === whole ? insertedText : after.sliceString(change.fromB, change.toB)) : "";
+        const at = text.indexOf(moving);
+        if (at !== -1 && text.indexOf(moving, at + 1) === -1) return { from: change.fromB + at, to: change.fromB + at + moving.length, mapped, grow: false };
+      }
     }
     if (whole.toA - whole.fromA <= length + SLACK && inserted <= 4 * length + GROWTH) {
       const quote = !inserted ? (point ? range.quote || "" : before ? before.sliceString(range.from, range.to) : "") : undefined;
@@ -13763,7 +14305,13 @@ function createCommentsExtension(plugin) {
   }
   const refresh = StateEffect.define(), hover = StateEffect.define(), flash = StateEffect.define();
   const instances = new Set();
-  plugin.refreshCommentEditors = () => { for (const instance of instances) instance.send(refresh.of(null)); };
+  // Refreshes the note editors that show `paths` (every one without it); composers inside discussions are never notes.
+  plugin.refreshCommentEditors = paths => {
+    for (const instance of instances) {
+      if (instance.view.dom.closest?.(".orbit-live-editor") || (paths && instance.ctx && !paths.has(instance.ctx.path))) continue;
+      instance.send(refresh.of(null));
+    }
+  };
   // "Show in the document": center the thread's passage and flash it once in every editor that shows it.
   plugin.flashCommentEditors = topicId => { for (const instance of instances) instance.flash(topicId); };
   // A thread's range was changed by hand: every editor drops the range it followed for it and shows the service's.
@@ -13783,11 +14331,14 @@ function createCommentsExtension(plugin) {
       if (this.view.dom.closest?.(".orbit-live-editor")) return null;
       const source = plugin.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).find(source => source.contentEl?.contains(this.view.dom));
       const path = source?.file?.path, api = plugin.provider();
-      if (!source || !api?.comments.documents().some(doc => doc.path === path)) return null;
+      // While Identity reports a passing problem, the note keeps its context, ranges and margin.
+      if (source && this.ctx?.source === source && this.ctx.file === source.file && this.unhealthy(api)) return this.ctx;
+      if (!source || !documentOf(api?.comments, path)) return null;
       // Only a leaf's own editor gets a margin: not embeds, hover popovers or Canvas nodes.
       const main = source.editor?.cm ? source.editor.cm === this.view : !this.view.dom.closest?.(".markdown-embed, .hover-popover, .canvas-node");
       return { source, path, api, file: source.file, main };
     }
+    unhealthy(api) { return Boolean(api?.comments) && typeof api.comments.healthy === "function" && !api.comments.healthy(); }
     // The cached context holds while the leaf keeps its file; keystrokes never rescan the document list.
     current() {
       const context = this.ctx;
@@ -13795,13 +14346,19 @@ function createCommentsExtension(plugin) {
       return this.ctx;
     }
     // The editor text equals the saved snapshot: offsets are proven. Null while text is unsaved.
+    // The answer is kept per (immutable) document and snapshot, so repeated refreshes compare the text once.
     validated(context) {
       const snapshot = context && plugin.sourceSnapshots.get(context.path), doc = this.view.state.doc;
       if (!snapshot || snapshot.file !== context.file) return null;
-      // Compare lengths first (a BOM adds one), so a keystroke does not compare whole notes.
-      if (Number.isInteger(doc.length) && doc.length !== snapshot.text.length && doc.length !== snapshot.text.length + 1) return null;
-      const text = doc.toString();
-      return snapshot.text === normalized(text) ? { snapshot, shift: text.startsWith("\uFEFF") ? 1 : 0 } : null;
+      if (this.proof?.doc === doc && this.proof.snapshot === snapshot && this.proof.text === snapshot.text) return this.proof.result;
+      // Compare lengths first (a BOM adds one), so a mismatch never compares whole notes.
+      let result = null;
+      if (!Number.isInteger(doc.length) || doc.length === snapshot.text.length || doc.length === snapshot.text.length + 1) {
+        const text = doc.toString();
+        result = snapshot.text === normalized(text) ? { snapshot, shift: text.startsWith("\uFEFF") ? 1 : 0 } : null;
+      }
+      this.proof = { doc, snapshot, text: snapshot.text, result };
+      return result;
     }
     // The editor text equals the saved file. An exact service result wins. Otherwise a range this editor followed
     // through the member's own edits stays (and becomes a shared hint, so Reading view, other members and reloads
@@ -13813,7 +14370,9 @@ function createCommentsExtension(plugin) {
         const id = anchor.topicId, held = this.anchors.get(id);
         owners.set(id, anchor.owners);
         const service = anchor.status === "attached" ? { from: anchor.from + shift, to: anchor.to + shift } : null;
-        const keep = held?.mapped && !held.loose && held.from >= shift && !anchor.resolved && (typeof comments.canHint !== "function" || comments.canHint(id));
+        // A followed point (the passage was cut) gives way to the passage found whole: it moved, it was not deleted.
+        const moved = held && held.from === held.to && service && service.to > service.from;
+        const keep = held?.mapped && !held.loose && !moved && held.from >= shift && !anchor.resolved && (typeof comments.canHint !== "function" || comments.canHint(id));
         if (anchor.status === "attached" && anchor.exact) next.set(id, service);
         else if (keep) {
           next.set(id, held);
@@ -13843,18 +14402,18 @@ function createCommentsExtension(plugin) {
     refresh() {
       const context = this.ctx = this.context();
       if (!context) { this.anchors = new Map(); this.owners = new Map(); }
+      else if (this.unhealthy(context.api)) { /* Ranges keep following edits until Identity is healthy again. */ }
       else {
         const valid = this.validated(context);
         if (valid) this.prove(context, valid); else this.reown(context.api);
       }
       this.syncRail(context); this.decorate(); this.selection();
     }
-    // A keystroke: anchors were mapped already; recompute only when the text matches the saved snapshot again.
+    // A keystroke: anchors were mapped already. The text is proven against the saved file only after a save (the
+    // refresh that follows it), never per keystroke.
     edited() {
       const before = this.ctx, context = this.current();
       if (context !== before) { this.refresh(); return; }
-      const valid = this.validated(context);
-      if (valid) this.prove(context, valid);
       this.decorate(); this.selection();
     }
     decorate() {
@@ -13925,14 +14484,16 @@ function createCommentsExtension(plugin) {
       const token = this.selectionToken = {}, context = this.current(), selection = this.view.state.selection;
       const toolbar = plugin.toolbar(this.view.dom.ownerDocument);
       if (!context || selection.ranges.length !== 1 || selection.main.empty || (!this.view.hasFocus && this.view.dom.ownerDocument.activeElement !== toolbar.control)) { toolbar.hide(this); return; }
-      const { from, to } = selection.main, raw = this.view.state.doc.toString();
+      // The document is immutable: the selection's text is the same while the state keeps this document object, so a
+      // scroll or a held selection never turns the note into a string again.
+      const { from, to } = selection.main, doc = this.view.state.doc;
       const file = context.source.file, path = context.path;
       // CM positions are LF-normalized; stripping a leading BOM shifts offsets.
-      const shift = raw.startsWith("\uFEFF") ? 1 : 0;
+      const shift = (typeof doc.sliceString === "function" ? doc.sliceString(0, 1) : doc.toString().slice(0, 1)) === "\uFEFF" ? 1 : 0;
       if (from < shift) { toolbar.hide(this); return; }
       let measuredRect = null, publishingMeasure = false;
       const anchor = () => {
-        if (!this.alive || context.source.file !== file || file.path !== path || this.view.state.doc.toString() !== raw) return null;
+        if (!this.alive || context.source.file !== file || file.path !== path || this.view.state.doc !== doc) return null;
         // CM forbids coordsAtPos during requestMeasure's write phase. Reuse the
         // read-phase geometry while publishing; later scroll placement can read.
         if (publishingMeasure) return measuredRect;
@@ -13944,7 +14505,7 @@ function createCommentsExtension(plugin) {
         if (!this.alive || this.selectionToken !== token) return;
         if (!rect) { toolbar.hide(this); return; }
         measuredRect = rect; publishingMeasure = true;
-        try { toolbar.show({ source: this, path, anchor, activate: () => { void plugin.run(() => plugin.captureOffsets(context.source, raw, from - shift, to - shift, anchor, { file, path })); } }); }
+        try { toolbar.show({ source: this, path, anchor, activate: () => { void plugin.run(() => plugin.captureOffsets(context.source, doc.toString(), from - shift, to - shift, anchor, { file, path })); } }); }
         finally { publishingMeasure = false; }
       } });
     }
@@ -14022,12 +14583,25 @@ class SelectionToolbar {
     this.control.addEventListener("mousedown", event => event.preventDefault());
     this.control.addEventListener("click", () => this.activate());
     this.control.addEventListener("keydown", event => { if (event.key === "Escape") { this.hide(); } });
-    const reposition = () => this.place();
+    // Scrolling moves the pill at most once per frame, and only while it shows.
+    const win = doc.defaultView;
+    let frame = null;
+    const reposition = () => {
+      if (!this.snapshot || frame !== null) return;
+      if (typeof win?.requestAnimationFrame !== "function") { this.place(); return; }
+      frame = win.requestAnimationFrame(() => { frame = null; this.place(); });
+    };
     // A context menu opened over the selection takes over: the pill steps aside instead of covering the menu's items.
     const menu = () => { this.snapshot = null; this.control.hidden = true; this.extra.hidden = true; };
-    doc.addEventListener?.("scroll", reposition, true); doc.defaultView?.addEventListener("resize", reposition); doc.addEventListener?.("contextmenu", menu, true);
-    owner.register(() => { this.disposed = true; this.control.remove(); this.extra.remove(); doc.removeEventListener?.("scroll", reposition, true); doc.defaultView?.removeEventListener("resize", reposition); doc.removeEventListener?.("contextmenu", menu, true); this.snapshot = null; });
+    doc.addEventListener?.("scroll", reposition, true); win?.addEventListener("resize", reposition); doc.addEventListener?.("contextmenu", menu, true);
+    this.release = () => {
+      if (frame !== null) win?.cancelAnimationFrame?.(frame);
+      this.control.remove(); this.extra.remove(); doc.removeEventListener?.("scroll", reposition, true); win?.removeEventListener("resize", reposition); doc.removeEventListener?.("contextmenu", menu, true); this.snapshot = null;
+    };
+    owner.register(() => this.dispose());
   }
+  // Removes the pill and its listeners: on unload, or when its window (a popout) closes.
+  dispose() { if (this.disposed) return; this.disposed = true; this.release(); }
   show(snapshot) {
     if (this.disposed) return;
     this.snapshot = snapshot; this.control.hidden = false;
@@ -14060,6 +14634,1334 @@ class SelectionToolbar {
   hide(source) { if (source && this.snapshot?.source !== source) return; this.snapshot = null; this.extraAction = null; this.control.hidden = true; this.extra.hidden = true; }
 }
 module.exports = { SelectionToolbar };
+
+},
+"orbit-collab-core/comments.js": (module, exports) => {
+"use strict";
+
+const { newId, validateFields, validLogin } = __orbitUse("orbit-collab-core/core.js");
+const { digest, archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { canEdit, assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
+const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash, canonical } = __orbitUse("orbit-collab-core/comment-anchor.js");
+const anchorHints = __orbitUse("orbit-collab-core/anchor-hints.js");
+const { AnchorHints, makeHint } = anchorHints;
+const { quoteMarkdown } = __orbitUse("orbit-collab-core/excerpt.js");
+const { reactionSummary } = __orbitUse("orbit-collab-core/comment-reactions.js");
+const { place } = __orbitUse("orbit-collab-core/store-layout.js");
+const { deviceIdOf } = __orbitUse("orbit-collab-core/account-state.js");
+const { createLogger } = __orbitUse("orbit-collab-core/diagnostics.js");
+const topics = __orbitUse("orbit-collab-core/comment-topics.js");
+const { discussionTopics, recentDeletion, adminAccess, adminsOf, UNDO_MS } = topics;
+const clone = value => JSON.parse(JSON.stringify(value));
+const conflict = record => Object.keys(record?.conflicts || {}).length > 0;
+const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+const heads = (actual, expected) => Array.isArray(expected) && equal([...(actual || [])].sort(), [...expected].sort());
+const reviewedOptions = options => ({ ...options, ...Object.fromEntries(["expectedHeads", "expectedTopicHeads", "expectedParentHeads"].filter(key => Array.isArray(options[key])).map(key => [key, [...options[key]]])) });
+// What a thread may still change while its document is deleted, detached or ambiguous: its state, never its words,
+// replies or range (those need the located page).
+const LIFECYCLE_FIELDS = Object.freeze(["resolved", "deleted"]);
+// Position hints: an editor's mapped range is written ~2 s after it settles, at most once per thread every 10 s; a strong
+// content match the owner's device saw on two refreshes is written too, re-checked after CONFIRM_MS, unless another
+// device wrote a hint for the thread within QUIET_MS (its editor may have followed the text; that hint is on its way).
+const HINT_DELAY = 2000, HINT_INTERVAL = 10000, CONFIRM_MS = 5000, QUIET_MS = 600000, DEVICE_KEY = "orbit-comments-device";
+// A hint of a device that no device record names is removed only once it is this old: a device of a build before this
+// rule writes under a random ID that no record names, and its fresh hints must stay.
+const RETIRED_MS = 30 * 864e5, DAY = 864e5;
+// Device records are `<login>--<device UUID>.json`; a hint names a device by the first 8 hex digits of that UUID.
+const DEVICE_RECORD = /^([a-z0-9-]{1,39})--([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/;
+const published = cached => { const { anchor, key, ...result } = cached; return clone(result); };
+
+// One journal; this service owns only disposable source bindings/resolution caches.
+// A document topic UUID is its first comment ID, never a path-derived ID.
+class CommentsService {
+  constructor(plugin) {
+    this.version = 1; this.plugin = plugin; this.app = plugin.app;
+    this.bindings = new Map(); this.locations = new Map(); this.disposed = false;
+    // Shared position hints (anchor-hints.js), queued hint writes, the owner's fuzzy results awaiting confirmation,
+    // and the last line where each thread was attached (a detached thread opens there).
+    this.hints = new AnchorHints(this.app, { onChange: () => this.schedule() });
+    this.hintQueue = new Map(); this.hintWritten = new Map(); this.confirmations = new Map(); this.lastLines = new Map();
+    // When this device last changed each thread's range by hand: hints queued before it are of the old passage.
+    this.chosen = new Map();
+    // Comment IDs whose state change (LIFECYCLE_FIELDS) is being written without a located document (journalSource).
+    this.lifecycleWrites = new Map();
+    // The threads each note holds (topicsOn), and a counter that moves whenever a thread's resolved place changes.
+    this.pathTopics = new Map(); this.locationsVersion = 0;
+  }
+  get workspace() { return this.plugin.workspaceService; }
+  get journal() { return this.plugin.journal; }
+  // Comments and reactions listed once per journal revision: refreshes, margins, bubbles and reaction counts all read
+  // this instead of copying the journal per thread or per row. Callers must not modify the records.
+  index() {
+    let revision = null;
+    try { revision = typeof this.journal.revision === "function" ? this.journal.revision() : null; } catch { revision = null; }
+    if (revision !== null && this.listing?.revision === revision) return this.listing;
+    const comments = this.journal.list("comment"), reactions = this.journal.list("reaction"), records = new Map(), reactionsOf = new Map(), roots = [];
+    for (const record of comments) {
+      records.set(record.id, record);
+      if (record.values.documentId === record.id && !record.values.parentId && !conflict(record)) roots.push(record);
+    }
+    for (const record of reactions) {
+      const id = record.values?.commentId;
+      if (reactionsOf.has(id)) reactionsOf.get(id).push(record); else reactionsOf.set(id, [record]);
+    }
+    // Changes only when a comment or a reaction changes (the journal revision also moves for tasks and decisions).
+    const signature = [...comments, ...reactions].map(record => `${record.id}:${(record.heads || []).join(",")}`).join("|");
+    return (this.listing = { revision, signature, comments, reactions, records, reactionsOf, roots });
+  }
+  // Reads a note through Obsidian's cache (the vault's own copy of the file while it is unchanged on disk).
+  read(file) { const vault = this.app.vault; return typeof vault.cachedRead === "function" ? vault.cachedRead(file) : vault.read(file); }
+  log() { return (this.logger ||= createLogger(this.app, { plugin: "orbit-comments" })); }
+  // Orbit Comments registers this service with Identity, which can replace it while the host stays loaded:
+  // start once, never after dispose, and release the listeners on dispose (the host also drops them on unload).
+  start() {
+    if (this.started || this.disposed) return;
+    this.started = true;
+    // Moves (Identity's PathMoves) let threads of a renamed or moved note find it again, also after a reload.
+    this.refs = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-moves:changed", "orbit-identity:lifecycle"].map(event => this.app.workspace.on(event, () => this.schedule()));
+    // Hints arrive from other members through Git as file changes in their own folder.
+    const vault = this.app.vault;
+    if (typeof vault?.on === "function") {
+      this.fileRefs = [
+        vault.on("create", file => this.hints.changed(file?.path)), vault.on("modify", file => this.hints.changed(file?.path)),
+        vault.on("delete", file => this.hints.changed(file?.path, true)),
+        vault.on("rename", (file, oldPath) => { this.hints.changed(oldPath, true); this.hints.changed(file?.path); }),
+      ];
+      for (const ref of this.fileRefs) this.plugin.registerEvent(ref);
+    }
+    for (const ref of this.refs) this.plugin.registerEvent(ref);
+    void this.hints.load();
+    this.schedule();
+  }
+  schedule() {
+    if (this.disposed) return;
+    clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(() => {}); }, 150);
+  }
+  // Identity's document moves (path-moves.js): where the note a thread was captured in lives now, or null.
+  // A page that Git's moves do not reach but the document lifecycle does (a page whose orbit_document_id lives on at
+  // another path) is followed too.
+  movedPath(path) {
+    try {
+      const moves = this.plugin.moves || this.plugin.api?.moves; const found = typeof moves?.resolve === "function" ? moves.resolve(path) : null;
+      if (typeof found === "string" && found) return found;
+      const status = this.lifecycleStatus(path);
+      return status?.state === "moved" && typeof status.path === "string" && status.path !== path ? status.path : null;
+    } catch { return null; }
+  }
+  // Identity's document lifecycle (document-lifecycle.js): { state, path, from, at, by, commit } or null without one.
+  lifecycleStatus(path) {
+    try {
+      const lifecycle = this.plugin.lifecycle || this.plugin.api?.documentLifecycle;
+      const status = typeof path === "string" && path && typeof lifecycle?.status === "function" ? lifecycle.status(path) : null;
+      return status && typeof status.state === "string" ? status : null;
+    } catch { return null; }
+  }
+  // The deletion of a detached thread's document: { path, at, by, commit } when the page it was bound to (or captured
+  // in) was deleted on the shared branch and no move explains it, else null.
+  documentDeleted(id, anchor = this.journal.get("comment", id)?.values.anchor) {
+    if (!anchor?.path) return null;
+    for (const path of [...new Set([this.bindings.get(id)?.path, anchor.path].filter(Boolean))]) {
+      const status = this.lifecycleStatus(path);
+      if (status?.state === "deleted") return { path: status.path || path, at: status.at ?? null, by: status.by || null, commit: status.commit || null };
+    }
+    return null;
+  }
+  // The service's facts about one note ({ path, documentHash, documentKey }), or null: documents() for a single path.
+  document(path) {
+    const doc = typeof path === "string" && this.healthy() ? this.workspace.documents.get(path) : null;
+    return doc && this.validDocument(doc) ? { path: doc.source.path, documentHash: doc.source.documentHash, documentKey: doc.documentKey } : null;
+  }
+  // The document threads the last refresh bound to note `path` (attached, lost or still being checked).
+  topicsOn(path) { return [...(this.pathTopics.get(path) || [])]; }
+  healthy() { return !this.disposed && !this.plugin.disposed && !this.workspace.scopeError && !this.workspace.diagnostics.length && !this.journal.errors().length && this.plugin.settingsTrusted !== false; }
+  locate(id, anchor) {
+    if (!this.healthy() || !anchor) return { status: "detached" };
+    const signature = JSON.stringify(anchor), binding = this.bindings.get(id);
+    const docs = [...this.workspace.documents.values()];
+    if (anchor.documentKey) {
+      const matches = docs.filter(doc => doc.documentKey === anchor.documentKey);
+      if (matches.length > 1) return { status: "ambiguous" };
+      if (matches.length === 1 && (!binding || binding.signature !== signature || binding.file === matches[0].file)) {
+        const doc = matches[0];
+        if (this.validDocument(doc)) { this.bindings.set(id, { signature, file: doc.file, path: doc.source.path }); return { status: "located", doc }; }
+      }
+    } else if (binding?.signature === signature) {
+      const doc = docs.find(doc => doc.file === binding.file);
+      if (doc && this.validDocument(doc)) return { status: "located", doc };
+      // A rename that Obsidian saw as a new file (a Git pull) is followed only along a proven move away from the bound
+      // path; identity never transfers to a replacement, even when the path is reused.
+      const moved = binding.path ? this.movedPath(binding.path) : null, next = moved && moved !== binding.path ? this.workspace.documents.get(moved) : null;
+      if (next && this.validDocument(next)) { this.bindings.set(id, { signature, file: next.file, path: next.source.path }); return { status: "located", doc: next }; }
+      return { status: "detached" };
+    } else {
+      // After a reload or on another device, the page at the captured path keeps its threads through later edits; a page
+      // that was renamed or moved since (Git rename detection or this session's renames, folders included) is followed
+      // to where it lives now. This binds the page only: the passage is then found by resolveAnchor.
+      const moved = this.workspace.documents.has(anchor.path) ? null : this.movedPath(anchor.path);
+      const doc = this.workspace.documents.get(anchor.path) || (moved ? this.workspace.documents.get(moved) : null);
+      if (doc && this.validDocument(doc)) {
+        this.bindings.set(id, { signature, file: doc.file, path: doc.source.path }); return { status: "located", doc };
+      }
+    }
+    return { status: "detached" };
+  }
+  validDocument(doc) {
+    return doc.file.path === doc.source.path && this.app.vault.getAbstractFileByPath(doc.source.path) === doc.file && this.workspace.allowedSource(doc.source.path);
+  }
+  sourceFor(values, id) {
+    const root = values.parentId ? this.journal.get("comment", values.documentId) : { id, values };
+    if (!root || conflict(root)) return null;
+    return this.locate(root.id, root.values.anchor).doc || null;
+  }
+  // The topic the journal checks a document comment write against: the located page, or, only while this service writes
+  // a state change (LIFECYCLE_FIELDS) of a thread whose page is gone, the thread itself, editable by its owner (and
+  // admins). Every other journal check stays.
+  journalSource(values, id) {
+    const doc = this.sourceFor(values, id);
+    if (doc) return doc;
+    const owner = this.lifecycleWrites.get(id);
+    return owner ? { id: values.documentId, values: { owner, permission: "owner" }, conflicts: {} } : null;
+  }
+  location(id) {
+    // While Identity reports a passing problem (a scan diagnostic, a merge in progress) the last answer stands, so margins
+    // and underlines do not vanish and come back.
+    if (!this.healthy()) { const cached = this.locations.get(id); return cached ? published(cached) : { status: "detached" }; }
+    const root = this.journal.get("comment", id);
+    const found = this.locate(id, root?.values.anchor);
+    if (!found.doc) {
+      // A thread whose page was deleted (not moved) says so, with when and by whom.
+      const deleted = found.status === "detached" && this.healthy() ? this.documentDeleted(id, root?.values.anchor) : null;
+      return deleted ? { status: "deleted", path: deleted.path, at: deleted.at, by: deleted.by } : { status: found.status };
+    }
+    const cached = this.locations.get(id);
+    if (!cached || cached.documentHash !== found.doc.source.documentHash || cached.path !== found.doc.source.path || cached.anchor !== JSON.stringify(root.values.anchor)) return { status: "pending", path: found.doc.source.path };
+    return published(cached);
+  }
+  // Valid hints for a thread on its located document: for the same document identity, written by a member who may
+  // edit the document. resolveAnchor drops hints of another anchor revision (`anchorHash`).
+  hintsFor(root, doc) {
+    const key = root.values.anchor?.documentKey || "", members = this.plugin.getMembers?.() || [];
+    return this.hints.get(root.id).filter(hint => (!key || !hint.documentKey || hint.documentKey === key)
+      && (!members.length || members.some(member => member?.id === hint.writer)) && canEdit(doc, hint.writer));
+  }
+  // This device's ID in hint file names: hint files are per device, so two devices of one member never write the same
+  // file. It is the first 8 hex digits of Identity's device ID, so the device records (`<store>/state/devices/`) name it
+  // and any device can tell a retired device's hints (cleanHints). A random ID that an earlier build kept stays known as
+  // `formerDevice` until this device's own hint files moved to the new name. Without Identity's ID: a random local one.
+  deviceId() {
+    if (this.device) return this.device;
+    let stored = "";
+    try { stored = String(this.app.loadLocalStorage?.(DEVICE_KEY) || ""); } catch { stored = ""; }
+    if (!/^[0-9a-f]{8}$/.test(stored)) stored = "";
+    const identity = deviceIdOf(this.app), id = identity ? identity.replace(/-/g, "").slice(0, 8) : stored || newId().replace(/-/g, "").slice(0, 8);
+    if (stored && stored !== id) this.formerDevice = stored;
+    if (stored !== id) { try { this.app.saveLocalStorage?.(DEVICE_KEY, id); } catch { /* This session keeps it. */ } }
+    return (this.device = id);
+  }
+  // Whether this member may record where a thread's passage is (members who may edit its document).
+  canHint(topicId) {
+    const root = this.journal.get("comment", topicId), doc = root ? this.locate(topicId, root.values.anchor).doc : null;
+    return Boolean(doc && this.healthy() && canEdit(doc, this.plugin.getActor?.()));
+  }
+  async refresh({ scan = false } = {}) {
+    if (scan) await this.workspace.scan();
+    if (this.running) { this.pending = true; return this.running; }
+    this.running = (async () => {
+      do {
+        this.pending = false;
+        // A passing problem keeps the last places (location() answers from them) until Identity is healthy again.
+        if (!this.healthy()) return;
+        // A thread is resolved again only when its note's text, its anchor, its hints or the roster changed; each note
+        // that needs it is read and hashed once per refresh, whatever its number of threads.
+        const { roots } = this.index(), members = (this.plugin.getMembers?.() || []).map(member => member?.id).join(","), started = Date.now();
+        const next = new Map(), texts = new Map(), paths = new Map();
+        let read = 0;
+        for (const root of roots) {
+          if (this.disposed) return;
+          const found = this.locate(root.id, root.values.anchor);
+          if (!found.doc) continue;
+          const doc = found.doc, path = doc.source.path, hash = doc.source.documentHash, anchor = root.values.anchor;
+          if (paths.has(path)) paths.get(path).push(root.id); else paths.set(path, [root.id]);
+          const key = `${this.hints.revision(root.id)}:${members}`, anchorText = JSON.stringify(anchor), cached = this.locations.get(root.id);
+          if (cached && cached.documentHash === hash && cached.path === path && cached.anchor === anchorText && cached.key === key) {
+            next.set(root.id, cached);
+            if (this.confirmations.has(root.id)) this.confirm(root, cached, doc, hash);
+            continue;
+          }
+          if (!texts.has(doc.file)) {
+            let raw = await this.read(doc.file);
+            // The cache may lag a write by a moment: the disk decides.
+            if (digest(raw) !== hash) raw = await this.app.vault.read(doc.file);
+            read++; texts.set(doc.file, { raw, hash: digest(raw) });
+          }
+          const { raw, hash: actual } = texts.get(doc.file);
+          if (!this.healthy() || !this.validDocument(doc) || actual !== doc.source.documentHash) continue;
+          const result = resolveAnchor(anchor, raw, this.hintsFor(root, doc));
+          if (result.status === "attached") this.lastLines.set(root.id, result.line);
+          // A thread that lost its passage opens where it was last seen, else where its anchor once started.
+          else result.lastLine = this.lastLines.get(root.id) ?? lineAt(normalized(raw), anchor.from);
+          this.confirm(root, result, doc, actual);
+          next.set(root.id, { ...result, path, documentHash: actual, anchor: anchorText, key });
+        }
+        if (this.disposed) return;
+        let changed = next.size !== this.locations.size;
+        for (const [id, entry] of next) {
+          if (changed) break;
+          const old = this.locations.get(id);
+          changed = !old || (old !== entry && JSON.stringify(published(old)) !== JSON.stringify(published(entry)));
+        }
+        this.locations = next; this.pathTopics = paths;
+        // Per-thread state of threads that are gone.
+        for (const map of [this.lastLines, this.confirmations, this.hintWritten, this.chosen]) for (const id of [...map.keys()]) if (!next.has(id)) map.delete(id);
+        if (read > 0) { const ms = Date.now() - started; if (ms >= 250) this.log().perf("comments.refresh", ms, { threads: roots.length, read }); }
+        if (changed) { this.locationsVersion++; this.app.workspace.trigger("orbit-comments:changed"); }
+        void this.cleanHints().catch(error => this.log().error("comments.hints-clean-failed", error));
+      } while (this.pending && !this.disposed);
+    })().finally(() => { this.running = null; });
+    return this.running;
+  }
+  // Which hint files may go. This device's own files go when their thread is gone (deleted or purged, once its undo
+  // window closed), was reattached since (another anchor revision) or is not a range. Any device removes, from every
+  // writer: hints older than the thread's newest hand-chosen ("selected") hint, hints of resolved threads and of packed
+  // threads (found without loading the pack), and hints older than RETIRED_MS of a device that no device record names.
+  // A hint file of another device is removed only by these rules. This device's files first move to its current ID.
+  async cleanHints() {
+    const actor = this.plugin.getActor?.(), device = this.deviceId();
+    if (this.cleaning || this.disposed || !this.healthy() || !validLogin(actor)) return;
+    this.cleaning = true;
+    try {
+      if (this.formerDevice) await this.adoptHints(actor, device);
+      const { records } = this.index(), known = this.knownDevices(), now = Date.now();
+      for (const [topicId, files] of [...this.hints.byTopic]) {
+        const hints = [...files.values()], root = records.get(topicId) || null;
+        // A packed thread is recognised from the pack index; it is never loaded for this check.
+        let cold = false, hidden = null;
+        if (!root) { try { cold = this.journal.isCold?.("comment", topicId) === true; } catch { cold = false; } }
+        if (!root && !cold) { try { hidden = this.journal.hidden?.("comment", topicId) || null; } catch { hidden = null; } }
+        const revision = root?.values.anchor?.kind === "range" ? anchorHash(root.values.anchor) : "";
+        const chosen = hints.filter(hint => hint.source === "selected" && hint.anchorHash === revision).map(hint => hint.at).sort().at(-1);
+        // A thread deleted a moment ago may still come back with Undo: its hint stays until the undo window ends (a later
+        // restore finds the passage from its anchor).
+        const undoable = Boolean(hidden) && !(Date.parse(hidden.at || "") + UNDO_MS < now);
+        for (const hint of hints) {
+          const own = hint.writer === actor && hint.device === device;
+          const stale = own && (root ? !revision || revision !== hint.anchorHash : !cold && !undoable);
+          const settled = cold || Boolean(root?.values.resolved) || (chosen !== undefined && hint.anchorHash === revision && hint.at < chosen);
+          const retired = Boolean(known) && !known.has(`${hint.writer}\0${hint.device}`) && now - Date.parse(hint.at) > RETIRED_MS;
+          if ((stale || settled || retired) && !this.disposed) await this.hints.remove(topicId, hint.writer, hint.device);
+        }
+      }
+    } finally { this.cleaning = false; }
+  }
+  // The devices the device records name (`login\0device`), or null while there are none to go by.
+  knownDevices() {
+    let children = [];
+    try { children = this.app.vault.getAbstractFileByPath?.(place("devices"))?.children || []; } catch { children = []; }
+    const known = new Set();
+    for (const child of Array.isArray(children) ? children : []) { const match = DEVICE_RECORD.exec(child?.name || ""); if (match) known.add(`${match[1]}\0${match[2]}`); }
+    return known.size ? known : null;
+  }
+  // This device's hint files written under the ID of an earlier build move to its current ID, unchanged otherwise (a
+  // hand-chosen range keeps its time and so its rank).
+  async adoptHints(actor, device) {
+    const former = this.formerDevice;
+    for (const files of [...this.hints.byTopic.values()]) for (const hint of [...files.values()]) {
+      if (hint.writer !== actor || hint.device !== former || this.disposed) continue;
+      try {
+        await this.hints.write({ ...hint, device });
+        await this.hints.remove(hint.topicId, actor, former);
+      } catch (error) { this.log().error("comments.hints-adopt-failed", error, { topicId: hint.topicId }); return; }
+    }
+    this.formerDevice = "";
+  }
+  // A hint time after every hint of the thread this device has, so a device whose clock is behind still ranks its newer
+  // choice above older ones (never more than a day ahead of this clock, the limit every reader accepts).
+  stampAfter(topicId, now = Date.now()) {
+    const newest = Math.max(0, ...this.hints.get(topicId).map(hint => Date.parse(hint.at)).filter(Number.isFinite));
+    return new Date(Math.min(Math.max(now, newest + 1), now + DAY)).toISOString();
+  }
+  // The owner's device persists a passage that was found again by content once two refreshes agree on it, so drift
+  // never accumulates on top of an old anchor. Only strong matches (both contexts, or a well-anchored quote) of unresolved
+  // threads count, and never while another device's hint is fresh: an editor that followed the text knows better.
+  confirm(root, result, doc, hash) {
+    const device = this.deviceId(), recent = this.hints.get(root.id).some(hint => hint.device !== device && Date.now() - Date.parse(hint.at) < QUIET_MS);
+    if (result.status !== "attached" || result.exact || !result.strong || recent || root.values.resolved || root.values.anchor?.kind !== "range" || root.values.owner !== this.plugin.getActor()
+      || this.reproducible(root, doc, result)) { this.confirmations.delete(root.id); return; }
+    const key = `${hash}:${result.from}:${result.to}`, seen = this.confirmations.get(root.id);
+    if (seen?.key !== key) {
+      this.confirmations.set(root.id, { key, count: 1 });
+      setTimeout(() => this.schedule(), CONFIRM_MS);
+    } else if (++seen.count === 2) this.queueHint(root.id, { path: doc.source.path, documentHash: hash, from: result.from, to: result.to, source: "confirmed" }, 0);
+  }
+  // A place the stored bases find again on their own: one of them quotes exactly this text (it only moved), so recording
+  // it adds nothing.
+  reproducible(root, doc, result, hints = this.hintsFor(root, doc)) {
+    return result.status === "attached" && (result.exact || [root.values.anchor, ...hints].some(basis => basis.quote === result.quote));
+  }
+  // This device's editor followed a thread's passage through the member's own edits: `from`..`to` are offsets in the
+  // LF-normalized, BOM-free text whose raw hash is `documentHash` (the saved file). Writes a hint unless the stored bases
+  // already resolve there (exactly or by content) or the thread is resolved.
+  noteMapped(topicId, { path, documentHash, from, to } = {}) {
+    if (this.disposed || typeof path !== "string" || typeof documentHash !== "string" || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from) return;
+    const known = this.locations.get(topicId);
+    if (known?.status === "attached" && known.exact && known.documentHash === documentHash && known.from === from && known.to === to) return;
+    if (this.journal.get("comment", topicId)?.values.resolved) return;
+    this.queueHint(topicId, { path, documentHash, from, to, source: "mapped" }, HINT_DELAY);
+  }
+  queueHint(topicId, target, delay) {
+    clearTimeout(this.hintQueue.get(topicId)?.timer);
+    target = { ...target, queuedAt: Date.now() };
+    const wait = Math.max(delay, (this.hintWritten.get(topicId) || 0) + HINT_INTERVAL - Date.now());
+    // A queued editor mapping is never replaced by a confirmation.
+    if (target.source === "confirmed" && this.hintQueue.get(topicId)?.target.source === "mapped") return;
+    const timer = setTimeout(() => { this.hintQueue.delete(topicId); void this.persistHint(topicId, target).catch(() => {}); }, wait);
+    this.hintQueue.set(topicId, { target, timer });
+  }
+  async persistHint(topicId, target) {
+    const actor = this.plugin.getActor?.();
+    if (this.disposed || !this.healthy() || !validLogin(actor)) return false;
+    const root = this.journal.get("comment", topicId);
+    if (!root || conflict(root) || root.values.parentId || root.values.documentId !== topicId || root.values.anchor?.kind !== "range" || root.values.resolved) return false;
+    if (Number(target.queuedAt) <= (this.chosen.get(topicId) || 0)) return false;
+    const doc = this.locate(topicId, root.values.anchor).doc;
+    if (!doc || !this.validDocument(doc) || doc.source.path !== target.path || !canEdit(doc, actor)) return false;
+    const raw = await this.app.vault.read(doc.file);
+    // The text moved on since: a newer mapping follows.
+    if (this.disposed || digest(raw) !== target.documentHash) return false;
+    const device = this.deviceId(), revision = anchorHash(root.values.anchor);
+    const own = this.hints.get(topicId).find(item => item.writer === actor && item.device === device && item.anchorHash === revision);
+    // Where the stored bases find this very place without this device's hint, the hint adds nothing: it is removed rather
+    // than rewritten (one file fewer for the team), or nothing is written.
+    const others = this.hintsFor(root, doc).filter(item => item !== own), current = resolveAnchor(root.values.anchor, raw, others);
+    if (current.from === target.from && current.to === target.to && this.reproducible(root, doc, current, others)) {
+      if (own) { await this.hints.remove(topicId, actor, device); this.schedule(); }
+      return false;
+    }
+    // A range this device chose by hand stays "selected" while its editor follows it, so the choice keeps retiring the
+    // older hints of other devices (see resolveAnchor).
+    const source = own?.source === "selected" ? "selected" : target.source === "confirmed" ? "confirmed" : "mapped";
+    let hint = makeHint({ topicId, writer: actor, device, source, anchor: root.values.anchor, at: this.stampAfter(topicId),
+      path: doc.source.path, documentKey: doc.documentKey || "", raw, from: target.from, to: target.to });
+    if (!hint) return false;
+    // Only the offsets were confirmed again (the same passage, context and source): the hint keeps its time, so its rank
+    // stays and no device sees a newer choice.
+    if (own && ["source", "quote", "prefix", "suffix", "path", "documentKey"].every(key => own[key] === hint[key])) {
+      if (own.from === hint.from && own.to === hint.to && own.textHash === hint.textHash) return false;
+      hint = { ...hint, at: own.at };
+    }
+    await this.hints.write(hint);
+    this.hintWritten.set(topicId, Date.now()); this.schedule();
+    return true;
+  }
+  // Display Markdown of a document thread's current passage (excerpt.quoteMarkdown: inline code, math and links are
+  // never cut, later lines dedented); the stored quote when the passage is not attached.
+  async displayQuote(topicId) {
+    const root = this.journal.get("comment", topicId), anchor = root?.values.anchor;
+    if (!anchor || anchor.kind !== "range") return "";
+    const fallback = quoteMarkdown(anchor.quote, 0, anchor.quote.length) || anchor.quote;
+    try {
+      const location = this.location(topicId), doc = this.locate(topicId, anchor).doc;
+      if (location.status !== "attached" || !doc || location.to <= location.from) return fallback;
+      const raw = await this.app.vault.read(doc.file);
+      return digest(raw) === location.documentHash ? quoteMarkdown(raw, location.from, location.to) || fallback : fallback;
+    } catch { return fallback; }
+  }
+  documents() {
+    if (!this.healthy()) return [];
+    return [...this.workspace.documents.values()].filter(doc => this.validDocument(doc)).map(doc => ({ path: doc.source.path, documentHash: doc.source.documentHash, documentKey: doc.documentKey }));
+  }
+  // Posts, margins and bubbles. Comments come from the shared index; tasks and decisions are listed only when some
+  // comment is about one.
+  query(filters = {}) {
+    const api = this.plugin.api;
+    if (!api || this.disposed) return [];
+    const { comments } = this.index(), about = new Set(comments.map(record => commentTopic(record.values).kind));
+    return discussionTopics({ tasks: about.has("task") ? api.list("task") : [], decisions: about.has("decision") ? api.list("decision") : [], comments, actor: api.getActor(), members: api.getMembers(),
+      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id), admins: adminsOf(api) }, filters);
+  }
+  // The actor's admin role for views: { admin, ready, waiting } (adminAccess).
+  admin() { return adminAccess(this.plugin.api); }
+  // A thread whose source moved into an archive (or Obsidian's Excluded files), or whose page was deleted on the shared
+  // branch, is not surfaced in Posts, the Comments sidebar or reminders; its journal events stay untouched, and a
+  // restored page brings it back. Only paths are compared; archived files are never read.
+  archived(kind, id) {
+    if (kind === "task") return Boolean(this.workspace.archivedIds?.has(id)) && !this.plugin.api?.get("task", id);
+    if (kind !== "document") return false;
+    const root = this.journal.get("comment", id), anchor = root?.values.anchor;
+    if (!anchor?.path || this.locate(id, anchor).status !== "detached") return false;
+    const bound = this.bindings.get(id)?.file, moved = this.movedPath(anchor.path);
+    return archivedPath(anchor.path, this.app) || Boolean(moved && archivedPath(moved, this.app)) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path))
+      || ["archived", "deleted"].includes(this.lifecycleStatus(anchor.path)?.state) || Boolean(this.healthy() && this.documentDeleted(id, anchor));
+  }
+  revision(kind, id) {
+    const record = kind === "document" ? this.journal.get("comment", id) : this.plugin.api.get(kind, id);
+    if (!record || (conflict(record) && !(kind === "document" && record.values.owner === this.plugin.getActor() && Object.keys(record.conflicts).every(field => ["text", "deleted"].includes(field))))) throw new Error("The comment topic is unavailable or conflicted.");
+    const source = kind === "document" ? this.sourceFor(record.values, record.id)?.source : record.source;
+    return { expectedTopicHeads: [...record.heads], ...(source ? { expectedSourceHash: source.documentHash } : {}) };
+  }
+  canWrite(kind, id) {
+    if (!this.healthy()) return false;
+    const record = kind === "document" ? this.journal.get("comment", id) : this.plugin.api.get(kind, id);
+    return kind === "document" ? Boolean(record && (!conflict(record) || record.values.owner === this.plugin.getActor() && Object.keys(record.conflicts).every(field => ["text", "deleted"].includes(field))) && canEdit(this.sourceFor(record.values, id), this.plugin.getActor())) : canEdit(record, this.plugin.getActor());
+  }
+  async capture({ path, expectedHash, from = 0, to = 0 }) {
+    const actor = this.plugin.getActor(), doc = this.workspace.documents.get(path);
+    if (!doc || !this.healthy() || doc.source.documentHash !== expectedHash) throw new Error("Save and reindex the document before capturing a comment.");
+    await this.verify(doc, actor, expectedHash);
+    const raw = await this.app.vault.read(doc.file);
+    this.workspace.assertSourceEditor(doc, doc.file, actor);
+    if (digest(raw) !== expectedHash) throw new Error("Source changed before capturing the comment.");
+    return captureAnchor(path, raw, { from, to, documentKey: doc.documentKey });
+  }
+  async verify(doc, actor, expectedHash) {
+    if (!this.healthy() || typeof expectedHash !== "string" || expectedHash !== doc.source.documentHash) throw new Error("Source revision changed. Refresh and review before commenting.");
+    this.workspace.assertSourceEditor(doc, doc.file, actor); assertCanEdit(doc, actor);
+    const raw = await this.app.vault.read(doc.file);
+    this.workspace.assertSourceEditor(doc, doc.file, actor);
+    if (!this.healthy() || digest(raw) !== expectedHash) throw new Error("Source revision changed. Refresh and review before commenting.");
+    assertCanEdit(this.workspace.documentSnapshot(doc.source.path, raw), actor);
+    return raw;
+  }
+  async mutate(id, patch, options = {}) {
+    validateFields("comment", patch); patch = clone(patch); options = reviewedOptions(options);
+    const actor = this.plugin.getActor(), previous = this.journal.get("comment", id);
+    if (!Array.isArray(options.expectedHeads)) throw new Error("Provide expectedHeads for a comment write.");
+    if (!heads(previous?.heads, options.expectedHeads)) throw new Error("Comment changed. Refresh and review before saving.");
+    // An admin may change another member's comment in everything but its words (the journal writes it in the owner's
+    // name with an admin receipt).
+    if (previous && previous.values.owner !== actor && !(!Object.hasOwn(patch, "text") && adminAccess(this.plugin.api, actor).admin)) throw new Error("Only the comment owner can edit it.");
+    if (previous && ["taskId", "decisionId", "documentId", "parentId"].some(field => Object.hasOwn(patch, field) && patch[field] !== (previous.values[field] || ""))) throw new Error("Comment topic and parent are immutable.");
+    const values = { ...previous?.values, ...clone(patch) };
+    const doc = this.sourceFor(values, id);
+    if (!doc) {
+      // Resolve, reopen, delete and restore need no page: a thread whose page was deleted or lost stays manageable.
+      if (previous && Object.keys(patch).length && Object.keys(patch).every(field => LIFECYCLE_FIELDS.includes(field))) return this.mutateDetached(id, patch, options, previous, actor);
+      throw new Error("Document identity is detached or ambiguous. Explicitly reattach it before writing.");
+    }
+    const raw = await this.verify(doc, actor, options.expectedSourceHash);
+    if (patch.anchor) {
+      validateAnchor(patch.anchor);
+      const expected = captureAnchor(doc.source.path, raw, { from: patch.anchor.from, to: patch.anchor.to, documentKey: doc.documentKey });
+      if (!equal(expected, patch.anchor)) throw new Error("The captured document anchor changed. Capture it again.");
+    }
+    const check = async () => {
+      if (this.plugin.commentsService !== this || this.disposed) throw new Error("Comments provider changed. Review before saving.");
+      if (values.parentId) {
+        const root = this.journal.get("comment", values.documentId);
+        if (!root || !heads(root.heads, options.expectedTopicHeads)) throw new Error("Document thread changed. Review it before replying.");
+        if (!previous && root.values.resolved) throw new Error("Reopen the resolved thread before replying.");
+        if (!previous && !heads(this.journal.get("comment", values.parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review it before replying.");
+      }
+      await this.verify(doc, actor, options.expectedSourceHash);
+      if (this.sourceFor(values, id)?.file !== doc.file) throw new Error("Document identity changed before commenting.");
+      await options.beforeWrite?.();
+    };
+    await check();
+    const result = await this.plugin.withJournal(() => this.journal.mutate("comment", id, patch, { ...options, beforeWrite: check }));
+    this.schedule(); return result;
+  }
+  // A state change (resolve, reopen, soft delete, restore) of a document thread whose page is deleted, detached or
+  // ambiguous: the thread's owner or an admin, with the journal's revision checks, and without the page's source hash.
+  async mutateDetached(id, patch, options, previous, actor) {
+    const rootOf = values => values.parentId ? this.journal.get("comment", values.documentId) : this.journal.get("comment", id);
+    const root = rootOf(previous.values), admin = adminAccess(this.plugin.api, actor).admin;
+    if (!root || conflict(root) || !this.healthy()) throw new Error("The comment topic is unavailable or conflicted.");
+    if (root.values.owner !== actor && !admin) throw new Error("Only the thread owner or an admin can change a comment whose document is gone.");
+    const check = async () => {
+      if (this.plugin.commentsService !== this || this.disposed || this.plugin.getActor?.() !== actor) throw new Error("Comments provider changed. Review before saving.");
+      const current = rootOf(previous.values);
+      if (!current || conflict(current) || (current.values.owner !== actor && !adminAccess(this.plugin.api, actor).admin)) throw new Error("The comment topic is unavailable or conflicted.");
+      await options.beforeWrite?.();
+    };
+    await check();
+    this.lifecycleWrites.set(id, root.values.owner);
+    try {
+      const result = await this.plugin.withJournal(() => this.journal.mutate("comment", id, patch, { ...options, beforeWrite: check }));
+      this.schedule(); return result;
+    } finally { this.lifecycleWrites.delete(id); }
+  }
+  async add({ topicKind, topicId, text, parentId = "", anchor, ...options }) {
+    validateFields("comment", { text, parentId });
+    options = reviewedOptions(options);
+    const id = newId();
+    if (topicKind === "document") {
+      if (anchor && topicId) throw new Error("New document threads cannot reuse a topic ID.");
+      if (!topicId && parentId) throw new Error("A new document thread cannot have a parent.");
+      const root = topicId ? this.journal.get("comment", topicId) : null;
+      if (topicId && (!root || conflict(root) || !heads(root.heads, options.expectedTopicHeads))) throw new Error("Document thread changed. Review it before replying.");
+      return this.mutate(id, { taskId: "", decisionId: "", documentId: topicId || id, parentId: topicId ? parentId || topicId : "", anchor: topicId ? null : anchor, text, deleted: false, resolved: false }, { ...options, expectedHeads: [] });
+    }
+    if (!["task", "decision"].includes(topicKind)) throw new Error("Unknown comment topic.");
+    const api = this.plugin.api, actor = api.getActor();
+    let topic = api.get(topicKind, topicId);
+    if (!topic || !heads(topic.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before commenting.");
+    if (parentId && !heads(this.journal.get("comment", parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review before replying.");
+    if (topic.source) {
+      if (topic.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before commenting.");
+      await this.workspace.verifyCandidate(topic, actor);
+      topic = await this.workspace.pinTask(topicId, { expectedHeads: options.expectedTopicHeads });
+    }
+    const beforeWrite = async () => {
+      if (this.plugin.api !== api || this.plugin.commentsService !== this || this.disposed || api.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
+      const current = api.get(topicKind, topicId);
+      if (!current || !heads(current.heads, topic.heads)) throw new Error("Topic changed. Review before commenting.");
+      assertCanEdit(current, actor);
+      if (parentId && !heads(this.journal.get("comment", parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review before replying.");
+      if (topic.source) await this.workspace.verifyCandidate(topic, actor);
+    };
+    await beforeWrite();
+    return this.plugin.mutate("comment", id, { taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "", parentId, text, deleted: false }, { expectedHeads: [], beforeWrite });
+  }
+  async edit(id, patch, options) {
+    if (!patch || Object.keys(patch).some(key => !["text", "deleted"].includes(key))) throw new Error("Comment edits support text and deleted only.");
+    const record = this.journal.get("comment", id);
+    if (!record || !Array.isArray(options?.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
+    // Admins delete and restore others' comments but never change their words.
+    if (record.values.owner !== this.plugin.api?.getActor?.() && (Object.hasOwn(patch, "text") || !adminAccess(this.plugin.api).admin)) throw new Error("Only the comment owner can edit it.");
+    return this.update(id, patch, options);
+  }
+  async update(id, patch, options) {
+    validateFields("comment", patch); patch = clone(patch); options = reviewedOptions(options);
+    const record = this.journal.get("comment", id), api = this.plugin.api, actor = api.getActor();
+    if (record.values.documentId) return this.plugin.mutate("comment", id, patch, options);
+    const topic = commentTopic(record.values), target = api.get(topic.kind, topic.id);
+    const beforeWrite = async () => {
+      if (this.disposed || this.plugin.commentsService !== this || this.plugin.api !== api || api.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
+      const current = api.get(topic.kind, topic.id);
+      if (!current || !heads(current.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before commenting.");
+      assertCanEdit(current, actor);
+      if (target?.source) {
+        if (target.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before commenting.");
+        await this.workspace.verifyCandidate(target, actor);
+      }
+      await options.beforeWrite?.();
+    };
+    await beforeWrite();
+    return this.plugin.mutate("comment", id, patch, { ...options, beforeWrite });
+  }
+  async resolve(id, resolved, options) {
+    const record = this.journal.get("comment", id);
+    if (!record || record.values.parentId || typeof resolved !== "boolean" || !Array.isArray(options?.expectedHeads)) throw new Error("Resolve a root comment with explicit expectedHeads.");
+    // Another member's root: only an admin.
+    const actor = this.plugin.api?.getActor?.();
+    if (record.values.owner !== actor && !adminAccess(this.plugin.api, actor).admin) throw new Error("Only the comment owner can resolve it.");
+    return this.update(id, { resolved }, options);
+  }
+  // Full deletion of the actor's own comment (an admin's: anyone's) through Identity: a deletion receipt hides it from every view with its
+  // replies (a document root takes the whole thread) and their reactions. The events stay in the vault and Git, so
+  // `undo(id)` or an agent can restore them. Bindings and resolved locations of hidden roots are dropped at once, so
+  // margins and underlines update without waiting for the next refresh.
+  async remove(id, options = {}) {
+    const record = this.journal.get("comment", id);
+    if (!record) throw new Error("This item no longer exists. Refresh to see the current list.");
+    if (!Array.isArray(options.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
+    if (record.values.owner !== this.plugin.getActor() && !adminAccess(this.plugin.api).admin) throw new Error("Only the comment owner can delete it.");
+    if (typeof this.plugin.purge !== "function") throw new Error("Update Orbit Identity to delete comments.");
+    const keys = await this.plugin.purge("comment", id, { expectedHeads: [...options.expectedHeads] });
+    let moved = false;
+    for (const key of Array.isArray(keys) ? keys : []) {
+      if (!String(key).startsWith("comment/")) continue;
+      const removed = String(key).slice("comment/".length), located = this.locations.delete(removed);
+      this.bindings.delete(removed); moved ||= located;
+    }
+    if (moved && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
+    this.schedule();
+    return keys;
+  }
+  // The newest of the actor's deletions among `ids` that is still undoable in place ({ id, mode, until, receipt? }),
+  // or null. Views that list threads keep a vanished thread on screen while it returns a value.
+  pendingUndo(ids, now = Date.now()) {
+    if (this.disposed) return null;
+    const actor = this.plugin.getActor();
+    let best = null;
+    for (const id of ids || []) {
+      const record = this.journal.get("comment", id);
+      let hidden = null;
+      if (!record) { try { hidden = this.journal.hidden?.("comment", id) || null; } catch { hidden = null; } }
+      const found = recentDeletion(record, hidden, actor, now);
+      if (found && (!best || found.until > best.until)) best = { id, ...found };
+    }
+    return best;
+  }
+  // Undoes the actor's own deletion of comment `id` (an admin: anyone's): removes the deletion receipt that hides it
+  // (its events return), or clears the soft delete with the reviewed comment and topic revisions.
+  async undo(id) {
+    const record = this.journal.get("comment", id), actor = this.plugin.getActor(), admin = adminAccess(this.plugin.api, actor).admin;
+    if (!record) {
+      const hidden = this.journal.hidden?.("comment", id);
+      if (!hidden) throw new Error("This item no longer exists. Refresh to see the current list.");
+      if (hidden.actor !== actor && !admin) throw new Error("Only the member who deleted these items can restore them.");
+      if (typeof this.plugin.restore !== "function") throw new Error("Update Orbit Identity to delete comments.");
+      const keys = await this.plugin.restore(hidden.receipt);
+      this.schedule(); return keys;
+    }
+    if (record.values.owner !== actor && !admin) throw new Error("Only the comment owner can edit it.");
+    if (!record.values.deleted) return record;
+    const topic = commentTopic(record.values);
+    return this.edit(id, { deleted: false }, { ...this.revision(topic.kind, topic.id), expectedHeads: record.heads });
+  }
+  async reattach(id, anchor, options) {
+    const root = this.journal.get("comment", id);
+    if (!root || root.values.documentId !== id || root.values.parentId) throw new Error("Select a document thread root.");
+    return this.mutate(id, { anchor }, options);
+  }
+  // The re-select tool (R7): thread `id`'s passage becomes `anchor`, a range captured in the thread's current document
+  // (capture()). The root's owner, or an admin, moves the journal anchor, which every build follows and which retires the
+  // old anchor's position hints; any other member who may edit the document writes a "selected" position hint, which
+  // outranks every older basis on every device and reload (builds before Comments 0.0.3 ignore it). Neither creates an
+  // activity row or notification: Notify announces comment events only for new comments and new mentions.
+  async changeRange(id, anchor, options = {}) {
+    const root = this.journal.get("comment", id), actor = this.plugin.getActor?.();
+    if (!root || root.values.documentId !== id || root.values.parentId) throw new Error("Select a document thread root.");
+    validateAnchor(anchor);
+    if (anchor.kind !== "range") throw new Error("Select the new passage first.");
+    if (root.values.anchor?.kind !== "range") throw new Error("A comment on the whole document has no range to change.");
+    if (conflict(root)) throw new Error("The comment topic is unavailable or conflicted.");
+    const doc = this.locate(id, root.values.anchor).doc;
+    if (!doc || !this.healthy() || !this.validDocument(doc) || doc.source.path !== anchor.path) throw new Error("Select the new passage in the thread's document.");
+    if (!canEdit(doc, actor)) throw new Error("Only members who may edit the document can change a comment's range.");
+    // A queued position hint of the old range must never land after the choice (also one queued while this runs).
+    clearTimeout(this.hintQueue.get(id)?.timer); this.hintQueue.delete(id); this.confirmations.delete(id); this.chosen.set(id, Date.now());
+    if (root.values.owner === actor || adminAccess(this.plugin.api, actor).admin) {
+      const result = await this.reattach(id, anchor, { expectedSourceHash: anchor.documentHash, expectedHeads: [...root.heads], ...reviewedOptions(options) });
+      this.chosen.set(id, Date.now());
+      return { id, mode: "anchor", record: result };
+    }
+    const raw = await this.app.vault.read(doc.file);
+    if (this.disposed || digest(raw) !== anchor.documentHash || !validLogin(actor)) throw new Error("Source revision changed. Refresh and review before commenting.");
+    const hint = makeHint({ topicId: id, writer: actor, device: this.deviceId(), source: "selected", anchor: root.values.anchor, at: this.stampAfter(id),
+      path: doc.source.path, documentKey: doc.documentKey || "", raw, from: anchor.from, to: anchor.to });
+    if (!hint) throw new Error("This passage is too long to keep as a comment range.");
+    await this.hints.write(hint);
+    this.hintWritten.set(id, Date.now()); this.chosen.set(id, Date.now()); this.schedule();
+    return { id, mode: "hint" };
+  }
+  // Whether the actor may change thread `id`'s range: a range thread on a located note the actor may edit.
+  canChangeRange(id) {
+    const root = this.journal.get("comment", id);
+    return Boolean(root && !conflict(root) && root.values.documentId === id && !root.values.parentId && root.values.anchor?.kind === "range" && this.canHint(id));
+  }
+  reactions(id) { return reactionSummary(this.index().reactionsOf.get(id) || [], id, this.plugin.getActor()); }
+  async react(id, value, options = {}) {
+    validateFields("reaction", { commentId: id, value }); options = reviewedOptions(options);
+    const api = this.plugin.api, actor = this.plugin.getActor(), reactionId = `${id}--${actor}`;
+    const record = this.journal.get("comment", id);
+    if (!record || !Array.isArray(options.expectedHeads) || !Array.isArray(options.expectedCommentHeads)) throw new Error("Review comment and own reaction revisions before reacting.");
+    const expectedCommentHeads = [...options.expectedCommentHeads], topic = commentTopic(record.values);
+    const check = async () => {
+      if (!this.healthy() || this.plugin.api !== api || this.plugin.commentsService !== this || this.plugin.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
+      const current = this.journal.get("comment", id);
+      if (!current || conflict(current) || current.values.deleted || !heads(current.heads, expectedCommentHeads)) throw new Error("Comment changed. Review before reacting.");
+      const target = topic.kind === "document" ? this.journal.get("comment", topic.id) : api.get(topic.kind, topic.id);
+      if (!target || conflict(target) || !heads(target.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before reacting.");
+      if (topic.kind === "document") {
+        const doc = this.sourceFor(current.values, id);
+        if (!doc) throw new Error("Document identity is unavailable.");
+        await this.verify(doc, actor, options.expectedSourceHash);
+      } else {
+        assertCanEdit(target, actor);
+        if (target.source) {
+          if (target.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before reacting.");
+          await this.workspace.verifyCandidate(target, actor);
+        }
+      }
+    };
+    await check();
+    return this.plugin.withJournal(() => this.journal.mutate("reaction", reactionId, { commentId: id, value }, {
+      expectedHeads: options.expectedHeads, resolve: options.resolve === true, beforeWrite: check,
+    }));
+  }
+  // Opens comment `id` where it lives (the suite's navigation matrix): a document thread's passage with its margin card
+  // (Orbit Comments reveal), a task's details dialog (Board) or a decision's details (Decisions), with that comment
+  // scrolled into view. `source: true` opens only the document at the thread's line (or a task's source line).
+  async open(id, { source = false, anchor = null } = {}) {
+    const record = this.journal.get("comment", id);
+    if (!record) throw new Error("Comment is unavailable.");
+    const topic = commentTopic(record.values);
+    if (topic.kind !== "document") {
+      if (source && topic.kind === "task") return this.workspace.openSource(topic.id);
+      const consumer = this.app.plugins.plugins[topic.kind === "task" ? "orbit-board" : "orbit-decisions"]?.api;
+      if (consumer?.version !== 1) throw new Error("Enable the topic plugin before opening this discussion.");
+      const details = topic.kind === "task" ? consumer.openTask : consumer.openDecision;
+      if (typeof details === "function") return details.call(consumer, topic.id, { commentId: id });
+      if (typeof consumer.openDiscussion !== "function") throw new Error("Update the topic plugin to open adjacent discussions.");
+      return consumer.openDiscussion(topic.id, { anchor });
+    }
+    if (!source) {
+      const api = this.app.plugins.plugins["orbit-comments"]?.api;
+      if (api?.version !== 1) throw new Error("Enable Orbit Comments to open document comments.");
+      if (typeof api.reveal === "function") return api.reveal({ topicId: topic.id, commentId: id });
+      return api.open({ topicId: topic.id, anchor });
+    }
+    await this.refresh(); const location = this.location(topic.id), root = this.journal.get("comment", topic.id);
+    const doc = this.sourceFor(root?.values || {}, topic.id);
+    if (!doc || !["attached", "detached", "ambiguous"].includes(location.status)) throw new Error("Source identity is unavailable. No other file was opened.");
+    if (digest(await this.app.vault.read(doc.file)) !== location.documentHash || !this.validDocument(doc)) throw new Error("Source changed. Refresh before opening.");
+    // Detached/ambiguous ranges open only the proven document, at the line where the passage was last seen.
+    const leaf = this.app.workspace.getLeavesOfType?.("markdown").find(leaf => leaf.view.file === doc.file) || this.app.workspace.getLeaf("tab");
+    return leaf.openFile(doc.file, { eState: { line: location.status === "attached" ? location.line : location.lastLine || 0 } });
+  }
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true; clearTimeout(this.timer);
+    for (const ref of this.refs || []) this.app.workspace.offref?.(ref);
+    for (const ref of this.fileRefs || []) this.app.vault.offref?.(ref);
+    for (const { timer } of this.hintQueue.values()) clearTimeout(timer);
+    this.hintQueue.clear(); this.confirmations.clear(); this.hints.dispose();
+    this.bindings.clear(); this.locations.clear();
+  }
+}
+
+// The topic helpers live in comment-topics.js; they stay exported here for existing callers.
+module.exports = { CommentsService, ...topics };
+Object.defineProperty(module.exports, "HINTS_ROOT", { get: () => anchorHints.HINTS_ROOT, enumerable: true });
+
+},
+"orbit-collab-core/account-state.js": (module, exports) => {
+"use strict";
+
+// Account state: what one member's devices must agree on (read marks, archived to-dos, snoozes, delivered banners, the
+// start of the activity feed, the last workspace), shared through Git like every collaboration record. Each account,
+// plugin namespace and device writes one file, `Agent/collaboration/accounts/<login>/<namespace>--<device>.json`, so no
+// two devices ever write the same file and Git never conflicts on it. Reading folds the files of one account and
+// namespace key by key: the newest write wins, a tie goes to the greater device ID, and `null` deletes a key (the
+// tombstone stays until it expires, so an older value elsewhere cannot come back). Values are content-free by contract:
+// IDs, logins, paths, times and small flags, never note or comment text. Other members can read these files; they are
+// collaboration records, not secrets.
+const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { place } = __orbitUse("orbit-collab-core/store-layout.js");
+
+const ACCOUNTS_ROOT_OF = () => place("accounts");
+const SCHEMA = 1;
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const NAMESPACE = /^[a-z][a-z0-9-]{0,31}$/;
+const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
+const FILE = /^([a-z][a-z0-9-]{0,31})--([0-9a-f-]{36})\.json$/;
+// A file stays below FIT_BYTES: when entries would not fit, the oldest go first (reported through onError), so a busy
+// account never reaches MAX_BYTES, where readers would ignore the file.
+const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
+// A write that failed is tried again after these delays (the last one repeats) until one succeeds.
+const RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]);
+
+const accountFolder = login => `${ACCOUNTS_ROOT_OF()}/${login}`;
+const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
+const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+// JSON values only (no undefined, functions, NaN or Infinity), small enough to keep the files small.
+function validValue(value) {
+  // The common values need no round trip: flags, finite numbers and short strings are JSON as they are.
+  if (value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value)) || (typeof value === "string" && value.length * 6 + 2 <= MAX_VALUE)) return true;
+  try {
+    const text = JSON.stringify(value);
+    return typeof text === "string" && text.length <= MAX_VALUE && JSON.stringify(JSON.parse(text)) === text;
+  } catch { return false; }
+}
+
+// Strict: the file's own login, namespace and device (also in its name), and entries `key: [value, atMs]`.
+function validateFile(value, name = "") {
+  const fail = () => { throw new Error("Invalid account state file."); };
+  if (!isObject(value) || value.schema !== SCHEMA || !LOGIN.test(value.login) || !NAMESPACE.test(value.namespace) || !DEVICE.test(value.device) || !isObject(value.entries)) fail();
+  if (Object.keys(value).sort().join(",") !== "device,entries,login,namespace,schema") fail();
+  if (name) { const match = FILE.exec(name); if (!match || match[1] !== value.namespace || match[2] !== value.device) fail(); }
+  const entries = Object.entries(value.entries);
+  if (entries.length > MAX_ENTRIES) fail();
+  for (const [key, entry] of entries) {
+    if (!KEY.test(key) || !Array.isArray(entry) || entry.length !== 2 || !Number.isSafeInteger(entry[1]) || entry[1] <= 0 || !validValue(entry[0])) fail();
+  }
+  return value;
+}
+
+// Newest write wins; the same millisecond goes to the greater device ID, so every device folds to the same value.
+function newer(a, b) { return !b || a.at > b.at || (a.at === b.at && a.device > b.device); }
+// Whether two entries of one device's file are the same write.
+function sameEntry(a, b) { return Boolean(a && b) && a.at === b.at && (a.value === b.value || (typeof a.value === "object" && JSON.stringify(a.value) === JSON.stringify(b.value))); }
+// The keys whose entry differs between two readings of one file (either may be missing).
+function changedKeys(before, after) {
+  const keys = new Set();
+  for (const [key, entry] of after || []) if (!sameEntry(entry, before?.get(key))) keys.add(key);
+  for (const key of before?.keys() || []) if (!after?.has(key)) keys.add(key);
+  return keys;
+}
+
+class AccountState {
+  // app: Obsidian's App. login, namespace: this store's account and plugin namespace. device: this device's ID (Orbit
+  // Identity's `api.deviceId()`, a UUID). onChange(keys) runs after other devices' files changed merged values; this
+  // device's own writes never call it. retentionDays: entries older than this are dropped from this device's file and
+  // ignored in other files (call `touch` to keep a long-lived key); a number, or { default, prefixes: { "r:": 30 } } for
+  // shorter lives of busy keys. keep: key prefixes that trimming never drops (long-lived marks such as "feed:"); they
+  // still expire by age. forever: keys and key prefixes that never expire and that trimming never drops (a mark that must
+  // hold for good, such as "onboarding.v1" or "visit:"), with no need to `touch` them. Every store of one namespace must
+  // name the same ones, on every device, because a reader applies its own retention to the other devices' files; a build
+  // that does not know them ignores such an entry once it is older than its own retention.
+  // onError(error) hears about a write that failed or a file that had to drop old entries; `lastError` keeps the latest
+  // until a write succeeds.
+  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, keep = [], forever = [], clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
+    if (!LOGIN.test(login || "")) throw new Error("Account state needs a valid login.");
+    if (!NAMESPACE.test(namespace || "")) throw new Error("Account state needs a valid namespace.");
+    if (!DEVICE.test(device || "")) throw new Error("Account state needs this device's ID.");
+    Object.assign(this, { app, login, namespace, device, onChange, onError, clock, debounce });
+    const days = isObject(retentionDays) ? retentionDays : { default: retentionDays };
+    this.retention = Math.max(1, Number(days.default) || 180) * DAY;
+    this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {}).filter(([prefix, value]) => prefix && Number(value) > 0)
+      .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY]).sort((a, b) => b[0].length - a[0].length);
+    this.forever = Array.isArray(forever) ? forever.filter(prefix => typeof prefix === "string" && prefix) : [];
+    this.keep = [...(Array.isArray(keep) ? keep.filter(prefix => typeof prefix === "string" && prefix) : []), ...this.forever];
+    this.lastError = null; this.trimmed = false; this.failures = 0; this.retrying = false; this.foldedAt = 0;
+    // The text and stat of this device's file as this device last wrote it: its own write is not read back (read).
+    this.ownText = null; this.ownStat = null;
+    this.own = new Map();      // key -> { value, at } written by this device
+    this.others = new Map();   // file name -> Map(key -> { value, at, device })
+    this.merged = new Map();   // key -> { value, at, device }
+    this.generations = new Map();
+    this.loading = null; this.timer = null; this.writing = Promise.resolve(); this.dirty = false; this.disposed = false; this.refs = [];
+    LIVE.add(this);
+  }
+  // The store layout switched: Git deleted the legacy files (so `others` lost them) and wrote the new ones before the
+  // marker, while name() still matched layout 1. Every file of the account is read again from the current folder, and
+  // keys whose merged value changed are reported like remote changes.
+  async reload() {
+    if (this.disposed) return;
+    for (const name of this.others.keys()) this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    const before = this.merged;
+    this.others.clear(); this.loading = null;
+    await this.load();
+    if (this.disposed) return;
+    const changed = new Set();
+    for (const key of new Set([...before.keys(), ...this.merged.keys()])) if (JSON.stringify(before.get(key)?.value ?? null) !== JSON.stringify(this.merged.get(key)?.value ?? null)) changed.add(key);
+    if (changed.size) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
+  }
+  get adapter() { return this.app.vault.adapter; }
+  get folder() { return accountFolder(this.login); }
+  get path() { return accountPath(this.login, this.namespace, this.device); }
+  get fileName() { return `${this.namespace}--${this.device}.json`; }
+  name(path) {
+    const prefix = `${this.folder}/`;
+    if (typeof path !== "string" || !path.startsWith(prefix)) return "";
+    const name = path.slice(prefix.length), match = FILE.exec(name);
+    return match && match[1] === this.namespace ? name : "";
+  }
+  retentionFor(key) {
+    for (const prefix of this.forever) if (key.startsWith(prefix)) return Infinity;
+    for (const [prefix, ms] of this.prefixes) if (key.startsWith(prefix)) return ms;
+    return this.retention;
+  }
+  expired(key, at) { return at < this.clock() - this.retentionFor(key) || at > this.clock() + FUTURE; }
+
+  // Reads this account's files of this namespace once (this device's own file seeds its entries) and starts watching
+  // the folder through vault events. Safe to call again: it returns the same promise.
+  load() {
+    if (!this.loading) this.loading = (async () => {
+      this.watch();
+      if (this.disposed || !await this.adapter.exists(this.folder)) return;
+      const files = ((await this.adapter.list(this.folder)).files || []).filter(path => this.name(path));
+      for (let index = 0; index < files.length && !this.disposed; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
+      this.fold();
+    })().catch(() => { this.loading = null; });
+    return this.loading;
+  }
+  watch() {
+    if (this.refs.length || typeof this.app.vault?.on !== "function") return;
+    const changed = (file, oldPath) => {
+      if (this.disposed) return;
+      if (oldPath && this.name(oldPath)) void this.forget(oldPath);
+      if (file?.path && this.name(file.path)) void this.read(file.path);
+    };
+    for (const event of ["create", "modify", "rename"]) this.refs.push(this.app.vault.on(event, changed));
+    this.refs.push(this.app.vault.on("delete", file => { if (!this.disposed && file?.path && this.name(file.path)) void this.forget(file.path); }));
+  }
+  // An unreadable, oversized or invalid file counts as empty; it never breaks the consumer.
+  async read(path, notify = true) {
+    const name = this.name(path);
+    if (!name || this.disposed) return;
+    const generation = (this.generations.get(name) || 0) + 1;
+    this.generations.set(name, generation);
+    let file = null;
+    try {
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
+      if (stat && !(stat.size <= MAX_BYTES)) throw new Error("Account state file too large.");
+      // This device's own write comes back as a vault event: the file holds what memory holds, so it is not read
+      // (its stat is the written one) or at least not parsed and folded again (its text is the written one).
+      const own = name === this.fileName && this.ownText !== null;
+      if (own && stat && this.ownStat && stat.size === this.ownStat.size && stat.mtime === this.ownStat.mtime) return;
+      const raw = await this.adapter.read(path);
+      if (own && raw === this.ownText) return;
+      if (raw.length > MAX_BYTES) throw new Error("Account state file too large.");
+      file = validateFile(JSON.parse(raw), name);
+      if (file.login !== this.login) file = null;
+    } catch { file = null; }
+    if (this.disposed || this.generations.get(name) !== generation) return;
+    const entries = new Map();
+    for (const [key, [value, at]] of Object.entries(file?.entries || {})) if (!this.expired(key, at)) entries.set(key, { value, at, device: file.device });
+    if (name === this.fileName) {
+      // This device's own file: its entries seed the in-memory copy once; later this device is the only writer.
+      const seeded = new Set();
+      for (const [key, entry] of entries) if (newer(entry, this.own.get(key) && { ...this.own.get(key), device: this.device })) { this.own.set(key, { value: entry.value, at: entry.at }); seeded.add(key); }
+      if (notify) this.fold(false, seeded); return;
+    }
+    const before = this.others.get(name);
+    this.others.set(name, entries);
+    if (notify) this.fold(true, changedKeys(before, entries));
+  }
+  async forget(path) {
+    const name = this.name(path);
+    if (!name || name === this.fileName) return;
+    this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    const gone = this.others.get(name);
+    if (this.others.delete(name)) this.fold(true, new Set(gone.keys()));
+  }
+  // Recomputes the merged view; reports the keys whose value changed when other files caused it. With `keys` only those
+  // keys are merged again (a write or one changed file touches few of up to 20,000); once a day, and without `keys`,
+  // everything is, which also lets entries that expired meanwhile go.
+  fold(remote = false, keys = null) {
+    const now = this.clock(), changed = new Set();
+    if (keys && now - this.foldedAt < DAY) {
+      for (const key of keys) {
+        const mine = this.own.get(key);
+        let top = mine && !this.expired(key, mine.at) ? { ...mine, device: this.device } : undefined;
+        for (const entries of this.others.values()) { const entry = entries.get(key); if (entry && !this.expired(key, entry.at) && newer(entry, top)) top = entry; }
+        if (JSON.stringify(this.merged.get(key)?.value ?? null) !== JSON.stringify(top?.value ?? null)) changed.add(key);
+        if (top) this.merged.set(key, top); else this.merged.delete(key);
+      }
+    } else {
+      const next = new Map();
+      const offer = (key, entry) => { if (!this.expired(key, entry.at) && newer(entry, next.get(key))) next.set(key, entry); };
+      for (const [key, entry] of this.own) offer(key, { ...entry, device: this.device });
+      for (const entries of this.others.values()) for (const [key, entry] of entries) offer(key, entry);
+      for (const key of new Set([...this.merged.keys(), ...next.keys()])) {
+        const a = this.merged.get(key), b = next.get(key);
+        if (JSON.stringify(a?.value ?? null) !== JSON.stringify(b?.value ?? null)) changed.add(key);
+      }
+      this.merged = next; this.foldedAt = now;
+    }
+    if (remote && changed.size && !this.disposed) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
+    return changed;
+  }
+
+  // Merged reads. A deleted key reads as undefined.
+  get(key) { const entry = this.merged.get(key); return entry && entry.value !== null ? entry.value : undefined; }
+  has(key) { return this.get(key) !== undefined; }
+  stamp(key) { return this.merged.get(key)?.at || 0; }
+  // Map(key -> { value, at, device }) of the live keys that start with `prefix`.
+  entries(prefix = "") {
+    const out = new Map();
+    for (const [key, entry] of this.merged) if (entry.value !== null && key.startsWith(prefix)) out.set(key, entry);
+    return out;
+  }
+
+  // Writes. null deletes. Without `at` a write is the member's action now: it wins over every value seen so far, even one
+  // stamped by a device whose clock runs ahead. With an explicit `at` (a migration copying old times) a write older than
+  // the merged value is ignored, so the newer one stays.
+  set(key, value, at) { return this.setMany({ [key]: value }, at); }
+  delete(key, at) { return this.setMany({ [key]: null }, at); }
+  // Refreshes the time of a live key so retention keeps it (at most once a day).
+  touch(key) { const value = this.get(key); return value === undefined ? false : this.setMany({ [key]: value }); }
+  setMany(values, at) {
+    if (this.disposed || !isObject(values)) return false;
+    const explicit = at !== undefined && at !== null, now = this.clock();
+    const changed = new Set();
+    for (const [key, value] of Object.entries(values)) {
+      if (!KEY.test(key)) throw new Error(`Invalid account state key: ${key}`);
+      if (value === undefined || !validValue(value)) throw new Error(`Invalid account state value for ${key}.`);
+      const current = this.merged.get(key), own = this.own.get(key)?.at || 0;
+      const stamp = explicit ? Math.max(Math.floor(at), own + 1) : Math.max(now, own + 1, (current?.at || 0) + 1);
+      if (explicit && current && current.at > stamp) continue;
+      if (current && JSON.stringify(current.value) === JSON.stringify(value)) {
+        // Same value: only a refresh when asked through touch (a later stamp), never a rewrite on every call.
+        if (stamp - current.at < DAY) continue;
+      }
+      this.own.set(key, { value, at: stamp }); changed.add(key);
+    }
+    if (!changed.size) return false;
+    this.fold(false, changed);
+    this.schedule();
+    return true;
+  }
+  schedule() {
+    this.dirty = true;
+    // A new write does not wait for a pending retry: it is written after the usual pause, with what waited.
+    if ((this.timer && !this.retrying) || this.disposed) return;
+    clearTimeout(this.timer); this.retrying = false;
+    this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, this.debounce);
+  }
+  // Writes this device's file now if anything changed. The text goes to a temporary name first (`*.tmp` stays out of
+  // Git), then replaces the file in one rename, so a reader never sees half a file.
+  // A write that fails is tried again by itself (RETRY_MS), so a mark never waits for the member's next action; the
+  // failure is reported once, not once per attempt.
+  flush() {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    this.retrying = false;
+    this.writing = this.writing.then(async () => {
+      if (!this.dirty) return;
+      this.dirty = false;
+      const now = this.clock();
+      for (const [key, entry] of this.own) if (this.expired(key, entry.at) && entry.at < now) this.own.delete(key);
+      // When the file would hold too many entries or grow too large, the shortest-lived keys go first (busy read marks
+      // before archive marks), oldest first within them; keys under a `keep` prefix never go. The member hears about it
+      // once per session through onError, and the newest marks always stay.
+      const kept = key => this.keep.some(prefix => key.startsWith(prefix));
+      const byAge = [...this.own].filter(([key]) => !kept(key))
+        .sort((a, b) => this.retentionFor(a[0]) - this.retentionFor(b[0]) || a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
+      const line = ([key, { value, at }]) => `    ${JSON.stringify(key)}: ${JSON.stringify([value, at])}`;
+      let size = [...this.own].reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0, count = this.own.size;
+      while (byAge.length && (count > MAX_ENTRIES || size > FIT_BYTES)) {
+        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++; count--;
+      }
+      const keys = [...this.own.keys()].sort(), entries = {};
+      for (const key of keys) { const { value, at } = this.own.get(key); entries[key] = [value, at]; }
+      const file = validateFile({ schema: SCHEMA, login: this.login, namespace: this.namespace, device: this.device, entries });
+      // One entry per line, keys sorted: a change touches only its own lines in Git.
+      const lines = keys.map(key => line([key, this.own.get(key)]));
+      const text = `{\n  "schema": ${file.schema},\n  "login": ${JSON.stringify(file.login)},\n  "namespace": ${JSON.stringify(file.namespace)},\n  "device": ${JSON.stringify(file.device)},\n  "entries": {${lines.length ? `\n${lines.join(",\n")}\n  ` : ""}}\n}\n`;
+      if (text.length > MAX_BYTES) throw new Error("Account state file too large.");
+      await this.writeText(text);
+      if (dropped) this.fold();
+      // Trimming is reported once per session (the file then stays full and drops one old entry per new one).
+      if (dropped && !this.trimmed) { this.trimmed = true; this.report(new Error(`Orbit kept only the newest ${keys.length} entries of ${this.namespace}: ${dropped} older ones were dropped to keep the file small.`), "warn"); }
+      this.lastError = null; this.failures = 0;
+    }).catch(error => {
+      this.dirty = true;
+      if (!this.failures || this.lastError?.message !== error?.message) this.report(error);
+      this.lastError = error;
+      if (!this.timer && !this.disposed) { this.retrying = true; this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, RETRY_MS[Math.min(this.failures, RETRY_MS.length - 1)]); }
+      this.failures++;
+    });
+    return this.writing;
+  }
+  report(error, level = "error") {
+    console[level]("Orbit account state", error);
+    try { this.onError(error); } catch { /* A consumer's handler must not break writes. */ }
+  }
+  async writeText(text) {
+    const adapter = this.adapter, path = this.path, base = adapter.getBasePath?.();
+    assertPhysicalPath(base, path);
+    for (const folder of [ACCOUNTS_ROOT_OF(), this.folder]) if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
+    try { if (await adapter.exists(path) && await adapter.read(path) === text) return; } catch { /* Rewritten below. */ }
+    this.ownText = text; this.ownStat = null;
+    let written = false;
+    if (base) {
+      // Obsidian's adapter.rename refuses an existing target; the file system replaces it atomically (also on Windows).
+      try {
+        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/")), temporary = `${target}.tmp`;
+        await fs.promises.writeFile(temporary, text, "utf8");
+        try { await fs.promises.rename(temporary, target); written = true; }
+        finally { if (!written) await fs.promises.rm(temporary, { force: true }).catch(() => {}); }
+      } catch { written = false; }
+    }
+    if (!written) await adapter.write(path, text);
+    this.generations.set(this.fileName, (this.generations.get(this.fileName) || 0) + 1);
+    try { this.ownStat = typeof adapter.stat === "function" ? await adapter.stat(path) || null : null; } catch { this.ownStat = null; }
+  }
+  // Writes what is pending, then stops watching. A consumer calls it on unload and when the actor changes.
+  async dispose() {
+    if (this.disposed) return;
+    try { if (this.dirty) await this.flush(); else await this.writing; } catch { /* Reported by flush. */ }
+    this.disposed = true; LIVE.delete(this);
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    for (const ref of this.refs) { try { this.app.vault.offref(ref); } catch { /* Already gone. */ } }
+    this.refs = []; this.others.clear(); this.merged.clear();
+  }
+}
+
+// This device's ID: Orbit Identity's (it also names the device readiness record), else the same local-storage key.
+function deviceIdOf(app) {
+  try { const id = app?.plugins?.plugins?.["orbit-identity"]?.api?.deviceId?.(); if (DEVICE.test(id || "")) return id; } catch { /* Identity not ready. */ }
+  try {
+    const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage("orbit-identity-device") : null;
+    return DEVICE.test(stored || "") ? stored : null;
+  } catch { return null; }
+}
+
+// Every live account state of this bundle, so a store layout switch reloads them all (reloadAccountStates).
+const LIVE = new Set();
+function reloadAccountStates() { return Promise.all([...LIVE].map(state => state.reload().catch(() => {}))); }
+module.exports = { AccountState, reloadAccountStates, accountFolder, accountPath, validateFile, deviceIdOf };
+// Read at access time: the place follows the vault's store layout.
+Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, enumerable: true });
+
+},
+"orbit-collab-core/comment-reactions.js": (module, exports) => {
+"use strict";
+const { validLogin } = __orbitUse("orbit-collab-core/core.js");
+// A member has exactly one actor-owned record per comment, not a counter on it.
+function reactionSummary(records, commentId, actor) {
+  const result = { like: 0, dislike: 0, own: "neutral", excluded: 0 };
+  const groups = new Map();
+  for (const record of records) {
+    if (record.values?.commentId !== commentId) continue;
+    const owner = record.values.owner;
+    if (!validLogin(owner) || record.id !== `${commentId}--${owner}`) { result.excluded++; continue; }
+    if (!groups.has(owner)) groups.set(owner, new Map());
+    groups.get(owner).set(JSON.stringify([record.heads, record.values, record.conflicts]), record);
+  }
+  for (const [owner, versions] of groups) {
+    const record = [...versions.values()][0], value = record.values.value;
+    if (versions.size !== 1 || Object.keys(record.conflicts || {}).length || !["like", "dislike", "neutral"].includes(value)) { result.excluded++; continue; }
+    if (value !== "neutral") result[value]++;
+    if (owner === actor) result.own = value;
+  }
+  return result;
+}
+module.exports = { reactionSummary };
+
+},
+"orbit-collab-core/anchor-hints.js": (module, exports) => {
+"use strict";
+
+// Position hints: where a comment thread's passage is now, written by any member whose editor followed the text
+// (R4, R7). The journal anchor is owner-only (core.js projects only the owner's comment events), so another member's
+// edit could never move it; a hint can. Each thread, writer and device has one file, `<topicId>--<login>--<device>.json`,
+// so no two devices ever write the same file and Git never conflicts on it. Old builds ignore this folder. A hint is a
+// resolve basis (comment-anchor.js resolveAnchor), never a journal record, and a bad one only ever costs a fallback.
+//
+// `source` says how the place was learned: "selected" (a member chose the range by hand with the re-select tool; it
+// retires the anchor and every older hint, see resolveAnchor) outranks "mapped" (an editor followed the member's own
+// typing), which outranks "confirmed" (the thread owner's device saw the same content match twice). Builds before
+// 0.0.3 of Orbit Comments reject "selected" files and simply keep showing the earlier range. `anchorHash` binds the hint to one revision of the
+// thread's anchor, so a reattach retires every older hint whatever the writers' clocks say.
+const { safePath, digest, assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { place } = __orbitUse("orbit-collab-core/store-layout.js");
+const { normalized, anchorHash } = __orbitUse("orbit-collab-core/comment-anchor.js");
+
+const HINTS_ROOT_OF = () => place("anchors");
+const HASH = /^[0-9a-f]{64}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/, DEVICE = /^[0-9a-f]{8}$/;
+const FILE = /^([0-9a-f-]{36})--([a-z0-9-]{1,39})--([0-9a-f]{8})\.json$/;
+const KEYS = "anchorHash,at,device,documentHash,documentKey,from,path,prefix,quote,schema,source,suffix,textHash,to,topicId,writer";
+const SOURCES = new Set(["selected", "mapped", "confirmed"]);
+const MAX_OFFSET = 1048576, MAX_QUOTE = 4000, CONTEXT = 64, MAX_BYTES = 16384, DAY = 864e5, READ_BATCH = 16;
+
+const hintPath = (topicId, writer, device) => `${HINTS_ROOT_OF()}/${topicId}--${writer}--${device}.json`;
+// Canonical ISO time (the journal's rule), never more than a day ahead of this device's clock.
+function canonicalTime(value, now = Date.now()) {
+  try { return typeof value === "string" && new Date(value).toISOString() === value && Date.parse(value) <= now + DAY; } catch { return false; }
+}
+// Strict: exactly these keys and types, a point (from === to, empty quote) or a range whose quote is its length.
+function validateHint(value, name = "") {
+  const fail = () => { throw new Error("Invalid comment position hint."); };
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join(",") !== KEYS) fail();
+  if (value.schema !== 1 || !UUID.test(value.topicId) || !LOGIN.test(value.writer) || !DEVICE.test(value.device) || !SOURCES.has(value.source) || !canonicalTime(value.at)) fail();
+  if (!safePath(value.path) || !(value.documentKey === "" || UUID.test(value.documentKey)) || ![value.documentHash, value.textHash, value.anchorHash].every(hash => HASH.test(hash))) fail();
+  if (!Number.isInteger(value.from) || !Number.isInteger(value.to) || value.from < 0 || value.to < value.from || value.to > MAX_OFFSET) fail();
+  if (["quote", "prefix", "suffix"].some(key => typeof value[key] !== "string" || value[key].includes("\0"))) fail();
+  if (value.quote.length > MAX_QUOTE || value.prefix.length > CONTEXT || value.suffix.length > CONTEXT || value.to - value.from !== value.quote.length) fail();
+  if (name) { const match = FILE.exec(name); if (!match || match[1] !== value.topicId || match[2] !== value.writer || match[3] !== value.device) fail(); }
+  return value;
+}
+// A hint for offsets `from`..`to` of the LF-normalized, BOM-free text of `raw`, for the thread whose anchor is `anchor`;
+// null when the note or the passage is too long to keep (such notes simply get no hints).
+function makeHint({ topicId, writer, device, source = "mapped", anchor, path, documentKey = "", raw, from, to, at = new Date().toISOString() }) {
+  const text = normalized(raw);
+  if (text.length > MAX_OFFSET || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to > text.length || to - from > MAX_QUOTE) return null;
+  try {
+    return validateHint({ schema: 1, topicId, writer, device, source, anchorHash: anchorHash(anchor), at, path, documentKey, documentHash: digest(raw), textHash: digest(text), from, to,
+      quote: text.slice(from, to), prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT) });
+  } catch { return null; }
+}
+const fileName = path => typeof path === "string" && path.startsWith(`${HINTS_ROOT_OF()}/`) ? path.slice(HINTS_ROOT_OF().length + 1) : "";
+
+// The hints of the vault, kept in memory and updated from vault events. `onChange` runs after any change.
+class AnchorHints {
+  constructor(app, { onChange = () => {} } = {}) {
+    this.app = app; this.onChange = onChange; this.byTopic = new Map(); this.loading = null; this.disposed = false;
+    // Reads of one file may finish out of order: only the newest started read may store its result.
+    this.generations = new Map();
+    // A counter per thread that moves whenever one of its hints changes, so the service re-resolves only those threads.
+    this.revisions = new Map();
+  }
+  get adapter() { return this.app.vault.adapter; }
+  // Hints of one thread (resolveAnchor orders them).
+  get(topicId) { return [...(this.byTopic.get(topicId)?.values() || [])]; }
+  revision(topicId) { return this.revisions.get(topicId) || 0; }
+  bump(topicId) { this.revisions.set(topicId, this.revision(topicId) + 1); }
+  set(name, hint) {
+    if (!this.byTopic.has(hint.topicId)) this.byTopic.set(hint.topicId, new Map());
+    const files = this.byTopic.get(hint.topicId), old = files.get(name);
+    if (old && JSON.stringify(old) === JSON.stringify(hint)) return false;
+    files.set(name, hint); this.bump(hint.topicId); return true;
+  }
+  drop(name) {
+    const match = FILE.exec(name), files = match && this.byTopic.get(match[1]);
+    if (!files?.delete(name)) return false;
+    if (!files.size) this.byTopic.delete(match[1]);
+    this.bump(match[1]);
+    return true;
+  }
+  // Reads every hint once, a few files at a time; later changes arrive through `changed`.
+  load() {
+    if (!this.loading) this.loading = (async () => {
+      if (this.disposed || !await this.adapter.exists(HINTS_ROOT_OF())) return;
+      const files = ((await this.adapter.list(HINTS_ROOT_OF())).files || []).filter(path => FILE.test(fileName(path)));
+      for (let index = 0; index < files.length && !this.disposed; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
+      if (!this.disposed) this.onChange();
+    })().catch(() => { this.loading = null; });
+    return this.loading;
+  }
+  // An oversized, invalid, unreadable or orphan-named file is ignored (and forgotten if it held a hint before).
+  async read(path, notify = true) {
+    const name = fileName(path);
+    if (!FILE.test(name) || this.disposed) return;
+    const generation = (this.generations.get(name) || 0) + 1;
+    this.generations.set(name, generation);
+    let hint = null;
+    try {
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
+      if (stat && !(stat.size <= MAX_BYTES)) throw new Error("Hint too large.");
+      const raw = await this.adapter.read(path);
+      if (raw.length > MAX_BYTES) throw new Error("Hint too large.");
+      hint = validateHint(JSON.parse(raw), name);
+    } catch { hint = null; }
+    if (this.disposed || this.generations.get(name) !== generation) return;
+    const changed = hint ? this.set(name, hint) : this.drop(name);
+    if (changed && notify) this.onChange();
+  }
+  // Vault events: create, modify, delete, rename (with the old path).
+  changed(path, removed = false) {
+    const name = fileName(path);
+    if (!FILE.test(name) || this.disposed) return;
+    if (removed) { this.generations.set(name, (this.generations.get(name) || 0) + 1); if (this.drop(name)) this.onChange(); return; }
+    void this.read(path);
+  }
+  // Replaces this device's hint of a thread. The text goes to a temporary name first (`*.tmp` stays out of Git), then
+  // replaces the file in one rename, so a reader never sees half a hint.
+  async write(hint) {
+    validateHint(hint);
+    const adapter = this.adapter, path = hintPath(hint.topicId, hint.writer, hint.device), text = `${JSON.stringify(hint, null, 2)}\n`;
+    const base = adapter.getBasePath?.();
+    assertPhysicalPath(base, path);
+    if (!await adapter.exists(HINTS_ROOT_OF())) { try { await adapter.mkdir(HINTS_ROOT_OF()); } catch { /* Created meanwhile. */ } }
+    let written = false;
+    if (base) {
+      // Obsidian's adapter.rename refuses an existing target; the file system replaces it atomically (also on Windows).
+      try {
+        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/")), temporary = `${target}.tmp`;
+        await fs.promises.writeFile(temporary, text, "utf8");
+        try { await fs.promises.rename(temporary, target); written = true; }
+        finally { if (!written) await fs.promises.rm(temporary, { force: true }).catch(() => {}); }
+      } catch { written = false; }
+    }
+    if (!written) await adapter.write(path, text);
+    const name = fileName(path);
+    this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    this.set(name, hint);
+    return path;
+  }
+  // Removes one hint file: this device's own when it no longer serves, or any device's under the service's clean-up rules
+  // (comments.js cleanHints).
+  async remove(topicId, writer, device) {
+    const path = hintPath(topicId, writer, device), name = fileName(path);
+    assertPhysicalPath(this.adapter.getBasePath?.(), path);
+    this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    if (await this.adapter.exists(path)) await this.adapter.remove(path);
+    if (this.drop(name)) this.onChange();
+  }
+  dispose() { this.disposed = true; this.byTopic.clear(); this.revisions.clear(); }
+}
+module.exports = { AnchorHints, hintPath, validateHint, makeHint, canonicalTime };
+// Read at access time: the place follows the vault's store layout.
+Object.defineProperty(module.exports, "HINTS_ROOT", { get: HINTS_ROOT_OF, enumerable: true });
 
 }
 };

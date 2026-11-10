@@ -32,23 +32,26 @@ const { registerBoardBase } = __orbitUse("orbit-collab-core/bases-view.js");
 const { mentions } = __orbitUse("orbit-collab-core/markdown.js");
 const permissions = __orbitUse("orbit-collab-core/permissions.js");
 const { canEdit, PERMISSIONS } = permissions;
-const { t, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
+const { t, configureI18n, language } = __orbitUse("orbit-collab-core/i18n.js");
 const { createLogger } = __orbitUse("orbit-collab-core/diagnostics.js");
 const { frameBatched } = __orbitUse("orbit-collab-core/schedule.js");
+const { PAGE, nextCount, sentinel } = __orbitUse("orbit-collab-core/windowed-list.js");
 const { STATUSES, PRIORITIES, safeNotePath, validLogin } = __orbitUse("orbit-collab-core/core.js");
 // Some of these names are used only by the test suffixes appended to this file; keep them in scope.
 const {
   VIEW_TYPE, PERMISSION_LABELS, FILTER_FIELDS, element, button, asyncButton, iconButton, input, options, select, property, titleCase,
   conflicted, same, copy, display, taskTitle, friendly, fieldLabel, fieldValue, recordEntries, hierarchy, emptyFilters, memberEntries, assigneesOf,
   hasOnlyUnregisteredAssignees, matches, compareTasks, between, COMMENTS_MISSING, commentsApi, retireComments, openMenu, followPath, followTasks,
+  SECONDARY_STATUSES, MENTION_KINDS, relations, memberIndex,
 } = __orbitUse("orbit-board/src/ui.js");
 const { SaveViewModal, ScopeModal } = __orbitUse("orbit-board/src/modals.js");
 const { TaskEditorModal, TaskDetailModal, openConvertTask } = __orbitUse("orbit-board/src/task-modals.js");
 const { tasksPanel } = __orbitUse("orbit-board/src/tasks-panel.js");
-const { mentionsPanel, MENTION_KINDS, mentionText } = __orbitUse("orbit-board/src/mentions-panel.js");
-const { decisionsPanel, DecisionSummaryModal, decisionState } = __orbitUse("orbit-board/src/decisions-panel.js");
-const { postsPanel, withoutDeletedPages } = __orbitUse("orbit-board/src/posts-panel.js");
-const { reviewsPanel } = __orbitUse("orbit-board/src/reviews-panel.js");
+const { mentionsPanel, mentionText } = __orbitUse("orbit-board/src/mentions-panel.js");
+const { decisionsPanel, DecisionSummaryModal, decisionState, decisionRelated, decisionWaits } = __orbitUse("orbit-board/src/decisions-panel.js");
+const { postsPanel, withoutDeletedPages, postRelated } = __orbitUse("orbit-board/src/posts-panel.js");
+const { reviewsPanel, INVOLVED } = __orbitUse("orbit-board/src/reviews-panel.js");
+const { whiteboardPanel } = __orbitUse("orbit-board/src/whiteboard-panel.js");
 const { reviewState } = __orbitUse("orbit-collab-core/review-state.js");
 const { formatFrequency, pickTasks, taskItem } = __orbitUse("orbit-collab-core/pickers.js");
 const { place, followLayout } = __orbitUse("orbit-collab-core/store-layout.js");
@@ -71,7 +74,16 @@ const SORTS = {
   posts: [["activity", "Latest activity"]],
 };
 const SHARED_SORTS = ["rank", "priority", "due"];
-const SECONDARY_STATUSES = ["backlog", "canceled"];
+// The data each tab draws (Board's redraw key): a change elsewhere updates the tab counts but not the list.
+const TAB_DATA = {
+  tasks: ["provider", "workspace", "journal", "moves", "lifecycle", "identity", "layout", "boardLayout"],
+  mentions: ["provider", "workspace", "journal", "moves", "lifecycle", "identity", "layout"],
+  reviews: ["provider", "reviews", "comments", "identity", "layout"],
+  decisions: ["provider", "journal", "lifecycle", "reviews", "identity", "layout"],
+  posts: ["provider", "comments", "journal", "workspace", "moves", "lifecycle", "identity", "layout"],
+};
+// Typing in the search box redraws once the typing pauses, never per keystroke or during an IME composition.
+const SEARCH_DELAY = 150;
 const FILTER_LABELS = { assignee: "Member", status: "Status", priority: "Priority", label: "Label", project: "Project", cycle: "Cycle" };
 let viewSerial = 0;
 // Orbit Sync's view of a plugin's team settings ({managed, editable, maintainers, local}), or null without Orbit Sync.
@@ -87,8 +99,11 @@ function teamSettings(app, id) {
 function prefsFrom(data) {
   const value = data && typeof data === "object" ? data : {};
   const sorts = Object.fromEntries(Object.entries(SORTS).map(([tab, entries]) => [tab, entries.some(([id]) => id === value.sorts?.[tab]) ? value.sorts[tab] : entries[0][0]]));
-  return { layout: ["list", "board"].includes(value.layout) ? value.layout : "", groupBy: value.groupBy === "assignee" ? "assignee" : "status", sorts,
+  // "whiteboard" (0.1.0-dev.5) is unknown to older builds, which then let the leaf width choose.
+  return { layout: ["list", "board", "whiteboard"].includes(value.layout) ? value.layout : "", groupBy: value.groupBy === "assignee" ? "assignee" : "status", sorts,
     showSecondary: value.showSecondary === true, compactMentions: value.compactMentions !== false,
+    // Mentions' "Include @all" (0.1.0-dev.5): broadcast mentions count as related; off unless chosen.
+    includeBroadcast: value.includeBroadcast === true,
     // The Decisions tab's archived group starts collapsed.
     archivedOpen: value.archivedOpen === true,
     // The Discussions kind filter; the Posts panel validates the value against its own kinds.
@@ -111,8 +126,8 @@ class OrbitBoardView extends ItemView {
     this.plugin.drafts ||= new Map();
     const prefs = prefsFrom(plugin.prefs);
     // state.sortBy is the Tasks sort; the other tabs keep theirs in this.sorts.
-    this.state = { filters: defaultFilters(), groupBy: prefs.groupBy, sortBy: prefs.sorts.tasks, includeArchived: false };
-    this.sorts = { ...prefs.sorts }; this.showSecondary = prefs.showSecondary; this.compactMentions = prefs.compactMentions;
+    this.state = { filters: defaultFilters(), groupBy: prefs.groupBy, sortBy: prefs.sorts.tasks };
+    this.sorts = { ...prefs.sorts }; this.showSecondary = prefs.showSecondary; this.compactMentions = prefs.compactMentions; this.includeBroadcast = prefs.includeBroadcast;
     this.postsKind = prefs.postsKind; this.postsStatus = prefs.postsStatus; this.postsHere = false; this.archivedOpen = prefs.archivedOpen;
     this.selectedViewId = "";
     this.layout = prefs.layout || "list"; this.mode = "tasks"; this.folded = new Map();
@@ -120,6 +135,8 @@ class OrbitBoardView extends ItemView {
     if (prefs.layout) this.taskLayout = { auto: false, applied: prefs.layout, wide: prefs.layout === "board" };
     this.discussions = new Map(); this.openedPosts = new Set();
     this.memberByTab = new Map(); this.uid = `orbit-board-${++viewSerial}`;
+    // Rows drawn per list (windowed-list.js) and the end markers of the lists on screen.
+    this.pages = new Map(); this.sentinels = [];
   }
 
   getViewType() { return VIEW_TYPE; }
@@ -148,10 +165,12 @@ class OrbitBoardView extends ItemView {
     this.search = input(actions, "search");
     this.search.className = "orbit-board-search";
     this.search.setAttribute("aria-label", t("Search workspace items"));
-    this.search.addEventListener("input", () => { this.state.filters.query = this.search.value; this.renderData(); });
+    const searchSoon = () => { clearTimeout(this.searchTimer); this.searchTimer = setTimeout(() => this.applySearch(), SEARCH_DELAY); };
+    this.search.addEventListener("input", event => { if (!event.isComposing) searchSoon(); });
+    this.search.addEventListener("compositionend", searchSoon);
     this.search.addEventListener("keydown", event => {
       if (event.key !== "Escape" || !this.search.value) return;
-      event.preventDefault(); event.stopPropagation(); this.search.value = ""; this.state.filters.query = ""; this.renderData();
+      event.preventDefault(); event.stopPropagation(); this.search.value = ""; this.applySearch();
     });
     this.viewButton = this.kitIcon(actions, "sliders-horizontal", "View options", () => this.toggleViewOptions(), "orbit-board-view-button");
     this.viewButton.setAttribute("aria-haspopup", "dialog"); this.viewButton.setAttribute("aria-expanded", "false");
@@ -169,6 +188,10 @@ class OrbitBoardView extends ItemView {
       this.state.filters.assignee = this.state.filters.assignee === "@me" ? "" : "@me";
       this.renderData();
     }, "orbit-board-pill orbit-board-mine");
+    // Mentions only: mentions of @all, @所有人 or @everyone count as related too (per device, off by default).
+    this.broadcastPill = button(quickbar, "Include @all", () => {
+      this.includeBroadcast = !this.includeBroadcast; this.savePrefs(); this.renderData();
+    }, "orbit-board-pill orbit-board-broadcast");
     this.filterChips = element(quickbar, "div", "orbit-board-active-filters");
     element(quickbar, "span", "orbit-board-spacer");
     this.progress = element(quickbar, "div", "orbit-board-progress");
@@ -188,6 +211,9 @@ class OrbitBoardView extends ItemView {
     this.statusLine.addEventListener("focusout", event => { if (!this.statusLine.contains(event.relatedTarget)) this.releaseStatus(); });
     this.banner = element(root, "div", "orbit-board-banner orbit-ui-banner");
     this.banner.dataset.tone = "warning"; this.banner.setAttribute("role", "status");
+    // Notes the workspace could not read (Identity's quarantine): one line naming them; everything else stays writable.
+    this.quarantineLine = element(root, "div", "orbit-board-quarantine orbit-ui-banner");
+    this.quarantineLine.dataset.tone = "warning"; this.quarantineLine.setAttribute("role", "status"); this.quarantineLine.hidden = true;
     this.diagnostics = element(root, "details", "orbit-board-diagnostics");
     element(this.diagnostics, "summary", "", "Diagnostics · originals are never changed by the board");
     this.diagnosticBody = element(this.diagnostics, "pre", "orbit-board-plain");
@@ -203,6 +229,40 @@ class OrbitBoardView extends ItemView {
     this.renderData();
     if (this.plugin.provider()) await this.plugin.run("Refresh board", async () => { await this.plugin.readyProvider(); this.plugin.notify(); }, null, this);
   }
+
+  applySearch() {
+    clearTimeout(this.searchTimer);
+    if (!this.search || this.state.filters.query === this.search.value) return;
+    this.state.filters.query = this.search.value; this.renderData();
+  }
+
+  // Draws `items` into `parent` a page at a time (windowed-list.js): 30 rows, then 30 more whenever the end of the list
+  // comes near the visible part of the board. The number drawn per list (`key`) survives redraws, and a list that holds
+  // the control that had keyboard focus, or the item an opener asked for (this.focusTargets), draws far enough to
+  // include it. Returns { next() }: the first item not drawn yet.
+  pageRows(parent, key, items, draw, idOf = item => item.id) {
+    let drawn = 0;
+    const targets = this.focusTargets || [];
+    const wanted = targets.length ? items.findIndex(item => { const id = String(idOf(item) || ""); return id && targets.some(target => target.startsWith(id)); }) : -1;
+    const end = sentinel(parent, { root: this.board, more: () => fill(nextCount(drawn, items.length)), label: left => t("Show {count} more", { count: left }) });
+    const fill = count => {
+      const target = Math.min(items.length, count);
+      while (drawn < target) draw(items[drawn++]);
+      if (drawn > PAGE) this.pages.set(key, drawn); else this.pages.delete(key);
+      end.update(items.length - drawn);
+    };
+    this.sentinels.push(end);
+    fill(Math.max(PAGE, this.pages.get(key) || 0, wanted + 1));
+    return { next: () => items[drawn] };
+  }
+
+  // The list markers belong to the lists a redraw replaces.
+  dropSentinels() {
+    for (const end of this.sentinels.splice(0)) end.disconnect();
+  }
+
+  // The next notify redraws everything (a Comments instance came or left, so every thread must mount again).
+  invalidate() { this.headerKey = this.bodyKey = null; }
 
   // A quiet kit icon button; its label is the tooltip and the accessible name.
   kitIcon(parent, icon, label, onClick, className = "") {
@@ -242,13 +302,15 @@ class OrbitBoardView extends ItemView {
     };
     const display = section("");
     this.layoutRow = row(display, "Layout");
-    this.layoutButtons = segmented(this.layoutRow, [["list", "List"], ["board", "Board"]], id => this.setLayout(id));
+    this.layoutButtons = segmented(this.layoutRow, [["list", "List"], ["board", "Board"], ["whiteboard", "Whiteboard"]], id => this.setLayout(id));
+    setIcon(element(this.layoutButtons.get("whiteboard"), "span", "orbit-board-glyph"), "waypoints");
     this.groupRow = row(display, "Group by");
     this.groupButtons = segmented(this.groupRow, [["status", "Status"], ["assignee", "Assignee"]], id => this.setGroup(id));
     const sortRow = row(display, "Sort");
     this.sort = element(sortRow, "select", "dropdown orbit-board-sort");
     this.sort.setAttribute("aria-label", t("Sort"));
     this.sort.addEventListener("change", () => this.setSort(this.mode, this.sort.value));
+    this.sort.addEventListener("blur", () => this.staleControls());
     this.secondaryInput = toggle(display, "Show backlog and canceled", value => { this.showSecondary = value; this.savePrefs(); this.renderData(); });
     this.secondaryRow = this.secondaryInput.parentNode;
     this.circlesInput = toggle(display, "Mentions as circles", value => this.setCompactMentions(value));
@@ -262,18 +324,16 @@ class OrbitBoardView extends ItemView {
       const control = select(property(filterGrid, FILTER_LABELS[field] || titleCase(field)), [["", "All"]], "");
       control.classList.add("dropdown");
       control.addEventListener("change", () => { this.state.filters[field] = control.value; this.renderData(); });
-      control.addEventListener("blur", () => this.renderData());
+      // A list that a refresh left as it was while the control had focus catches up when focus leaves.
+      control.addEventListener("blur", () => this.staleControls());
       this.filters[field] = control;
     }
-    // Archived is a status (the status filter lists it); the former "Include archived" switch stays hidden.
-    this.archived = toggle(filterSection, "Include archived", value => { this.state.includeArchived = value; this.renderData(); });
-    this.archived.parentNode.hidden = true;
     const viewSection = section("Shared view");
     this.saved = select(viewSection, [["", "Unsaved view"]], "");
     this.saved.classList.add("dropdown", "orbit-board-saved-view");
     this.saved.setAttribute("aria-label", t("Shared view"));
     this.saved.addEventListener("change", () => this.applySavedView(this.saved.value));
-    this.saved.addEventListener("blur", () => this.renderData());
+    this.saved.addEventListener("blur", () => this.staleControls());
     const actions = element(viewSection, "div", "orbit-board-popover-actions");
     this.saveView = button(actions, "Save view…", () => this.openSaveView(), "orbit-ui-btn mod-small");
     button(actions, "Reset filters", () => this.resetFilters(), "orbit-ui-btn mod-small mod-quiet");
@@ -332,6 +392,7 @@ class OrbitBoardView extends ItemView {
   applyPrefs(prefs) {
     this.state.groupBy = prefs.groupBy; this.state.sortBy = prefs.sorts.tasks; this.sorts = { ...prefs.sorts };
     this.showSecondary = prefs.showSecondary; this.postsKind = prefs.postsKind; this.postsStatus = prefs.postsStatus; this.archivedOpen = prefs.archivedOpen;
+    this.includeBroadcast = prefs.includeBroadcast;
     if (prefs.layout) { this.layout = prefs.layout; this.taskLayout = { auto: false, applied: prefs.layout, wide: prefs.layout === "board" }; }
     else if (this.taskLayout && !this.taskLayout.auto) this.taskLayout = { auto: true, applied: this.layout, wide: this.layout === "board" };
     this.compactMentions = prefs.compactMentions;
@@ -344,7 +405,8 @@ class OrbitBoardView extends ItemView {
 
   savePrefs() {
     this.plugin.savePrefs?.({ layout: this.taskLayout && !this.taskLayout.auto ? this.layout : "", groupBy: this.state.groupBy,
-      sorts: { ...this.sorts, tasks: this.state.sortBy }, showSecondary: this.showSecondary, compactMentions: this.compactMentions, postsKind: this.postsKind, postsStatus: this.postsStatus,
+      sorts: { ...this.sorts, tasks: this.state.sortBy }, showSecondary: this.showSecondary, compactMentions: this.compactMentions, includeBroadcast: this.includeBroadcast === true,
+      postsKind: this.postsKind, postsStatus: this.postsStatus,
       archivedOpen: this.archivedOpen === true, projectRoot: this.plugin.prefs?.projectRoot });
   }
 
@@ -370,14 +432,13 @@ class OrbitBoardView extends ItemView {
   // Back to the default view: "Related to me" and no other filter.
   resetFilters() {
     this.state.filters = defaultFilters(); this.memberByTab.set(this.mode, DEFAULT_MEMBER);
-    this.state.includeArchived = false;
     this.selectedViewId = "";
     this.search.value = "";
     this.renderData();
   }
 
   clearFilter(field) {
-    if (field === "archived") this.state.includeArchived = false; else this.state.filters[field] = "";
+    this.state.filters[field] = "";
     this.renderData();
     (this.filterChips.querySelector("button") || this.viewButton).focus();
   }
@@ -385,7 +446,7 @@ class OrbitBoardView extends ItemView {
   openBoardMenu(event) {
     const snapshot = this.plugin.snapshot(), exportable = ["tasks", "mentions"].includes(this.mode);
     openMenu(this.plugin, [
-      { title: "Refresh", icon: "refresh-cw", action: async () => { const api = await this.plugin.readyProvider(); await api.workspace?.scan(); this.plugin.notify(); } },
+      { title: "Refresh", icon: "refresh-cw", action: async () => { const api = await this.plugin.readyProvider(); await api.workspace?.scan(); this.renderData(); } },
       { title: "Open task Bases", icon: "table-2", action: async () => { const api = this.plugin.provider(); await api.workspace.ensureStore(); await this.app.workspace.openLinkText(place("tasksBase"), "", false); } },
       { title: "Export visible items to Canvas", icon: "layout-dashboard", disabled: !exportable, action: () => this.exportCanvas() },
       { title: "Scan scope…", icon: "folder-search", action: () => new ScopeModal(this.plugin).open() },
@@ -405,10 +466,11 @@ class OrbitBoardView extends ItemView {
     if (file) await this.app.workspace.getLeaf("tab").openFile(file);
   }
 
-  // Background refreshes never raise toasts; a render failure stays visible in the status line.
-  refreshSafely() {
+  // Background refreshes never raise toasts; a render failure stays visible in the status line. Without `force` only
+  // what changed redraws (renderData).
+  refreshSafely(force = false) {
     try {
-      this.renderData();
+      this.renderData(force);
       if (this.renderFailed) { this.renderFailed = false; this.showStatus(""); }
     } catch (error) {
       this.renderFailed = true;
@@ -464,7 +526,10 @@ class OrbitBoardView extends ItemView {
   }
 
   onClose() {
-    clearTimeout(this.statusTimer);
+    clearTimeout(this.statusTimer); clearTimeout(this.searchTimer); clearTimeout(this.decisionTimer);
+    // Whiteboard moves not saved yet are written when the view closes.
+    if (this.wb?.pending.size) void this.wbSave();
+    this.dropSentinels();
     this.unsubscribe?.();
     this.disposeDiscussions();
     if (this.cardsOwner) this.removeChild(this.cardsOwner);
@@ -507,8 +572,10 @@ class OrbitBoardView extends ItemView {
     // filters (status, label, project, cycle) never apply to them, even when set on the Tasks tab.
     const filters = { ...this.state.filters, assignee: member, ...(mentionMode ? { status: "", label: "", project: "", cycle: "" } : {}), ...(mentionMode && query ? { query: "" } : {}) };
     const state = { ...this.state, filters }, hideSecondary = mode === "tasks" && !this.showSecondary;
-    return snapshot.tasks.filter(task => (mentionMode ? MENTION_KINDS.includes(task.nativeKind) : !MENTION_KINDS.includes(task.nativeKind))
-      && matches(task, state, snapshot.actor) && (!mentionMode || !query || mentionText(task).includes(query))
+    // A converted or linked mention lives in Tasks: Mentions neither lists nor counts it, under any member filter.
+    const context = { ...relations(snapshot), broadcast: this.includeBroadcast === true };
+    return snapshot.tasks.filter(task => (mentionMode ? MENTION_KINDS.includes(task.nativeKind) && !context.converted.has(task.id) : !MENTION_KINDS.includes(task.nativeKind))
+      && matches(task, state, snapshot.actor, context) && (!mentionMode || !query || mentionText(task).includes(query))
       && (!hideSecondary || !SECONDARY_STATUSES.includes(task.values.status) || this.state.filters.status === task.values.status))
       .sort(this.taskOrder(mode));
   }
@@ -543,31 +610,29 @@ class OrbitBoardView extends ItemView {
   // the opener switches to All when that filter would hide the item.
   targetMember(tab) { return this.tabMember(tab) === "" ? "" : DEFAULT_MEMBER; }
 
-  // Tab counts: open tasks, mentions, unclosed decisions and discussion topics, each for its tab's member filter and the search.
-  renderCounts(snapshot) {
+  // Tab counts, each for its tab's member filter and the search, by the rules its list uses: open tasks, listed
+  // mentions, reviews waiting for the reader, drafts and running votes (and, under "Related to me", votes that wait for
+  // the reader) and discussion topics. Computed again only when the data or those inputs changed.
+  renderCounts(snapshot, revisions) {
     const query = this.state.filters.query.trim().toLocaleLowerCase();
+    const key = JSON.stringify([revisions, this.state.filters, TABS.map(([tab]) => this.tabMember(tab)), this.showSecondary, this.includeBroadcast, snapshot.actor, snapshot.available]);
+    if (key === this.countsKey) return;
+    this.countsKey = key;
     const counts = {
-      tasks: () => this.visibleTasks(snapshot, "tasks", this.tabMember("tasks")).filter(task => !["done", "canceled"].includes(task.values.status)).length,
+      tasks: () => this.visibleTasks(snapshot, "tasks", this.tabMember("tasks")).filter(task => !["done", "canceled"].includes(task.values.status) && !task.values.archived).length,
       mentions: () => this.visibleTasks(snapshot, "mentions", this.tabMember("mentions")).length,
       // Reviews waiting for the reader, whatever the member filter shows.
       reviews: () => this.reviewCount(snapshot),
       // Drafts and votes still running by the computed state: a vote past its effective deadline has ended, written or not.
       decisions: () => {
-        const member = this.tabMember("decisions"), now = Date.now();
-        let ballots = [], team = null;
-        try { ballots = this.plugin.provider()?.list("ballot") || []; } catch { ballots = []; }
-        try { team = this.plugin.provider()?.team?.() || null; } catch { team = null; }
-        return snapshot.decisions.filter(record => !conflicted(record) && !record.archived
-          && this.memberMatches(record, "decision", snapshot, [], member) && (!this.state.filters.priority || record.values.priority === this.state.filters.priority)
-          && (!query || [record.values.title, ...(record.values.options || []).map(option => option.label)].some(text => String(text || "").toLocaleLowerCase().includes(query)))
-          && ["draft", "open"].includes(decisionState(record, ballots, { team, now }).key)).length;
+        const member = this.tabMember("decisions"), context = this.decisionContext(snapshot);
+        return snapshot.decisions.filter(record => {
+          if (conflicted(record) || record.archived || !this.decisionMatches(record, snapshot, context, member, query)) return false;
+          const state = context.states.get(record.id);
+          return ["draft", "open"].includes(state.key) || (member === "@me" && decisionWaits(record, snapshot.actor, state, context));
+        }).length;
       },
-      posts: () => {
-        const comments = commentsApi(this.app || this.plugin.app);
-        if (typeof comments?.topics !== "function") return 0;
-        return withoutDeletedPages(this.app || this.plugin.app, comments.topics({ member: this.tabMember("posts"), text: this.state.filters.query }) || [])
-          .filter(topic => topic.comments?.some(comment => !comment.values.deleted)).length;
-      },
+      posts: () => this.postTopics(snapshot, this.tabMember("posts"), this.state.filters.query).filter(topic => topic.comments?.some(comment => !comment.values.deleted)).length,
     };
     for (const [tab, node] of this.tabCounts) {
       let count = 0;
@@ -576,17 +641,60 @@ class OrbitBoardView extends ItemView {
     }
   }
 
+  // Ballots, the team's vote settings, members and every decision's computed state, once per snapshot: lists and counts
+  // ask for them many times.
+  decisionContext(snapshot) {
+    if (this.decisionCache?.snapshot === snapshot) return this.decisionCache;
+    let ballots = [], team = null;
+    try { ballots = this.plugin.provider()?.list("ballot") || []; } catch { ballots = []; }
+    try { team = this.plugin.provider()?.team?.() || null; } catch { team = null; }
+    const now = Date.now(), name = login => this.memberLabel?.(login) || `@${login}`;
+    const states = new Map(snapshot.decisions.map(record => [record.id, decisionState(record, ballots, { team, now, name })]));
+    this.decisionCache = { snapshot, ballots, team, now, states, members: snapshot.members || [] };
+    return this.decisionCache;
+  }
+
+  // The Decisions member filter and search: "Related to me" by relevance.md's decision rule, a member avatar by the
+  // decision's people (owner, eligible voters, editors). Comments are not a relation.
+  decisionMatches(record, snapshot, context, member = this.state.filters.assignee, query = this.state.filters.query.trim().toLocaleLowerCase()) {
+    if (member === "@me" ? !decisionRelated(record, snapshot.actor, { ...context, state: context.states.get(record.id) }) : !this.memberMatches(record, "decision", snapshot, [], member)) return false;
+    if (this.state.filters.priority && record.values.priority !== this.state.filters.priority) return false;
+    return !query || [record.values.title, ...(record.values.options || []).map(option => option.label)].some(text => String(text || "").toLocaleLowerCase().includes(query));
+  }
+
+  // Discussion topics for a member filter and search. Orbit Comments lists them; a member (or "Related to me") keeps the
+  // topics posts-panel's postRelated finds for them: their comments, mentions of them by others, their records.
+  postTopics(snapshot, member, text) {
+    const comments = commentsApi(this.app || this.plugin.app);
+    if (typeof comments?.topics !== "function") return [];
+    const login = member === "@me" ? snapshot.actor : member && !member.startsWith("@") ? member : "";
+    const topics = withoutDeletedPages(this.app || this.plugin.app, comments.topics({ member: member === "@unassigned" ? member : "", text }) || []);
+    if (!member || member === "@unassigned") return topics;
+    if (!login) return [];
+    const members = (snapshot.members || []).map(item => ({ id: item.id, label: item.values?.label, aliases: item.values?.aliases || [] }));
+    return topics.filter(topic => postRelated(topic, login, comment => this.commentMentions(comment, members)));
+  }
+
+  // The logins a comment mentions, cached by its text (members change rarely; the cache is dropped with them).
+  commentMentions(comment, members) {
+    const roster = JSON.stringify(members);
+    if (this.mentionRoster !== roster || (this.mentionCache?.size || 0) > 2000) { this.mentionRoster = roster; this.mentionCache = new Map(); }
+    const text = String(comment.values?.text || "");
+    if (!this.mentionCache.has(text)) this.mentionCache.set(text, mentions(text, members));
+    return this.mentionCache.get(text);
+  }
+
   // Active filters other than the member avatars, each removable in place.
   renderFilterChips(hiddenFilter) {
     this.filterChips.replaceChildren();
     const entries = [];
     if (this.state.filters.assignee === "@unassigned") entries.push(["assignee", t("Member"), t("Unassigned")]);
+    if (this.state.filters.assignee === INVOLVED) entries.push(["assignee", t("Member"), t("All I am involved in")]);
     for (const field of ["status", "priority", "label", "project", "cycle"]) {
       const value = this.state.filters[field];
       if (!value || hiddenFilter(field)) continue;
       entries.push([field, t(FILTER_LABELS[field]), ["status", "priority"].includes(field) ? t(titleCase(value)) : field === "cycle" ? formatFrequency(value) : friendly(value)]);
     }
-    if (this.state.includeArchived) entries.push(["archived", t("Include archived"), ""]);
     for (const [field, name, value] of entries) {
       const chip = element(this.filterChips, "span", "orbit-ui-chip orbit-board-active-filter"); chip.dataset.tone = "accent";
       element(chip, "span", "orbit-board-active-filter-text").textContent = value ? t("{field}: {value}", { field: name, value }) : name;
@@ -596,14 +704,47 @@ class OrbitBoardView extends ItemView {
     this.filterChips.hidden = !entries.length;
   }
 
-  renderData() {
+  // What the view shows, apart from the data: a redraw is needed when this or the data's revisions change.
+  viewKey(snapshot) {
+    return [this.mode, this.state, this.selectedViewId, this.sorts, this.layout, this.showSecondary, this.includeBroadcast, this.postsKind, this.postsStatus,
+      this.postsHere ? this.plugin.lastNote || "" : "", snapshot.actor, snapshot.canWrite, snapshot.available, language()];
+  }
+
+  // A select a refresh skipped (it had focus) catches up when focus leaves it.
+  staleControls() {
+    if (!this.controlsStale) return;
+    this.controlsStale = false; this.headerKey = null;
+    this.renderData(false);
+  }
+
+  // Draws the view. `force` (every explicit change of the view) draws everything; a background refresh (force false)
+  // draws the header only when the data or the view changed, and the list only when the data its tab shows changed
+  // (TAB_DATA), so scans, syncs and actions that change nothing shown cost nothing.
+  renderData(force = true) {
+    // A host without revisions (no Board plugin around the view) redraws on every refresh.
+    const snapshot = this.plugin.snapshot(), revisions = typeof this.plugin.revisions === "function" ? this.plugin.revisions() : null, view = this.viewKey(snapshot);
+    force ||= !revisions;
+    const headerKey = JSON.stringify([view, revisions]);
+    const bodyKey = JSON.stringify([view, (TAB_DATA[this.mode] || []).map(name => revisions?.[name])]);
+    const header = force || headerKey !== this.headerKey, body = force || bodyKey !== this.bodyKey;
+    if (!header && !body) { this.refreshThreads(); return; }
+    const tasks = ["tasks", "mentions"].includes(this.mode) ? this.visibleTasks(snapshot) : [];
+    if (header) { this.renderHeader(snapshot, tasks, revisions); this.headerKey = headerKey; }
+    if (body ? this.renderBody(snapshot, tasks) : (this.refreshThreads(), false)) this.bodyKey = bodyKey;
+  }
+
+  // Mounted threads follow their own changes; a refresh that redraws nothing still lets them check (they compare first).
+  refreshThreads() {
+    for (const entry of this.discussions.values()) entry.cleanup.refresh?.();
+  }
+
+  renderHeader(snapshot, tasks, revisions) {
     this.renderTeamHint();
-    const snapshot = this.plugin.snapshot(), mode = this.mode, tasksMode = mode === "tasks";
-    const tasks = this.visibleTasks(snapshot);
+    const mode = this.mode, tasksMode = mode === "tasks";
     this.search.placeholder = t(mode === "decisions" ? "Search decisions…" : mode === "mentions" ? "Search mentions…" : mode === "posts" ? "Search discussions…"
       : mode === "reviews" ? "Search reviews…" : "Search tasks…");
     for (const [id, tab] of this.tabs) tab.setAttribute("aria-current", String(mode === id));
-    this.renderCounts(snapshot);
+    this.renderCounts(snapshot, revisions);
     this.board.setAttribute("aria-labelledby", this.tabs.get(mode)?.id || "");
     const memberFocus = this.memberBar.contains(this.contentEl.ownerDocument.activeElement) ? this.contentEl.ownerDocument.activeElement.dataset.member : null;
     this.memberBar.replaceChildren();
@@ -631,23 +772,33 @@ class OrbitBoardView extends ItemView {
     this.saveView.disabled = !snapshot.canWrite;
     this.myTasks.textContent = t("Related to me");
     this.myTasks.setAttribute("aria-pressed", String(this.state.filters.assignee === "@me"));
+    // Include @all matters only where a member filter narrows the Mentions tab.
+    this.broadcastPill.hidden = mode !== "mentions" || !this.state.filters.assignee || this.state.filters.assignee === "@unassigned";
+    this.broadcastPill.setAttribute("aria-pressed", String(this.includeBroadcast === true));
+    this.broadcastPill.classList.toggle("is-selected", this.includeBroadcast === true);
     this.circlesButton.setAttribute("aria-pressed", String(this.compactMentions));
     // View options follow the active tab: layout, grouping and lifecycle lanes exist only for Tasks.
     this.layoutRow.hidden = this.groupRow.hidden = this.secondaryRow.hidden = !tasksMode;
     for (const [id, control] of this.groupButtons) control.setAttribute("aria-pressed", String(this.state.groupBy === id));
+    const active = this.contentEl.ownerDocument.activeElement;
+    if ([this.sort, this.saved, ...Object.values(this.filters)].includes(active)) this.controlsStale = true;
     options(this.sort, SORTS[mode], this.sortFor(mode), true);
     this.sort.disabled = SORTS[mode].length < 2;
     this.secondaryInput.checked = this.showSecondary; this.circlesInput.checked = this.compactMentions;
-    this.archived.checked = this.state.includeArchived;
     const hiddenFilter = field => field !== "assignee" && (["posts", "reviews"].includes(mode) || ["decisions", "mentions"].includes(mode) && field !== "priority");
     for (const [field, control] of Object.entries(this.filters)) control.parentNode.hidden = hiddenFilter(field);
     this.renderFilterChips(hiddenFilter);
     this.banner.hidden = snapshot.canWrite;
     this.banner.textContent = t(snapshot.reason);
+    const quarantined = snapshot.quarantined || [];
+    this.quarantineLine.hidden = !quarantined.length;
+    this.quarantineLine.textContent = quarantined.length ? t("These notes cannot be read and are skipped until they are fixed: {names}", {
+      names: quarantined.map(path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""))).join(language() === "en" ? ", " : "、") }) : "";
+    if (quarantined.length) this.quarantineLine.title = quarantined.join("\n");
     this.diagnostics.hidden = snapshot.errors.length === 0;
     this.diagnosticBody.textContent = friendly(display(snapshot.errors));
     const filterOptions = {
-      assignee: [["", "All members"], ["@me", "Me"], ["@unassigned", "Unassigned"], ...memberEntries(snapshot)],
+      assignee: [["", "All members"], ["@me", "Me"], ...(mode === "reviews" ? [[INVOLVED, "All I am involved in"]] : []), ["@unassigned", "Unassigned"], ...memberEntries(snapshot)],
       status: [["", "All statuses"], ...STATUSES.map((id) => [id, titleCase(id)]), ["archived", "Archived"]],
       priority: [["", "All priorities"], ...PRIORITIES.map((id) => [id, titleCase(id)])],
     };
@@ -669,15 +820,23 @@ class OrbitBoardView extends ItemView {
       const list = element(this.conflicts, "div", "orbit-board-conflict-actions");
       for (const task of conflicts) asyncButton(this.plugin, list, taskTitle(task), () => this.plugin.openTask(task.id), "orbit-ui-btn mod-small");
     }
+  }
+
+  // The list of the active tab. Returns false when the draw waits (a drag in progress, an IME composition in a thread),
+  // so the next refresh draws it.
+  renderBody(snapshot, tasks) {
+    const mode = this.mode, tasksMode = mode === "tasks";
     // Keep the native drag source mounted until drop/dragend; actions still revalidate the live provider.
-    if (this.plugin.dragged) return;
+    if (this.plugin.dragged) return false;
     // Moving a discussion editor cancels an IME composition; compositionend renders the deferred refresh.
     this.renderDeferred = [...this.discussions.values()].some(entry => entry.cleanup.composing);
-    if (this.renderDeferred) return;
+    if (this.renderDeferred) return false;
     const document = this.contentEl.ownerDocument, active = document.activeElement;
     const focusedKey = this.board.contains(active) ? active.dataset.focusKey :
       !active || active === document.body || active === document.documentElement ? this.pendingFocusKey : null;
     this.pendingFocusKey = null;
+    // Lists draw far enough to include the focused control and the item an opener asked for.
+    this.focusTargets = [focusedKey, this.focusPost && `${this.focusPost.kind}:${this.focusPost.id}`, this.focusReview && `review:${this.focusReview}`].filter(Boolean);
     const retainedFocus = [...this.discussions.values()].some(entry => entry.host.contains(active)) ? active : null;
     const selection = retainedFocus?.tagName === "TEXTAREA" ? [retainedFocus.selectionStart, retainedFocus.selectionEnd, retainedFocus.selectionDirection] : null;
     // Lanes scroll on their own; remember each lane body's offset by its group (or position) so a refresh does not jump.
@@ -686,6 +845,7 @@ class OrbitBoardView extends ItemView {
       [...lane.children].find(node => node.classList?.contains("orbit-board-lane-body"))]);
     const laneScroll = new Map(laneBodies().map(([key, body]) => [key, body?.scrollTop || 0]));
     for (const entry of this.discussions.values()) { entry.used = false; entry.host.remove(); }
+    this.dropSentinels();
     if (this.cardsOwner) this.removeChild(this.cardsOwner);
     this.cardsOwner = new Component(); this.addChild(this.cardsOwner);
     this.board.replaceChildren();
@@ -698,10 +858,11 @@ class OrbitBoardView extends ItemView {
       for (const [key, body] of laneBodies()) if (body && laneScroll.get(key)) body.scrollTop = laneScroll.get(key);
       if (retainedFocus && this.board.contains(retainedFocus)) { retainedFocus.focus({ preventScroll: true }); if (selection) retainedFocus.setSelectionRange(...selection); }
       for (const [id, control] of this.layoutButtons) control.setAttribute("aria-pressed", String(this.layout === id));
+      this.focusTargets = [];
     };
     if (!snapshot.available) {
       element(this.board, "p", "orbit-ui-empty orbit-board-empty", "Enable Orbit Identity and refresh your Git identity to join the workspace.");
-      finish(); return;
+      finish(); return true;
     }
     if (mode === "decisions") this.renderDecisions(snapshot);
     else if (mode === "reviews") this.renderReviews(snapshot);
@@ -718,6 +879,7 @@ class OrbitBoardView extends ItemView {
         (focusedKey.endsWith("-toggle") ? controls.find(node => node.dataset.focusKey.endsWith("-toggle")) || this.search : null);
       target?.focus({ preventScroll: true });
     }
+    return true;
   }
 
   memberMatches(record, kind, snapshot, comments = [], filter = this.state.filters.assignee) {
@@ -736,7 +898,7 @@ class OrbitBoardView extends ItemView {
   // limit keeps compact rows on one line (the rest become +N); placeholder: false omits the empty-assignee "+" bubble.
   renderPeople(parent, assigned, snapshot, choose, { limit = Infinity, placeholder = true } = {}) {
     const people = element(parent, "span", "orbit-board-people"), api = this.plugin.provider();
-    const entries = new Map(memberEntries(snapshot)), members = new Set(entries.keys());
+    const entries = memberIndex(snapshot), members = entries;
     const known = assigned.filter(id => members.has(id)), unregistered = assigned.filter(id => id && !members.has(id));
     for (const id of known.slice(0, limit)) api?.renderPerson?.(people, id, choose ? { onClick: choose } : {});
     if (known.length > limit) element(people, "span", "orbit-board-more-people", `+${known.length - limit}`).title = known.slice(limit).map(id => entries.get(id)).join(", ");
@@ -751,7 +913,7 @@ class OrbitBoardView extends ItemView {
 }
 
 // Panel modules contribute tab-specific rendering methods.
-Object.assign(OrbitBoardView.prototype, tasksPanel, mentionsPanel, reviewsPanel, decisionsPanel, postsPanel);
+Object.assign(OrbitBoardView.prototype, tasksPanel, mentionsPanel, reviewsPanel, decisionsPanel, postsPanel, whiteboardPanel);
 
 // The Board view that owns a control, or the active Board view for control-less actions such as drops.
 function statusView(plugin, control) {
@@ -761,6 +923,21 @@ function statusView(plugin, control) {
   const active = workspace?.getActiveViewOfType?.(OrbitBoardView);
   return views.includes(active) ? active : null;
 }
+
+// Notes the workspace quarantined (Identity 0.1.0-dev.5: unreadable notes keep their last records and refuse writes to
+// themselves only), as paths, or null from an older workspace, which stops every write while it reports any diagnostic.
+function quarantined(api) {
+  const service = api?.workspace, value = service?.quarantined;
+  if (value === undefined) return null;
+  let list;
+  try { list = typeof value === "function" ? value.call(service) : value; } catch { return []; }
+  const items = list instanceof Map ? [...list.keys()] : list instanceof Set ? [...list] : Array.isArray(list) ? list : [];
+  return [...new Set(items.map(item => typeof item === "string" ? item : item?.path).filter(path => typeof path === "string" && path))].sort();
+}
+const workspaceBlocks = api => quarantined(api) === null && (api?.workspace?.diagnostics || []).length > 0;
+// One number per Identity instance, so a reloaded provider redraws everything.
+const providers = new WeakMap();
+let providerSerial = 0;
 
 class OrbitBoardPlugin extends Plugin {
   async onload() {
@@ -773,31 +950,35 @@ class OrbitBoardPlugin extends Plugin {
     this.subscribers = new Set();
     this.modals = new Set();
     this.dragged = null;
+    // Counts of the change events whose source has no revision of its own (revisions()).
+    this.serials = { workspace: 0, journal: 0, identity: 0, comments: 0, moves: 0, lifecycle: 0, reviews: 0, layout: 0, boardLayout: 0 };
     // View options are per device; read them before any Board view is created.
     this.prefs = prefsFrom(null);
     try { if (typeof this.loadData === "function") this.prefs = prefsFrom(await this.loadData()); } catch { /* Unreadable local data keeps the defaults. */ }
     this.teamPrefs = this.prefs;
     // Store paths (the task Bases file, decision notes) follow the vault's store layout; a switch redraws the views.
-    await followLayout(this, () => this.notify());
+    await followLayout(this, () => this.changed("layout"));
     // The role or the policy changed: the View options hint follows.
     this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => {
       for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) leaf.view?.renderTeamHint?.();
     }));
     this.registerView(VIEW_TYPE, (leaf) => new OrbitBoardView(leaf, this));
-    this.registerEvent(this.app.workspace.on("orbit-collab:changed", () => this.notify()));
-    this.registerEvent(this.app.workspace.on("orbit-identity:changed", () => this.notify()));
-    this.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.notify()));
-    this.registerEvent(this.app.workspace.on("orbit-comments:changed", () => this.notify()));
+    this.registerEvent(this.app.workspace.on("orbit-collab:changed", () => this.changed("journal")));
+    this.registerEvent(this.app.workspace.on("orbit-identity:changed", () => this.changed("identity")));
+    this.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.changed("workspace")));
+    this.registerEvent(this.app.workspace.on("orbit-comments:changed", () => this.changed("comments")));
     // Notify's rows give the Mentions order (latest mention notification); only a Mentions view whose order changed redraws.
     this.registerEvent(this.app.workspace.on("orbit-notify:changed", () => {
       for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) leaf.view?.mentionTimesChanged?.();
     }));
     // Renamed or moved documents: related documents and source notes show and open at their current paths.
-    this.registerEvent(this.app.workspace.on("orbit-moves:changed", () => this.notify()));
+    this.registerEvent(this.app.workspace.on("orbit-moves:changed", () => this.changed("moves")));
     // A page deleted or restored (Identity's document lifecycle): what it held leaves or comes back.
-    this.registerEvent(this.app.workspace.on("orbit-identity:lifecycle", () => this.notify()));
+    this.registerEvent(this.app.workspace.on("orbit-identity:lifecycle", () => this.changed("lifecycle")));
     // Reviews: steps taken here, and front matter edits of review pages by agents or other devices.
-    this.registerEvent(this.app.workspace.on("orbit-reviews:changed", () => this.notify()));
+    this.registerEvent(this.app.workspace.on("orbit-reviews:changed", () => this.changed("reviews")));
+    // Whiteboard positions arrived or changed (Identity, when the fold of the board's position files changes).
+    this.registerEvent(this.app.workspace.on("orbit-board-layout:changed", () => this.changed("boardLayout")));
     this.reviewSignatures = new Map();
     const cache = this.app.metadataCache, vault = this.app.vault;
     if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", (file, data, metadata) => this.reviewPageChanged(file?.path, metadata?.frontmatter)));
@@ -809,12 +990,12 @@ class OrbitBoardPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("orbit-comments:ready", () => this.commentsChanged(false)));
     this.registerEvent(this.app.workspace.on("orbit-comments:unload", () => this.commentsChanged(true)));
     registerBoardBase(this);
-    // The note last open in an editor: the Discussions tab's "This note" filter follows it.
+    // The note last open in an editor: the Discussions tab's "This note" filter follows it (only that filter redraws).
     this.lastNote = this.app.workspace.getActiveFile?.()?.path || "";
     this.registerEvent(this.app.workspace.on("file-open", file => {
       if (!file || file.extension?.toLowerCase?.() !== "md" || file.path === this.lastNote) return;
       this.lastNote = file.path;
-      for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) if (leaf.view?.mode === "posts") leaf.view.refreshSafely?.();
+      for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) if (leaf.view?.mode === "posts" && leaf.view.postsHere) leaf.view.refreshSafely?.();
     }));
     // obsidian://orbit-board?member=<login>&panel=tasks, &task=<id> for one task's details, or &review=<path> for a review
     // card; a link without vault opens in the current vault.
@@ -886,24 +1067,53 @@ class OrbitBoardPlugin extends Plugin {
     return api?.version === 1 && api.workspace?.version === 1 ? api : null;
   }
 
-  // snapshot().canWrite without listing (and copying) every record: an actor and no journal or workspace diagnostics.
+  // snapshot().canWrite without listing (and copying) every record: an actor, no journal errors and a workspace that
+  // does not block writes (quarantined notes refuse writes to themselves only).
   canWrite() {
     const api = this.provider();
     if (!api) return false;
-    try { return Boolean(api.getActor()) && api.errors().length === 0 && (api.workspace?.diagnostics || []).length === 0; } catch { return false; }
+    try { return Boolean(api.getActor()) && api.errors().length === 0 && !workspaceBlocks(api); } catch { return false; }
   }
 
+  // A change event: its count goes up (for sources without a revision of their own) and the views refresh.
+  changed(source) {
+    if (this.serials && source in this.serials) this.serials[source]++;
+    this.notify();
+  }
+
+  // The revision of each data source the Board draws: the workspace's and the journal's own revisions where Identity
+  // has them (0.1.0-dev.5 and 0.1.0), else the count of their change events; the other sources by their events.
+  revisions() {
+    const api = this.provider(), serials = this.serials || {}, revisions = { ...serials };
+    if (api && !providers.has(api)) providers.set(api, ++providerSerial);
+    revisions.provider = api ? providers.get(api) : 0;
+    try { if (Number.isFinite(api?.workspace?.revision)) revisions.workspace = `r${api.workspace.revision}`; } catch { /* Event counts stay. */ }
+    try { if (typeof api?.journalRevision === "function") revisions.journal = `r${api.journalRevision()}`; } catch { /* Event counts stay. */ }
+    return revisions;
+  }
+
+  // One snapshot per data revision and actor: the views, the dialogs and every action ask for it, and listing copies
+  // every record.
   snapshot() {
-    const empty = { available: false, actor: null, canWrite: false, tasks: [], members: [], views: [], decisions: [], comments: [], errors: [] };
     const api = this.provider();
+    let key = null;
+    try { key = api ? JSON.stringify([this.revisions(), api.getActor()]) : null; } catch { key = null; }
+    if (key && this.snapshotCache?.key === key) return this.snapshotCache.value;
+    const value = this.readSnapshot(api);
+    this.snapshotCache = key && value.available ? { key, value } : null;
+    return value;
+  }
+
+  readSnapshot(api) {
+    const empty = { available: false, actor: null, canWrite: false, tasks: [], members: [], views: [], decisions: [], comments: [], errors: [], quarantined: [] };
     if (!api) return { ...empty, reason: "Orbit Identity v1 is unavailable. Enable or update Orbit Identity in Settings → Community plugins, then Refresh." };
     try {
-      const actor = api.getActor();
-      const errors = [...api.errors(), ...(api.workspace?.diagnostics || [])];
+      const actor = api.getActor(), journal = api.errors(), blocked = workspaceBlocks(api);
+      const errors = [...journal, ...(api.workspace?.diagnostics || [])];
       return {
-        available: true, actor, canWrite: Boolean(actor) && errors.length === 0,
+        available: true, actor, canWrite: Boolean(actor) && journal.length === 0 && !blocked, quarantined: quarantined(api) || [],
         tasks: followTasks(api, api.list("task")), members: api.getMembers ? api.getMembers().map(member => ({ id: member.id, values: { label: member.label, aliases: member.aliases || [] }, conflicts: {} })) : api.list("member"), views: api.list("view"), decisions: this.liveDecisions(api.list("decision")), comments: api.list("comment"), errors,
-        reason: errors.length ? "Journal diagnostics block all writes. Fix the original sync/corruption issue without deleting history, then Refresh. See diagnostics below."
+        reason: journal.length || blocked ? "Journal diagnostics block all writes. Fix the original sync/corruption issue without deleting history, then Refresh. See diagnostics below."
           : !actor ? "Read-only: configure a GitHub noreply Git identity for this vault, refresh it in Orbit Identity, then Refresh this board." : "",
       };
     } catch (error) {
@@ -921,27 +1131,25 @@ class OrbitBoardPlugin extends Plugin {
     return records.map(record => record?.archived ? record : documentArchived(record, boundDecision(this.app, record, lifecycle)));
   }
 
+  // Identity's stores, refreshed before an action. A refresh that finds something new fires its own change events, so
+  // nothing redraws here.
   async readyProvider(write = false) {
     if (!this.active) throw new Error("Orbit Board is no longer active. Re-enable it before retrying.");
     const api = this.provider();
     if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
-    try {
-      await api.refresh();
-      if (!this.active) throw new Error("Orbit Board was disabled during this action. No new action was started.");
-      if (this.provider() !== api) throw new Error("Orbit Identity reloaded during this action. Retry with the current provider.");
-      if (write && !api.getActor()) throw new Error("Configure your vault's GitHub noreply Git identity and refresh it in Orbit Identity first.");
-      if (write && (api.errors().length || api.workspace.diagnostics?.length)) throw new Error("Journal errors block writes. Repair the original sync/corruption issue and refresh first.");
-      return api;
-    } finally {
-      this.notify();
-    }
+    await api.refresh();
+    if (!this.active) throw new Error("Orbit Board was disabled during this action. No new action was started.");
+    if (this.provider() !== api) throw new Error("Orbit Identity reloaded during this action. Retry with the current provider.");
+    if (write && !api.getActor()) throw new Error("Configure your vault's GitHub noreply Git identity and refresh it in Orbit Identity first.");
+    if (write && (api.errors().length || workspaceBlocks(api))) throw new Error("Journal errors block writes. Repair the original sync/corruption issue and refresh first.");
+    return api;
   }
 
   // Dispose the threads of the previous Comments instance first, then re-render views and remount dialog threads.
   commentsChanged(unloading) {
     if (unloading) retireComments(this.app);
-    for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) leaf.view?.disposeDiscussions?.();
-    this.notify();
+    for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) { leaf.view?.disposeDiscussions?.(); leaf.view?.invalidate?.(); }
+    this.changed("comments");
   }
 
   subscribe(callback) {
@@ -950,7 +1158,8 @@ class OrbitBoardPlugin extends Plugin {
   }
 
   // Subscribers run on every background refresh, so failures are logged and shown inline, never as toasts. One change
-  // fires several workspace events; views redraw once per animation frame for all of them (0.1.0).
+  // fires several workspace events; views refresh once per animation frame for all of them (0.1.0), and redraw only
+  // what changed (renderData).
   notify() {
     (this.notifySoon ||= frameBatched(() => this.notifyNow()))();
   }
@@ -963,7 +1172,9 @@ class OrbitBoardPlugin extends Plugin {
     span?.end();
   }
 
-  // Errors of actions started inside a Board view go to that view's status line; other callers keep a Notice.
+  // Errors of actions started inside a Board view go to that view's status line; other callers keep a Notice. Views and
+  // dialogs refresh after every action, and redraw only what changed (a no-op action draws nothing); a failed action
+  // redraws its view, whose controls may show an input that was not saved.
   async run(label, action, control, view = null) {
     if (control?.dataset.busy === "true") return false;
     const disabled = control?.disabled, target = view || statusView(this, control);
@@ -977,7 +1188,7 @@ class OrbitBoardPlugin extends Plugin {
       const message = t(source);
       const localized = message !== source || /[㐀-鿿]/u.test(message) || this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language === "en";
       const text = t("{field}: {value}", { field: t(label), value: friendly(localized ? message : t("The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.")) });
-      if (target) target.showStatus(text); else new Notice(text);
+      if (target) { target.showStatus(text); target.refreshSafely?.(true); } else new Notice(text);
       return false;
     } finally {
       if (control) { control.disabled = disabled; delete control.dataset.busy; control.removeAttribute("aria-busy"); }
@@ -1049,7 +1260,7 @@ class OrbitBoardPlugin extends Plugin {
       view.focusReview = path;
       view.state.filters.query = ""; if (view.search) view.search.value = "";
       member = view.targetMember("reviews");
-      if (member && !view.reviewListed?.(path, member)) member = "";
+      if (member && !view.reviewListed?.(path, member)) member = view.reviewListed?.(path, INVOLVED) ? INVOLVED : "";
     }
     view.selectTab("reviews", member);
     return view;
@@ -1101,7 +1312,6 @@ class OrbitBoardPlugin extends Plugin {
       const live = await this.readyProvider(true), task = live.get("task", id);
       if (!task) throw new Error("Native task not found; refresh the watched folders.");
       await live.workspace.linkMention(record.id, id, task.heads);
-      this.notify();
     } });
   }
 
@@ -1134,8 +1344,9 @@ class OrbitBoardPlugin extends Plugin {
   // options.commentId: the details dialog opens with the discussion scrolled to that comment and flashed.
   async openTask(id, options = {}) {
     const api = await this.readyProvider();
-    const record = typeof id === "string" ? api.get("task", id) : null;
-    if (!record) throw new Error("Task not found in the current shared journal. Refresh and review the source.");
+    // An indexed task is checked without copying it (workspace.has, 0.1.0-dev.5); a journal task is read.
+    const known = typeof id === "string" && ((typeof api.workspace?.has === "function" && api.workspace.has(id)) || Boolean(api.get("task", id)));
+    if (!known) throw new Error("Task not found in the current shared journal. Refresh and review the source.");
     new TaskDetailModal(this, id, { commentId: options?.commentId }).open();
   }
 
@@ -1554,7 +1765,8 @@ class NotificationDelivery {
     this.queue = Promise.resolve(); this.disposed = false;
   }
   serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
-  async persist(next) { validateState(next); const saved = clone(next); saved.kinds = storedKinds(saved.kinds); await this.save(saved); this.state = next; }
+  // One validated copy goes to the file (validateState returns it); `next` becomes the state.
+  async persist(next) { const saved = validateState(next); saved.kinds = storedKinds(saved.kinds); await this.save(saved); this.state = next; }
   cursor(actor) { return this.state.actors[actor]?.cursor || null; }
   receipt(actor, id) { return this.state.actors[actor]?.receipts[id] || null; }
   inbox(actor) { const bucket = this.state.actors[actor]; return bucket ? bucket.inbox.map(row => ({ ...clone(row), delivery: bucket.receipts[row.id]?.status || "" })) : []; }
@@ -1647,9 +1859,11 @@ class NotificationDelivery {
       // analyzed(path) tells whether the Git feed reads that page at all; candidates on other pages keep their banners.
       // held(path): another member is still editing that page; its mention reminders wait for the feed's row instead.
       const { reminders = [], feedHealthy = false, analyzed = () => true, held = () => false } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
-      const rows = validRows(reminders), now = this.clock(), next = clone(this.state);
-      let dirty = !Object.hasOwn(next.actors, actor), baseline = false;
-      const bucket = next.actors[actor] || (next.actors[actor] = emptyActor());
+      // Copy on write (0.1.0): only this actor's bucket and its receipts and folds are copied for the cycle, never the whole
+      // state; the inbox and the other buckets are shared with the current state, which nothing here changes.
+      const rows = validRows(reminders), now = this.clock(), dirty0 = !Object.hasOwn(this.state.actors, actor), own = this.state.actors[actor] || emptyActor();
+      const bucket = { ...own, receipts: { ...own.receipts }, folds: { ...own.folds } }, next = { ...this.state, actors: { ...this.state.actors, [actor]: bucket } };
+      let dirty = dirty0, baseline = false;
       // First activation per identity and the schema migration record current reminders quietly. A returning
       // device keeps its receipts, so work that arrived while Obsidian was closed is not baselined.
       if (bucket.rebaseline) {
@@ -1763,21 +1977,6 @@ class NotificationDelivery {
       await this.persist(next);
     });
   }
-  // Read state is device-local, like the rest of this file; null marks every row of the actor.
-  setRead(actor, ids, read, context) {
-    return this.serial(async () => {
-      if (!validLogin(actor) || !this.current(actor, context)) throw new Error("Identity changed. Refresh before acting on notifications.");
-      if (ids !== null && (!Array.isArray(ids) || ids.length > INBOX || ids.some(id => typeof id !== "string" || !HASH.test(id)))) throw new Error("Invalid notification IDs.");
-      const next = clone(this.state), wanted = ids && new Set(ids);
-      let changed = 0;
-      for (const row of next.actors[actor]?.inbox || []) if (row.read !== read && (!wanted || wanted.has(row.id))) { row.read = read; changed++; }
-      if (changed) await this.persist(next);
-      return { changed };
-    });
-  }
-  markRead(actor, ids, context) { return this.setRead(actor, ids, true, context); }
-  markUnread(actor, ids, context) { if (!Array.isArray(ids)) return Promise.reject(new Error("Invalid notification IDs.")); return this.setRead(actor, ids, false, context); }
-  markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
 
@@ -1881,7 +2080,7 @@ module.exports = { ACCEPTANCE, NotificationDelivery, initialState, validateState
 const catalogs = [__orbitUse("orbit-collab-core/locales/ui-dialogs.js"), __orbitUse("orbit-collab-core/locales/common.js"), __orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/identity.js"), __orbitUse("orbit-collab-core/locales/decisions.js"), __orbitUse("orbit-collab-core/locales/comments.js"),
   __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"), __orbitUse("orbit-collab-core/locales/reviews.js"),
   __orbitUse("orbit-collab-core/locales/notify.js"), __orbitUse("orbit-collab-core/locales/sync.js"), __orbitUse("orbit-collab-core/locales/sync-config.js"), __orbitUse("orbit-collab-core/locales/storage.js"), __orbitUse("orbit-collab-core/locales/board-links.js"),
-  __orbitUse("orbit-collab-core/locales/notify-sections.js"), __orbitUse("orbit-collab-core/locales/changes.js"), __orbitUse("orbit-collab-core/locales/properties.js")];
+  __orbitUse("orbit-collab-core/locales/notify-sections.js"), __orbitUse("orbit-collab-core/locales/changes.js"), __orbitUse("orbit-collab-core/locales/properties.js"), __orbitUse("orbit-collab-core/locales/projects.js")];
 let localeProvider = () => "zh-CN";
 function configureI18n(provider) { localeProvider = provider; }
 function language() { return localeProvider() === "en" ? "en" : "zh-CN"; }
@@ -1895,11 +2094,200 @@ function t(source, values = {}) {
 module.exports = { t, language, configureI18n };
 
 },
+"orbit-collab-core/locales/projects.js": (module, exports) => {
+"use strict";
+
+// Orbit Projects (Orbit Collab 0.1.0): the projects view, the GitHub connection, publishing and the bindings. Words the
+// suite already translates (Open, Closed, All, Approve, Request changes, Copy link, Refresh, Loading…) live in their
+// own catalogs. GitHub's terms follow GitHub's Chinese interface: 拉取请求, 议题.
+module.exports = {
+  // View and lists.
+  "Projects": "项目",
+  "Open projects": "打开项目",
+  "Pull requests": "拉取请求",
+  "Issues": "议题",
+  "Published": "已发布",
+  "Everyone": "所有人",
+  "Merged": "已合并",
+  "Review requested": "请你审阅",
+  "Checks passed": "检查通过",
+  "Checks failed": "检查未通过",
+  "Checks running": "检查进行中",
+  "Create a task": "创建任务",
+  "Task created.": "任务已创建。",
+  "Link copied.": "链接已复制。",
+  "The link could not be copied.": "无法复制链接。",
+  "Open on GitHub": "在 GitHub 上打开",
+  "Show the project folder": "显示项目文件夹",
+  "The folder does not exist.": "文件夹不存在。",
+  "folder missing": "文件夹缺失",
+  "Not connected": "未连接",
+  "Connected to GitHub": "已连接 GitHub",
+  "Try again": "重试",
+  "Updated {time}": "{time}更新",
+  "updated {time}": "{time}更新",
+  "opened {time}": "{time}创建",
+  "Nothing here involves you.": "这里没有与你相关的条目。",
+  "Nothing here.": "这里没有条目。",
+  "No page of this project is published yet.": "这个项目还没有发布过页面。",
+  "Changed since publishing": "发布后已修改",
+  "In step": "与发布一致",
+  "Pull request open": "拉取请求未关闭",
+  "GitHub's rate limit is reached until {time}.": "GitHub 的请求次数已用完，{time}后恢复。",
+  "No project folder is bound to a repository yet.": "还没有项目文件夹绑定到仓库。",
+  "No project folder is bound to a repository yet. Bind one in the Orbit Projects settings.": "还没有项目文件夹绑定到仓库。请在 Orbit Projects 设置中绑定。",
+  "No project folder is bound to a repository yet. Maintainers bind them in the Orbit Projects settings.": "还没有项目文件夹绑定到仓库。维护者可在 Orbit Projects 设置中绑定。",
+  "Connect GitHub to see this project's issues and pull requests and to review with your own account.": "连接 GitHub 后，可以查看这个项目的议题和拉取请求，并用你自己的账号审阅。",
+  "Paste a token: kept in Obsidian's secret storage on this device.": "粘贴令牌：保存在本设备 Obsidian 的密钥存储中。",
+  "Use the GitHub CLI: the account that gh auth login signed in.": "使用 GitHub CLI：gh auth login 登录的账号。",
+  "Use the Git credential: the github.com login that syncs this vault.": "使用 Git 凭据：同步这个库所用的 github.com 登录。",
+  // Detail and composer.
+  "Back to the list": "返回列表",
+  "Checks ({count})": "检查（{count}）",
+  "Files ({count})": "文件（{count}）",
+  "Passed": "通过",
+  "Failed": "未通过",
+  "Running": "进行中",
+  "{count} more lines on GitHub.": "另有 {count} 行，请在 GitHub 上查看。",
+  "No text diff.": "没有文本差异。",
+  "Write on GitHub…": "写到 GitHub…",
+  "Post to GitHub as @{login}?": "以 @{login} 的身份发布到 GitHub？",
+  "Write a comment first.": "请先写评论。",
+  "Say what should change.": "请说明需要修改什么。",
+  "Only an open pull request by someone else can be reviewed here.": "这里只能审阅他人发起、尚未关闭的拉取请求。",
+  "Unknown action.": "未知操作。",
+  // Connection.
+  "Connect GitHub": "连接 GitHub",
+  "Connect GitHub…": "连接 GitHub…",
+  "Connect GitHub first.": "请先连接 GitHub。",
+  "Connect": "连接",
+  "Disconnect": "断开",
+  "Checking with GitHub…": "正在向 GitHub 核对…",
+  "Orbit Projects reads issues and pull requests and posts your reviews with your own GitHub account. The token stays on this device and is sent only to {host}.": "Orbit Projects 用你自己的 GitHub 账号读取议题和拉取请求、发布你的审阅。令牌只留在本设备，只发送给 {host}。",
+  "Paste a token": "粘贴令牌",
+  "A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing.": "细粒度令牌：议题、拉取请求和内容的读取权限；如需发布，还要拉取请求和内容的写入权限。",
+  "Use the GitHub CLI": "使用 GitHub CLI",
+  "Uses the account that gh auth login signed in on this computer.": "使用这台电脑上 gh auth login 登录的账号。",
+  "Use the Git credential": "使用 Git 凭据",
+  "Uses the github.com credential that Git keeps for syncing this vault. No password prompt opens.": "使用 Git 为同步这个库保存的 github.com 凭据。不会弹出密码输入框。",
+  "Works only with github.com.": "仅适用于 github.com。",
+  "Connected as @{login}.": "已连接为 @{login}。",
+  "Connected as @{login} for this session; Obsidian cannot keep the token.": "已连接为 @{login}，仅限本次运行：Obsidian 无法保存令牌。",
+  "Choose how to connect to GitHub.": "请选择连接 GitHub 的方式。",
+  "The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.": "GitHub CLI 和 Git 凭据只适用于 github.com。请为 {host} 粘贴令牌。",
+  "Paste a GitHub token.": "请粘贴 GitHub 令牌。",
+  "No token is saved for {host}. Connect GitHub again.": "本设备没有保存 {host} 的令牌。请重新连接 GitHub。",
+  "The GitHub CLI gave no token. Run gh auth login in a terminal first.": "GitHub CLI 没有返回令牌。请先在终端运行 gh auth login。",
+  "Git has no saved credential for github.com.": "Git 没有保存 github.com 的凭据。",
+  "This GitHub account is @{viewer}, but you are @{actor} in the vault. Connect with your own account.": "这个 GitHub 账号是 @{viewer}，而你在库中是 @{actor}。请用你自己的账号连接。",
+  "Enable Orbit Identity first: it says who you are in the vault.": "请先启用 Orbit Identity：它确定你在库中的身份。",
+  "The GitHub API address is not valid.": "GitHub API 地址无效。",
+  // GitHub answers.
+  "GitHub did not accept the token.": "GitHub 不接受这个令牌。",
+  "GitHub's rate limit is reached.": "GitHub 的请求次数已用完。",
+  "The repository is private or does not exist for this account.": "仓库是私有的，或对这个账号不存在。",
+  "GitHub refused the request.": "GitHub 拒绝了这个请求。",
+  "GitHub could not be reached.": "无法连接 GitHub。",
+  "GitHub answered with an error.": "GitHub 返回了错误。",
+  // Settings.
+  "GitHub connection": "GitHub 连接",
+  "Connected as @{login} through {source}.": "已通过{source}连接为 @{login}。",
+  "Connects through {source} when the projects view opens.": "打开项目视图时通过{source}连接。",
+  "Not connected. Nothing is read from GitHub until you connect.": "未连接。连接之前不会从 GitHub 读取任何内容。",
+  "a pasted token": "粘贴的令牌",
+  "the GitHub CLI": " GitHub CLI ",
+  "the Git credential": " Git 凭据",
+  "GitHub API address": "GitHub API 地址",
+  "{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token.": "github.com 使用 {base}。GitHub Enterprise 服务器需要填写它自己的地址，并粘贴令牌。",
+  "Open the projects view in": "项目视图打开位置",
+  "A tab": "标签页",
+  "The right sidebar": "右侧边栏",
+  "Clear the GitHub cache": "清除 GitHub 缓存",
+  "Lists and items from GitHub are kept on this device only. Clearing them loads everything again.": "来自 GitHub 的列表和条目只保存在本设备。清除后会重新加载。",
+  "The GitHub cache is cleared.": "GitHub 缓存已清除。",
+  "Orbit Projects settings were not saved.": "Orbit Projects 设置未保存。",
+  "The projects file is invalid and binds nothing: {reason}": "项目文件无效，没有绑定任何项目：{reason}",
+  "Only maintainers bind project folders.": "只有维护者可以绑定项目文件夹。",
+  "Bind a folder": "绑定文件夹",
+  "Id (lowercase letters, digits and hyphens), name, vault folder, repository as owner/name, and optionally the repository folder for published pages.": "标识（小写字母、数字和连字符）、名称、库中的文件夹、仓库（owner/name），以及可选的发布页面所在的仓库文件夹。",
+  "Name": "名称",
+  "Vault folder": "库中的文件夹",
+  // Bindings file.
+  "Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.": "项目标识“{id}”须为 1 到 40 个小写字母、数字或连字符。",
+  "Project {id} must be an object.": "项目 {id} 必须是一个对象。",
+  "Project {id} needs a name of 1 to 60 characters.": "项目 {id} 需要 1 到 60 个字符的名称。",
+  "Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.": "项目 {id} 需要一个库中的文件夹，且不在 Archive、隐藏文件夹或协作存储中。",
+  "Project {id} needs a repository as owner/name.": "项目 {id} 需要 owner/name 形式的仓库。",
+  "Project {id} has an invalid repository folder for published pages.": "项目 {id} 的发布文件夹无效。",
+  "The projects file needs schema 1 and a projects object.": "项目文件需要 schema 1 和 projects 对象。",
+  "At most {count} projects can be bound.": "最多可以绑定 {count} 个项目。",
+  "Two projects bind the same folder.": "两个项目绑定了同一个文件夹。",
+  "The projects file is larger than 16 KiB.": "项目文件超过 16 KiB。",
+  "The projects file is not valid JSON.": "项目文件不是有效的 JSON。",
+  // Publishing.
+  "Publish to the repository…": "发布到仓库…",
+  "Publish to the repository": "发布到仓库",
+  "Publish": "发布",
+  "Publishing…": "正在发布…",
+  "Repository": "仓库",
+  "Path in the repository": "仓库中的路径",
+  "The team's repositories keep pages for people under docs/human/<language>/.": "团队仓库把给人看的页面放在 docs/human/<语言>/ 下。",
+  "Pull request": "拉取请求",
+  "A new branch {branch}, or one of your open pull requests, so pages in two languages go into one pull request.": "新建分支 {branch}，或选择你尚未关闭的拉取请求，让两种语言的页面进入同一个拉取请求。",
+  "New branch and pull request": "新分支和拉取请求",
+  "Properties removed: {keys}": "移除的属性：{keys}",
+  "Comments removed: {count}": "移除的注释：{count} 处",
+  "Card link titles removed: {count}": "移除的卡片链接标题：{count} 处",
+  "Links to vault pages turned into text: {count}": "库内页面链接改为文字：{count} 处",
+  "Not published: {name}": "不发布：{name}",
+  "The page is published as it is.": "页面将原样发布。",
+  "Published to {repo} in pull request #{pr}.": "已发布到 {repo}，拉取请求 #{pr}。",
+  "Only Markdown pages can be published.": "只能发布 Markdown 页面。",
+  "This page is not inside a project folder bound to a repository.": "这个页面不在已绑定仓库的项目文件夹中。",
+  "This page is waiting for review. Publish it after the review.": "这个页面正在等待审阅，请在审阅后发布。",
+  "Choose a repository path that ends in .md.": "请选择以 .md 结尾的仓库路径。",
+  "That pull request is no longer open.": "这个拉取请求已经关闭。",
+  "The default branch was not found.": "找不到默认分支。",
+  "Every branch name for today is taken.": "今天可用的分支名都已被占用。",
+  "Publishing stopped at {step} on branch {branch}: {reason}": "发布在{step}这一步停止（分支 {branch}）：{reason}",
+  "the branch": "创建分支",
+  "the file": "写入文件",
+  "the pull request": "创建拉取请求",
+  "the page property": "写入页面属性",
+};
+
+},
 "orbit-collab-core/locales/properties.js": (module, exports) => {
 "use strict";
 
-// Orbit Collab 0.0.6: automatic document properties and contributions that follow the net change.
+// Orbit Collab 0.0.6: automatic document properties and contributions that follow the net change. 0.1.0-dev.5: the
+// canonical writer (properties.plan) and the report of 规范全部文档属性.
 module.exports = {
+  "a property appears twice": "有属性重复出现",
+  "a comment among the properties": "属性中有注释",
+  "a line that is not a property": "有一行不是属性",
+  "a value Orbit cannot read": "有 Orbit 读不懂的值",
+  "a drawing keeps its own properties": "绘图保留自己的属性",
+  "legacy key": "旧属性",
+  "changed value": "值已更改",
+  "empty, removed": "空值，已移除",
+  "property format": "属性格式",
+  "filled": "已补全",
+  "property order": "属性顺序",
+  "byte order mark": "字节顺序标记",
+  "blank lines": "空行",
+  "Working…": "处理中…",
+  "{files} documents checked · {changed} to change · {missing} with missing properties · {kept} with values to look at · {refused} left alone": "已检查 {files} 篇文档 · {changed} 篇需要调整 · {missing} 篇缺少属性 · {kept} 篇有待人工查看的值 · {refused} 篇保持原样",
+  "{written} documents changed; {skipped} skipped because they changed meanwhile or have unsaved text.": "已调整 {written} 篇文档；{skipped} 篇因期间有改动或有未保存的内容而跳过。",
+  "Every document's properties are already in order.": "所有文档的属性都已符合规范。",
+  "Only the properties change: the order, the format and legacy keys. Text, dates and people are never guessed; missing ones are only listed.": "只调整属性：顺序、格式和旧属性。正文不变，日期和人员从不猜测，缺少的只列出来。",
+  "Nothing to report.": "没有需要报告的内容。",
+  "Missing: {keys}": "缺少：{keys}",
+  "Look at: {keys}": "请查看：{keys}",
+  "Left alone: {reason}": "保持原样：{reason}",
+  "Skipped: it changed meanwhile or has unsaved text": "已跳过：期间有改动或有未保存的内容",
+  "Apply to {count} documents": "应用到 {count} 篇文档",
+  "A maintainer applies these changes.": "这些调整由维护者应用。",
 };
 
 },
@@ -1986,7 +2374,6 @@ module.exports = {
   "The mention was edited away or its note is gone.": "这条提及已被改掉，或所在笔记已不存在。",
   "Open the linked task": "打开关联的任务",
   "Link to task": "关联到任务",
-  "Linked to task": "已关联到任务",
   "Only tasks in member task notes can link mentions.": "只有成员任务笔记中的任务才能关联提及。",
   "This mention changed. Refresh and review it before linking it.": "这条提及已更改。请刷新并查看后再关联。",
   "This mention was converted to a task already.": "这条提及已经转为任务。",
@@ -2052,6 +2439,12 @@ module.exports = {
   "Orbit is moving its shared records to the new store layout. Try again in a moment.": "Orbit 正在把共享记录迁移到新的存储结构，请稍后再试。",
   "A page link needs an existing Markdown page outside archive, private and hidden folders and outside the Orbit store.": "页面链接需要指向一个已有的 Markdown 页面，且不在归档、私有、隐藏文件夹或 Orbit 存储中。",
   "insert.path must be a Markdown page outside archive, private and hidden folders and outside the Orbit store.": "insert.path 必须是不在归档、私有、隐藏文件夹或 Orbit 存储中的 Markdown 页面。",
+  // Orbit Collab 0.1.0: a note that cannot be indexed is set aside alone; history compaction.
+  "Orbit cannot index {path}, so it is not edited from here until the note is repaired: {error}": "Orbit 无法索引 {path}，修复这篇笔记之前不会从这里修改它：{error}",
+  "Only the people who may edit “{title}” can give it subtasks.": "只有可以编辑“{title}”的人才能给它添加子任务。",
+  "Relate up to 100 distinct tasks.": "最多关联 100 个不同的任务。",
+  "This device has no Orbit device ID yet. Reload Orbit Identity, then move the card again.": "这台设备还没有 Orbit 设备 ID。请重新加载 Orbit Identity，然后再移动卡片。",
+  "History compaction stopped before it finished: {error} Orbit Sync stays paused so that nothing half-done is shared. Run the compaction again, then resume the sync.": "任务历史压缩没有完成：{error} Orbit Sync 保持暂停，避免把做到一半的结果同步出去。请再次运行压缩，然后恢复同步。",
 };
 
 },
@@ -2111,6 +2504,11 @@ module.exports = {
     "你的外观更改只保留在本设备；其余外观仍使用团队设置。可在 Orbit Sync 设置中恢复为团队外观。",
   "{path} keeps changing on this device; Orbit Sync stopped writing your appearance changes until the team's appearance changes.":
     "{path} 在本设备上反复被修改；在团队外观再次变化前，Orbit Sync 不再写入你的外观更改。",
+  // Feature 11: an account that cannot be found, a plugin update that does not load, a contested .gitignore block.
+  "No account is known for this device (Orbit Identity gave none, and Git's e-mail is not a GitHub noreply address). The team settings apply; your changes to the team's files stay on this device, uncommitted.":
+    "无法确定本设备的账号（Orbit Identity 没有给出账号，Git 的邮箱也不是 GitHub noreply 地址）。团队设置照常应用；你对团队文件的修改只保留在本设备，不会提交。",
+  "{plugin} could not load its update; its previous build runs until the next update arrives.": "{plugin} 的更新无法加载；在下一次更新到来之前，继续运行上一个版本。",
+  "Another device keeps rewriting Orbit Sync's block in .gitignore; update Orbit Sync on every maintainer device.": "另一台设备在反复改写 .gitignore 中 Orbit Sync 管理的部分；请在维护者的每台设备上更新 Orbit Sync。",
   // Orbit Identity: Orbit Sync turned on but not loaded
 };
 
@@ -2212,7 +2610,7 @@ module.exports = {
   "Update Git to 2.38 or newer to use Orbit Sync": "请把 Git 更新到 2.38 或更高版本，才能使用 Orbit 同步",
   "The checked-out branch changed during sync": "同步过程中检出的分支变了",
   "A Git hook stopped the commit": "Git 钩子阻止了提交",
-  "A stale Git lock (index.lock) stops sync": "残留的 Git 锁文件（index.lock）阻止了同步",
+  "A stale Git lock stops sync": "残留的 Git 锁文件阻止了同步",
   "Remove stale lock": "删除残留的锁文件",
   "The Git lock is recent; another Git process may still be running.": "这个 Git 锁文件是新的，可能还有 Git 进程在运行。",
   "Delete the file": "删除这个文件",
@@ -2280,6 +2678,54 @@ module.exports = {
   "Unsaved text is open outside a note; save or close it, then apply the team layout.": "笔记之外还有未保存的文字；请保存或关闭后再应用团队布局。",
   "The team layout could not be applied; Obsidian refused the layout change.": "无法应用团队布局：Obsidian 拒绝了这次布局更改。",
   "{path} cannot be read or is invalid; the team layout is not captured until it is fixed.": "{path} 无法读取或无效；修复之前不会保存团队布局。",
+  // 0.1.0: files that only the maintainers change (protection.json), kept aside on members' devices.
+  "These files are managed by the maintainers; your changes were saved to {folder}. To change them, contact {maintainers}.": "这些文件由维护者管理，你的修改已另存到 {folder}；如需修改请联系 {maintainers}",
+  "New top-level files and folders are not synced ({paths}). Only the maintainers add them; contact {maintainers}.": "新的一级文件或文件夹不会同步（{paths}）。一级文件夹由维护者管理；如需添加请联系 {maintainers}",
+  "{count} changes kept aside": "{count} 处修改已另存",
+  "Kept aside (managed by the maintainers)": "已另存（由维护者管理）",
+  "Saved in {folder}": "保存在 {folder}",
+  "managed by the maintainers": "由维护者管理",
+  "new top-level entry; only the maintainers add these": "新的一级文件或文件夹，只有维护者可以添加",
+  "managed by the maintainers; could not be kept aside": "由维护者管理；无法另存，已留在原处",
+  "managed by the maintainers; it keeps changing on this device, so it stays uncommitted": "由维护者管理；它在这台设备上反复被修改，因此不会提交",
+  "managed by the maintainers; changed while it was kept aside": "由维护者管理；另存时又被修改，下次同步再处理",
+  "managed by the maintainers; could not be restored (locked or read-only)": "由维护者管理；无法还原（文件被锁定或只读），不会提交",
+  "could not be staged under the folder's spelling; tried again at the next sync": "无法按已有文件夹的大小写暂存，下次同步重试",
+  "protection rules could not be read; held for safety": "无法读取保护规则，为安全起见暂不提交",
+  "The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.": "无法读取保护规则（{path}）；对智能体文件夹的修改会等到能读取时再处理。",
+  "folder name differs from an existing folder only in letter case": "文件夹名与已有文件夹只差大小写",
+  // 0.1.0: the private folder (privateFolder). Ignored files move there; nothing inside it is ever committed.
+  "Moved {count} files that Git ignores into {folder}; they keep their paths there.": "已把 {count} 个被 Git 忽略的文件移到 {folder}，路径保持不变",
+  "Removed {count} folders that only system files kept.": "已删除 {count} 个只剩系统文件的旧文件夹",
+  "{count} credential files (.env, keys) that Git ignores stay where they are; move them out of the vault.": "{count} 个被 Git 忽略的凭证文件（.env、密钥）留在原处，请把它们移出这个库",
+  "inside the private folder": "位于私有文件夹中，不会同步",
+  // Feature 11: what stops a cycle, and files that are held.
+  "symbolic link": "符号链接，不会同步",
+  "{path} ({count} files)": "{path}（{count} 个文件）",
+  "The remote history was rewritten. Orbit Sync does not merge the old history back; ask a maintainer how to move this device to the new history.":
+    "远程的历史被改写了。Orbit 同步不会把旧的历史合并回去；请联系维护者，把这台设备切换到新的历史。",
+  "The branch's upstream changed. Orbit Sync syncs only with the upstream it started with on this device; set it back, or clear the synced branch in the settings to accept the new one.":
+    "分支的上游变了。Orbit 同步在这台设备上只和最初的上游同步；请改回去，或在设置中清空「同步的分支」以接受新的上游。",
+  "Git's index has unmerged files (for example after git stash pop). Resolve them with Git, then sync again.": "Git 的暂存区里有未合并的文件（例如执行过 git stash pop）。请先用 Git 处理，再同步。",
+  "The Git server's SSH host key could not be verified": "无法验证 Git 服务器的 SSH 主机密钥",
+  "A Git command took too long and was stopped": "一个 Git 命令运行太久，已被停止",
+  "A Git process is still running in this vault; the lock was not removed.": "这个库里还有 Git 进程在运行，没有删除锁文件。",
+  // Feature 11: many files deleted at once wait for a confirmation.
+  "Deletions waiting for you": "等待确认的删除",
+  "{count} deletions waiting": "{count} 个删除待确认",
+  "{count} files were deleted on this device at once. They are not deleted for the team until you confirm.": "这台设备上一次删除了 {count} 个文件。在你确认之前，团队的这些文件不会被删除。",
+  "{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.": "这台设备上一次删除了 {count} 个文件。在你到同步状态里确认之前，团队的这些文件不会被删除。",
+  "Confirm deletion": "确认删除",
+  "Restore the files": "恢复文件",
+  "Sync is paused; resume it, then restore the files.": "同步已暂停；请先恢复同步，再恢复文件。",
+  // Feature 11: a forgotten pause, and the cleanup of this device's leftovers.
+  "Sync has been paused since {time}, for more than a day. Nothing from this device reaches the team until you resume.": "同步从 {time} 起一直暂停，已超过一天。恢复之前，这台设备上的修改不会同步给团队。",
+  "Clean up Orbit Sync's files on this device": "清理同步的本机文件",
+  "Nothing to clean up.": "没有需要清理的文件。",
+  "{count} items, {size}. Notes and synced files are never touched.": "共 {count} 项，{size}。笔记和已同步的文件不会被改动。",
+  "Removed {count} items, {size}.": "已清理 {count} 项，{size}。",
+  "could not be removed": "无法删除",
+  "Clean up": "清理",
 };
 
 },
@@ -2612,6 +3058,43 @@ module.exports = {
   "This page's mentions go out again (round {round}) once Orbit Sync shares the change.": "Orbit Sync 共享这次修改后，本页的提及会再次发出（第 {round} 轮）。",
   // Deleted pages (0.1.0): a row archived because its page was deleted.
   "Document deleted by {name}": "{name} 删除了此文档",
+  // Paged panes (0.1.0): rows that arrived above while the member reads further down.
+  "{count} new": "新增 {count} 条",
+  // Where a click opens a note (0.1.0, a device setting).
+  "When you click a notification": "点击通知时",
+  "Go to the tab that shows it, else use the current tab": "跳到已打开的标签页，否则用当前标签页",
+  "Open in the current tab": "在当前标签页打开",
+  "Open in a new tab": "在新标签页打开",
+  "Cmd/Ctrl-click or a middle click always opens a new tab.": "按住 Cmd/Ctrl 点击或用鼠标中键点击时，总在新标签页打开。",
+  // The team activity board (0.1.0): what the others did since the member's last visit.
+  "Team activity": "团队动态",
+  "Open team activity": "打开团队动态",
+  "Loading team activity…": "正在读取团队动态…",
+  "Team activity is unavailable.": "团队动态暂时无法读取。",
+  "Team activity needs a vault that is a Git repository with commits.": "团队动态需要一个已有提交的 Git 仓库。",
+  "Since your last visit": "自上次访问",
+  "7 days": "7 天",
+  "By member": "按成员",
+  "By folder": "按文件夹",
+  "Include my own": "包括我自己的",
+  "Mark all as seen": "全部标为已看",
+  "Since {time}": "自 {time} 起",
+  "Nothing new since your last visit.": "自上次访问以来没有新动态。",
+  "Nothing new in this range.": "这段时间没有新动态。",
+  "And older changes: only the newest {count} commits were read.": "还有更早的改动：只读取了最新的 {count} 个提交。",
+  "Releases": "版本发布",
+  "Tasks and decisions": "任务与决策",
+  "Written by an agent": "Agent 撰写",
+  "Created the page": "新建",
+  "Deleted the page": "删除",
+  "Edited {count} times": "修改 {count} 次",
+  "Completed the task": "完成了任务",
+  "Closed the decision": "结束了决策",
+  "Closed the decision: {outcome}": "结束了决策：{outcome}",
+  "Released an update": "发布了更新",
+  "View changes": "查看改动",
+  "Show team activity on start": "启动时显示团队动态",
+  "After the first sync of a session, the team activity board opens as a tab when others changed something since your last visit.": "每次启动后第一次同步完成时，如果自上次访问以来别人有改动，团队动态会在新标签页中打开。",
 };
 
 },
@@ -2731,7 +3214,6 @@ module.exports = {
   "Quote": "引用",
   "Document": "文档",
   "Untitled document": "未命名文档",
-  "Converted to task": "已转为任务",
   "Open the created task": "打开已创建的任务",
   "No mentions match these filters. Choose All or clear the search.": "没有匹配的提及。可选择“全部”或清空搜索。",
   "Contains {count} tasks": "含 {count} 个任务",
@@ -2763,6 +3245,12 @@ module.exports = {
   "Document deleted": "文档已删除",
   "{name} deleted its page {time}": "{name} {time}删除了它的页面",
   "Its page was deleted {time}": "它的页面已于{time}删除",
+  // Precise "Related to me" and lists drawn in pages (0.1.0-dev.5).
+  "Include @all": "含 @all",
+  "All I am involved in": "我参与的全部",
+  "Show {count} more": "再显示 {count} 条",
+  "These notes cannot be read and are skipped until they are fixed: {names}": "以下笔记无法读取，修复前暂不计入：{names}",
+  "Saves the current filters, grouping and sort for the whole team; @me means each reader.": "为全队保存当前的筛选、分组和排序；@me 指每位查看者自己。",
 };
 
 },
@@ -2844,6 +3332,48 @@ module.exports = {
   "Source note “{from}” was restored": "来源文档「{from}」已恢复",
   "Related document “{from}” was deleted": "关联文档「{from}」已删除",
   "Related document “{from}” was restored": "关联文档「{from}」已恢复",
+  // Relations and the whiteboard (0.1.0-dev.5).
+  "Relations": "关系",
+  "Related tasks": "关联任务",
+  "New subtask title": "新子任务标题",
+  "Remove subtask": "移除子任务",
+  "Choose subtasks": "选择子任务",
+  "Remove related task": "移除关联任务",
+  "Add related tasks": "添加关联任务",
+  "Add existing tasks": "添加已有任务",
+  "Stored on the other task: remove it there.": "记录在另一项任务上，请在那里移除。",
+  "Update Orbit Identity to save related tasks and subtasks.": "请更新 Orbit Identity，才能保存关联任务和子任务。",
+  "Created the task. These subtasks could not be attached: {items}": "任务已创建，但以下子任务未能加入：{items}",
+  "These tasks could not become subtasks: {items}": "以下任务未能成为子任务：{items}",
+  "Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks.": "这两项任务都无法由你记录这条关联：你无权编辑它们，或它们是行内待办或旧版任务。",
+  "You may not edit “{title}”.": "你无权编辑“{title}”。",
+  "You may not add subtasks to “{title}”.": "你无权为“{title}”添加子任务。",
+  "“{title}” changed since it was displayed. Review it and try again.": "“{title}”在显示后已被修改，请查看后重试。",
+  "A task cannot be related to itself.": "任务不能与自身建立关系。",
+  "This task has unresolved conflicts. Resolve them first.": "该任务有未解决的冲突，请先解决。",
+  "Only formal tasks can be related.": "只有正式任务可以建立关系。",
+  "This to-do takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.": "这条待办的父任务由它在笔记中的列表缩进决定。请在笔记中调整缩进，或先把它转为任务。",
+  "This would close a cycle of subtasks and prerequisites.": "这会让子任务和前置任务形成循环。",
+  "A task cannot wait for its own parent or subtask.": "任务不能等待自己的父任务或子任务。",
+  "Whiteboard": "白板",
+  "Zoom out": "缩小",
+  "Zoom in": "放大",
+  "Fit to window": "适应窗口",
+  "Tidy layout": "整理布局",
+  "Press again to arrange every task shown": "再按一次，整理所有显示的任务",
+  "The layout is not saved: update Orbit Identity to share it.": "布局未保存：更新 Orbit Identity 后才能与团队共享。",
+  "Save layout": "保存布局",
+  "Drag to another card to connect them": "拖到另一张卡片上以建立关系",
+  "As subtask": "作为子任务",
+  "Finish this first": "先完成它",
+  "Relate": "关联",
+  "Related task": "关联任务",
+  "Subtask": "子任务",
+  "Prerequisite": "前置任务",
+  "This relation is part of a cycle of subtasks and prerequisites.": "这条关系处在子任务和前置任务的循环中。",
+  "Remove relation": "删除关系",
+  "Moved to {name}": "归入了“{name}”",
+  "Moved back to the task list": "移回了任务列表",
 };
 
 },
@@ -3331,7 +3861,9 @@ module.exports = {
   "Margin width": "页边宽度",
   "Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.": "评论页边的宽度（像素），范围为 {min} 至 {max}。窗格较窄时，正文会让出空间，或改为显示小标记。",
   "Show resolved threads": "显示已解决的讨论",
-  "Keep resolved threads as notes in the margin. Board's Posts lists them either way.": "在页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
+  "Keep resolved threads as notes in the margin on this device. Board's Posts lists them either way.": "在这台设备的页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
+  "Comments in the margin are turned off in the Orbit Comments settings.": "页边评论已在 Orbit Comments 设置中关闭。",
+  "Choose where to open the note: tab, split, window or current.": "请选择打开笔记的位置：tab、split、window 或 current。",
   "Comments settings were not saved.": "评论设置未保存。",
   // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost.
   "Enable Orbit Comments to open document comments.": "请启用 Orbit Comments 以打开文档评论。",
@@ -3388,7 +3920,7 @@ module.exports = {
   "Not met": "未达到",
   "{count} not counted; review More": "{count} 张选票未计入，请查看“更多”",
   "Single choice · a click saves your vote": "单选 · 点击选项即投票",
-  "Multiple choice · each click saves": "多选 · 每次点击立即保存",
+  "Multiple choice · saves a moment after your last click": "多选 · 停止点选片刻后保存",
   "Voting has not started. Start it when the options are ready.": "投票尚未开始。选项确定后，点击“开始投票”。",
   "Voting has not started yet.": "投票尚未开始。",
   "Voting has ended.": "投票已结束。",
@@ -3781,6 +4313,21 @@ module.exports = {
   // Deleted pages (0.1.0): archived because its page was deleted.
   "Document deleted · {name} {time}": "文档已删除 · {name} {time}",
   "Document deleted · {time}": "文档已删除 · {time}",
+  // Decision format 2 (0.1.0-dev.5): the grace period after a deadline, at most three extensions, and "Other" in the lead.
+  "Counting": "计票中",
+  "Counting votes": "正在计票",
+  "Result at {time}": "{time} 出结果",
+  "The deadline has passed. The votes are being counted; the result follows at {time}.": "截止时间已过，正在计票，{time} 出结果。",
+  "The deadline has passed and the votes are being counted.": "截止时间已过，正在计票。",
+  "The deadline has passed and the votes are being counted until {time}; then they decide the result.": "截止时间已过，计票至 {time}，之后由票数决定结果。",
+  "Voting ended without enough votes after three extensions, so it has no result. Its owner can reopen it with a new deadline.": "投票已延长三次，票数仍然不足，因此没有结果。发起人可以设定新的截止时间重新开始投票。",
+  "Other leads, waiting for the owner": "「其他」领先，等待发起人决定",
+  "Other leads, and its answers differ, so the votes give no result. {name} chooses the result.": "「其他」领先，但各人的回答不同，票数无法给出结果。由 {name} 选择结果。",
+  "Other leads: choose the result": "「其他」领先：请选择结果",
+  "Other has the most votes, but its answers differ (see Other answers). The option you choose becomes the result.": "「其他」票数最多，但各人的回答不同（见“其他”的回答）。你选择的选项即为结果。",
+  "Choose the result": "选择结果",
+  "Other leads, and its answers differ. Choose the result among the options: {options}.": "「其他」领先，但各人的回答不同。请从以下选项中选择结果：{options}。",
+  "Choose one of the options: {options}.": "请选择其中一个选项：{options}。",
 };
 
 },
@@ -4173,6 +4720,123 @@ module.exports = {
   "Weekly folder": "周报文件夹",
   "Where a member's weekly folder is created: {member} is the member folder, {name} is “<alias> (@<login>)”. Default: 团队/进展汇报/周报/{name}; for a weekly folder inside the member folder: {member}/周报.": "新建成员周报文件夹的位置：{member} 表示成员文件夹，{name} 表示“<别名> (@<账号>)”。默认：团队/进展汇报/周报/{name}；周报文件夹放在成员文件夹内时：{member}/周报。",
   "Two folders carry the same member-folder binding. Preserve both and resolve ownership before retrying.": "两个文件夹带有同一个成员文件夹绑定。请保留两者，确认归属后再重试。",
+  // 0.1.0-dev.5: the canonical property writer, 规范全部文档属性 and 重建缓存并清理.
+  "Normalize all document properties": "规范全部文档属性",
+  "Rebuild caches and clean up": "重建缓存并清理",
+  "The properties of {path} were left as they are because of {reason}. Fix them by hand.": "{path} 的属性保持原样，原因是{reason}。请手动修正。",
+  "Orbit set today's date in {path} but did not add you to its Author property: that property holds something other than GitHub logins. Fix it by hand.": "Orbit 已把 {path} 的日期更新为今天，但没有把你加入 Author 属性：该属性含有 GitHub 账号以外的内容。请手动修正。",
+  "Only a maintainer can compact the task history.": "只有维护者可以压缩任务历史。",
+  "History compaction is unavailable. Update the collaboration plugins together.": "无法压缩历史。请同时更新所有协作插件。",
+  "Orbit Sync is synchronizing. Try again when it has finished.": "Orbit Sync 正在同步，请在同步结束后重试。",
+  "Fix the collaboration journal's diagnostics before cleaning up.": "请先修复协作日志的诊断问题，再进行清理。",
+  "maintenance.clean takes dryRun and shared (true or false).": "maintenance.clean 接受 dryRun 和 shared（true 或 false）。",
+  "Only a maintainer can clean up shared files.": "只有维护者可以清理共享文件。",
+  "Orbit is already cleaning up. Please wait.": "Orbit 正在清理，请稍候。",
+  "Orbit Sync must sync this device to clean up shared files, so the team receives them as one commit.": "清理共享文件需要由 Orbit Sync 同步本设备，这样团队会以一次提交收到这些改动。",
+  "Orbit Sync did not pause, so nothing was removed.": "Orbit Sync 没有暂停，因此没有移除任何文件。",
+  "Previous plugin build left by an installer": "安装脚本留下的旧插件版本",
+  "Temporary file of an interrupted write": "中断写入留下的临时文件",
+  "Index snapshot of another login": "其他账号的索引快照",
+  "Earlier reminder receipts (now in your account)": "旧的提醒回执（已迁入你的账号）",
+  "Journal cache": "日志缓存",
+  "Task history cache": "任务历史缓存",
+  "Path checks": "路径检查",
+  "Document lifecycle index": "文档生命周期索引",
+  "Store catalog": "存储目录",
+  "Obsidian's trash ({count} items)": "Obsidian 回收站（{count} 项）",
+  "Index snapshot that no build reads any more": "已没有版本读取的索引快照",
+  "File of a device silent for 180 days ({device})": "180 天无活动设备的文件（{device}）",
+  "{removed} removed; {failed} could not be removed: {files}": "已移除 {removed} 项；{failed} 项无法移除：{files}",
+  "{removed} removed; caches rebuilt.": "已移除 {removed} 项；缓存已重建。",
+  "Only this device's leftovers go and only caches are rebuilt. Shared history, records, other devices' files and your settings stay.": "只移除本设备的遗留文件，只重建缓存。共享历史、记录、其他设备的文件和你的设置都会保留。",
+  "This device": "本设备",
+  "Rebuilt": "将重建",
+  "Empty it yourself when you no longer need what it holds.": "确认不再需要其中内容后，请自行清空。",
+  "Show in folder": "在文件夹中显示",
+  "Shared files (maintainers)": "共享文件（维护者）",
+  "{count} index snapshot(s) stay until these devices run this build: {devices}": "{count} 个索引快照会保留到这些设备运行本版本：{devices}",
+  "Nothing to remove.": "没有需要移除的内容。",
+  "Remove {count} shared file(s) in one commit": "以一次提交移除 {count} 个共享文件",
+  "Clean up this device": "清理本设备",
+  "document.normalizeAll takes dryRun (true or false), folder (a vault folder) and limit (a positive whole number).": "document.normalizeAll 接受 dryRun（true 或 false）、folder（库中的文件夹）和 limit（正整数）。",
+  "Only a maintainer can normalize the properties of all documents.": "只有维护者可以规范全部文档的属性。",
+  "Document properties are already being normalized. Please wait.": "正在规范文档属性，请稍候。",
+  "Orbit Sync did not pause, so no document was changed.": "Orbit Sync 没有暂停，因此没有改动任何文档。",
+  // 0.1.0-dev.5 part B: owners and permissions, the getting started guide.
+  "Open the getting started guide": "打开新手指南",
+  "Owners and permissions of this note": "本笔记的负责人与权限",
+  "{count} note(s) could not be read for tasks and are set aside, so their tasks may be out of date: {files}": "有 {count} 篇笔记无法读取任务，已暂时搁置，其中的任务可能不是最新的：{files}",
+  "Update Orbit Identity to save the whiteboard layout.": "请更新 Orbit Identity 后再保存白板布局。",
+  "{count} rule(s) in {path} are invalid and restrict nothing.": "{path} 中有 {count} 条规则无效，不限制任何人。",
+  "Only a maintainer can change owners and permissions.": "只有维护者可以修改负责人与权限。",
+  "Choose a vault folder (ending in /) or a note outside hidden, private and store folders.": "请选择库中的文件夹（以 / 结尾）或笔记，不能是隐藏、私有或协作存储中的位置。",
+  "A rule takes owners and editors (GitHub logins; editors may be [\"*\"]) and a duty of at most 200 characters.": "一条规则包含负责人和编辑者（GitHub 账号；编辑者可以是 [\"*\"]），以及不超过 200 字的职责。",
+  "enforce takes true or false.": "enforce 只接受 true 或 false。",
+  "access.check takes action (edit, create, rename, move, delete or manage), path, and optionally actor and to.": "access.check 接受 action（edit、create、rename、move、delete 或 manage）、path，以及可选的 actor 和 to。",
+  "{owners} in charge · you cannot edit this note": "由 {owners} 负责 · 你没有编辑权限",
+  "You cannot edit this note": "你没有编辑权限",
+  "A notice only for now": "当前仅提示",
+  "Ask to edit": "申请编辑",
+  "Owners and permissions": "负责人与权限",
+  "Nobody is in charge here; ask a maintainer.": "这里没有负责人，请联系维护者。",
+  "Asked @{login} for edit access.": "已向 @{login} 申请编辑。",
+  "No owners are set here yet.": "这里还没有设置负责人。",
+  "Editors: inherited": "编辑者：沿用上级",
+  "Editors: every member": "编辑者：所有成员",
+  "Editors: owners only": "编辑者：仅负责人",
+  "Editors: {people}": "编辑者：{people}",
+  "Nobody": "无",
+  "from {path}": "来自 {path}",
+  "Owners": "负责人",
+  "Every member": "所有成员",
+  "Owners only": "仅负责人",
+  "Duty": "职责",
+  "You may edit here.": "你可以在这里编辑。",
+  "You cannot edit here.": "你不能在这里编辑。",
+  "You could not edit here once the team enforces the rules; for now it is a notice.": "团队启用规则后你将不能在这里编辑；目前只是提示。",
+  "The team enforces these rules.": "团队已启用这些规则。",
+  "The rules are shown, not enforced.": "这些规则目前只显示，不强制执行。",
+  "This note's own policy": "本笔记自己的权限",
+  "Owner: {owner} · Permission: {permission}": "所有者：{owner} · 权限：{permission}",
+  "This is a collaboration guard, not confidentiality: every member's device holds the whole vault. Keep confidential material in the private folder.": "这是协作约束，不是保密：每位成员的设备上都有完整的库。需要保密的内容放在私有文件夹。",
+  "Rule for this place": "此处的规则",
+  "Add a rule for this place": "为此处添加规则",
+  "Inherited": "沿用上级",
+  "Chosen people": "指定成员",
+  "What the owners are responsible for here": "负责人在这里负责什么",
+  "Remove rule": "移除规则",
+  "Save rule": "保存规则",
+  "Reading the history…": "正在读取历史…",
+  "No changes here yet.": "这里还没有改动。",
+  "{who} · {when} · permission change": "{who} · {when} · 权限变更",
+  "{who} · {when} · {count} note(s) · +{added} −{removed}": "{who} · {when} · {count} 篇笔记 · +{added} −{removed}",
+  "Your identity is recognized": "身份已识别",
+  "Orbit knows you by the GitHub login of this vault's Git email; teammates see your display name.": "Orbit 通过本库 Git 邮箱中的 GitHub 账号认出你；队友看到的是你的显示名。",
+  "Set display name": "设置显示名",
+  "Sync is working": "同步正常",
+  "Orbit Sync saves and shares your changes every few seconds.": "Orbit Sync 每隔几秒保存并共享你的改动。",
+  "Orbit Sync is not running on this device.": "本设备没有运行 Orbit Sync。",
+  "Open sync status": "打开同步状态",
+  "Orbit tells you when someone mentions you or assigns you work.": "有人提及你或给你分配工作时，Orbit 会通知你。",
+  "Send a test notification": "发送测试通知",
+  "Get to know the three panes": "认识三栏",
+  "The upper and middle panes hold the folders for people; the lower pane holds the agents' files. The switches on the right of each pane show logs, agent documents and the pages waiting for your review.": "上、中两栏是给人看的文件夹，下栏是 Agent 的文件；每栏右侧的开关可以显示日志、Agent 文档和待我审阅的页面。",
+  "Your first task": "第一个任务",
+  "Tasks live in your member folder and on the Board.": "任务保存在你的成员文件夹中，也显示在看板上。",
+  "Your first comment": "第一条评论",
+  "Select text in a note and press the comment button beside it to start a thread there.": "在笔记中选中文字，点击旁边的评论按钮，就能在那里开始讨论。",
+  "See what everyone is doing": "看看大家在做什么",
+  "The team activity board lists what changed since your last visit.": "团队动态列出你上次查看之后的变化。",
+  "Getting started": "新手指南",
+  "Full guide": "完整指南",
+  "New members": "新成员",
+  "Full guide page": "完整指南页面",
+  "The vault note that “Full guide” in the getting started guide opens, for example 知识与指南/使用说明.md. Empty: no link.": "新手指南中“完整指南”打开的库内笔记，例如 知识与指南/使用说明.md。留空则不显示链接。",
+  "Who is in charge of which folders, from {path}. A guard in the interface, not confidentiality: every member's device holds the whole vault.": "谁负责哪些文件夹，来自 {path}。这是界面中的协作约束，不是保密：每位成员的设备上都有完整的库。",
+  "Enforce the rules": "启用规则",
+  "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, and Orbit Split View refuses to create, move, rename or delete there. {count} rule(s) are set.": "关闭：笔记显示负责人和提示，不锁定任何内容。开启：没有编辑权限的成员打开笔记时为只读，Orbit Split View 也会拒绝在那里新建、移动、重命名或删除。已设置 {count} 条规则。",
+  "Other leads at the deadline: decide the outcome": "截止时“其他”领先：请决定结果",
+  "The index folder, which no build uses any more": "已没有版本使用的索引文件夹",
 };
 
 },
@@ -4240,7 +4904,6 @@ module.exports = {
   "Shared view": "共享视图",
   "Unsaved view": "未保存的视图",
   "Save view…": "保存视图…",
-  "Include archived": "包含已归档",
   "Reset filters": "重置筛选",
   "{done} / {count} complete": "已完成 {done} / {count}",
   "All members": "全部成员",
@@ -4314,7 +4977,6 @@ module.exports = {
   "Local collaboration rules, not a repository access control.": "这是本地执行的协作规则，不是仓库访问控制。",
   "Rank": "顺序值",
   "Finite number; lower ranks appear first in Manual rank order.": "填写数字；手动排序时，数值越小越靠前。",
-  "Hidden from the board unless Include archived is enabled.": "默认不在看板显示，开启“包含已归档”后可见。",
   "Inline tasks keep their original Markdown. Advanced fields belong to task notes; editing never silently converts a note.": "行内任务保留原始 Markdown。其他字段只适用于任务笔记；编辑不会自动把行内任务转成任务笔记。",
   "Choose every conflicting field explicitly": "逐项选择冲突字段要保留的值",
   "Pick a recorded version or confirm your edited value. All versions remain in history.": "选择一个已记录的版本，或确认你编辑后的值。所有版本都会保留在历史记录中。",
@@ -4344,7 +5006,6 @@ module.exports = {
   "Open voting controls": "前往投票",
   "Open decision's linked task": "打开决策关联的任务",
   "Save a shared view": "保存共享视图",
-  "Shares the filters, grouping and sort captured when this dialog opened. Include archived is local and is not saved. @me means each reader's own identity.": "共享打开此对话框时的筛选、分组和排序。“包含已归档”仅在本地生效，不会保存。@me 代表每位读者自己的身份。",
   "View name": "视图名称",
   "Update the selected view": "更新所选视图",
   "Only its owner can update it. Leave unchecked to save a copy.": "只有视图所有者可以更新它。不勾选则另存为副本。",
@@ -4619,14 +5280,16 @@ function safePath(path, extension = "md") {
       && !/^(private|archive|archives|archived|私有|私人|归档)$/i.test(part));
 }
 // Every check walks the path with synchronous lstat/realpath calls, and one scan, refresh or comment pass asks for the
-// same paths thousands of times. A result (pass, or the outside-the-vault error) is reused for PHYSICAL_TTL ms per
-// base, path and hidden roots; Identity forgets all of them on every vault create, delete and rename, so a link that
-// Obsidian sees appear is checked again at once. Unexpected filesystem errors are never cached.
-const PHYSICAL_TTL = 2000, PHYSICAL_MAX = 20000, physicalChecks = new Map();
+// same paths thousands of times. A result (pass, or the outside-the-vault error) is reused per base, path and hidden
+// roots until Identity forgets all of them, which it does on every vault create, delete and rename: a link that Obsidian
+// sees appear is checked again at once, and scans that follow edits (which change no path) check nothing again. Dot
+// folders raise no vault events, so a path through one is reused for PHYSICAL_TTL ms only; PHYSICAL_BACKSTOP bounds
+// every other result, for a change that Obsidian's file watcher missed. Unexpected filesystem errors are never cached.
+const PHYSICAL_TTL = 2000, PHYSICAL_BACKSTOP = 600000, PHYSICAL_MAX = 20000, physicalChecks = new Map();
 function forgetPhysicalPaths() { physicalChecks.clear(); }
 function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
   const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`, now = Date.now(), cached = physicalChecks.get(key);
-  if (cached && now - cached.at < PHYSICAL_TTL) { if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path."); return; }
+  if (cached && now - cached.at < (hiddenPath(relative) ? PHYSICAL_TTL : PHYSICAL_BACKSTOP)) { if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path."); return; }
   let outside = false;
   try { checkPhysicalPath(base, relative, allowHiddenRoots); }
   catch (error) { if (error?.physical !== true) throw error; outside = true; }
@@ -4717,8 +5380,10 @@ function memberAliases(members) {
 function mentionSpans(text, members = []) {
   const masked = maskLiterals(text), names = memberAliases(members), result = [];
   // A token followed by "/" is a package scope or path (@orbit/sdk), never a person.
-  const re = members.length ? /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]))/gu
-    : /(^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-])/g;
+  // A token directly followed by "." and a letter or digit is a file name or a domain (@name.md, @name.example), never a
+  // person; a full stop that ends the sentence ("ask @name.") still leaves the mention.
+  const re = members.length ? /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}]))/gu
+    : /(^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-]|\.[\p{L}\p{N}])/gu;
   for (const match of masked.matchAll(re)) {
     const token = members.length ? match[2] || match[3] : match[2], key = token.normalize("NFKC").toLowerCase();
     const choices = names.get(key), from = match.index + match[1].length, to = match.index + match[0].length;
@@ -4731,7 +5396,7 @@ function mentionSpans(text, members = []) {
   }
   if (members.length) return result;
   // The login pattern cannot see @所有人 or @{all}; this zero-width pass resumes right after each "@", as that pattern does.
-  for (const match of masked.matchAll(/(^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+))/gu)) {
+  for (const match of masked.matchAll(/(^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}]))/gu)) {
     if (!isBroadcastToken(match[2] ?? match[3])) continue;
     const from = match.index + match[1].length;
     result.push({ login: "", all: true, from, to: from + 1 + (match[2] === undefined ? match[3].length : match[2].length + 2) });
@@ -4740,6 +5405,27 @@ function mentionSpans(text, members = []) {
 }
 // A broadcast names every member in roster order, deduplicated with the other logins; without a roster it names nobody.
 function mentions(text, members = []) { return [...new Set(mentionSpans(text, members).flatMap(item => item.all ? memberIds(members) : [item.login]))]; }
+// The people a text names itself: explicit logins in order, and whether it holds a broadcast. A broadcast is never
+// expanded here, so "related to me" (relevance.js) can tell a personal mention from @all.
+function ownPeople(text, members = []) {
+  const logins = []; let all = false;
+  for (const span of mentionSpans(text, members)) { if (span.all) all = true; else if (!logins.includes(span.login)) logins.push(span.login); }
+  return { logins, all };
+}
+// The same for an `orbit_assignees` value, which resolveAssignments expands.
+function ownAssignments(value, members = []) {
+  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
+  const names = memberAliases(members), logins = []; let all = false;
+  for (const item of entries) {
+    if (typeof item !== "string") continue;
+    if (item.startsWith("@")) { const own = ownPeople(item, members); all ||= own.all; logins.push(...own.logins); continue; }
+    if (isBroadcastToken(item)) { all = true; continue; }
+    const tokens = item.trim().split(/\s+/), alias = names.has(item.trim().normalize("NFKC").toLowerCase());
+    if (!alias && tokens.some(isBroadcastToken)) { all = true; logins.push(...resolveAssignments(tokens.filter(token => !isBroadcastToken(token)), members)); }
+    else logins.push(...resolveAssignments([item], members));
+  }
+  return { logins: [...new Set(logins)], all };
+}
 function resolveAssignments(value, members = []) {
   if (!members.length) return loginList(value);
   const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
@@ -4867,9 +5553,19 @@ const PRIORITY_EMOJI = [["🔺", "urgent"], ["⏫", "high"], ["🔼", "medium"],
 function emojiPriority(text) { return PRIORITY_EMOJI.find(([emoji]) => text.includes(emoji))?.[1] || ""; }
 const TASK_KINDS = new Set(["task", "todo", "document-task"]);
 // Direct children for indentation; progress counts open or done task-like children, never mentions or canceled work.
+// relatedIds (0.1.0-dev.5) are the tasks a task is related to, in both directions: a related edge is stored once
+// (`values.related` of one side), and the other side learns it here. A task keeps what it stores even when the other
+// task is not among the records (a journal task, a note that is not indexed).
 function linkChildren(records) {
   const byId = new Map(records.map(record => [record.id, record]));
-  for (const record of records) { record.childIds = []; record.progress = { done: 0, total: 0 }; }
+  for (const record of records) { record.childIds = []; record.progress = { done: 0, total: 0 }; record.relatedIds = []; }
+  const relate = (record, id) => { if (id !== record.id && !record.relatedIds.includes(id)) record.relatedIds.push(id); };
+  for (const record of records) for (const id of Array.isArray(record.values.related) ? record.values.related : []) {
+    if (typeof id !== "string" || !id) continue;
+    relate(record, id);
+    const other = byId.get(id);
+    if (other && TASK_KINDS.has(other.nativeKind)) relate(other, record.id);
+  }
   for (const record of records) {
     const parent = byId.get(record.parentId || record.values.parentId || "");
     if (!parent || parent === record) continue;
@@ -4897,6 +5593,8 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     permission: fm.orbit_permission || "team", editors: loginList(fm.orbit_editors), parentId: "", labels: Array.isArray(fm.orbit_labels) ? fm.orbit_labels.filter(v => typeof v === "string") : [],
     project: String(fm.orbit_project || ""), cycle: String(fm.orbit_cycle || ""), due: String(fm.orbit_due || "").slice(0, 10), note: path,
     decisionId: ID.test(fm.orbit_decision || "") ? fm.orbit_decision : "", blockedBy: Array.isArray(fm.orbit_blocked_by) ? fm.orbit_blocked_by.filter(v => ID.test(v)) : [], archived: fm.orbit_archived === true };
+  // Related tasks of a task note or a document task (`orbit_related`); inline items store none.
+  const relatedTasks = Array.isArray(fm.orbit_related) ? [...new Set(fm.orbit_related.filter(v => ID.test(v)))] : [];
   const makeRecord = (id, kind, assignees, values, source) => ({ id, kind: "task", nativeKind: kind, assignees, parentId: values.parentId || "", depth: 0,
     values: { ...defaults, ...values, assignee: assignees[0] || "" }, source: { path, documentHash, editorHash, ...source }, heads: [documentHash], conflicts: {}, history: [] });
   const personal = (isPersonalTaskPath(path) || fm.orbit_kind === "personal-tasks" || raw.includes("<!-- orbit-tasks:")) ? parsePersonalTasks(raw) : null;
@@ -4917,6 +5615,9 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
   const declared = mentions(declaration, members);
   const isDeclaration = !managed && !personal && declared.length && /^[\s,，;；、]*$/.test(replaceMentions(declaration, [], members));
   if (isDeclaration) assignedDocument.push(...declared.filter(login => !assignedDocument.includes(login)));
+  // What the document's own assignment names: `orbit_assignees` and the declaration line, broadcasts not expanded.
+  const documentOwn = ownAssignments(fm.orbit_assignees, members);
+  if (isDeclaration) { const own = ownPeople(declaration, members); documentOwn.all ||= own.all; documentOwn.logins = [...new Set([...documentOwn.logins, ...own.logins])]; }
   let document = null;
   if (!managed && !personal && (assignedDocument.length || documentTask) && body.trim()) {
     document = { type: "document", start: 0, end: lines.length - 1, ownText: String(fm.orbit_title || path.split("/").at(-1).replace(/\.md$/i, "")), parent: null };
@@ -4962,6 +5663,9 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     }
     if (container) {
       for (const login of mentions(ownText, members)) if (!container.record.assignees.includes(login)) folded.add(container), (container.folded ||= new Set()).add(login);
+      // The container shows this prose as its own text, so the people it names are the container's own mentions too.
+      const own = ownPeople(ownText, members);
+      if (own.logins.length || own.all) { folded.add(container); container.foldedOwn = [...(container.foldedOwn || []), ...own.logins]; container.foldedAll ||= own.all; }
       continue;
     }
     // A block that only inherits people is already inside its assigned parent's text. Count it above so surviving
@@ -4981,16 +5685,27 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     const target = node.type === "heading" ? node : trail.at(-1), priority = !managed && checkbox !== null ? emojiPriority(assignmentLines[node.start]) : "";
     const record = makeRecord(id, wholeTask ? "document-task" : managed ? "task" : checkbox !== null ? "todo" : ownRequest || (node.type === "document" && fm.type === "decision") ? "request" : "mention", assignees,
       { title, status, due: managed || wholeTask ? defaults.due : /📅\s*(\d{4}-\d\d-\d\d)/.exec(node.ownText)?.[1] || "", description: managed || wholeTask ? String(fm.orbit_description || "") : "",
-        note: managed ? String(fm.orbit_related_note || "") : path, parentId: managed || wholeTask ? String(fm.orbit_parent_id || "") : "", rank: Number.isFinite(fm.orbit_rank) ? fm.orbit_rank : offset + node.start, ...(priority ? { priority } : {}) },
+        note: managed ? String(fm.orbit_related_note || "") : path, parentId: managed || wholeTask ? String(fm.orbit_parent_id || "") : "", rank: Number.isFinite(fm.orbit_rank) ? fm.orbit_rank : offset + node.start, ...(priority ? { priority } : {}),
+        ...((managed || wholeTask) && relatedTasks.length ? { related: relatedTasks.filter(other => other !== id) } : {}) },
       { line: offset + node.start, primaryLine: offset + node.start, anchorLine, endLine: offset + node.end, blockId: anchor, text: block, hash: digest(block), checkbox, managed, documentTask: wholeTask, stable: Boolean(explicit || managed), checkStatus, structure: node.type,
         headings: trail.map(headingText).filter(Boolean), headingLink: target ? headingLink(target) : "" });
+    // A mention, a request and an inline to-do also say who their own lines name (never inherited people, never the
+    // expansion of a broadcast) and whether they hold a broadcast; `assignees` stays as every build reads it.
+    if (!managed && !wholeTask) {
+      const own = node.type === "document" ? documentOwn : ownPeople(assignmentText, members);
+      record.ownMentions = [...own.logins]; if (own.all) record.broadcast = true;
+    }
     node.record = record; records.push(record);
     if (!managed && !explicit) provisional.push({ record, key, nth });
     if (managed) primaryFound = true;
   }
   if (managed && !primaryFound) throw new Error("Task note is missing its matching primary checkbox anchor; no substitute task was selected.");
   // People mentioned inside a listed container follow its own assignees, so member filters still find it.
-  for (const node of folded) node.record.assignees = [...new Set([...node.record.assignees, ...node.folded])];
+  for (const node of folded) {
+    node.record.assignees = [...new Set([...node.record.assignees, ...(node.folded || [])])];
+    node.record.ownMentions = [...new Set([...node.record.ownMentions, ...(node.foldedOwn || [])])];
+    if (node.foldedAll) node.record.broadcast = true;
+  }
   // Reserve pinned IDs before allocating transient siblings, even when they moved or changed text.
   const persistent = records.filter(record => record.source.stable).map(record => record.id), used = new Set(persistent);
   if (used.size !== persistent.length) throw new Error("Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.");
@@ -5053,7 +5768,7 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
   lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
   return lines.join(eol);
 }
-module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
+module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, ownPeople, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
 
 },
 "orbit-collab-core/vault-paths.js": (module, exports) => {
@@ -5156,9 +5871,11 @@ module.exports = {
 //     log/              the append-only log: events/<YYYY-MM>/, history/<YYYY-MM>/, packs/events/, packs/history/,
 //                       purged/, flags/, admin/<YYYY-MM>/ (admin receipts; layout 1: admin/), documents/<YYYY-MM>/
 //                       (document lifecycle records, from Orbit Collab 0.1.0; layout 1: documents/), diagnostics/<YYYY-MM>/
-//                       (JSONL diagnostics per device, from 0.1.0)
+//                       (JSONL diagnostics per device, from 0.1.0), explorer/<YYYY-MM>/ (Orbit Split View's history, JSONL
+//                       per device, from 0.1.0; layout 1: explorer-history/)
 //     catalog.json      a machine-readable map of the store for agents (from 0.1.0)
-//     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/
+//     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/,
+//                       boards/ (whiteboard positions, one JSONL file per device, from 0.1.0)
 //     reports/          agent run reports
 //
 // A vault uses layout 2 once collaboration/store.json exists. The maintainer's device writes it last, after it moved the
@@ -5226,6 +5943,14 @@ const PLACES = Object.freeze({
   // The store catalog (store-catalog.js, from Orbit Collab 0.1.0): a machine-readable map of these places for agents,
   // written by the maintainers' devices when it differs. Builds before 0.1.0 never read it.
   catalog: ["catalog.json", "catalog.json"],
+  // Places of Orbit Collab 0.1.0-dev.5. Builds before it never read or list them: they resolve places by key, so a
+  // path below an unknown place is only "inside the store" to them.
+  // Orbit Split View's change history: <place>/<YYYY-MM>/<device>.jsonl, one JSON Lines file per device and month,
+  // appended by that device.
+  explorer: ["explorer-history", "log/explorer"],
+  // Whiteboard positions (Board): <place>/default/<login>--<device>.jsonl, one file per device; a device rewrites only
+  // its own.
+  boards: ["boards", "state/boards"],
 });
 // The group folders of layout 2, each with its README, in the order the store's README lists them.
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
@@ -5585,7 +6310,23 @@ function stableJson(value) {
 // (0.1.0; builds before 0.1.0 knew only 团队/成员与分工/<member>/).
 const MEMBER_FILE = name => new RegExp(`^(?:[^/]+/)*[^/]+ \\(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\\)/${name}$`, "i");
 const TASK_FILE = MEMBER_FILE("任务与待办\\.md");
-function isPersonalTaskPath(path) { return typeof path === "string" && TASK_FILE.test(path); }
+// A period page beside it (0.1.0-dev.5): "已完成任务 <YYYY> Q<n>.md" holds the closed tasks that the owner's device rolled
+// out of the live file, as a whole member task document (`orbit_kind: personal-tasks`, the same region and blocks), so
+// every build indexes them with the same IDs. Vault data, not UI text; the name holds no archive word, because sources
+// under an archive segment are never scanned.
+const ROLLED_NAME = "已完成任务", ROLLED_FILE = MEMBER_FILE(`${ROLLED_NAME} \\d{4} Q[1-4]\\.md`);
+function isLiveTaskPath(path) { return typeof path === "string" && TASK_FILE.test(path); }
+function isRolledTaskPath(path) { return typeof path === "string" && ROLLED_FILE.test(path); }
+// A member task document by its path: the live file or one of its period pages.
+function isPersonalTaskPath(path) { return isLiveTaskPath(path) || isRolledTaskPath(path); }
+// The period page of a task last changed at `at` (ms), beside the member task document `path`: by quarter, on the team
+// clock (UTC+08:00), so every device of the member names the same page.
+function rolledTaskPath(path, at) {
+  const time = new Date(at + TEAM_OFFSET_MS), folder = path.slice(0, path.lastIndexOf("/") + 1);
+  return `${folder}${ROLLED_NAME} ${time.getUTCFullYear()} Q${Math.floor(time.getUTCMonth() / 3) + 1}.md`;
+}
+// A period page's own name, for its heading.
+function rolledTitle(path) { return path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, ""); }
 function validateMetadata(data) {
   if (!data || data.version !== 1 || !ID.test(data.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
   if (!STATUSES.includes(data.status)) throw new Error("Personal task has an unsupported orbit_status.");
@@ -5601,6 +6342,10 @@ function validateMetadata(data) {
   // Optional linked mentions (Orbit Collab 0.0.6): candidate IDs in the member's chosen order. Builds before 0.0.6 do
   // not read the field, and keep it when they rewrite the metadata ({ ...data, ...patch }).
   if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
+  // Optional related tasks (0.1.0-dev.5): task IDs, stored once on the task the member was editing; the index gives both
+  // sides `relatedIds`. The readable meta line never shows them. Builds before 0.1.0-dev.5 do not read the field and
+  // keep it when they rewrite the metadata ({ ...data, ...patch }).
+  if (data.related !== undefined && (!Array.isArray(data.related) || data.related.length > 100 || data.related.some(id => !ID.test(id) || id === data.id) || new Set(data.related).size !== data.related.length)) throw new Error("Invalid personal task related tasks.");
   if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
   if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
   // When and by whom the task was created and last changed through Orbit (0.1.0). Builds before 0.1.0 do not read these
@@ -5722,6 +6467,30 @@ function updatePersonalTask(raw, id, patch, context = {}) {
   }
   return raw.slice(0, task.start) + block + raw.slice(task.end);
 }
+// Takes whole task blocks out of a member task document: { raw, blocks } with the text that remains and the blocks
+// ({ data, text }) in their order. A block leaves with the separator line that insertion added, like a status move.
+function removeBlocks(raw, ids) {
+  const parsed = parsePersonalTasks(raw), wanted = new Set(ids), tasks = (parsed?.tasks || []).filter(task => wanted.has(task.data.id));
+  if (tasks.length !== wanted.size) throw new Error("A task block to move is no longer in its note.");
+  let next = raw;
+  for (const task of [...tasks].reverse()) {
+    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
+    next = next.slice(0, task.start) + next.slice(end);
+  }
+  return { raw: next, blocks: tasks.map(task => ({ data: task.data, text: task.text })) };
+}
+// Puts whole blocks (from removeBlocks) into a member task document, each in the section of its status, in their order.
+// The text of a block is kept byte for byte: description, comments and their digest move as they are.
+function insertBlocks(raw, blocks) {
+  const parsed = parsePersonalTasks(raw);
+  if (!parsed) throw new Error("Missing task region or invalid status.");
+  const known = new Set(parsed.tasks.map(task => task.data.id));
+  if (blocks.some(block => known.has(block.data.id))) throw new Error("Task already exists; nothing was overwritten.");
+  if (blocks.some(block => block.text.includes("\r\n") !== (eolOf(raw) === "\r\n") && block.text.includes("\n"))) throw new Error("The two task notes use different line endings; nothing was moved.");
+  let next = raw;
+  for (const block of [...blocks].reverse()) next = insertBlock(next, block.text, block.data.status);
+  return next;
+}
 function projectComments(comments, taskId, eol = "\n") {
   const items = comments.filter(record => record.values.taskId === taskId);
   if (items.some(record => Object.keys(record.conflicts || {}).length)) throw new Error("Resolve comment conflicts before projection.");
@@ -5788,7 +6557,7 @@ function syncComments(raw, id, comments) {
   const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
   return raw.slice(0, start) + next + raw.slice(end);
 }
-module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonalTaskPath, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
+module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, syncComments, projectComments };
 
 },
 "orbit-collab-core/core.js": (module, exports) => {
@@ -5796,6 +6565,8 @@ module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonal
 
 const { randomUUID } = require("node:crypto");
 const { execFile } = require("node:child_process");
+const fs = require("node:fs");
+const paths = require("node:path");
 const { assertPhysicalPath, safePath } = __orbitUse("orbit-collab-core/markdown.js");
 const { PERMISSIONS, assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
 const { validateAnchor } = __orbitUse("orbit-collab-core/comment-anchor.js");
@@ -5891,6 +6662,11 @@ const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible",
 // Decision format 2 (rule 7): a vote that nobody, or fewer voters than its quorum, answered by its deadline runs on in
 // steps of 3 days. Every device computes the steps; nothing is written for them.
 const EXTENSION_DAYS = 3;
+// Decision format 2 only (0.1.0-dev.5). A vote steps at most this many times; when the last step ends unanswered too, the
+// vote ends and waits for its owner. And a deadline settles only after this grace period, so a ballot cast just before it
+// on another device can sync first: until then the vote is being counted (decisionState `counting`), nothing extends and
+// no ballot is taken. Orbit Decisions waits the same two minutes before a tie-break (results.js GRACE_MS).
+const MAX_EXTENSIONS = 3, VOTE_GRACE_MS = 2 * 60 * 1000;
 const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId"] : [];
 // Option IDs, ballot choices and outcomes share one shape.
 const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -5900,6 +6676,20 @@ const MAX_LINKS = 50;
 const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const clone = (value) => JSON.parse(JSON.stringify(value));
+// Freezes a JSON value and everything in it; returns the value.
+function freeze(value) {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const item of Array.isArray(value) ? value : Object.values(value)) freeze(item);
+  }
+  return value;
+}
+// The journal reads files that are new, changed or have no stat this many at a time (READ_BATCH). Its device-local cache
+// (Journal.cacheDir) is written a few seconds after the load that changed it, and the files taken from it are read again
+// in the background once a session (Journal.verify).
+const READ_BATCH = 32, CACHE_SCHEMA = 1, CACHE_WRITE_MS = 5000, VERIFY_MS = 15000, NONE = Object.freeze([]);
+// Runs `work` over `items`, `size` at a time. `work` handles its own failures.
+async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
 const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
   && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 function ensure(condition, message) { if (!condition) throw new Error(message); }
@@ -6227,7 +7017,10 @@ function voidReason(values, actor, choices, at, deadline = values.closesAt) {
 // the vote yields: a single-choice vote's unique top option (`winner`) or its top options (`tied`), only when someone
 // voted (`empty`) and the quorum is met (`belowQuorum`); a multiple-choice vote's result is its counts. `deadline` is
 // when voting ends ("" for never), by default the stored one; decisionState passes the computed one (voteDeadline).
-function tallyDecision(decision, ballots, now = Date.now(), { deadline } = {}) {
+// `format` is the team's decision format (1 by default). Under format 2 "Other" never wins or ties as one answer, because
+// it counts different answers under one key: when it leads a single-choice vote, alone or level with an option, the
+// result has `other: true` and neither `winner` nor `tied`, and the owner decides (decisionState `waiting: "owner"`).
+function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1 } = {}) {
   const values = decision.values;
   const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
     result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
@@ -6268,7 +7061,8 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline } = {}) {
     // Explicit order (options, then Other): object keys would put numeric option IDs first.
     const order = [...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])];
     const top = Math.max(...order.map((id) => tally.counts[id])), leaders = order.filter((id) => tally.counts[id] === top);
-    if (leaders.length === 1) result.winner = leaders[0]; else result.tied = leaders;
+    if (format >= DECISION_FORMAT && leaders.includes("other")) result.other = true;
+    else if (leaders.length === 1) result.winner = leaders[0]; else result.tied = leaders;
   }
   return tally;
 }
@@ -6277,19 +7071,22 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline } = {}) {
 // change), the next step 3 days later, up to the first step after `now`. A vote whose owner changed what it counts
 // (TALLY_FIELDS) after the step that ends it ends at that change instead, so the ballots cast until then count. Returns
 // `deadline` ("" for none), the number of steps taken (`extensions`) and why the last one was taken (`unanswered`:
-// "empty", "quorum" or "").
+// "empty", "quorum" or ""). A step is decided only once its grace period has passed (VOTE_GRACE_MS): until then the
+// deadline stays where it is, so no ballot of the next step is taken while a ballot cast in time may still arrive. After
+// MAX_EXTENSIONS steps the vote ends at its last deadline, answered or not (`unanswered` then says why it waits).
 function voteDeadline(record, ballots, format, now) {
   const values = record.values, closesAt = values.closesAt;
   if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
   const times = tallyDecision(record, ballots, now, { deadline: "" }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
   const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
   let at = Date.parse(closesAt), extensions = 0, unanswered = "", counted = 0;
-  while (at <= now) {
+  while (at + VOTE_GRACE_MS <= now) {
     while (counted < times.length && times[counted] <= at) counted++;
     if (counted > 0 && counted >= values.quorum) break;
     unanswered = counted ? "quorum" : "empty";
-    // After the last ballot nothing changes any more: straight on to the first step after now.
-    const steps = at >= last ? Math.floor((now - at) / length) + 1 : 1;
+    if (extensions >= MAX_EXTENSIONS) break;
+    // After the last ballot nothing changes any more: straight on to the first step whose grace period has not passed.
+    const steps = Math.min(MAX_EXTENSIONS - extensions, at >= last ? Math.floor((now - VOTE_GRACE_MS - at) / length) + 1 : 1);
     at += steps * length; extensions += steps;
   }
   return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
@@ -6303,12 +7100,15 @@ function voteDeadline(record, ballots, format, now) {
 // counts (`outcome` ""). `decidedBy` says where the result came from: "votes", "tiebreak", "owner" or "" (none yet).
 // `waiting` names who has to act: "tiebreak" (the tie-breaker, for a tie without a tie-break that counts) or "owner" (for
 // a vote that nobody or too few answered by its deadline under decision format 1, which never moves its deadline, or for
-// a record with unresolved conflicts, `conflicted`). `team` is Identity's `team()` (format 1 without one); `now` is a time
-// in milliseconds or a Date.
+// a record with unresolved conflicts, `conflicted`; under decision format 2 also for a vote that stayed unanswered through
+// its last step, and for a single-choice vote that "Other" leads, `result.other`). `counting` is true under decision
+// format 2 for the grace period after the deadline (VOTE_GRACE_MS): the phase stays "voting", yet no ballot is taken and
+// nothing is settled or extended until it has passed. `team` is Identity's `team()` (format 1 without one); `now` is a
+// time in milliseconds or a Date.
 function decisionState(record, ballots = [], { team = null, now = Date.now() } = {}) {
   const settings = teamOf(team), time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
   const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
-    outcome: "", decidedBy: "", waiting: "", conflicted: Object.keys(record.conflicts || {}).length > 0 };
+    outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0 };
   if (state.conflicted || values.status === "draft") {
     state.tally = tallyDecision(record, ballots, time); state.result = state.tally.result;
     if (values.status === "draft") state.phase = "draft";
@@ -6320,14 +7120,16 @@ function decisionState(record, ballots = [], { team = null, now = Date.now() } =
   // A closed vote counts as it stood when its owner ended it, also the ballots of a step then running.
   const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
   Object.assign(state, voteDeadline(record, ballots, settings.decisionFormat, closedAt < time ? closedAt : time));
-  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline });
+  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline, format: settings.decisionFormat });
   const result = state.result = state.tally.result;
   if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
+  else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
   else if (state.deadline && time >= Date.parse(state.deadline)) {
     state.phase = "ended";
     if (result.empty || result.belowQuorum) state.waiting = "owner";
     else if (result.kind === "multiple") state.decidedBy = "votes";
     else if (result.winner) Object.assign(state, { outcome: result.winner, decidedBy: "votes" });
+    else if (result.other) state.waiting = "owner";
     else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
     else state.waiting = "tiebreak";
   }
@@ -6337,7 +7139,7 @@ function decisionState(record, ballots = [], { team = null, now = Date.now() } =
 function tiedAt(record, ballots, team, time) {
   const { deadline } = voteDeadline(record, ballots, teamOf(team).decisionFormat, time);
   if (!deadline || time < Date.parse(deadline)) return [];
-  return tallyDecision(record, ballots, time, { deadline }).result.tied || [];
+  return tallyDecision(record, ballots, time, { deadline, format: teamOf(team).decisionFormat }).result.tied || [];
 }
 // When the current round of voting started: the latest event that set the status to open ("" when none did).
 function openedAt(record) {
@@ -6514,7 +7316,7 @@ function gitIgnores(base, paths) {
 }
 
 class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null, logger = null }) {
+  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null, logger = null, configDir = ".obsidian" }) {
     // Diagnostics (diagnostics.js): journal loads are timed; a load that fails is recorded once per message.
     this.logger = logger;
     this.adapter = adapter;
@@ -6554,6 +7356,19 @@ class Journal {
     this.looseFiles = new Map(); this.metaFiles = new Map(); this.bodies = new Map(); this.projections = new Map();
     this.generations = { loose: 0, meta: 0, thawed: 0, ids: 0, content: 0 };
     this.loads = 0; this.lastIds = new Set(); this.snapshot = null; this.verified = new WeakMap(); this.packListing = ""; this.coldCache = null;
+    // What the last complete load listed besides the loose events (receipts, flags, packs, admin receipts and their
+    // notices): the journal's own next event joins it without listing anything again (loadInner).
+    this.listed = null;
+    // The device-local cache of parsed journal files (0.1.0-dev.5), so a start reads no file that it already read in an
+    // earlier session: <vault>/<configDir>/plugins/orbit-identity/journal-cache/, one file per store folder (a month of
+    // events is one file, which is rewritten only when a file of that month changes). `cacheGroups` holds one group per
+    // store folder of this load's layout; `links` the symbolic links among the files listed by the current load; and
+    // `unverified` counts the files taken from the cache that verify() has not read again yet.
+    this.configDir = typeof configDir === "string" && configDir ? configDir : ".obsidian";
+    this.cacheGroups = new Map(); this.cacheLayout = ""; this.cacheListed = false; this.cacheTimer = null; this.cacheFailure = ""; this.disposed = false;
+    this.links = new Set(); this.unverified = 0; this.verifyTimer = null; this.verifying = false; this.counts = { read: 0, cached: 0 };
+    // Copies for callers by record object (attributed), and the records by kind (list); both follow the projections.
+    this.copies = new WeakMap(); this.byKind = null; this.receiptIndex = null;
     // Non-blocking notices: of the last load (skipped pack files, oversized records) and of the last packing pass.
     this.notes = []; this.passNotes = []; this.packFailures = new Map();
     // Topics warmed in this session stay warm until restart; a failed automatic thaw waits for the pack files to change.
@@ -6596,17 +7411,40 @@ class Journal {
   }
   // A copy of a record for callers: history entries that an admin wrote in the owner's name gain `by: <admin>` (the
   // `actor` stays the owner). Only copies are annotated; the journal's own events, which packing and write-back compare
-  // with files, never carry `by`.
+  // with files, never carry `by`. The copy is made once per projected record and frozen, so list() and get() hand the
+  // same object to every caller until the record changes, or until the admins behind its events do (the team's admins
+  // can change without a load). A caller that wants to change a record copies what it changes.
   attributed(record) {
-    const copy = clone(record);
-    if (this.adminReceipts.size && Array.isArray(copy.history)) for (const event of copy.history) { const by = this.authorOf(event.id); if (by) event.by = by; }
-    if (this.adminReceipts.size) for (const list of Object.values(copy.conflicts || {})) for (const item of list) { const by = this.authorOf(item.event); if (by) item.by = by; }
+    const receipts = this.adminReceipts.size ? this.receiptsOf(`${record.kind}/${record.id}`) : NONE;
+    const authors = receipts.map((receipt) => this.authorOf(receipt.event)), key = authors.join(","), hit = this.copies.get(record);
+    if (hit && hit.key === key) return hit.copy;
+    const copy = clone(record), by = new Map(receipts.map((receipt, index) => [receipt.event, authors[index]]));
+    if (by.size && Array.isArray(copy.history)) for (const event of copy.history) if (by.get(event.id)) event.by = by.get(event.id);
+    if (by.size) for (const list of Object.values(copy.conflicts || {})) for (const item of list) if (by.get(item.event)) item.by = by.get(item.event);
+    this.copies.set(record, { key, copy: freeze(copy) });
     return copy;
+  }
+  // The admin receipts that name record `key`: authorOf accepts a receipt only for an event of the record it names.
+  receiptsOf(key) {
+    if (this.receiptIndex?.source !== this.adminReceipts) {
+      const map = new Map();
+      for (const receipt of this.adminReceipts.values()) { const name = `${receipt.entity}/${receipt.entityId}`; if (!map.has(name)) map.set(name, []); map.get(name).push(receipt); }
+      this.receiptIndex = { source: this.adminReceipts, map };
+    }
+    return this.receiptIndex.map.get(key) || NONE;
   }
   teamSettings() { try { return teamOf(this.team()); } catch { return teamOf(null); } }
   // Non-blocking notices ({path, message, detail?}): skipped pack files, oversized records and packing stops.
   notices() { return clone([...this.notes, ...this.passNotes]); }
-  list(kind) { return [...this.records.values()].filter((record) => record.kind === kind).map((record) => this.attributed(record)); }
+  // A new array on every call (a caller may sort or filter it in place) of the shared frozen copies.
+  list(kind) {
+    if (this.byKind?.source !== this.records) {
+      const map = new Map();
+      for (const record of this.records.values()) { if (!map.has(record.kind)) map.set(record.kind, []); map.get(record.kind).push(record); }
+      this.byKind = { source: this.records, map };
+    }
+    return (this.byKind.map.get(kind) || NONE).map((record) => this.attributed(record));
+  }
   // A miss on a packed record warms its topics in the background; the reload's onChange lets views render it.
   get(kind, id) {
     const key = `${kind}/${id}`, record = this.records.get(key);
@@ -6643,38 +7481,61 @@ class Journal {
     return null;
   }
   refresh() { return this.serialize(() => this.load()); }
-  // Loads never overlap, also for callers outside the write queue, so the caches stay consistent.
-  load() {
-    const run = this.loading.then(() => this.loadOnce());
+  // Loads never overlap, also for callers outside the write queue, so the caches stay consistent. `written` is the
+  // journal's own new event file ({path, event, info, receipt}), which joins the last complete load without a listing.
+  load(written = null) {
+    const run = this.loading.then(() => this.loadOnce(written));
     this.loading = run.catch(() => {});
     return run;
   }
-  async loadOnce() {
+  async loadOnce(written) {
     const span = this.logger?.span?.("journal.load");
-    try { return await this.loadInner(); }
-    finally { span?.end({ events: this.loose?.size ?? 0 }); }
+    this.counts = { read: 0, cached: 0 };
+    try { return await this.loadInner(written); }
+    finally {
+      span?.end({ events: this.loose?.size ?? 0, ...this.counts });
+      this.scheduleCache(); this.scheduleVerify();
+    }
   }
-  async loadInner() {
-    const errors = [], load = ++this.loads;
-    const purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), notes = [], adminReceipts = new Map();
+  async loadInner(written = null) {
+    const errors = [], load = ++this.loads, notes = [];
+    let purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), adminReceipts = new Map();
     // The team settings decide which tie-break flags count, so a change of them projects the flags again.
     const team = this.teamSettings(), teamKey = `${team.tieBreaker}:${team.decisionFormat}`;
     let loose = null, next = null;
     try {
-      await this.readReceipts(errors, load, receipts, purged, hiddenBy);
-      await this.readFlags(errors, load, flagged);
-      await this.readPacks(errors, load, packs, notes);
-      await this.readAdminReceipts(load, adminReceipts, notes);
-      this.sweep(this.metaFiles, load, "meta");
-      loose = await this.readLoose(errors, load);
-      const snapshot = this.snapshot;
-      if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed
-        && snapshot.team === teamKey) {
-        // Nothing changed on disk or in this session: the last complete projection stands.
-        this.diagnostics = []; this.adminReceipts = adminReceipts;
-        this.notes = [...notes, ...snapshot.notes];
-        if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
-        return;
+      if (written) {
+        // Nothing is listed again for the journal's own event: the receipts, flags and packs of the load that the write
+        // just validated against stand, and the next load reads whatever else changed meanwhile.
+        ({ purged, receipts, hiddenBy, flagged, packs, adminReceipts } = this.listed);
+        notes.push(...this.listed.notes);
+        if (written.receipt) adminReceipts = new Map(adminReceipts).set(written.receipt.event, written.receipt);
+        loose = this.insertLoose(written, load);
+      } else {
+        this.links = new Set();
+        // A layout switch or a store root spelled another way moves every folder: the cache groups start again.
+        const layout = `${currentLayout()}:${ROOT_OF()}`;
+        if (layout !== this.cacheLayout) { this.cacheLayout = layout; this.cacheGroups.clear(); this.cacheListed = false; }
+        try {
+          await this.readReceipts(errors, load, receipts, purged, hiddenBy);
+          await this.readFlags(errors, load, flagged);
+          await this.readPacks(errors, load, packs, notes);
+          await this.readAdminReceipts(load, adminReceipts, notes);
+          this.sweep(this.metaFiles, load, "meta");
+          loose = await this.readLoose(errors, load);
+          this.cacheListed = true;
+        } finally { this.releaseCache(); }
+        if (!errors.length) this.listed = { purged, receipts, hiddenBy, flagged, packs, adminReceipts, notes: [...notes] };
+        const snapshot = this.snapshot;
+        if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed
+          && snapshot.team === teamKey) {
+          // Nothing changed on disk or in this session: the last complete projection stands, and so does the Map of
+          // admin receipts (the same files hold the same values), so revision() keeps its value.
+          this.diagnostics = [];
+          this.notes = [...notes, ...snapshot.notes];
+          if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
+          return;
+        }
       }
       next = await this.assemble({ purged, flagged, packs, loose, team }, errors);
     } catch (error) { errors.push({ path: ROOT_OF(), message: error.message }); }
@@ -6696,27 +7557,65 @@ class Journal {
       this.packedEvents = next.packed; this.packedTopics = next.packedTopics; this.packFiles = packs; this.coldTopicInfo = next.cold.topics; this.recordTopics = next.cold.byRecord;
       this.warm = next.warm; this.stats = next.stats;
       this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature, notes: next.notes };
+      if (written) this.listed = { ...this.listed, adminReceipts };
     }
     if (signature !== this.signature) { this.signature = signature; this.onChange(); }
     const failure = errors.length ? errors[0].message : "";
     if (failure !== this.loggedFailure) { this.loggedFailure = failure; if (failure) this.logger?.warn?.("journal.load-failed", { count: errors.length, path: errors[0].path, error: failure }); }
     if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
   }
-  // Stat of a file without reading it: Obsidian's index when given, else the adapter's stat, else undefined.
+  // Stat of a file without reading it: Obsidian's index when it has the file, else the adapter's stat (a file the index
+  // has not seen yet, or a dot folder it never lists), else undefined. The stat is kept with the parsed file, so the next
+  // load recognizes the file whichever source answers then.
   syncStat(path) { try { return this.fileStat(path) || undefined; } catch { return undefined; } }
-  async statOf(path) { return this.fileStat ? this.syncStat(path) : this.adapter.stat ? await this.adapter.stat(path) : undefined; }
-  // Reads a file that a size limit guards; Obsidian's index may lag behind the disk, so the adapter's stat checks.
+  async statOf(path) { return (this.fileStat && this.syncStat(path)) || (this.adapter.stat ? await this.adapter.stat(path) || undefined : undefined); }
+  // Reads a file that a size limit guards. A stat in hand answers the limit before the read, without one the adapter's
+  // stat does, and the text is measured after the read either way (the index may lag behind the disk).
   async readFile(path, limit, tooLarge, info) {
-    if (this.adapter.stat) ensure((this.fileStat || !info ? await this.adapter.stat(path) : info)?.size <= limit, tooLarge);
+    if (info || this.adapter.stat) ensure((info || await this.adapter.stat(path))?.size <= limit, tooLarge);
     const body = await this.adapter.read(path);
     ensure(Buffer.byteLength(body, "utf8") <= limit, tooLarge);
+    this.counts.read++;
     return body;
+  }
+  // The vault's folder on disk, or "" for an adapter without one (tests, a synthetic base path).
+  diskBase() {
+    if (this.disk === undefined) {
+      try { const base = this.adapter.getBasePath?.(); this.disk = typeof base === "string" && base && fs.existsSync(base) ? base : ""; }
+      catch { this.disk = ""; }
+    }
+    return this.disk;
+  }
+  // The files and folders of a store folder (vault paths), or null when it does not exist. On disk one directory read
+  // answers, without a stat per entry. An entry that is a symbolic link is remembered in `links` and checked on its own
+  // when it is read (readEvent); every other entry lies in the folder that the caller checked, so it needs no check.
+  async entries(root) {
+    const base = this.diskBase();
+    if (!base) {
+      if (!await this.adapter.exists(root)) return null;
+      const listing = await this.adapter.list(root);
+      return { files: listing.files, folders: listing.folders };
+    }
+    let list;
+    try { list = await fs.promises.readdir(paths.join(base, ...root.split("/")), { withFileTypes: true }); }
+    catch (error) { if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return null; throw error; }
+    const files = [], folders = [];
+    for (const entry of list) {
+      const path = `${root}/${entry.name}`;
+      let folder = entry.isDirectory();
+      if (entry.isSymbolicLink()) {
+        this.links.add(path);
+        try { folder = (await fs.promises.stat(paths.join(base, ...path.split("/")))).isDirectory(); } catch { folder = false; }
+      }
+      (folder ? folders : files).push(path);
+    }
+    return { files, folders };
   }
   // Layout 2 files events by month: the root holds only month folders (and its README), each month folder only files.
   async monthListing(root, nested) {
     assertPhysicalPath(this.adapter.getBasePath?.(), root);
-    if (!await this.adapter.exists(root)) return [];
-    const listing = await this.adapter.list(root), out = [];
+    const listing = await this.entries(root), out = [];
+    if (!listing) return out;
     ensure(listing.folders.every((folder) => monthFolder(folder.slice(root.length + 1))), nested);
     out.push(...listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`));
     for (const folder of [...listing.folders].sort()) out.push(...await this.listing(folder, nested));
@@ -6724,85 +7623,257 @@ class Journal {
   }
   async listing(root, nested, options) {
     assertPhysicalPath(this.adapter.getBasePath?.(), root, options);
-    if (!await this.adapter.exists(root)) return [];
-    const listing = await this.adapter.list(root);
+    const listing = await this.entries(root);
+    if (!listing) return [];
     ensure(!listing.folders.length, nested);
     return listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`);
   }
-  // Receipts, flags and pack indexes are parsed once and reused while their stat is unchanged. A file without a stat is
-  // read again on every load and keeps its cached value while unchanged; a failure is never cached.
-  async cachedMeta(path, load, limit, tooLarge, parse) {
+
+  // ---- The device-local cache -----------------------------------------------------------------------------------------
+  // The cache folder (an absolute path), or "" where there is none: the vault needs a folder on disk in which Identity
+  // is installed. Everything in it is derived from the journal's files and may be deleted at any time (resetCache).
+  cacheDir() {
+    if (this.cacheRoot === undefined) {
+      this.cacheRoot = "";
+      try {
+        const base = this.diskBase(), home = base ? paths.join(base, ...this.configDir.split("/"), "plugins", "orbit-identity") : "";
+        if (home && fs.existsSync(home)) this.cacheRoot = paths.join(home, "journal-cache");
+      } catch { this.cacheRoot = ""; }
+    }
+    return this.cacheRoot;
+  }
+  // The cache group of a store folder, read from <name>.json when the folder is first listed in a session:
+  // {schema: 1, folder, entries: {<file>: [size, mtime, value]}}. `entries` are only candidates: one is used when the
+  // file's stat is the same, and its value then passes every check that the file's text passes (readEvent, cachedMeta).
+  // A cache file that is missing, unreadable, of another schema or of another folder gives no candidates and is written
+  // again after the load.
+  async cacheGroup(folder, name) {
+    let group = this.cacheGroups.get(folder);
+    if (!group) {
+      group = { name, entries: null, adopted: 0, dirty: false };
+      this.cacheGroups.set(folder, group);
+      const dir = this.cacheDir();
+      if (dir) {
+        try {
+          const value = JSON.parse(await fs.promises.readFile(paths.join(dir, `${name}.json`), "utf8"));
+          ensure(plain(value) && value.schema === CACHE_SCHEMA && value.folder === folder && plain(value.entries), "Unexpected cache file.");
+          group.entries = new Map(Object.entries(value.entries).filter(([, entry]) => Array.isArray(entry) && entry.length === 3 && Number.isFinite(entry[0]) && Number.isFinite(entry[1])));
+        } catch (error) {
+          group.dirty = true;
+          if (error?.code !== "ENOENT") this.logger?.warn?.("journal.cache-ignored", { file: `${name}.json`, error: error?.name || "Error" });
+        }
+      }
+    }
+    return group;
+  }
+  // The cached value of a file whose stat is `info`, or null.
+  cachedValue(path, info) {
+    const group = this.cacheGroups.get(parentOf(path)), entry = info && group?.entries?.get(path.slice(path.lastIndexOf("/") + 1));
+    return entry && entry[0] === info.size && entry[1] === info.mtime ? entry : null;
+  }
+  // A parsed file of `path` changed, came or went: its folder's cache file is written again.
+  touch(path) { const group = this.cacheGroups.get(parentOf(path)); if (group) group.dirty = true; }
+  // After a listing the candidates are no longer needed; a cache file that held more than the load took is stale.
+  releaseCache() {
+    for (const group of this.cacheGroups.values()) {
+      if (group.entries && group.adopted !== group.entries.size) group.dirty = true;
+      group.entries = null;
+    }
+  }
+  scheduleCache() {
+    if (this.cacheTimer || this.disposed || !this.cacheDir() || ![...this.cacheGroups.values()].some((group) => group.dirty)) return;
+    this.cacheTimer = setTimeout(() => { this.cacheTimer = null; void this.writeCache(); }, CACHE_WRITE_MS);
+    this.cacheTimer.unref?.();
+  }
+  // Writes the cache files of the folders that changed: the text goes to a temporary name and replaces the file in one
+  // rename, so a reader never sees half a file. A folder without files loses its cache file, and after a complete
+  // listing so does every file in the cache folder that belongs to no folder of this session (a month whose events were
+  // all packed, the other layout's folders, a temporary file of an interrupted write).
+  async writeCache() {
+    const dir = this.cacheDir();
+    if (!dir) return;
+    try {
+      const texts = new Map();
+      for (const cache of [this.looseFiles, this.metaFiles]) for (const [path, entry] of cache) {
+        const folder = parentOf(path);
+        if (!this.cacheGroups.get(folder)?.dirty || entry.local || !Number.isFinite(entry.size) || !Number.isFinite(entry.mtime)) continue;
+        if (!texts.has(folder)) texts.set(folder, {});
+        texts.get(folder)[path.slice(folder.length + 1)] = [entry.size, entry.mtime, cache === this.looseFiles ? entry.event : entry.value];
+      }
+      const groups = [...this.cacheGroups].filter(([, group]) => group.dirty), names = new Set([...this.cacheGroups.values()].map((group) => `${group.name}.json`));
+      for (const [folder, group] of groups) { group.dirty = false; texts.set(folder, texts.has(folder) ? JSON.stringify({ schema: CACHE_SCHEMA, folder, entries: texts.get(folder) }) : ""); }
+      await fs.promises.mkdir(dir, { recursive: true });
+      for (const [folder, group] of groups) {
+        const file = paths.join(dir, `${group.name}.json`);
+        if (!texts.get(folder)) { await fs.promises.rm(file, { force: true }); continue; }
+        await fs.promises.writeFile(`${file}.tmp`, texts.get(folder), "utf8");
+        await fs.promises.rename(`${file}.tmp`, file);
+      }
+      if (this.cacheListed) for (const name of await fs.promises.readdir(dir)) if (!names.has(name)) await fs.promises.rm(paths.join(dir, name), { force: true, recursive: true });
+      this.cacheFailure = "";
+    } catch (error) {
+      // The cache only saves time: a failure is reported once and the next load writes again.
+      const message = error?.code || error?.name || "Error";
+      if (message !== this.cacheFailure) { this.cacheFailure = message; this.logger?.warn?.("journal.cache-write-failed", { error: message }); }
+    }
+  }
+  scheduleVerify() {
+    if (this.verifyTimer || this.verifying || this.disposed || !this.unverified) return;
+    this.verifyTimer = setTimeout(() => { this.verifyTimer = null; void this.verify(); }, VERIFY_MS);
+    this.verifyTimer.unref?.();
+  }
+  // Reads every file that a load took from the cache once more, off the critical path, and compares it with the cached
+  // value. A file that differs is read by the next load like a file that changed in place: its record is projected
+  // again and views are told. So each session still reads every journal file once. Resolves with the number of files
+  // that differed.
+  async verify() {
+    if (this.verifying || this.disposed) return 0;
+    this.verifying = true;
+    const span = this.logger?.span?.("journal.verify"), items = [];
+    let differing = 0;
+    try {
+      for (const cache of [this.looseFiles, this.metaFiles]) for (const [path, entry] of cache) if (entry.unverified) items.push([path, entry, cache === this.looseFiles ? entry.event : entry.value]);
+      this.unverified = 0;
+      await inBatches(items, READ_BATCH, async ([path, entry, value]) => {
+        delete entry.unverified;
+        let text;
+        // A file that went or cannot be read now is the next load's matter.
+        try { text = await this.adapter.read(path); } catch { return; }
+        let same = false;
+        try { same = stable(JSON.parse(text)) === stable(value); } catch { same = false; }
+        // No stat equals NaN, so the next load reads the file.
+        if (!same) { differing++; entry.size = NaN; this.touch(path); }
+      });
+      if (differing) {
+        this.logger?.warn?.("journal.cache-mismatch", { files: differing, checked: items.length });
+        try { await this.refresh(); } catch { /* Diagnostics stay visible to the next refresh. */ }
+      }
+    } finally { this.verifying = false; span?.end({ files: items.length, differing }); }
+    return differing;
+  }
+  // Stops the background work of this journal and writes its cache now (Identity calls it when it unloads).
+  async dispose() {
+    this.disposed = true;
+    clearTimeout(this.verifyTimer); clearTimeout(this.cacheTimer); this.verifyTimer = this.cacheTimer = null;
+    await this.writeCache();
+  }
+  // Removes the device-local cache and reads every journal file again (Identity's "rebuild caches"). Views are told
+  // once, whether or not anything differs.
+  resetCache() {
+    return this.serialize(async () => {
+      clearTimeout(this.cacheTimer); this.cacheTimer = null;
+      const dir = this.cacheDir();
+      if (dir) await fs.promises.rm(dir, { recursive: true, force: true });
+      this.cacheGroups.clear(); this.looseFiles.clear(); this.metaFiles.clear(); this.bodies.clear(); this.packFailures.clear();
+      this.lastLoose = null; this.snapshot = null; this.listed = null; this.unverified = 0;
+      this.generations.loose++; this.generations.meta++; this.generations.content++;
+      await this.load();
+    });
+  }
+
+  // Receipts, flags, admin receipts and pack indexes are parsed once and reused while their stat is unchanged. A file
+  // without a stat is read again on every load and keeps its cached value while unchanged; a failure is never cached.
+  // `check(value, text)` validates the parsed JSON and returns what is kept; a value from the device-local cache passes
+  // the same check with `text` null (`cacheable` false for a check that needs the text).
+  async cachedMeta(path, load, limit, tooLarge, check, cacheable = true) {
     const info = await this.statOf(path), hit = this.metaFiles.get(path);
     if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return hit.value; }
-    const value = parse(await this.readFile(path, limit, tooLarge, info));
-    if (hit && stable(hit.value) === stable(value)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); return hit.value; }
-    this.metaFiles.set(path, { size: info?.size, mtime: info?.mtime, value, load });
+    const cached = cacheable && !hit && info?.size <= limit ? this.cachedValue(path, info) : null;
+    let value, unverified = false;
+    if (cached) { try { value = check(cached[2], null); unverified = true; } catch { unverified = false; } }
+    if (!unverified) { const text = await this.readFile(path, limit, tooLarge, info); value = check(JSON.parse(text), text); }
+    if (hit && stable(hit.value) === stable(value)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); this.touch(path); return hit.value; }
+    this.metaFiles.set(path, { size: info?.size, mtime: info?.mtime, value, load, ...(unverified ? { unverified } : {}), ...(cacheable ? {} : { local: true }) });
     this.generations.meta++;
+    this.adopt(path, unverified);
     return value;
+  }
+  // Counts a parsed file that is new to this session: one from the cache waits for verify(), one from its file makes its
+  // folder's cache file stale.
+  adopt(path, unverified) {
+    if (!unverified) { this.touch(path); return; }
+    const group = this.cacheGroups.get(parentOf(path));
+    if (group) group.adopted++;
+    this.unverified++; this.counts.cached++;
+  }
+  // Reads the meta files of one listing in parallel batches: path → {value} or {error}, for the caller to apply in its
+  // own order.
+  async metaBatch(list, read) {
+    const out = new Map();
+    await inBatches(list, READ_BATCH, async (path) => { try { out.set(path, { value: await read(path) }); } catch (error) { out.set(path, { error }); } });
+    return out;
   }
   // A path that left its listing leaves the cache.
   sweep(cache, load, generation) {
     let gone = false;
-    for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); gone = true; }
+    for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); this.touch(path); gone = true; }
     if (gone) this.generations[generation]++;
   }
   async readReceipts(errors, load, receipts, purged, hiddenBy) {
-    for (const path of (await this.listing(PURGED_OF(), "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort()) {
-      try {
-        const file = path.slice(PURGED_OF().length + 1);
-        ensure(path.startsWith(`${PURGED_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
-        const receipt = await this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (text) => {
-          const value = JSON.parse(text);
-          receiptEnvelope(value);
-          ensure(file === `${value.id}.json`, "Deletion receipt ID does not match filename.");
-          return value;
-        });
-        receipts.set(receipt.id, receipt);
-        for (const [entity, entityId] of receipt.entities) {
-          const key = `${entity}/${entityId}`;
-          purged.add(key);
-          if (!hiddenBy.has(key) || receipts.get(hiddenBy.get(key)).at > receipt.at) hiddenBy.set(key, receipt.id);
-        }
-      } catch (error) { errors.push({ path, message: error.message }); }
+    const list = (await this.listing(PURGED_OF(), "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort();
+    if (list.length) await this.cacheGroup(PURGED_OF(), "purged");
+    const read = await this.metaBatch(list, (path) => {
+      const file = path.slice(PURGED_OF().length + 1);
+      ensure(path.startsWith(`${PURGED_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
+      return this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (value) => {
+        receiptEnvelope(value);
+        ensure(file === `${value.id}.json`, "Deletion receipt ID does not match filename.");
+        return value;
+      });
+    });
+    for (const path of list) {
+      const { value: receipt, error } = read.get(path);
+      if (error) { errors.push({ path, message: error.message }); continue; }
+      receipts.set(receipt.id, receipt);
+      for (const [entity, entityId] of receipt.entities) {
+        const key = `${entity}/${entityId}`;
+        purged.add(key);
+        if (!hiddenBy.has(key) || receipts.get(hiddenBy.get(key)).at > receipt.at) hiddenBy.set(key, receipt.id);
+      }
     }
   }
   async readFlags(errors, load, flagged) {
-    for (const path of (await this.listing(FLAGS_OF(), "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort()) {
-      try {
-        const file = path.slice(FLAGS_OF().length + 1);
-        ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
-        const flag = await this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (text) => {
-          const value = JSON.parse(text);
-          flagEnvelope(value);
-          ensure(file === `${value.id}.json`, "Flag ID does not match filename.");
-          return value;
-        });
-        // Two devices may archive one record before syncing; the earliest flag names it, unarchiving removes all.
-        const key = `${flag.entities[0][0]}/${flag.entities[0][1]}`;
-        flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
-      } catch (error) { errors.push({ path, message: error.message }); }
+    const list = (await this.listing(FLAGS_OF(), "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort();
+    if (list.length) await this.cacheGroup(FLAGS_OF(), "flags");
+    const read = await this.metaBatch(list, (path) => {
+      const file = path.slice(FLAGS_OF().length + 1);
+      ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
+      return this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (value) => {
+        flagEnvelope(value);
+        ensure(file === `${value.id}.json`, "Flag ID does not match filename.");
+        return value;
+      });
+    });
+    for (const path of list) {
+      const { value: flag, error } = read.get(path);
+      if (error) { errors.push({ path, message: error.message }); continue; }
+      // Two devices may archive one record before syncing; the earliest flag names it, unarchiving removes all.
+      const key = `${flag.entities[0][0]}/${flag.entities[0][1]}`;
+      flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
     }
   }
   // Admin receipts by event ID. They only attribute events, so nothing about them blocks the journal: a folder or file
   // that cannot be read is a notice and is skipped. Layout 2 files them by month, like events.
   async readAdminReceipts(load, adminReceipts, notes) {
     const root = ADMIN_OF(), nested = "Unexpected nested admin receipt folder.";
-    let paths = [];
-    try { paths = currentLayout() === 2 ? await this.monthListing(root, nested) : await this.listing(root, nested); }
-    catch (error) { notes.push({ path: root, message: ADMIN_RECEIPT_SKIPPED, detail: error.message }); return; }
-    for (const path of paths.sort()) {
-      try {
-        const file = path.slice(path.lastIndexOf("/") + 1);
-        if (file.startsWith(".")) continue;
-        ensure(/^[0-9a-f-]{36}\.json$/.test(file), "Unexpected admin receipt filename.");
-        const receipt = await this.cachedMeta(path, load, MAX_BYTES, "Admin receipt is too large.", (text) => {
-          const value = JSON.parse(text);
-          adminReceiptEnvelope(value);
-          ensure(file === `${value.event}.json` && path === recordAt("admin", value.event, value.at), "Admin receipt is not filed under its event.");
-          return value;
-        });
-        if (!adminReceipts.has(receipt.event)) adminReceipts.set(receipt.event, receipt);
-      } catch (error) { notes.push({ path, message: ADMIN_RECEIPT_SKIPPED, detail: error.message }); }
+    let list = [];
+    try {
+      list = (currentLayout() === 2 ? await this.monthListing(root, nested) : await this.listing(root, nested)).filter((path) => !path.slice(path.lastIndexOf("/") + 1).startsWith(".")).sort();
+      for (const folder of new Set(list.map(parentOf))) await this.cacheGroup(folder, folder === root ? "admin" : `admin-${folder.slice(root.length + 1)}`);
+    } catch (error) { notes.push({ path: root, message: ADMIN_RECEIPT_SKIPPED, detail: error.message }); return; }
+    const read = await this.metaBatch(list, (path) => {
+      const file = path.slice(path.lastIndexOf("/") + 1);
+      ensure(/^[0-9a-f-]{36}\.json$/.test(file), "Unexpected admin receipt filename.");
+      return this.cachedMeta(path, load, MAX_BYTES, "Admin receipt is too large.", (value) => {
+        adminReceiptEnvelope(value);
+        ensure(file === `${value.event}.json` && path === recordAt("admin", value.event, value.at), "Admin receipt is not filed under its event.");
+        return value;
+      });
+    });
+    for (const path of list) {
+      const { value: receipt, error } = read.get(path);
+      if (error) notes.push({ path, message: ADMIN_RECEIPT_SKIPPED, detail: error.message });
+      else if (!adminReceipts.has(receipt.event)) adminReceipts.set(receipt.event, receipt);
     }
   }
   // Pack indexes (bodies are only listed); a body without its index, left by a crash between the two renames, is read
@@ -6810,8 +7881,9 @@ class Journal {
   // an index-less body that cannot be read is a notice, never a diagnostic: the pack is skipped and kept for review
   // (an unreadable index falls back to its body).
   async readPacks(errors, load, packs, notes) {
-    const names = [];
-    for (const path of (await this.listing(PACKS_OF(), "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort()) {
+    const names = [], list = (await this.listing(PACKS_OF(), "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort();
+    if (list.length) await this.cacheGroup(PACKS_OF(), "packs");
+    for (const path of list) {
       const file = path.slice(PACKS_OF().length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
       if (path.startsWith(`${PACKS_OF()}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
       if (!path.startsWith(`${PACKS_OF()}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
@@ -6819,7 +7891,7 @@ class Journal {
       if (!packs.has(match[1])) packs.set(match[1], {});
       const pack = packs.get(match[1]);
       if (!match[2]) { pack.body = true; continue; }
-      try { pack.index = await this.cachedPack(path, load, MAX_INDEX_BYTES + 1, "History pack index is too large.", (text) => packIndex(JSON.parse(text), file)); }
+      try { pack.index = await this.cachedPack(path, load, MAX_INDEX_BYTES + 1, "History pack index is too large.", (value) => packIndex(value, file)); }
       catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
     }
     if (names.join("|") !== this.packListing) { this.packListing = names.join("|"); this.generations.meta++; }
@@ -6827,44 +7899,50 @@ class Journal {
       if (!pack.body || pack.index) continue;
       const path = `${PACKS_OF()}/${id}.json`;
       try {
-        pack.index = await this.cachedPack(path, load, MAX_PACK_BYTES + 1, "History pack is too large.", (text) => {
-          const body = packBody(JSON.parse(text), text, `${id}.json`);
+        pack.index = await this.cachedPack(path, load, MAX_PACK_BYTES + 1, "History pack is too large.", (value, text) => {
+          const body = packBody(value, text, `${id}.json`);
           return { schema: VERSION, id, actor: body.actor, at: body.at, topics: body.topics, count: body.events.length, bytes: textBytes(text) };
-        });
+        }, false);
         pack.derived = true;
       } catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
     }
   }
   // A pack file read like the other meta files; a failure is remembered while the file's stat is unchanged, so a skipped
   // file is not parsed again on every poll.
-  async cachedPack(path, load, limit, tooLarge, parse) {
+  async cachedPack(path, load, limit, tooLarge, check, cacheable = true) {
     const failed = this.packFailures.get(path), info = await this.statOf(path);
     if (failed && info && failed.size === info.size && failed.mtime === info.mtime) throw new Error(failed.message);
-    try { const value = await this.cachedMeta(path, load, limit, tooLarge, parse); this.packFailures.delete(path); return value; }
+    try { const value = await this.cachedMeta(path, load, limit, tooLarge, check, cacheable); this.packFailures.delete(path); return value; }
     catch (error) { this.packFailures.set(path, { size: info?.size, mtime: info?.mtime, message: error.message }); throw error; }
   }
   async readLoose(errors, load) {
-    const base = this.adapter.getBasePath?.(), failures = [], listed = [];
+    const failures = [], listed = [], pending = [];
     let files = 0, kept = 0;
     // Unchanged files are not read again; with Obsidian's index the check is synchronous, so an unchanged reload costs
-    // a listing and one lookup per file.
+    // one directory read per folder and one lookup per file.
     for (const root of [LEGACY_ROOT, ROOT_OF()]) {
       const nested = "Unexpected nested journal folder. Preserve it and inspect before writing.";
-      const paths = root === LEGACY_ROOT || currentLayout() !== 2 ? await this.listing(root, nested, { allowHiddenRoots: [".orbit-collab"] }) : await this.monthListing(root, nested);
-      listed.push(paths);
-      for (const path of paths) {
+      const list = root === LEGACY_ROOT || currentLayout() !== 2 ? await this.listing(root, nested, { allowHiddenRoots: [".orbit-collab"] }) : await this.monthListing(root, nested);
+      listed.push(list);
+      for (const path of list) {
         files++;
-        const hit = this.looseFiles.get(path), info = this.fileStat ? this.syncStat(path) : await this.statOf(path);
+        const hit = this.looseFiles.get(path), info = this.fileStat ? this.syncStat(path) : undefined;
         if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; kept++; continue; }
-        try { await this.readEvent(root, path, hit, info, base, load); kept++; }
-        catch (error) { failures.push({ path, message: error.message }); }
+        pending.push({ root, path, hit, info });
       }
     }
+    // What is left is new, changed or has no stat in Obsidian's index: these files are read in parallel batches, or taken
+    // from the cache of their folder (a month of events, the flat events folder of layout 1, or the legacy folder).
+    for (const folder of new Set(pending.map((item) => parentOf(item.path)))) await this.cacheGroup(folder, this.eventsCacheName(folder));
+    await inBatches(pending, READ_BATCH, async (item) => {
+      try { await this.readEvent(item, load); kept++; }
+      catch (error) { failures.push({ path: item.path, message: error.message }); }
+    });
     if (kept !== this.looseFiles.size) this.sweep(this.looseFiles, load, "loose");
     if (!failures.length && this.lastLoose?.generation === this.generations.loose) return this.lastLoose;
     const events = new Map(), rootPaths = new Map(), legacy = new Set();
-    listed.forEach((paths, index) => {
-      for (const path of paths) {
+    listed.forEach((list, index) => {
+      for (const path of list) {
         const hit = this.looseFiles.get(path);
         if (hit?.load !== load) continue;
         const event = hit.event, copy = events.get(event.id);
@@ -6881,21 +7959,47 @@ class Journal {
     this.lastLoose = failures.length ? null : result;
     return result;
   }
-  // One event file, read because it is new, changed or has no stat. A file without a stat (an adapter without one, or a
-  // dot folder Obsidian does not index) keeps its cached event while its content is the same.
-  async readEvent(root, path, hit, info, base, load) {
-    const file = root === LEGACY_ROOT ? path.slice(root.length + 1) : recordName("events", path);
-    ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
-    assertPhysicalPath(base, path, { allowHiddenRoots: [".orbit-collab"] });
-    const event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info));
+  // The cache file of an events folder: the month of a month folder, "events" for layout 1's one folder, "legacy".
+  eventsCacheName(folder) { return folder === LEGACY_ROOT ? "legacy" : folder === ROOT_OF() ? "events" : folder.slice(folder.lastIndexOf("/") + 1); }
+  // The checks of an event file's content, the same for a file's text and for a value from the device-local cache.
+  checkEvent(event, file) {
     ensure(plain(event) && typeof event.id === "string" && Array.isArray(event.parents) && event.parents.every((parent) => typeof parent === "string"), "Invalid event envelope.");
     envelope(event);
     ensure(file === `${event.id}.json`, "Event ID does not match filename.");
-    if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); return; }
+  }
+  // One event file that is new, changed or has no stat in Obsidian's index. A file without any stat (an adapter without
+  // one) is read on every load and keeps its cached event while its content is the same.
+  async readEvent({ root, path, hit, info }, load) {
+    const file = root === LEGACY_ROOT ? path.slice(root.length + 1) : recordName("events", path);
+    ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
+    // The listing checked the folder; only a symbolic link can lead elsewhere.
+    if (this.links.has(path)) assertPhysicalPath(this.adapter.getBasePath?.(), path, { allowHiddenRoots: [".orbit-collab"] });
+    if (!info && this.adapter.stat) info = await this.adapter.stat(path) || undefined;
+    if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return; }
+    if (info || this.adapter.stat) ensure(info?.size <= MAX_BYTES, "Event is too large.");
+    // A cached event passes every check that a file's text passes; only the read is saved. One that fails is read.
+    const cached = hit ? null : this.cachedValue(path, info);
+    let event = null;
+    if (cached) { try { this.checkEvent(cached[2], file); event = cached[2]; } catch { event = null; } }
+    const unverified = Boolean(event);
+    if (!event) { event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info)); this.checkEvent(event, file); }
+    if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); this.touch(path); return; }
     // Event files are immutable; one changed in place re-projects its record and notifies views.
     if (hit) this.generations.content++;
+    this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load, ...(unverified ? { unverified } : {}) });
+    this.generations.loose++;
+    this.adopt(path, unverified);
+  }
+  // The journal's own new event file joins the loose events as a listing would find it (load `written`).
+  insertLoose({ path, event, info }, load) {
+    const last = this.lastLoose;
     this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load });
     this.generations.loose++;
+    // The first event of a new month opens that month's cache file.
+    const folder = parentOf(path);
+    if (!this.cacheGroups.has(folder)) this.cacheGroups.set(folder, { name: this.eventsCacheName(folder), entries: null, adopted: 0, dirty: true });
+    this.touch(path);
+    return (this.lastLoose = { generation: this.generations.loose, events: new Map(last.events).set(event.id, event), rootPaths: new Map(last.rootPaths).set(event.id, path), legacy: last.legacy, files: last.files + 1 });
   }
   // Packed topics from the indexes, deduplicated across packs, and the topics of each packed record (one name, or an
   // array for a record packed under several); rebuilt only when pack files change.
@@ -7233,18 +8337,20 @@ class Journal {
         const policy = previous && !Object.keys(previous.conflicts || {}).length && previous.values.owner !== actor && this.isAdmin(actor)
           ? Object.keys(patch).filter((field) => ["permission", "editors"].includes(field)) : [];
         if (policy.length && policy.length < Object.keys(patch).length) {
-          await this.writeRecord(kind, id, Object.fromEntries(Object.entries(patch).filter(([field]) => !policy.includes(field))), options);
+          await this.writeRecord(kind, id, Object.fromEntries(Object.entries(patch).filter(([field]) => !policy.includes(field))), options, true);
           return this.writeRecord(kind, id, Object.fromEntries(policy.map((field) => [field, patch[field]])), { ...options, expectedHeads: undefined });
         }
+        // The load above is this write's load: nothing ran in between.
+        return this.writeRecord(kind, id, patch, options, true);
       }
       return this.writeRecord(kind, id, patch, options);
     });
   }
   // One event of mutate(), inside its serialized action; an admin's write into another member's record also writes its
-  // admin receipt.
-  writeRecord(kind, id, patch, { resolve = false, expectedHeads, beforeWrite, notBefore } = {}) {
+  // admin receipt. `prepared`: the caller loaded the journal and warmed this write's records just before.
+  writeRecord(kind, id, patch, { resolve = false, expectedHeads, beforeWrite, notBefore } = {}, prepared = false) {
     return (async () => {
-      await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
+      if (!prepared) await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
       const actor = this.actor();
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       ensure(has(FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
@@ -7388,7 +8494,7 @@ class Journal {
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the journal append.");
       checkComment(); checkReaction();
-      await this.unpack(touchKeys(kind, id, values));
+      const unpacked = await this.unpack(touchKeys(kind, id, values));
       // The admin receipt goes first, so no device sees the event without it for long; a failed event write removes it.
       let receiptPath = "";
       if (receipt) {
@@ -7403,7 +8509,12 @@ class Journal {
         if (receiptPath) { try { await this.adapter.remove(receiptPath); } catch { /* An orphan receipt names no loaded event and counts for nothing. */ } }
         throw error;
       }
-      await this.load();
+      // The load that validated this write is seconds old at most: the new event joins it without a second listing,
+      // unless packed events went back to loose files, which only a listing finds.
+      let info;
+      try { info = this.adapter.stat ? await this.adapter.stat(path) || undefined : undefined; } catch { info = undefined; }
+      const joins = !unpacked && this.listed && this.lastLoose?.generation === this.generations.loose && !this.looseFiles.has(path);
+      await this.load(joins ? { path, event: JSON.parse(body), info, receipt } : null);
       return this.get(kind, id);
     })();
   }
@@ -7919,7 +9030,7 @@ class Journal {
 module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision, definitionChangedAt,
   STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, adminReceiptEnvelope, LEGACY_ROOT, PURGEABLE, FLAGGABLE,
   MAX_ACTIVE_EVENTS, gitIgnores, DEFINITION, RECHECK_FIELDS, LINK_RELATIONS, DECISION_FORMAT, TEAM_DEFAULTS, validateTeam, validateDevice,
-  tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS, eventPath };
+  tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, eventPath };
 // The store paths by the active layout, read at access time; `const { ROOT } = require(...)` keeps the value it read, so
 // code that runs after a plugin loaded calls the functions or reads these properties when it needs them.
 for (const [name, get] of Object.entries({ ROOT: ROOT_OF, PURGED_ROOT: PURGED_OF, FLAGS_ROOT: FLAGS_OF, PACKS_ROOT: PACKS_OF, TEAM_PATH: TEAM_OF, DEVICES_ROOT: DEVICES_OF, ADMIN_ROOT: ADMIN_OF })) {
@@ -8225,6 +9336,9 @@ function locateBasis(text, basis, matterEnd, memo) {
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
     }
   }
+  // A moved paragraph leaves its old neighbours meeting where it was: that point must never read as "deleted" while the
+  // quote itself still occurs verbatim (and is long enough not to occur by chance).
+  if (!short && [...candidates.values()].some(item => item.exact)) for (const [key, item] of candidates) if (item.from === item.to) candidates.delete(key);
   // Text typed at a passage's edges never extends it: a recovered span that holds an exact occurrence of the quote with
   // only additions around it is that occurrence (which then carries the span's context score).
   for (const hit of [...candidates.values()].filter(item => item.exact)) for (const [key, item] of candidates) {
@@ -8292,21 +9406,26 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
   if (strict) return strictly(text, bases);
   const matterEnd = frontMatterEnd(text), memo = new Map();
-  let ambiguous = false, best = null;
+  let ambiguous = false, best = null, verbatim = null;
   for (const basis of bases) {
     const found = locateBasis(text, basis, matterEnd, memo);
     if (found?.ambiguous) ambiguous = true;
     // Bases are in tie order already, so only a strictly better score replaces the current best.
     else if (found && (!best || found.found.score > best.score)) best = found.found;
-    // A place where this basis's whole recorded context survived cannot be beaten in a meaningful way.
-    if (best && found?.found === best && best.score >= basis.prefix.length + basis.suffix.length + LIKENESS) break;
+    if (found?.found?.exact && found.found.to > found.found.from && (!verbatim || found.found.score > verbatim.score)) verbatim = found.found;
+    // A place where this basis's whole recorded context survived cannot be beaten in a meaningful way (a point can: the
+    // passage may have moved, see below).
+    if (best && found?.found === best && best.to > best.from && best.score >= basis.prefix.length + basis.suffix.length + LIKENESS) break;
   }
+  // The place of a deleted passage (a hint written after a cut, or the old neighbours meeting) never wins over the quote
+  // found verbatim elsewhere: the paragraph moved.
+  if (best && best.from === best.to && verbatim) best = verbatim;
   return best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
 }
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
 }
-module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash };
+module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
 
 },
 "orbit-collab-core/pickers.js": (module, exports) => {
@@ -8322,25 +9441,23 @@ module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, com
 // - pickNotes(app, { exclude, max, note, onApply }) multi-selects Markdown notes (never Archive, private, hidden or
 //   Orbit data); onApply(paths).
 // - chipList(parent, { items: [{ id, label, title, icon, tone, onOpen }], onRemove(id), empty, disabled }) removable chips.
-// - relationList(parent, { rows: [{ id, title, chip, meta, onOpen }], onRemove(id), addLabel, onAdd, empty, disabled })
-//   a module of rows like Subtasks: status chip, title, open, × remove, and one add button.
 // - tokenField(parent, { value, suggestions, placeholder, label, onChange, disabled, maxLength }) multi-select labels:
 //   chips, typing creates, Enter/comma adds, Backspace on empty removes the last, × removes one. `.value` is an array.
 // - comboField(parent, { value, options, placeholder, label, createLabel, onChange, disabled }) single select with
 //   search, "New …" from the typed text and a clear button. `.value` is a string.
 // - frequencyField(parent, { value, onChange, disabled, label }) recurrence: canonical strings (daily, weekdays, weekly,
 //   biweekly, monthly, every N days|weeks|months); an unrecognized stored text shows as it is until replaced.
-// - dateTimeField(parent, { value (ISO), onChange, placeholder, label, disabled, defaultTime }) date picker plus time.
 // Every field element dispatches "change" after an explicit change and exposes `value` and `disabled` like a control.
 const obsidian = require("obsidian");
 const { Modal, setIcon } = obsidian;
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
-const { dateField } = __orbitUse("orbit-collab-core/date-picker.js");
 const { archivedPath, within } = __orbitUse("orbit-collab-core/markdown.js");
 const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { safeNotePath } = __orbitUse("orbit-collab-core/core.js");
 
+// One tone per status and per priority for every chip that shows them (Board's cards, rows and dialogs, these pickers).
 const STATUS_TONES = { backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "purple", done: "green", canceled: "gray", archived: "gray" };
+const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "blue" };
 const STATUS_LABELS = { backlog: "Backlog", todo: "Todo", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled", archived: "Archived" };
 const DECISION_STATES = { draft: ["Draft", "gray"], open: ["Voting", "accent"], closed: ["Closed", "green"] };
 const MAX_ROWS = 150;
@@ -8577,7 +9694,7 @@ function pickNotes(app, { exclude = [], selected = [], max, note, title, onApply
     onApply });
 }
 
-// ---- Chips and relation modules ----------------------------------------------------------------------------------
+// ---- Chips -------------------------------------------------------------------------------------------------------
 
 function chipList(parent, { items = [], onRemove, empty = "", disabled = false, className = "" } = {}) {
   ensureStyles(parent.ownerDocument);
@@ -8602,36 +9719,6 @@ function chipList(parent, { items = [], onRemove, empty = "", disabled = false, 
   if (!items.length && empty) node(list, "span", "orbit-picker-empty-inline", empty);
   return list;
 }
-function relationList(parent, { rows = [], onRemove, addLabel = "", onAdd, empty = "", disabled = false, focusKey = "relation" } = {}) {
-  ensureStyles(parent.ownerDocument);
-  const box = node(parent, "div", "orbit-picker-relations");
-  for (const row of rows) {
-    const line = node(box, "div", "orbit-picker-relation");
-    if (row.chip?.text) chipEl(line, row.chip.text, row.chip.tone || "gray");
-    const open = node(line, row.onOpen ? "button" : "span", "orbit-picker-relation-title");
-    if (row.onOpen) { open.type = "button"; open.addEventListener("click", () => row.onOpen(row.id)); open.title = t("Open details"); }
-    open.textContent = row.title;
-    open.dataset.focusKey = `${focusKey}-${row.id}-open`;
-    if (row.meta) node(line, "span", "orbit-picker-relation-meta", row.meta);
-    if (!disabled && onRemove) {
-      const remove = node(line, "button", "orbit-ui-icon-btn mod-small orbit-picker-relation-remove"); remove.type = "button";
-      icon(remove, "x", "orbit-picker-glyph");
-      remove.setAttribute("aria-label", t("Remove {name}", { name: row.title }));
-      remove.dataset.focusKey = `${focusKey}-${row.id}-remove`;
-      remove.addEventListener("click", () => onRemove(row.id));
-    }
-  }
-  if (!rows.length && empty) node(box, "p", "orbit-picker-empty-inline", empty);
-  if (!disabled && onAdd && addLabel) {
-    const add = node(box, "button", "orbit-ui-btn mod-quiet mod-small mod-flush orbit-picker-add"); add.type = "button";
-    icon(add, "plus", "orbit-picker-glyph");
-    node(add, "span", "", addLabel);
-    add.dataset.focusKey = `${focusKey}-add`;
-    add.addEventListener("click", () => onAdd(add));
-  }
-  return box;
-}
-
 // ---- Suggestion popover ------------------------------------------------------------------------------------------
 
 // A listbox under an anchor, outside any scrolling dialog body (it joins the modal container, like the date picker).
@@ -8873,39 +9960,6 @@ function frequencyField(parent, { value = "", onChange, disabled = false, label 
   return el;
 }
 
-// ---- Date and time -----------------------------------------------------------------------------------------------
-
-const pad = number => String(number).padStart(2, "0");
-function localParts(iso) {
-  const date = new Date(iso || "");
-  if (!iso || !Number.isFinite(date.getTime())) return { day: "", time: "" };
-  return { day: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`, time: `${pad(date.getHours())}:${pad(date.getMinutes())}` };
-}
-function toIso(day, time) {
-  const match = /^(\d{4})-(\d\d)-(\d\d)$/.exec(day || ""), clock = /^(\d\d):(\d\d)$/.exec(time || "") || [null, "23", "59"];
-  if (!match) return "";
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(clock[1]), Number(clock[2]));
-  return Number.isFinite(date.getTime()) ? date.toISOString() : "";
-}
-function dateTimeField(parent, { value = "", onChange, placeholder = t("No deadline"), label = "", disabled = false, defaultTime = "23:59", className = "" } = {}) {
-  ensureStyles(parent.ownerDocument);
-  const el = node(parent, "div", `orbit-picker-datetime${className ? ` ${className}` : ""}`);
-  let { day, time } = localParts(value);
-  const commit = () => { onChange?.(el.value); fire(el); };
-  const date = dateField(el, { value: day, label, placeholder, onChange: next => { day = next; if (day && !time) time = defaultTime; clock.value = time; clock.hidden = !day; commit(); } });
-  // The date field dispatches its own change; this field reports one combined change instead.
-  date.addEventListener("change", event => { if (event.target === date) event.stopPropagation(); });
-  const clock = node(el, "input", "orbit-picker-time");
-  clock.type = "time"; clock.value = time; clock.hidden = !day;
-  clock.setAttribute("aria-label", t("Time"));
-  clock.addEventListener("change", event => { event.stopPropagation(); if (!clock.value) return; time = clock.value; commit(); });
-  controlProps(el, () => toIso(day, time || defaultTime), next => { ({ day, time } = localParts(next)); date.value = day; clock.value = time; clock.hidden = !day; },
-    off => { date.disabled = off; clock.disabled = off; });
-  el.disabled = disabled;
-  el.focus = focusOptions => date.focus(focusOptions);
-  return el;
-}
-
 const CSS = `
 .modal.orbit-ui-modal.orbit-picker { --orbit-ui-modal-width: 480px; margin-top: min(14vh, 120px); }
 .modal-container:has(> .modal.orbit-picker) { align-items: flex-start; }
@@ -8945,16 +9999,6 @@ body button.orbit-picker-chip-remove:hover { background: var(--background-modifi
 body button.orbit-picker-chip-remove:focus-visible, body button.orbit-picker-chip-open:focus-visible { outline: none; box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45); }
 .orbit-picker-chip-remove svg { width: 12px; height: 12px; }
 .orbit-picker-empty-inline { margin: 0; color: var(--text-faint); font-size: 13px; }
-.orbit-picker-relations { display: flex; flex-direction: column; gap: 2px; }
-.orbit-picker-relation { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 4px 2px 0; border-radius: var(--orbit-ui-radius-s, 6px); }
-.orbit-picker-relation:hover { background: var(--background-modifier-hover); }
-.orbit-picker-relation-title { flex: 1 1 auto; overflow: hidden; color: var(--text-normal); font-size: 14px; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
-body button.orbit-picker-relation-title { display: block; height: auto; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; font: inherit; text-align: start; cursor: pointer; }
-body button.orbit-picker-relation-title:hover { color: var(--text-accent); }
-.orbit-picker-relation-meta { flex: 0 1 auto; max-width: 40%; overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-picker-relation-remove { opacity: 0; }
-.orbit-picker-relation:hover .orbit-picker-relation-remove, .orbit-picker-relation-remove:focus-visible { opacity: 1; }
-@media (hover: none) { .orbit-picker-relation-remove { opacity: 1; } }
 .orbit-picker-add { align-self: flex-start; }
 .orbit-picker-tokens, .orbit-picker-combo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: 100%; min-height: 32px; padding: 2px 6px; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-s, 6px); background: var(--background-primary); cursor: text; }
 .orbit-picker-tokens:focus-within, .orbit-picker-combo:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .25); }
@@ -8966,768 +10010,356 @@ body button.orbit-picker-relation-title:hover { color: var(--text-accent); }
 .orbit-picker-suggest-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px; border-radius: var(--orbit-ui-radius-s, 6px); font-size: 13px; cursor: pointer; }
 .orbit-picker-suggest-row.is-active, .orbit-picker-suggest-row:hover { background: var(--background-modifier-hover); }
 .orbit-picker-suggest-text { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-picker-frequency, .orbit-picker-datetime { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.orbit-picker-frequency { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .orbit-picker-frequency input.orbit-picker-frequency-count { width: 64px; }
-.orbit-picker-datetime input.orbit-picker-time { width: auto; height: 30px; }
 `;
 
 module.exports = {
   openListPicker, pickTasks, pickDecision, pickNotes, linkableNotes, taskItem, decisionItem, taskStatus, statusChip, taskPlace, plainText,
-  chipList, relationList, tokenField, comboField, frequencyField, parseFrequency, formatFrequency, frequencyValue, dateTimeField,
-  STATUS_TONES, STATUS_LABELS, ensureStyles,
+  chipList, tokenField, comboField, frequencyField, parseFrequency, formatFrequency, frequencyValue,
+  STATUS_TONES, PRIORITY_TONES, STATUS_LABELS, ensureStyles,
 };
 
 },
-"orbit-collab-core/date-picker.js": (module, exports) => {
-"use strict";
-// Date picker for due dates and deadlines: a Linear/Notion-style popover with a typed entry, quick choices and a
-// Monday-first month calendar. Contract (stable for Board, Notify and Decisions):
-// - openDatePicker(anchor, { value, onPick, onClear }) opens the popover next to anchor and returns a close function;
-//   onPick(YYYY-MM-DD) and onClear() run only on an explicit choice, never on a keystroke.
-// - dateField(parent, { value, onChange, placeholder, disabled, label, overdue, className }) renders a field button that
-//   shows the date (or the placeholder) and opens the picker. onChange(YYYY-MM-DD or "") runs once per explicit choice
-//   that changes the value, then the button fires "change". Its `value` property reads and sets the date like a form
-//   control. `label` names the field for assistive technology; `overdue(date)` decides the red tone (default: past).
-// Explicit choices: a calendar day, a quick choice, Enter in the typed entry, or leaving the popover with a complete
-// typed date (year, month and day). Only dates from 2000-01-01 to 2100-12-31 commit.
-const { Platform, Scope, setIcon } = require("obsidian");
-const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
-
-const MIN = "2000-01-01", MAX = "2100-12-31", DAY = 86400000;
-const pad = number => String(number).padStart(2, "0");
-const iso = date => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-function today() { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), now.getDate()); }
-function fromIso(value) {
-  const match = /^(\d{4})-(\d\d)-(\d\d)$/.exec(value || "");
-  const date = match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null;
-  return date && iso(date) === value ? date : null;
-}
-const addDays = (date, days) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
-const monthStart = (date, offset = 0) => new Date(date.getFullYear(), date.getMonth() + offset, 1);
-const daysIn = date => new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
-// The same day in another month, clamped to that month's length (Jan 31 + 1 month = Feb 28).
-function addMonths(date, months) { const first = monthStart(date, months); return new Date(first.getFullYear(), first.getMonth(), Math.min(date.getDate(), daysIn(first))); }
-const weekday = date => (date.getDay() + 6) % 7; // Monday 0 … Sunday 6
-const inRange = value => value >= MIN && value <= MAX;
-const daysFrom = value => Math.round((fromIso(value) - today()) / DAY);
-const locale = () => language() === "en" ? "en-US" : "zh-CN";
-
-// "10月28日 周三" this year, "2027年1月5日 周二" otherwise, "Wed, Oct 28" in English; yesterday, today and tomorrow as words.
-function formatDate(value, { relative = true } = {}) {
-  const date = fromIso(value);
-  if (!date) return String(value || "");
-  const offset = daysFrom(value), other = date.getFullYear() !== today().getFullYear();
-  if (relative && Math.abs(offset) <= 1) return t(["Yesterday", "Today", "Tomorrow"][offset + 1]);
-  if (language() === "en") return date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", ...(other ? { year: "numeric" } : {}) });
-  return `${other ? `${date.getFullYear()}年` : ""}${date.getMonth() + 1}月${date.getDate()}日 ${date.toLocaleDateString("zh-CN", { weekday: "short" })}`;
-}
-function longDate(date) { return date.toLocaleDateString(locale(), { year: "numeric", month: "long", day: "numeric", weekday: "long" }); }
-function relativeDays(value) {
-  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(daysFrom(value), "day"); } catch { return ""; }
-}
-
-// Small counts in digits or Chinese numerals: 3, 三, 两, 十, 十二, 二十.
-const NUMERALS = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
-function amount(text) {
-  if (/^\d{1,3}$/.test(text)) return Number(text);
-  const match = /^([一二两三四五六七八九])?(十)?([一二三四五六七八九])?$/.exec(text);
-  if (!text || !match || (!match[2] && match[3])) return NaN;
-  return match[2] ? (match[1] ? NUMERALS[match[1]] : 1) * 10 + (match[3] ? NUMERALS[match[3]] : 0) : NUMERALS[match[1]];
-}
-const ENGLISH_DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-const dayIndex = word => word.length === 1 ? "一二三四五六日天".indexOf(word) % 7 : word.length >= 3 ? ENGLISH_DAYS.findIndex(name => name.startsWith(word)) : -1;
-const WORDS = { 今天: 0, 今日: 0, today: 0, 明天: 1, 明日: 1, tomorrow: 1, tmr: 1, 后天: 2, 大后天: 3, 昨天: -1, 昨日: -1, yesterday: -1, 前天: -2 };
-
-// Typed text → { value, complete } (complete: year, month and day were typed) or { error: "unrecognized" | "range" };
-// null when empty. Without a year, a date means its next occurrence: "1/5" typed in October is next January.
-function parseDate(input, base = today()) {
-  const text = String(input ?? "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
-  if (!text) return null;
-  const done = (date, complete = false) => date ? inRange(iso(date)) ? { value: iso(date), complete } : { error: "range" } : { error: "unrecognized" };
-  const exact = (year, month, day) => { const date = new Date(year, month - 1, day); return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date : null; };
-  let match = /^(\d{4}) ?[-/.年] ?(\d{1,2}) ?[-/.月] ?(\d{1,2}) ?[日号]?$/.exec(text);
-  if (match) return done(exact(+match[1], +match[2], +match[3]), true);
-  if ((match = /^(\d{1,2}) ?[-/.月] ?(\d{1,2}) ?[日号]?$/.exec(text))) {
-    const date = exact(base.getFullYear(), +match[1], +match[2]);
-    return done(date && date < base ? exact(base.getFullYear() + 1, +match[1], +match[2]) : date);
-  }
-  if ((match = /^(\d{1,2}) ?[日号]$/.exec(text))) {
-    // This month's day, or a later month's when it has passed or does not exist (31 号 in November).
-    for (let offset = 0; offset < 3; offset++) {
-      const month = monthStart(base, offset), date = exact(month.getFullYear(), month.getMonth() + 1, +match[1]);
-      if (date && date >= base) return done(date);
-    }
-    return done(null);
-  }
-  if (Object.hasOwn(WORDS, text)) return done(addDays(base, WORDS[text]));
-  match = /^(本|这|下)?个?(?:周|星期|礼拜)([一二三四五六日天])$/.exec(text) || /^(this |next )?([a-z]{3,9})$/.exec(text);
-  const day = match ? dayIndex(match[2]) : -1;
-  if (day >= 0) {
-    const which = (match[1] || "").trim(), monday = addDays(base, -weekday(base));
-    if (which === "下" || which === "next") return done(addDays(monday, 7 + day));
-    // 本周五 is this week's Friday even when it has passed; a bare 周五 is the next one, today included.
-    return done(which ? addDays(monday, day) : addDays(base, (day - weekday(base) + 7) % 7));
-  }
-  if (/^下个?(?:周|星期|礼拜)$|^next week$/.test(text)) return done(addDays(base, 7 - weekday(base)));
-  if (/^(?:本|这个?)?周末$|^(?:this )?weekend$/.test(text)) return done(weekday(base) === 6 ? base : addDays(base, 5 - weekday(base)));
-  // "3 天后", "两周", "1 个月后"; a bare "3 月" is a month name, not an offset.
-  if ((match = /^(\d{1,3}|[一二两三四五六七八九十]{1,3}) ?个?(天|日|周|星期|礼拜|月)(后|以后|之后)?$/.exec(text)) && (match[3] || !/^[日月]$/.test(match[2]))) {
-    const count = amount(match[1]);
-    if (Number.isFinite(count)) return done(match[2] === "月" ? addMonths(base, count) : addDays(base, /天|日/.test(match[2]) ? count : count * 7));
-  }
-  // "in 3 days", "2w", "+5" (days).
-  if ((match = /^(?:in |\+)?(\d{1,3}) ?(d|days?|w|wks?|weeks?|mos?|months?)$/.exec(text) || /^\+(\d{1,3})()$/.exec(text))) {
-    const count = Number(match[1]), unit = match[2][0] || "d";
-    return done(unit === "m" ? addMonths(base, count) : addDays(base, unit === "w" ? count * 7 : count));
-  }
-  if (/^下个?月$|^next month$/.test(text)) return done(addMonths(base, 1));
-  if ((match = /^(本|这个?|下个?)?月(?:底|末)$/.exec(text) || /^end of (?:the |this |(next) )?month$/.exec(text))) {
-    const month = monthStart(base, /^下|^next/.test(match[1] || "") ? 1 : 0);
-    return done(new Date(month.getFullYear(), month.getMonth(), daysIn(month)));
-  }
-  return { error: "unrecognized" };
-}
-
-function create(doc, tag, className = "", text) {
-  const node = doc.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-const append = (parent, tag, className, text) => parent.appendChild(create(parent.ownerDocument, tag, className, text));
-function iconButton(parent, icon, label, action) {
-  const control = append(parent, "button", "orbit-ui-icon-btn mod-small");
-  control.type = "button"; setIcon?.(control, icon); control.setAttribute("aria-label", label);
-  control.addEventListener("click", action);
-  return control;
-}
-
-let current = null; // At most one picker is open at a time.
-let fieldSerial = 0;
-
-class DatePicker {
-  constructor(anchor, { value, onPick, onClear }) {
-    this.anchor = anchor; this.value = value; this.onPick = onPick; this.onClear = onClear;
-    this.doc = anchor.ownerDocument; this.win = this.doc.defaultView || globalThis;
-    this.active = fromIso(value) || today(); this.view = monthStart(this.active); this.typed = null;
-  }
-
-  open() {
-    const root = this.root = create(this.doc, "div", "orbit-ui-date-picker");
-    root.setAttribute("role", "dialog"); root.setAttribute("aria-label", t("Choose a date"));
-    const entry = append(root, "div", "orbit-ui-date-picker-entry");
-    const input = this.input = append(entry, "input", "orbit-ui-date-picker-input");
-    input.type = "text"; input.spellcheck = false; input.autocomplete = "off";
-    input.placeholder = t("Type a date: 10-28, tomorrow, next Monday"); input.setAttribute("aria-label", t("Type a date"));
-    this.preview = append(entry, "div", "orbit-ui-date-picker-preview");
-    this.preview.hidden = true; this.preview.setAttribute("aria-live", "polite");
-    const body = append(root, "div", "orbit-ui-date-picker-body");
-    this.quick = append(body, "div", "orbit-ui-date-picker-quick");
-    this.quick.setAttribute("role", "group"); this.quick.setAttribute("aria-label", t("Quick choices"));
-    this.renderQuick();
-    const calendar = append(body, "div", "orbit-ui-date-picker-calendar"), head = append(calendar, "div", "orbit-ui-date-picker-month");
-    this.prev = iconButton(head, "chevron-left", t("Previous month"), () => this.shift(-1));
-    this.title = append(head, "div", "orbit-ui-date-picker-month-title");
-    this.next = iconButton(head, "chevron-right", t("Next month"), () => this.shift(1));
-    this.grid = append(calendar, "div", "orbit-ui-date-picker-grid");
-    this.grid.setAttribute("role", "grid");
-    this.renderMonth();
-    input.addEventListener("compositionstart", () => { this.composing = true; });
-    input.addEventListener("compositionend", () => { this.composing = false; });
-    input.addEventListener("input", () => this.onType());
-    input.addEventListener("keydown", event => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === "Enter") { event.preventDefault(); this.commitTyped(); }
-      else if (event.key === "ArrowDown") { event.preventDefault(); this.focusDay(); }
-    });
-    this.grid.addEventListener("click", event => { const day = event.target.closest?.("[data-date]"); if (day && !day.disabled) this.pick(day.dataset.date); });
-    this.grid.addEventListener("keydown", event => this.gridKey(event));
-    root.addEventListener("keydown", event => this.trapTab(event));
-    // Inside a dialog the popover joins its modal container, so the dialog's scrolling body never clips it.
-    (this.anchor.closest?.(".modal-container") || this.doc.body).appendChild(root);
-    // Obsidian's keymap would close the dialog on Escape before the popover sees the key; a pushed scope takes it first.
-    const app = this.win.app || globalThis.app;
-    if (typeof Scope === "function" && app?.keymap) {
-      this.keymap = app.keymap; this.scope = new Scope(app.scope);
-      this.scope.register([], "Escape", () => { if (!this.composing) this.close({ focus: true }); return false; });
-      this.keymap.pushScope(this.scope);
-    }
-    this.onPointer = event => { if (!root.contains(event.target) && !this.anchor.contains(event.target)) this.close({ commit: true }); };
-    this.onMove = () => this.place();
-    this.doc.addEventListener("pointerdown", this.onPointer, true);
-    this.doc.addEventListener("scroll", this.onMove, true);
-    this.win.addEventListener("resize", this.onMove);
-    // A refresh can replace or disable the field while the popover is open; the popover then goes with it.
-    this.timer = this.win.setInterval(() => { if (!this.anchor.isConnected || this.anchor.disabled) this.close(); }, 400);
-    this.anchor.setAttribute("aria-expanded", "true");
-    this.place();
-    // Touch devices start on the calendar, so the on-screen keyboard does not cover it.
-    if (Platform?.isMobile) this.focusDay(); else input.focus({ preventScroll: true });
-  }
-
-  // Below the field, or above it when there is no room; always inside the window.
-  place() {
-    if (!this.root?.isConnected) return;
-    if (!this.anchor.isConnected) { this.close(); return; }
-    const box = this.anchor.getBoundingClientRect(), width = this.root.offsetWidth, height = this.root.offsetHeight;
-    const margin = 8, gap = 6, right = this.win.innerWidth - margin, bottom = this.win.innerHeight - margin;
-    const below = box.bottom + gap, above = box.top - gap - height;
-    const top = below + height <= bottom || above < margin ? Math.max(margin, Math.min(below, bottom - height)) : above;
-    this.root.style.left = `${Math.round(Math.max(margin, Math.min(box.left, right - width)))}px`;
-    this.root.style.top = `${Math.round(top)}px`;
-  }
-
-  renderQuick() {
-    this.quick.replaceChildren();
-    const base = today(), weekend = weekday(base) > 4;
-    const choices = [["Today", base], ["Tomorrow", addDays(base, 1)],
-      // On a weekend this week's Friday has passed, so the choice offers next Friday instead.
-      weekend ? ["Next Friday", addDays(base, 11 - weekday(base))] : ["This Friday", addDays(base, 4 - weekday(base))],
-      ["Next Monday", addDays(base, 7 - weekday(base))], ["In one week", addDays(base, 7)], ["In two weeks", addDays(base, 14)]];
-    for (const [label, date] of choices) {
-      const value = iso(date), option = append(this.quick, "button", "orbit-ui-date-picker-option");
-      option.type = "button";
-      append(option, "span", "orbit-ui-date-picker-option-label", t(label));
-      append(option, "span", "orbit-ui-date-picker-option-date", formatDate(value, { relative: false }));
-      option.classList.toggle("is-selected", value === this.value);
-      if (value === this.value) option.setAttribute("aria-current", "true");
-      option.addEventListener("click", () => this.pick(value));
-    }
-    if (!this.value) return;
-    append(this.quick, "div", "orbit-ui-date-picker-divider");
-    const clear = append(this.quick, "button", "orbit-ui-date-picker-option mod-clear");
-    clear.type = "button";
-    setIcon?.(append(clear, "span", "orbit-ui-date-picker-option-icon"), "x");
-    append(clear, "span", "orbit-ui-date-picker-option-label", t("Clear"));
-    clear.addEventListener("click", () => { this.close({ focus: true }); this.onClear?.(); });
-  }
-
-  // Six Monday-first weeks, so the popover keeps its height; one roving tab stop on the active day.
-  renderMonth() {
-    const view = this.view, grid = this.grid, base = iso(today()), active = iso(this.active), candidate = this.typed?.value;
-    this.title.textContent = view.toLocaleDateString(locale(), { year: "numeric", month: "long" });
-    grid.setAttribute("aria-label", this.title.textContent);
-    this.prev.disabled = iso(view) <= MIN; this.next.disabled = iso(view) >= "2100-12-01";
-    grid.replaceChildren();
-    const head = append(grid, "div", "orbit-ui-date-picker-row");
-    head.setAttribute("role", "row");
-    for (let index = 0; index < 7; index++) {
-      const monday = new Date(2024, 0, 1 + index), name = language() === "en" ? monday.toLocaleDateString("en-US", { weekday: "short" }).slice(0, 2) : monday.toLocaleDateString("zh-CN", { weekday: "narrow" });
-      append(head, "span", "orbit-ui-date-picker-weekday", name).setAttribute("role", "columnheader");
-    }
-    const start = addDays(view, -weekday(view));
-    for (let week = 0; week < 6; week++) {
-      const row = append(grid, "div", "orbit-ui-date-picker-row");
-      row.setAttribute("role", "row");
-      for (let index = 0; index < 7; index++) {
-        const date = addDays(start, week * 7 + index), value = iso(date), day = append(row, "button", "orbit-ui-date-picker-day", String(date.getDate()));
-        day.type = "button"; day.dataset.date = value; day.tabIndex = value === active ? 0 : -1; day.disabled = !inRange(value);
-        day.setAttribute("role", "gridcell"); day.setAttribute("aria-label", longDate(date)); day.setAttribute("aria-selected", String(value === this.value));
-        if (value === base) day.setAttribute("aria-current", "date");
-        day.classList.toggle("is-outside", date.getMonth() !== view.getMonth());
-        day.classList.toggle("is-past", value < base);
-        day.classList.toggle("is-today", value === base);
-        day.classList.toggle("is-selected", value === this.value);
-        day.classList.toggle("is-candidate", value === candidate && value !== this.value);
-      }
-    }
-  }
-
-  shift(months) {
-    const view = monthStart(this.view, months);
-    if (iso(view) < MIN || iso(view) > "2100-12-01") return;
-    this.view = view;
-    this.active = new Date(view.getFullYear(), view.getMonth(), Math.min(this.active.getDate(), daysIn(view)));
-    this.renderMonth();
-  }
-
-  focusDay() {
-    const value = iso(this.active);
-    [...this.grid.querySelectorAll("[data-date]")].find(day => day.dataset.date === value)?.focus();
-  }
-
-  // Arrows move by day and week, Home/End to the week's ends, PageUp/PageDown by month (with Shift by year).
-  gridKey(event) {
-    const day = event.target.closest?.("[data-date]");
-    if (!day) return;
-    const date = fromIso(day.dataset.date), steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
-    let next = null;
-    if (Object.hasOwn(steps, event.key)) next = addDays(date, steps[event.key]);
-    else if (event.key === "Home") next = addDays(date, -weekday(date));
-    else if (event.key === "End") next = addDays(date, 6 - weekday(date));
-    else if (event.key === "PageUp" || event.key === "PageDown") next = addMonths(date, (event.key === "PageUp" ? -1 : 1) * (event.shiftKey ? 12 : 1));
-    else if (event.key === "Enter") { event.preventDefault(); if (!day.disabled) this.pick(day.dataset.date); return; }
-    else return;
-    event.preventDefault();
-    if (!inRange(iso(next))) return;
-    this.active = next;
-    if (next.getMonth() !== this.view.getMonth() || next.getFullYear() !== this.view.getFullYear()) { this.view = monthStart(next); this.renderMonth(); }
-    else for (const cell of this.grid.querySelectorAll("[data-date]")) cell.tabIndex = cell.dataset.date === iso(next) ? 0 : -1;
-    this.focusDay();
-  }
-
-  // The preview names the parsed date; the calendar moves to it. Nothing commits until Enter.
-  onType() {
-    const parsed = this.typed = parseDate(this.input.value), preview = this.preview;
-    preview.replaceChildren(); preview.hidden = !parsed;
-    if (parsed?.value) {
-      preview.dataset.state = "ok";
-      append(preview, "span", "orbit-ui-date-picker-preview-date", formatDate(parsed.value, { relative: false }));
-      append(preview, "span", "orbit-ui-date-picker-preview-relative", relativeDays(parsed.value));
-      append(preview, "span", "orbit-ui-date-picker-preview-hint", t("Press Enter to set"));
-      this.active = fromIso(parsed.value); this.view = monthStart(this.active);
-    } else if (parsed) {
-      preview.dataset.state = "error";
-      preview.textContent = t(parsed.error === "range" ? "Choose a date between 2000 and 2100" : "Unrecognized date");
-    }
-    this.renderMonth();
-    this.place();
-  }
-
-  commitTyped() {
-    const parsed = parseDate(this.input.value);
-    if (parsed?.value) this.pick(parsed.value);
-    else if (!parsed) this.close({ focus: true });
-  }
-
-  trapTab(event) {
-    if (event.key !== "Tab") return;
-    const items = [...this.root.querySelectorAll("input, button")].filter(item => !item.disabled && item.tabIndex >= 0);
-    const first = items[0], last = items.at(-1), active = this.doc.activeElement;
-    if (event.shiftKey ? active === first : active === last) { event.preventDefault(); (event.shiftKey ? last : first)?.focus(); }
-  }
-
-  pick(value) {
-    if (!fromIso(value) || !inRange(value)) return;
-    this.close({ focus: true });
-    this.onPick?.(value);
-  }
-
-  // commit: leaving by an outside click keeps a complete typed date (year, month and day), as a native field would.
-  close({ commit = false, focus = false } = {}) {
-    if (this.closed) return;
-    this.closed = true;
-    if (current === this) current = null;
-    const typed = commit ? parseDate(this.input?.value) : null;
-    this.root?.remove();
-    if (this.scope) this.keymap.popScope(this.scope);
-    this.doc.removeEventListener("pointerdown", this.onPointer, true);
-    this.doc.removeEventListener("scroll", this.onMove, true);
-    this.win.removeEventListener("resize", this.onMove);
-    this.win.clearInterval(this.timer);
-    this.anchor.setAttribute?.("aria-expanded", "false");
-    if (focus && this.anchor.isConnected && !this.anchor.disabled) this.anchor.focus({ preventScroll: true });
-    if (typed?.complete && typed.value !== this.value) this.onPick?.(typed.value);
-  }
-}
-
-function openDatePicker(anchor, { value = "", onPick, onClear } = {}) {
-  current?.close();
-  const picker = current = new DatePicker(anchor, { value: fromIso(value) ? value : "", onPick, onClear });
-  picker.open();
-  return () => picker.close();
-}
-
-function dateField(parent, { value = "", onChange, placeholder = t("Choose a date"), disabled = false, label = "", overdue, className = "" } = {}) {
-  const doc = parent.ownerDocument, field = create(doc, "button", `orbit-ui-date-field${className ? ` ${className}` : ""}`);
-  field.type = "button";
-  field.setAttribute("aria-haspopup", "dialog"); field.setAttribute("aria-expanded", "false");
-  setIcon?.(append(field, "span", "orbit-ui-date-field-icon"), "calendar");
-  const text = append(field, "span", "orbit-ui-date-field-text");
-  // The accessible name ("Due date: Oct 28") comes from a hidden span, not aria-label: Obsidian turns aria-label into
-  // a hover tooltip that would cover the open picker.
-  const name = label ? append(field, "span", "orbit-ui-date-field-name") : null;
-  if (name) { name.id = `orbit-ui-date-field-${++fieldSerial}`; field.setAttribute("aria-labelledby", name.id); }
-  let date = "";
-  const render = () => {
-    const late = Boolean(date) && (typeof overdue === "function" ? overdue(date) : date < iso(today()));
-    const shown = date ? formatDate(date) : placeholder, full = date ? formatDate(date, { relative: false }) : placeholder;
-    text.textContent = shown;
-    field.dataset.state = !date ? "empty" : late ? "overdue" : "set";
-    // "Today" or "Tomorrow" shows the full date on hover.
-    if (shown !== full) field.title = full; else field.removeAttribute?.("title");
-    if (name) name.textContent = t("{field}: {value}", { field: label, value: date ? full : t("Not set") });
-  };
-  // Stored dates outside the commit range still display; new choices are checked by the picker.
-  Object.defineProperty(field, "value", { configurable: true, get: () => date, set: next => { date = fromIso(next) ? next : ""; render(); } });
-  field.value = value;
-  field.disabled = Boolean(disabled);
-  const choose = next => {
-    if (next === date) return;
-    field.value = next;
-    onChange?.(next);
-    const Change = doc.defaultView?.Event;
-    if (Change) field.dispatchEvent(new Change("change", { bubbles: true }));
-  };
-  field.addEventListener("click", () => {
-    if (field.disabled) return;
-    if (current?.anchor === field) current.close({ focus: true });
-    else openDatePicker(field, { value: date, onPick: choose, onClear: () => choose("") });
-  });
-  parent.appendChild(field);
-  return field;
-}
-
-module.exports = { openDatePicker, dateField, formatDate, parseDate };
-
-},
-"orbit-board/src/reviews-panel.js": (module, exports) => {
+"orbit-board/src/whiteboard-panel.js": (module, exports) => {
 "use strict";
 
-// Reviews tab ("审阅"): OrbitBoardView methods applied by plugin.js. Agent pages under review in four lanes (pending,
-// changes requested, revised, approved in the last 30 days), each scrolling on its own and stacking on narrow leaves.
-// A card shows the state, the page, its people and the steps the reader may take now; dragging a card to another lane
-// performs that step. Every step goes through Identity's api.reviews.transition() with the state the card displayed,
-// and its result appears on the card itself.
-const { setIcon } = require("obsidian");
+// Whiteboard layout of the Tasks tab (0.1.0-dev.5): OrbitBoardView methods applied by plugin.js. The visible formal
+// tasks (the tab's filters apply) are cards on a plane that pans and zooms; their parents, prerequisites and related
+// tasks are the edges of one SVG overlay. Only cards near the visible area are in the DOM. Dragging a card moves it on an
+// 8 px grid; dragging from a card's handle to another card connects them, and a small menu asks which relation. Every
+// edge edit is a task write (ui.js addRelation / removeRelation). Positions are this device's file in the store
+// (Identity's `board.layout.get` returns the team's fold, `board.layout.set` writes this device's moves), saved five
+// seconds after the last move and when the view closes; a task without a position takes an automatic layered place
+// (task-graph.js), which is saved only when a member moves the task or chooses Tidy layout.
+const { Menu, setIcon } = require("obsidian");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
-const { MOVES, VERDICTS } = __orbitUse("orbit-collab-core/review-state.js");
-const { openTrajectory, reviewsApi, reviewSteps, performStep, stateChip, roundChip, doneText, stepLabel, REVIEW_STATES } = __orbitUse("orbit-collab-core/trajectory.js");
-const { element, button, friendly, errorText, relativeTime, openMenu, selectionWithin, commentsApi, collator } = __orbitUse("orbit-board/src/ui.js");
+const graph = __orbitUse("orbit-collab-core/task-graph.js");
+const { statusChip } = __orbitUse("orbit-collab-core/pickers.js");
+const { element, button, assigneesOf, dueLabel, isOverdue, MENTION_KINDS, addRelation, removeRelation, errorText, plainTitleOf } = __orbitUse("orbit-board/src/ui.js");
 
-const DRAG_REVIEW = "application/x-orbit-board-review";
-const LANES = [
-  ["pending", "No pages are waiting for review."],
-  ["changes-requested", "No pages need changes."],
-  ["revised", "No revised pages wait for re-review."],
-  ["approved", "No pages approved in the last 30 days."],
-];
-const RECENT = 30 * 86400000;
-// Clicks on these keep their own behavior and never open the page.
-const INTERACTIVE = "a, button, input, select, textarea, .orbit-person";
+const CARD = { width: 240, height: 96 }, GRID = 8, MARGIN = 240, MIN_ZOOM = 0.25, MAX_ZOOM = 2, SAVE_DELAY = 5000;
+const SVG = "http://www.w3.org/2000/svg";
+// The relations a connection can make, in the menu's order: the target becomes a subtask, waits for the source, or is
+// related to it.
+const CONNECT = [["parent", "As subtask", "list-tree"], ["blocks", "Finish this first", "arrow-right"], ["related", "Relate", "link"]];
+const snap = value => Math.round(value / GRID) * GRID;
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+const finite = value => typeof value === "number" && Number.isFinite(value);
 
-// Waiting for the reader, like their reminders: pending or revised pages they review, requested changes on pages they wrote.
-function waitingFor(row, actor) {
-  if (!actor) return false;
-  return ["pending", "revised"].includes(row.state) ? row.reviewers.includes(actor) : row.state === "changes-requested" && row.authors.includes(actor);
-}
-// Why a card cannot move into a lane: the step does not exist from its state, or the reader may not take it.
-function refusal(row, to) {
-  if (!to || row.state === to) return "";
-  if (!MOVES[row.state]?.includes(to)) {
-    return to === "revised" ? "Only pages with requested changes can be marked as revised."
-      : to === "pending" ? "Only approved pages can be reopened for review." : "Reopen the review before changing an approved page.";
-  }
-  return VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page.";
-}
-
-const reviewsPanel = {
-  // Member filter: reviewers and authors; search: title and path.
-  reviewMatches(row, snapshot, member = this.state.filters.assignee, query = this.state.filters.query) {
-    const who = member === "@me" ? snapshot.actor : member;
-    if (member && (!who || ![...row.reviewers, ...row.authors].includes(who))) return false;
-    const text = String(query || "").trim().toLocaleLowerCase();
-    return !text || [row.title, row.path].some(value => String(value || "").toLocaleLowerCase().includes(text));
+const whiteboardPanel = {
+  // The view's whiteboard state outlives redraws: pan and zoom, the team's positions (`folded`), this device's moves not
+  // saved yet (`pending`), refusals shown on cards.
+  wbState() {
+    return this.wb ||= { x: 40, y: 40, zoom: 1, folded: new Map(), pending: new Map(), errors: new Map(), selected: "", unsupported: false, loading: null, timer: 0 };
   },
 
-  // Whether a member filter lists a page (openReviews keeps "Related to me" when it does, else switches to All).
-  reviewListed(path, member) {
-    let rows = [];
-    try { rows = reviewsApi(this.app || this.plugin.app)?.list() || []; } catch { return false; }
-    const row = rows.find(item => item.path === path);
-    return Boolean(row) && this.reviewMatches(row, this.plugin.snapshot(), member, "");
+  renderWhiteboard(tasks, snapshot) {
+    const wb = this.wbState(), doc = this.board.ownerDocument;
+    this.board.classList.remove("is-scroll", "is-list", "is-lanes"); this.board.classList.add("is-whiteboard");
+    const nodes = tasks.filter(task => !MENTION_KINDS.includes(task.nativeKind));
+    Object.assign(wb, { nodes, byId: new Map(nodes.map(task => [task.id, task])), snapshot, auto: graph.layered(snapshot.tasks, nodes.map(task => task.id), CARD),
+      edges: graph.edgesOf(nodes), cycles: graph.cycleKeys(snapshot.tasks), cards: new Map() });
+    const bar = element(this.board, "div", "orbit-board-wb-bar");
+    const icon = (name, label, action, key) => {
+      const control = button(bar, "", action, "orbit-ui-icon-btn mod-small");
+      setIcon(control, name); control.title = t(label); control.setAttribute("aria-label", t(label)); control.dataset.focusKey = `wb-${key}`;
+      return control;
+    };
+    icon("zoom-out", "Zoom out", () => this.wbZoom(wb.zoom / 1.25), "zoom-out");
+    wb.zoomLabel = element(bar, "span", "orbit-board-wb-zoom");
+    icon("zoom-in", "Zoom in", () => this.wbZoom(wb.zoom * 1.25), "zoom-in");
+    button(bar, "Fit to window", () => this.wbFit(), "orbit-ui-btn mod-small mod-quiet").dataset.focusKey = "wb-fit";
+    // Tidy layout asks once: the first press arms it, a second within a few seconds writes the automatic positions.
+    const tidy = button(bar, "Tidy layout", () => {
+      if (!wb.armed) { wb.armed = true; tidy.textContent = t("Press again to arrange every task shown"); setTimeout(() => { wb.armed = false; if (tidy.isConnected) tidy.textContent = t("Tidy layout"); }, 4000); return; }
+      wb.armed = false; void this.wbTidy();
+    }, "orbit-ui-btn mod-small mod-quiet");
+    tidy.dataset.focusKey = "wb-tidy";
+    wb.notice = element(bar, "span", "orbit-board-wb-notice");
+    const viewport = wb.viewport = element(this.board, "div", "orbit-board-wb-viewport");
+    viewport.tabIndex = 0; viewport.setAttribute("role", "application"); viewport.setAttribute("aria-label", t("Whiteboard"));
+    const layer = wb.layer = element(viewport, "div", "orbit-board-wb-layer");
+    const svg = wb.svg = doc.createElementNS?.(SVG, "svg") || element(layer, "div");
+    svg.setAttribute("class", "orbit-board-wb-edges");
+    if (svg.parentNode !== layer) layer.appendChild(svg);
+    if (!nodes.length) element(viewport, "p", "orbit-ui-empty orbit-board-empty", "No tasks match these filters. Clear the search or choose All.");
+    this.wbEvents(viewport);
+    this.wbNotice();
+    this.wbApply();
+    void this.wbLoad();
   },
 
-  // Tab count: reviews waiting for the reader that match the search.
-  reviewCount(snapshot) {
-    const reviews = reviewsApi(this.app || this.plugin.app);
-    return (reviews?.list() || []).filter(row => waitingFor(row, snapshot.actor) && this.reviewMatches(row, snapshot, "")).length;
+  // Where a task sits: this device's unsaved move, else the team's fold, else its automatic place.
+  wbPosition(id) {
+    const wb = this.wb;
+    return wb.pending.get(id) || wb.folded.get(id) || wb.auto.get(id) || { x: 0, y: 0 };
   },
 
-  renderReviews(snapshot) {
-    this.board.classList.remove("is-list", "is-scroll");
-    this.board.classList.add("is-lanes");
-    const app = this.app || this.plugin.app, reviews = reviewsApi(app);
-    this.reviewCards = new Map();
-    if (!reviews) { element(this.board, "p", "orbit-ui-empty orbit-board-empty", "Update and enable Orbit Identity first."); return; }
-    let rows = [];
-    try { rows = reviews.list(); } catch (error) { element(this.board, "p", "orbit-ui-empty orbit-board-empty").textContent = errorText(error); return; }
-    // A page opened through openReviews stays visible whatever the filters or its age.
-    const focus = this.focusReview || "", now = Date.now();
-    const shown = rows.filter(row => row.path === focus || this.reviewMatches(row, snapshot)), filtered = shown.length < rows.length;
-    const names = collator();
-    const order = this.sortFor?.("reviews") === "title" ? (a, b) => names.compare(a.title, b.title) || b.updated - a.updated
-      : (a, b) => b.updated - a.updated || a.path.localeCompare(b.path);
-    const comments = this.reviewComments(app);
-    for (const [state, empty] of LANES) {
-      let items = shown.filter(row => row.state === state), older = 0;
-      if (state === "approved") {
-        const recent = items.filter(row => now - row.updated <= RECENT || row.path === focus);
-        older = items.length - recent.length; items = recent;
-      }
-      items.sort(order);
-      const lane = element(this.board, "section", "orbit-board-lane orbit-board-review-lane");
-      lane.dataset.lane = state; lane.dataset.group = state;
-      const header = element(lane, "div", "orbit-board-lane-header");
-      element(header, "span", "orbit-board-review-dot").dataset.state = state;
-      const title = element(header, "h3", "orbit-board-lane-title", REVIEW_STATES[state].lane);
-      title.id = `${this.uid || "orbit-board"}-reviews-${state}`;
-      lane.setAttribute("aria-labelledby", title.id);
-      element(header, "span", "orbit-ui-count", String(items.length));
-      const body = element(lane, "div", "orbit-board-lane-body");
-      body.setAttribute("role", "list"); body.setAttribute("aria-labelledby", title.id);
-      for (const row of items) this.renderReviewCard(body, row, { compact: state === "approved", comments: comments.get(row.path) || 0 });
-      if (!items.length) {
-        element(body, "p", "orbit-board-lane-empty", filtered ? "No reviews match these filters."
-          : !rows.length && state === "pending" ? "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here." : empty);
-      }
-      if (older) element(body, "p", "orbit-board-lane-footnote").textContent = t("{count} approved earlier are not shown.", { count: older });
-      this.acceptReviewDrops(lane, state);
-    }
-    this.revealReview();
+  // The team's positions (Identity's board.layout.get). Without the request (an older Identity) positions stay in
+  // memory for this session and a note says so.
+  async wbLoad() {
+    const wb = this.wbState(), api = this.plugin.provider();
+    if (wb.loading || !api) return;
+    if (typeof api.request !== "function") { wb.unsupported = true; this.wbNotice(); return; }
+    wb.loading = (async () => {
+      try {
+        const result = await api.request({ operation: "board.layout.get" }), folded = new Map();
+        for (const node of Array.isArray(result?.nodes) ? result.nodes : []) if (typeof node?.id === "string" && finite(node.x) && finite(node.y)) folded.set(node.id, { x: node.x, y: node.y, at: String(node.at || "") });
+        const changed = JSON.stringify([...folded]) !== JSON.stringify([...wb.folded]);
+        wb.folded = folded; wb.unsupported = false;
+        if (changed && wb.viewport?.isConnected) this.wbApply();
+      } catch (error) {
+        if (/Unknown Identity request operation/.test(String(error?.message || ""))) wb.unsupported = true;
+        else this.plugin.logger?.warn?.("board.layout-read-failed", { error: error?.name || 'Error' });
+      } finally { wb.loading = null; this.wbNotice(); }
+    })();
+    return wb.loading;
   },
 
-  // Comments in the page's document threads, by path; counts are optional.
-  reviewComments(app) {
-    const counts = new Map(), comments = commentsApi(app);
-    if (typeof comments?.topics !== "function") return counts;
+  wbNotice() {
+    const wb = this.wb;
+    if (!wb?.notice) return;
+    wb.notice.textContent = wb.unsupported ? t("The layout is not saved: update Orbit Identity to share it.") : "";
+    wb.notice.hidden = !wb.unsupported;
+  },
+
+  // Moves a card (also the e2e harness's entry point): the position snaps to the grid and is saved five seconds after
+  // the last move.
+  wbMove(id, x, y) {
+    const wb = this.wbState();
+    wb.pending.set(id, { id, x: snap(x), y: snap(y), at: new Date().toISOString() });
+    clearTimeout(wb.timer);
+    wb.timer = setTimeout(() => { void this.wbSave(); }, SAVE_DELAY);
+    if (wb.viewport?.isConnected) this.wbApply();
+  },
+
+  // Writes this device's unsaved moves (board.layout.set merges them into this device's file). Kept in memory when the
+  // request is missing or fails; a later save tries again.
+  async wbSave() {
+    const wb = this.wb;
+    clearTimeout(wb?.timer);
+    if (!wb?.pending.size || wb.unsupported) { this.wbNotice(); return false; }
+    const api = this.plugin.provider(), nodes = [...wb.pending.values()].sort((a, b) => a.id.localeCompare(b.id));
+    if (typeof api?.request !== "function") { wb.unsupported = Boolean(api); this.wbNotice(); return false; }
     try {
-      for (const topic of comments.topics({}) || []) {
-        if ((topic.topicKind || topic.kind) !== "document" || !topic.path) continue;
-        counts.set(topic.path, (counts.get(topic.path) || 0) + (Number(topic.commentCount) || 0));
+      await api.request({ operation: "board.layout.set", nodes });
+      for (const node of nodes) { if (wb.pending.get(node.id) === node) wb.pending.delete(node.id); wb.folded.set(node.id, node); }
+      return true;
+    } catch (error) {
+      if (/Unknown Identity request operation/.test(String(error?.message || ""))) wb.unsupported = true;
+      else {
+        this.plugin.logger?.warn?.("board.layout-write-failed", { nodes: nodes.length, error: error?.name || 'Error' });
+        this.showStatus?.(t("{field}: {value}", { field: t("Save layout"), value: errorText(error) }));
       }
-    } catch { /* A failing comment provider only hides the counts. */ }
-    return counts;
+      this.wbNotice();
+      return false;
+    }
   },
 
-  // Card: state chip | page name | trajectory and ⋯; one meta line (round first); the steps the reader may take now.
-  renderReviewCard(parent, row, { compact = false, comments = 0 } = {}) {
-    const app = this.app || this.plugin.app, key = `review:${row.path}`;
-    const card = element(parent, "article", `orbit-ui-card orbit-board-review-card${compact ? " is-compact" : ""}`);
-    card.dataset.path = row.path; card.dataset.state = row.state; card.dataset.focusKey = key;
-    card.tabIndex = 0; card.setAttribute("role", "listitem");
-    this.reviewCards.set(row.path, card);
-    const head = element(card, "div", "orbit-board-review-head");
-    stateChip(head, row.state, "orbit-board-review-chip");
-    const title = element(head, "div", "orbit-board-review-title");
-    element(title, "span", "orbit-board-review-name").textContent = friendly(row.title);
-    const actions = element(head, "div", "orbit-ui-card-actions orbit-board-review-actions");
-    this.reviewIcon(actions, "git-graph", "Review trajectory", () => openTrajectory(app, row.path)).dataset.focusKey = `${key}-trajectory`;
-    // The menu opens straight from the click: a run's closing refresh would re-render the card and close it.
-    const more = button(actions, "", event => { event.stopPropagation(); openMenu(this.plugin, this.reviewMenu(row), event, more, this); }, "orbit-ui-icon-btn mod-small");
-    setIcon(more, "more-horizontal"); more.setAttribute("aria-label", t("More actions"));
-    more.dataset.focusKey = `${key}-more`; more.setAttribute("aria-haspopup", "menu");
-    // Two quiet lines: where and when (the folder trail truncates first; the page name is the title above), then who.
-    // Compact cards keep one line: reviewers and time.
-    const meta = element(card, "div", "orbit-ui-meta orbit-board-review-meta");
-    // The round leads the meta line: next to the title it wrapped under the name in narrow lanes.
-    roundChip(meta, row.round);
-    const folder = row.path.split("/").slice(0, -1).filter(Boolean).slice(-2).map(part => friendly(part)).join(" › ");
-    if (folder && !compact) { const trail = element(meta, "span", "orbit-board-review-path"); trail.textContent = folder; trail.title = row.path; }
-    if (compact) this.reviewPeople(meta, "Reviewers", row.reviewers, true);
-    if (row.updated) {
-      const time = element(meta, "time", "orbit-board-review-time"), at = new Date(row.updated);
-      time.textContent = relativeTime(at.toISOString()); time.title = at.toLocaleString(); time.setAttribute("datetime", at.toISOString());
+  // Tidy layout: the automatic positions of the shown tasks become this device's newest entries, so the team sees them.
+  async wbTidy() {
+    const wb = this.wb, at = new Date().toISOString();
+    for (const task of wb.nodes) { const place = wb.auto.get(task.id); if (place) wb.pending.set(task.id, { id: task.id, x: place.x, y: place.y, at }); }
+    this.wbApply();
+    await this.wbSave();
+  },
+
+  wbZoom(zoom, cx, cy) {
+    const wb = this.wb, box = wb.viewport.getBoundingClientRect?.() || { width: 0, height: 0 };
+    const next = clamp(zoom, MIN_ZOOM, MAX_ZOOM), px = cx ?? box.width / 2, py = cy ?? box.height / 2;
+    // The point under the pointer (or the centre) stays where it is.
+    wb.x = px - (px - wb.x) * next / wb.zoom; wb.y = py - (py - wb.y) * next / wb.zoom; wb.zoom = next;
+    this.wbApply();
+  },
+
+  wbFit() {
+    const wb = this.wb, box = wb.viewport.getBoundingClientRect?.() || { width: 0, height: 0 };
+    if (!wb.nodes.length || !box.width) return;
+    const places = wb.nodes.map(task => this.wbPosition(task.id));
+    const left = Math.min(...places.map(p => p.x)), top = Math.min(...places.map(p => p.y));
+    const right = Math.max(...places.map(p => p.x + CARD.width)), bottom = Math.max(...places.map(p => p.y + CARD.height));
+    wb.zoom = clamp(Math.min((box.width - 48) / (right - left), (box.height - 48) / (bottom - top)), MIN_ZOOM, MAX_ZOOM);
+    wb.x = (box.width - (right - left) * wb.zoom) / 2 - left * wb.zoom; wb.y = (box.height - (bottom - top) * wb.zoom) / 2 - top * wb.zoom;
+    this.wbApply();
+  },
+
+  // Applies pan and zoom, then draws the cards near the visible area (and removes the others) and the edges.
+  wbApply() {
+    const wb = this.wb;
+    if (!wb?.layer) return;
+    wb.layer.style.transform = `translate(${wb.x}px, ${wb.y}px) scale(${wb.zoom})`;
+    wb.zoomLabel.textContent = `${Math.round(wb.zoom * 100)}%`;
+    const box = wb.viewport.getBoundingClientRect?.() || { width: 1200, height: 800 };
+    const view = { left: (-wb.x - MARGIN) / wb.zoom, top: (-wb.y - MARGIN) / wb.zoom, right: (box.width - wb.x + MARGIN) / wb.zoom, bottom: (box.height - wb.y + MARGIN) / wb.zoom };
+    wb.view = view;
+    const inView = place => place.x + CARD.width >= view.left && place.x <= view.right && place.y + CARD.height >= view.top && place.y <= view.bottom;
+    for (const task of wb.nodes) {
+      const place = this.wbPosition(task.id), card = wb.cards.get(task.id);
+      if (!inView(place)) { if (card && !card.classList.contains("is-moving")) { card.remove(); wb.cards.delete(task.id); } continue; }
+      const shown = card || this.wbCard(task);
+      shown.style.left = `${place.x}px`; shown.style.top = `${place.y}px`;
     }
-    if (comments) {
-      const count = element(meta, "span", "orbit-board-review-comments");
-      setIcon(element(count, "span", "orbit-board-glyph"), "message-square");
-      element(count, "span").textContent = String(comments);
-      count.title = t(comments === 1 ? "1 comment" : "{count} comments", { count: comments });
-    }
-    if (!compact) {
-      const people = element(card, "div", "orbit-ui-meta orbit-board-review-who");
-      this.reviewPeople(people, "Reviewers", row.reviewers, false);
-      this.reviewPeople(people, "Authors", row.authors, false);
-      if (!people.children.length) people.remove();
-    }
-    // Reopening an approved page lives in the ⋯ menu; every other available step is a button.
-    const steps = row.next.filter(to => to !== "pending");
-    if (steps.length && !compact) {
-      reviewSteps(card, row, { app, steps, focusKey: key, report: (text, tone) => this.reviewReport(row.path, text, tone), onDone: to => this.reviewMoved(row.path, to) });
-    }
-    this.renderReviewNote(row.path, card);
-    card.addEventListener("click", event => {
-      if (event.target.closest?.(INTERACTIVE) || selectionWithin(card)) return;
-      void this.plugin.run("Open document", () => this.plugin.openNote(row.path), null, this);
+    this.wbEdges();
+  },
+
+  // A card: title, status, people and due date; the handle on its right edge starts a connection.
+  wbCard(task) {
+    const wb = this.wb, value = task.values, snapshot = wb.snapshot;
+    const card = element(wb.layer, "article", "orbit-board-wb-card orbit-ui-card");
+    card.dataset.taskId = task.id; card.dataset.focusKey = `${task.id}-wb`; card.tabIndex = 0; card.dataset.status = value.status || "";
+    element(card, "div", "orbit-board-wb-title").textContent = plainTitleOf(task);
+    const meta = element(card, "div", "orbit-board-wb-meta");
+    const status = statusChip(task), state = element(meta, "span", "orbit-ui-chip"); state.textContent = status.text; state.dataset.tone = status.tone;
+    if (value.due) { const due = element(meta, "span", "orbit-ui-chip orbit-board-due"); due.textContent = dueLabel(value.due); due.dataset.tone = isOverdue(value) ? "red" : "gray"; }
+    this.renderPeople(meta, assigneesOf(task), snapshot, null, { limit: 3, placeholder: false });
+    const error = wb.errors.get(task.id);
+    if (error) { const line = element(card, "p", "orbit-board-wb-error"); line.textContent = error; line.setAttribute("role", "alert"); }
+    const handle = element(card, "span", "orbit-board-wb-handle");
+    handle.title = t("Drag to another card to connect them");
+    card.addEventListener("dblclick", () => { void this.plugin.run("Open details", () => this.plugin.openTask(task.id), null, this); });
+    card.addEventListener("keydown", event => { if (event.key === 'Enter' && event.target === card) { event.preventDefault(); void this.plugin.run("Open details", () => this.plugin.openTask(task.id), null, this); } });
+    card.addEventListener("pointerdown", event => {
+      if (event.button !== 0) return;
+      event.stopPropagation();
+      if (event.target === handle) this.wbConnectDrag(event, task); else this.wbMoveDrag(event, card, task);
     });
-    card.addEventListener("keydown", event => this.reviewKey(event, card, row));
-    card.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.reviewMenu(row), event, card, this); });
-    this.reviewDrag(card, row);
+    wb.cards.set(task.id, card);
     return card;
   },
 
-  reviewIcon(parent, icon, label, onClick) {
-    const control = button(parent, "", event => { event.stopPropagation(); void this.plugin.run(label, () => onClick(event), control, this); }, "orbit-ui-icon-btn mod-small");
-    setIcon(control, icon); control.setAttribute("aria-label", t(label));
-    return control;
-  },
-
-  reviewPeople(parent, label, logins, compact) {
-    if (!logins?.length) return;
-    const group = element(parent, "span", "orbit-review-people"), api = this.plugin.provider();
-    if (!compact) element(group, "span", "orbit-review-people-label", label);
-    for (const login of logins.slice(0, 3)) api?.renderPerson?.(group, login);
-    if (logins.length > 3) element(group, "span", "orbit-board-more-people", `+${logins.length - 3}`).title = logins.slice(3).map(login => `@${login}`).join(", ");
-  },
-
-  reviewMenu(row) {
-    const app = this.app || this.plugin.app;
-    return [
-      { title: "Open document", icon: "file-text", action: () => this.plugin.openNote(row.path) },
-      ...(row.decisionId ? [{ title: "Open review decision", icon: "vote", action: () => this.plugin.openDecision(row.decisionId) }] : []),
-      { title: "Copy link", icon: "link", action: async () => {
-        if (!globalThis.navigator?.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
-        await globalThis.navigator.clipboard.writeText(this.plugin.reviewLink(row.path));
-        this.reviewReport(row.path, t("Copied"), "success");
-      } },
-      ...(row.next.includes("pending") ? ["separator", { title: "Reopen review", icon: "rotate-ccw", action: () => this.reviewStep(row, "pending") }] : []),
-      "separator",
-      { title: "Review trajectory", icon: "git-graph", action: () => openTrajectory(app, row.path) },
-    ];
-  },
-
-  // A step from the menu or a drop; buttons use reviewSteps with the same reporting.
-  async reviewStep(row, to) {
-    this.reviewReport(row.path, "", "");
-    try {
-      await performStep(this.app || this.plugin.app, row, to);
-      this.reviewReport(row.path, doneText(to), "success");
-      this.reviewMoved(row.path, to);
-    } catch (error) { this.reviewReport(row.path, errorText(error), "error"); }
-  },
-
-  // The moved card flashes in its new lane and keeps keyboard focus. The metadata cache may report the new state a
-  // moment after the step, so the flash waits for a render that shows it.
-  reviewMoved(path, to) {
-    this.flashReview = { path, state: to, until: Date.now() + 5000 };
-    const document = this.contentEl.ownerDocument, active = document.activeElement;
-    if (!active || active === document.body || this.board.contains(active)) this.pendingFocusKey = `review:${path}`;
-    this.refreshSafely?.();
-  },
-
-  // Results of explicit card actions stay on the card: errors until the next action, confirmations for a few seconds.
-  reviewReport(path, text, tone) {
-    this.reviewNotes ||= new Map();
-    clearTimeout(this.reviewNotes.get(path)?.timer);
-    if (!text) this.reviewNotes.delete(path);
-    else {
-      const entry = { text, tone };
-      if (tone !== "error") entry.timer = setTimeout(() => { if (this.reviewNotes.get(path) === entry) { this.reviewNotes.delete(path); this.renderReviewNote(path); } }, 4000);
-      this.reviewNotes.set(path, entry);
-    }
-    this.renderReviewNote(path);
-  },
-
-  renderReviewNote(path, card = this.reviewCards?.get(path)) {
-    if (!card) return;
-    this.reviewNoteNodes ||= new WeakMap();
-    this.reviewNoteNodes.get(card)?.remove();
-    const note = this.reviewNotes?.get(path);
-    if (!note) return;
-    const line = element(card, "p", "orbit-board-review-status");
-    line.textContent = note.text; line.dataset.tone = note.tone;
-    line.setAttribute("role", note.tone === "error" ? "alert" : "status");
-    this.reviewNoteNodes.set(card, line);
-  },
-
-  // Enter opens the page; arrows move between cards, Left and Right across lanes.
-  reviewKey(event, card, row) {
-    if (event.target !== card) return;
-    if (event.key === 'Enter') { event.preventDefault(); void this.plugin.run("Open document", () => this.plugin.openNote(row.path), null, this); return; }
-    const lanes = [...this.board.querySelectorAll(".orbit-board-review-lane")], cardsOf = lane => [...lane.querySelectorAll(".orbit-board-review-card")];
-    const lane = card.closest(".orbit-board-review-lane"), list = cardsOf(lane), index = list.indexOf(card);
-    let target = null;
-    if (event.key === 'ArrowDown') target = list[index + 1];
-    else if (event.key === 'ArrowUp') target = list[index - 1];
-    else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-      const cards = cardsOf(lanes[lanes.indexOf(lane) + (event.key === 'ArrowRight' ? 1 : -1)] || card);
-      target = cards[Math.min(index, cards.length - 1)];
-    }
-    if (!target || target === card) return;
-    event.preventDefault(); target.focus();
-  },
-
-  // Drag a card to another lane to take that step. Lanes in row.next accept it and show where it lands; others say why not.
-  reviewDrag(card, row) {
-    card.draggable = row.next.length > 0;
-    card.addEventListener("dragstart", event => {
-      if (!event.dataTransfer || event.target.closest?.(INTERACTIVE)) { event.preventDefault(); return; }
-      this.plugin.dragged = `review:${row.path}`;
-      this.reviewDragging = { row, refused: "", at: 0, dropped: false };
-      event.dataTransfer.setData(DRAG_REVIEW, row.path);
-      event.dataTransfer.effectAllowed = "move";
-      card.classList.add("is-dragging");
-      for (const lane of this.board.querySelectorAll(".orbit-board-review-lane")) {
-        const state = lane.dataset.lane, body = lane.querySelector(".orbit-board-lane-body");
-        lane.classList.add(state === row.state ? "is-drag-source" : row.next.includes(state) ? "is-drop-allowed" : "is-drop-refused");
-        if (!row.next.includes(state) || !body) continue;
-        const zone = element(body, "div", "orbit-board-drop-zone orbit-board-review-zone");
-        zone.textContent = t("Drop here: {step}", { step: stepLabel(state) });
-        body.prepend(zone);
-      }
-    });
-    card.addEventListener("dragend", event => {
-      const drag = this.reviewDragging;
-      card.classList.remove("is-dragging");
-      this.reviewDragging = null; this.plugin.dragged = null;
-      // Released over a lane that refused the card: say why on the card. dragend reports where the pointer was.
-      const point = event.clientX || event.clientY ? card.ownerDocument.elementFromPoint?.(event.clientX, event.clientY) : null;
-      const over = point?.closest?.(".orbit-board-review-lane");
-      const refused = over?.classList.contains("is-drop-refused") ? over.dataset.lane : drag?.refused && Date.now() - drag.at < 250 ? drag.refused : "";
-      this.clearReviewDrag();
-      if (drag && !drag.dropped && refused) this.reviewReport(row.path, t(refusal(row, refused)), "error");
+  // Dragging a card: it follows the pointer and lands on the grid. A press without movement selects nothing.
+  wbMoveDrag(event, card, task) {
+    const wb = this.wb, start = this.wbPosition(task.id), from = { x: event.clientX, y: event.clientY };
+    let moved = false;
+    card.setPointerCapture?.(event.pointerId);
+    const move = next => {
+      const dx = (next.clientX - from.x) / wb.zoom, dy = (next.clientY - from.y) / wb.zoom;
+      if (!moved && Math.hypot(dx, dy) < 3) return;
+      if (!moved) { moved = true; card.classList.add("is-moving"); this.plugin.dragged = "whiteboard"; }
+      wb.pending.set(task.id, { id: task.id, x: start.x + dx, y: start.y + dy, at: "" });
+      card.style.left = `${start.x + dx}px`; card.style.top = `${start.y + dy}px`;
+      this.wbEdges();
+    };
+    const end = next => {
+      card.removeEventListener("pointermove", move); card.removeEventListener("pointerup", end); card.removeEventListener("pointercancel", end);
+      card.classList.remove("is-moving");
+      if (!moved) return;
+      this.plugin.dragged = null;
+      const place = wb.pending.get(task.id);
+      if (next.type === "pointercancel") { wb.pending.delete(task.id); this.wbApply(); } else this.wbMove(task.id, place.x, place.y);
       this.plugin.notify();
-    });
+    };
+    card.addEventListener("pointermove", move); card.addEventListener("pointerup", end); card.addEventListener("pointercancel", end);
   },
 
-  acceptReviewDrops(lane, state) {
-    const hint = () => lane.querySelector(".orbit-board-review-hint");
-    lane.addEventListener("dragover", event => {
-      const drag = this.reviewDragging;
-      if (!drag || drag.row.state === state) return;
-      if (!drag.row.next.includes(state)) {
-        drag.refused = state; drag.at = Date.now();
-        const body = lane.querySelector(".orbit-board-lane-body");
-        if (!hint() && body) { const line = element(body, "p", "orbit-board-review-hint"); line.textContent = t(refusal(drag.row, state)); body.prepend(line); }
-        return;
-      }
-      event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-      lane.classList.add("is-drop-target");
-    });
-    lane.addEventListener("dragleave", event => {
-      if (lane.contains(event.relatedTarget)) return;
-      lane.classList.remove("is-drop-target"); hint()?.remove();
-    });
-    lane.addEventListener("drop", event => {
-      event.preventDefault();
-      lane.classList.remove("is-drop-target");
-      const drag = this.reviewDragging;
-      if (!drag || !drag.row.next.includes(state) || event.dataTransfer?.getData(DRAG_REVIEW) !== drag.row.path) return;
-      drag.dropped = true;
-      void this.reviewStep(drag.row, state);
-    });
+  // Dragging from a handle: a line follows the pointer; released over another card, a menu asks which relation.
+  wbConnectDrag(event, task) {
+    const wb = this.wb, doc = wb.viewport.ownerDocument, start = this.wbPosition(task.id);
+    const line = doc.createElementNS?.(SVG, "path");
+    if (!line) return;
+    line.setAttribute("class", "orbit-board-wb-draft"); wb.svg.appendChild(line);
+    const point = next => { const box = wb.viewport.getBoundingClientRect(); return { x: (next.clientX - box.left - wb.x) / wb.zoom, y: (next.clientY - box.top - wb.y) / wb.zoom }; };
+    const move = next => { const p = point(next); line.setAttribute("d", `M ${start.x + CARD.width} ${start.y + CARD.height / 2} L ${p.x} ${p.y}`); };
+    const end = next => {
+      doc.removeEventListener("pointermove", move); doc.removeEventListener("pointerup", end);
+      line.remove();
+      const target = doc.elementFromPoint?.(next.clientX, next.clientY)?.closest?.(".orbit-board-wb-card")?.dataset.taskId;
+      if (!target || target === task.id || typeof Menu !== "function") return;
+      const menu = new Menu();
+      for (const [kind, label, glyph] of CONNECT) menu.addItem(item => item.setTitle(t(label)).setIcon(glyph).onClick(() => { void this.connectTasks(kind, task.id, target); }));
+      menu.showAtMouseEvent(next);
+    };
+    doc.addEventListener("pointermove", move); doc.addEventListener("pointerup", end);
   },
 
-  clearReviewDrag() {
-    for (const lane of this.board.querySelectorAll(".orbit-board-review-lane")) {
-      lane.classList.remove("is-drag-source", "is-drop-allowed", "is-drop-refused", "is-drop-target");
-      for (const node of lane.querySelectorAll(".orbit-board-review-zone, .orbit-board-review-hint")) node.remove();
+  // Adds a relation (also the e2e harness's entry point): `parent` makes `to` a subtask of `from`, `blocks` makes `to`
+  // wait for `from`, `related` relates them. A refusal shows on the card that would change; returns { ok, error }.
+  async connectTasks(kind, from, to) {
+    return this.wbEdit(to, () => addRelation(this.plugin, kind, from, to));
+  },
+
+  async wbEdit(cardId, action) {
+    const wb = this.wbState();
+    try { await action(); wb.errors.delete(cardId); return { ok: true, error: "" }; }
+    catch (error) { const text = errorText(error); wb.errors.set(cardId, text); return { ok: false, error: text }; }
+    finally {
+      const card = wb.cards?.get(cardId);
+      if (card) { card.remove(); wb.cards.delete(cardId); if (wb.viewport?.isConnected) this.wbApply(); }
     }
   },
 
-  // After a render: flash a card that just moved; scroll to and focus the page openReviews asked for.
-  revealReview() {
-    const flash = this.flashReview, focus = this.focusReview, view = this.contentEl.ownerDocument.defaultView;
-    this.focusReview = "";
-    if (flash && Date.now() > flash.until) this.flashReview = null;
-    const moved = flash && this.reviewCards.get(flash.path);
-    if (moved && moved.dataset.state === flash.state) { this.flashReview = null; this.flashCard(moved); }
-    const card = focus && this.reviewCards.get(focus);
-    if (!card) return;
-    this.flashCard(card);
-    // After renderData restores lane scroll positions.
-    view?.requestAnimationFrame?.(() => { if (card.isConnected) { card.scrollIntoView?.({ block: "nearest" }); card.focus?.({ preventScroll: true }); } });
+  // The edges among the shown tasks: parent solid, prerequisites with an arrow in the warning colour, related dashed; an
+  // edge on a cycle in the error colour. A click selects an edge; ✕ or Delete removes it.
+  wbEdges() {
+    const wb = this.wb, svg = wb.svg, doc = svg.ownerDocument;
+    if (typeof doc.createElementNS !== "function") return;
+    svg.replaceChildren();
+    wb.remove?.remove(); wb.remove = null;
+    const defs = doc.createElementNS(SVG, "defs"), marker = doc.createElementNS(SVG, "marker"), tip = doc.createElementNS(SVG, "path");
+    for (const [key, value] of Object.entries({ id: `${this.uid}-arrow`, viewBox: "0 0 10 10", refX: "10", refY: "5", markerWidth: "8", markerHeight: "8", orient: "auto-start-reverse" })) marker.setAttribute(key, value);
+    tip.setAttribute("d", "M 0 0 L 10 5 L 0 10 z"); tip.setAttribute("class", "orbit-board-wb-tip");
+    marker.appendChild(tip); defs.appendChild(marker); svg.appendChild(defs);
+    const view = wb.view;
+    for (const edge of wb.edges) {
+      if (!wb.byId.has(edge.from) || !wb.byId.has(edge.to)) continue;
+      const a = this.wbPosition(edge.from), b = this.wbPosition(edge.to);
+      const x1 = a.x + CARD.width, y1 = a.y + CARD.height / 2, x2 = b.x, y2 = b.y + CARD.height / 2;
+      if (Math.max(x1, x2) < view.left || Math.min(x1, x2) > view.right || Math.max(y1, y2) < view.top || Math.min(y1, y2) > view.bottom) continue;
+      const bend = Math.max(40, Math.abs(x2 - x1) / 2), d = `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`;
+      const path = doc.createElementNS(SVG, "path"), cycle = wb.cycles.has(edge.key);
+      path.setAttribute("d", d);
+      path.setAttribute("class", `orbit-board-wb-edge is-${edge.kind}${cycle ? " is-cycle" : ""}${wb.selected === edge.key ? " is-selected" : ""}`);
+      if (edge.kind === "blocks") path.setAttribute("marker-end", `url(#${this.uid}-arrow)`);
+      const title = doc.createElementNS(SVG, "title");
+      title.textContent = cycle ? t("This relation is part of a cycle of subtasks and prerequisites.") : t({ parent: "Subtask", blocks: "Prerequisite", related: "Related task" }[edge.kind]);
+      path.appendChild(title);
+      path.addEventListener("pointerdown", event => { event.stopPropagation(); wb.selected = wb.selected === edge.key ? "" : edge.key; this.wbEdges(); wb.viewport.focus?.({ preventScroll: true }); });
+      svg.appendChild(path);
+      if (wb.selected === edge.key) {
+        const remove = wb.remove = button(wb.layer, "", () => { void this.wbRemoveEdge(edge); }, "orbit-ui-icon-btn mod-small orbit-board-wb-remove");
+        setIcon(remove, "x"); remove.setAttribute("aria-label", t("Remove relation")); remove.title = t("Remove relation");
+        remove.style.left = `${(x1 + x2) / 2 - 12}px`; remove.style.top = `${(y1 + y2) / 2 - 12}px`;
+      }
+    }
   },
 
-  flashCard(card) {
-    card.classList.add("is-flash");
-    setTimeout(() => card.classList.remove("is-flash"), 1800);
+  async wbRemoveEdge(edge) {
+    this.wb.selected = "";
+    return this.wbEdit(edge.to, () => removeRelation(this.plugin, edge.kind, edge.from, edge.to));
+  },
+
+  // Pan by dragging the background or scrolling; Ctrl/Cmd + wheel zooms around the pointer; Delete removes the
+  // selected edge.
+  wbEvents(viewport) {
+    const wb = this.wb;
+    viewport.addEventListener("pointerdown", event => {
+      if (event.button !== 0) return;
+      if (wb.selected) { wb.selected = ""; this.wbEdges(); }
+      const from = { x: event.clientX - wb.x, y: event.clientY - wb.y };
+      viewport.setPointerCapture?.(event.pointerId);
+      viewport.classList.add("is-panning");
+      const move = next => { wb.x = next.clientX - from.x; wb.y = next.clientY - from.y; wb.layer.style.transform = `translate(${wb.x}px, ${wb.y}px) scale(${wb.zoom})`; };
+      const end = () => { viewport.removeEventListener("pointermove", move); viewport.removeEventListener("pointerup", end); viewport.classList.remove("is-panning"); this.wbApply(); };
+      viewport.addEventListener("pointermove", move); viewport.addEventListener("pointerup", end);
+    });
+    viewport.addEventListener("wheel", event => {
+      event.preventDefault();
+      if (event.ctrlKey || event.metaKey) {
+        const box = viewport.getBoundingClientRect();
+        this.wbZoom(wb.zoom * Math.exp(-event.deltaY * 0.002), event.clientX - box.left, event.clientY - box.top);
+      } else { wb.x -= event.deltaX; wb.y -= event.deltaY; this.wbApply(); }
+    }, { passive: false });
+    viewport.addEventListener("keydown", event => {
+      if (!['Delete', 'Backspace'].includes(event.key) || !wb.selected) return;
+      const edge = wb.edges.find(item => item.key === wb.selected);
+      if (!edge) return;
+      event.preventDefault(); void this.wbRemoveEdge(edge);
+    });
   },
 };
 
-module.exports = { reviewsPanel, waitingFor, refusal };
+module.exports = { whiteboardPanel, CARD };
 
 },
 "orbit-board/src/ui.js": (module, exports) => {
@@ -9737,7 +10369,8 @@ module.exports = { reviewsPanel, waitingFor, refusal };
 const { MarkdownRenderer, Menu, setIcon } = require("obsidian");
 const { normalize, blocks, displayLines } = __orbitUse("orbit-collab-core/excerpt.js");
 const { canEdit } = __orbitUse("orbit-collab-core/permissions.js");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const relevance = __orbitUse("orbit-collab-core/relevance.js");
 const { PRIORITIES, safeNotePath } = __orbitUse("orbit-collab-core/core.js");
 
 const VIEW_TYPE = "orbit-board";
@@ -9748,6 +10381,10 @@ const TASK_FIELDS = [
   "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission",
 ];
 const CORE_STATUSES = ["todo", "in-progress", "in-review", "done"];
+// Lifecycle lanes Tasks shows only on request (View options, or the status filter).
+const SECONDARY_STATUSES = ["backlog", "canceled"];
+// Scanned records that are not tasks: mentions and decision requests (Mentions & requests).
+const MENTION_KINDS = ["mention", "request"];
 const PERMISSION_LABELS = { team: "Team", participants: "Participants", owner: "Owner only" };
 const FILTER_FIELDS = ["assignee", "status", "priority", "label", "project", "cycle", "query"];
 const STATUS_LABELS = {
@@ -9904,6 +10541,16 @@ function tidyMentions(root) {
     if (previous?.nodeType === 3 && FULL_WIDTH_BEFORE.test(previous.textContent)) previous.textContent = previous.textContent.replace(FULL_WIDTH_BEFORE, "");
   }
 }
+// Labels by ID for one record list (a snapshot's tasks or decisions), built once per list, fallback and language: a
+// dialog asks for several labels per refresh, and each listing sorts every record.
+const entryCache = new WeakMap();
+function entryLabels(records, fallback) {
+  let byKind = entryCache.get(records);
+  if (!byKind) entryCache.set(records, byKind = new Map());
+  const key = `${fallback}:${language()}`;
+  if (!byKind.has(key)) byKind.set(key, new Map(recordEntries(records, fallback)));
+  return byKind.get(key);
+}
 function recordEntries(records, fallback) {
   const entries = [...records].sort((a, b) => a.id.localeCompare(b.id));
   const counts = new Map(), used = new Set();
@@ -9921,7 +10568,7 @@ function fieldLabel(field) {
   return t({ parentId: "Parent task", decisionId: "Linked decision", taskId: "Linked task", blockedBy: "Blocked by", permission: "Permissions", assignee: "Assigned to", due: "Due date" }[field] || titleCase(field));
 }
 function fieldValue(field, value, snapshot = {}, record) {
-  const lookup = (records, id, fallback) => recordEntries(records || [], fallback).find(([key]) => key === id)?.[1] || t(fallback);
+  const lookup = (records, id, fallback) => (records ? entryLabels(records, fallback).get(id) : null) || t(fallback);
   if (["parentId", "taskId"].includes(field)) return value ? lookup(snapshot.tasks, value, "Unavailable task") : t("None");
   if (field === "blockedBy") return (value || []).map(id => lookup(snapshot.tasks, id, "Unavailable task")).join(", ") || t("None");
   if (field === "decisionId") return value ? lookup(snapshot.decisions, value, "Unavailable decision") : t("None");
@@ -9964,14 +10611,25 @@ function emptyFilters() {
   return Object.fromEntries(FILTER_FIELDS.map((field) => [field, ""]));
 }
 
+// Members by login, sorted, once per snapshot (snapshots are cached per data revision): every card's people line asks.
+const memberCache = new WeakMap();
 function memberEntries(snapshot) {
+  if (memberCache.has(snapshot)) return memberCache.get(snapshot);
   const members = new Map();
   for (const member of snapshot.members) {
     if (!conflicted(member)) members.set(member.id, member.values.label || member.id);
   }
   // Source mentions are not membership records.
   if (snapshot.actor && !members.has(snapshot.actor)) members.set(snapshot.actor, snapshot.actor);
-  return [...members].sort(([a], [b]) => a.localeCompare(b)).map(([id, label]) => [id, label === id ? `@${id}` : `${label} · @${id}`]);
+  const entries = [...members].sort(([a], [b]) => a.localeCompare(b)).map(([id, label]) => [id, label === id ? `@${id}` : `${label} · @${id}`]);
+  memberCache.set(snapshot, entries);
+  return entries;
+}
+// The same members as a Map from login to label, once per snapshot.
+const memberMaps = new WeakMap();
+function memberIndex(snapshot) {
+  if (!memberMaps.has(snapshot)) memberMaps.set(snapshot, new Map(memberEntries(snapshot)));
+  return memberMaps.get(snapshot);
 }
 
 function assigneesOf(task) {
@@ -9983,22 +10641,45 @@ function hasOnlyUnregisteredAssignees(task, members) {
   return assigned.length > 0 && !assigned.some(id => members.has(id));
 }
 
-function matches(task, state, actor) {
+// What a snapshot knows about relations (relevance.js), built once per snapshot: the mentions a task converted or
+// linked, and the documents assigned to each member.
+const relationCache = new WeakMap();
+function relations(snapshot) {
+  let context = relationCache.get(snapshot);
+  if (!context) {
+    const tasks = snapshot.tasks || [], assigned = new Map();
+    context = { converted: relevance.convertedMentions(tasks), assigned: login => {
+      if (!assigned.has(login)) assigned.set(login, relevance.assignedDocuments(tasks, login));
+      return assigned.get(login);
+    } };
+    relationCache.set(snapshot, context);
+  }
+  return context;
+}
+
+// The member filter. "Related to me" (@me) is relevance.md's rule for the record's kind; a member avatar lists the tasks
+// assigned to that member and the mentions that name them in their own lines. `context` is relations(snapshot) plus
+// `broadcast` (Mentions' "Include @all"). Other symbols (@unassigned aside) do not narrow.
+function memberMatch(task, member, actor, context) {
+  if (!member) return true;
+  if (member === "@unassigned") return !assigneesOf(task).length;
+  if (member.startsWith("@") && member !== "@me") return true;
+  const login = member === "@me" ? actor : member;
+  if (!login) return false;
+  if (MENTION_KINDS.includes(task.nativeKind)) {
+    return relevance.mentionRelated(task, login, { converted: context.converted, assignedDocuments: context.assigned(login), broadcast: context.broadcast === true });
+  }
+  return member === "@me" ? relevance.taskRelated(task, login) : assigneesOf(task).includes(login);
+}
+
+function matches(task, state, actor, context = {}) {
   const value = task.values;
   const f = state.filters;
-  // Archived is a status: the status filter's Archived lists only archived tasks; other views hide them unless
-  // Include archived (a device-local choice) is on.
+  // Archived is a status: the status filter's Archived lists only archived tasks, and every other view hides them. Under
+  // Archived, "Related to me" asks whether the task was related before it was archived.
   if (conflicted(task)) return false;
-  if (f.status === "archived") { if (!value.archived) return false; }
-  else if (!state.includeArchived && value.archived) return false;
-  const assigned = task.assignees || (value.assignee ? [value.assignee] : []);
-  // "Related to me": a task assigned to me, owned (created) by me or listing me as an editor; a mention or request that
-  // mentions me (or, mentioning nobody, sits in my note). A member avatar means "assigned".
-  const mention = ["mention", "request"].includes(task.nativeKind);
-  if (f.assignee === "@me" && (!actor || (mention ? !assigned.includes(actor) && (assigned.length || value.owner !== actor)
-    : ![...assigned, value.owner, ...(Array.isArray(value.editors) ? value.editors : [])].includes(actor)))) return false;
-  if (f.assignee === "@unassigned" && assigned.length) return false;
-  if (f.assignee && !f.assignee.startsWith("@") && !assigned.includes(f.assignee)) return false;
+  if (f.status === "archived" ? !value.archived : value.archived) return false;
+  if (!memberMatch(f.status === "archived" ? { ...task, values: { ...value, archived: false } } : task, f.assignee, actor, context)) return false;
   for (const key of ["status", "priority", "project", "cycle"]) {
     if (f[key] && !(key === "status" && f.status === "archived") && value[key] !== f[key]) return false;
   }
@@ -10008,6 +10689,28 @@ function matches(task, state, actor) {
   return !query || [task.id, value.title, value.description, value.assignee, value.project, value.cycle, task.source?.path, value.note, ...(value.labels || [])]
     .some((part) => String(part || "").toLocaleLowerCase().includes(query));
 }
+
+// Tasks reachable from `id` through `linked(task)` (the IDs a task points at), at any depth, without `id` itself:
+// subtasks through parentId, the tasks that wait for it through blockedBy.
+function reachable(id, tasks, linked) {
+  const found = new Set(), pending = [id];
+  while (pending.length) {
+    const from = pending.pop();
+    for (const task of tasks) if (task.id !== id && !found.has(task.id) && linked(task).includes(from)) { found.add(task.id); pending.push(task.id); }
+  }
+  return found;
+}
+// A task's subtasks at any depth; none of them can become its parent.
+const descendantsOf = (id, tasks) => reachable(id, tasks, task => [task.values.parentId]);
+
+// Documents a task links. Member task notes keep a list (`links`); other tasks have their single linked note, if it is
+// not the task's own source.
+function documentLinks(record) {
+  if (record?.source?.personal) return [...(record.values.links || [])];
+  const note = record?.values?.note;
+  return note && note !== record.source?.path ? [note] : [];
+}
+const noteName = path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""));
 
 function rank(record) {
   return Number.isFinite(record.values.rank) ? record.values.rank : 0;
@@ -10091,7 +10794,8 @@ function renderConflicts(parent, record, snapshot) {
 }
 
 module.exports = {
-  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, CORE_STATUSES, PERMISSION_LABELS, FILTER_FIELDS, STATUS_LABELS, DEFAULT_TASK,
+  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, CORE_STATUSES, SECONDARY_STATUSES, MENTION_KINDS, relations, memberMatch, memberIndex,
+  reachable, descendantsOf, documentLinks, noteName, PERMISSION_LABELS, FILTER_FIELDS, STATUS_LABELS, DEFAULT_TASK,
   element, button, asyncButton, iconButton, input, options, select, property, titleCase, conflicted, same, copy, display, short, dateTime,
   taskTitle, friendly, sourceLabel, richText, sourceMarkdown, renderMarkdown, recordEntries, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters,
   memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, matches, rank, compareTasks, between, nextRank, firstRank, changedFields, assertUnchanged,
@@ -10099,7 +10803,6 @@ module.exports = {
 };
 
 // Tasks panel helpers: inline errors, compact due dates, subtask progress, the single jump target and assignee picking.
-const { language } = __orbitUse("orbit-collab-core/i18n.js");
 
 // Localized, ID-free text for an inline status line. Untranslated low-level text falls back to a generic message.
 function errorText(error) {
@@ -10126,7 +10829,7 @@ function dueLabel(value) {
 // Prefer the store's progress; the fallback also counts task-like children that are neither canceled nor archived.
 function subtaskProgress(task, tasks = []) {
   if (Number.isFinite(task.progress?.total) && Number.isFinite(task.progress?.done)) return { done: task.progress.done, total: task.progress.total };
-  const children = tasks.filter(record => record.id !== task.id && record.values.parentId === task.id && !["mention", "request"].includes(record.nativeKind)
+  const children = tasks.filter(record => record.id !== task.id && record.values.parentId === task.id && !MENTION_KINDS.includes(record.nativeKind)
     && record.values.status !== "canceled" && !record.values.archived);
   return { done: children.filter(record => record.values.status === "done").length, total: children.length };
 }
@@ -10373,6 +11076,345 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
 }
 Object.assign(module.exports, { sortableList });
 
+// Task relations (0.1.0-dev.5): parent, subtasks, related tasks and prerequisites, in the dialogs and on the whiteboard.
+const graph = __orbitUse("orbit-collab-core/task-graph.js");
+const RELATION_FIELDS = { parent: "parentId", blocks: "blockedBy", related: "related" };
+// Whether a task stores `related`: member task blocks and front-matter tasks do; inline to-dos and journal tasks do not.
+const holdsRelated = record => Boolean(record?.source && (record.source.managed || record.source.documentTask));
+// Plain text of a title for messages.
+const plainTitleOf = record => taskTitle(record).replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").trim();
+// The snapshot's tasks with a dialog's unsaved task in place of its stored version (or added, for a new task), and the
+// subtasks it would adopt pointing at it, so the checks see the relations as they would be after saving.
+function draftTasks(tasks, draft, adopted = []) {
+  if (!draft) return tasks;
+  const ids = new Set(adopted), found = tasks.some(task => task.id === draft.id);
+  const merged = tasks.map(task => task.id === draft.id ? { ...task, values: { ...task.values, ...draft.values } }
+    : ids.has(task.id) ? { ...task, values: { ...task.values, parentId: draft.id } } : task);
+  return found ? merged : [...merged, { id: draft.id, conflicts: {}, values: { parentId: "", blockedBy: [], related: [], ...draft.values } }];
+}
+// Why the reader cannot add the edge `kind` from `from` to `to` (task-graph.js: `parent` makes `to` a subtask of
+// `from`, `blocks` makes `to` wait for `from`, `related` relates them), or "" when they can: the graph's checks, then
+// the permission to edit the task that stores the edge, and for a parent whose permission is owner or participants the
+// permission to edit that parent. `tasks` may come from draftTasks.
+function relationRefusal(snapshot, kind, from, to, tasks = snapshot.tasks) {
+  const reason = graph.refusal(tasks, kind, from, to);
+  if (reason) return t(reason);
+  const find = id => tasks.find(task => task.id === id), source = find(from), target = find(to);
+  // A task the dialog is still creating has no stored version yet; its creator will store it.
+  const stored = record => snapshot.tasks.find(task => task.id === record.id), editable = record => !stored(record) || canEdit(stored(record), snapshot.actor);
+  if (kind === "related") {
+    if (graph.relatedOf(source).includes(to) || graph.relatedOf(target).includes(from)) return "";
+    return [source, target].some(record => (!stored(record) || holdsRelated(stored(record))) && editable(record)) ? ""
+      : t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks.");
+  }
+  if (!editable(target)) return t("You may not edit “{title}”.", { title: plainTitleOf(target) });
+  if (kind === "parent" && ["owner", "participants"].includes(source.values.permission) && !editable(source)) return t("You may not add subtasks to “{title}”.", { title: plainTitleOf(source) });
+  return "";
+}
+// One relation edit as an idempotent set operation on one field of one task (parentId, blockedBy or related): `change`
+// maps the field's current value to the new one. A task in a member task note changes its heads whenever another block
+// of that note changes, so a write refused as changed reads the task again and applies the same operation while the
+// field still holds what was displayed (`shown`, when given); at most two retries. Returns false when nothing changed.
+async function editRelation(plugin, id, field, change, shown) {
+  for (let attempt = 0; ; attempt++) {
+    const api = await plugin.readyProvider(true), task = api.get("task", id);
+    if (!task || conflicted(task)) throw new Error(t("The task is missing or has unresolved conflicts. Refresh and resolve it before moving."));
+    if (!canEdit(task, api.getActor())) throw new Error(t("You may not edit “{title}”.", { title: plainTitleOf(task) }));
+    const current = field === "parentId" ? task.values.parentId || "" : [...(task.values[field] || [])];
+    if (shown !== undefined && !same(current, shown)) throw new Error(t("“{title}” changed since it was displayed. Review it and try again.", { title: plainTitleOf(task) }));
+    const next = change(current);
+    if (same(next, current)) return false;
+    try { await api.mutate("task", id, { [field]: next }, { expectedHeads: task.heads }); return true; }
+    catch (error) { if (attempt >= 2 || !/changed/i.test(String(error?.message || ""))) throw error; }
+  }
+}
+// Adds the edge `kind` from `from` to `to` as the reader may: the subtask's parentId, the waiting task's blockedBy, or
+// `related` on the first of the two tasks the reader may edit that can hold it. Refusals throw readable messages.
+async function addRelation(plugin, kind, from, to) {
+  const snapshot = plugin.snapshot(), refused = relationRefusal(snapshot, kind, from, to);
+  if (refused) throw new Error(refused);
+  const find = id => snapshot.tasks.find(task => task.id === id);
+  if (kind === "parent") return editRelation(plugin, to, "parentId", () => from, find(to).values.parentId || "");
+  if (kind === "blocks") return editRelation(plugin, to, "blockedBy", list => list.includes(from) ? list : [...list, from]);
+  const [store, other] = [[from, to], [to, from]].find(([id]) => holdsRelated(find(id)) && canEdit(find(id), snapshot.actor)) || [];
+  if (!store) throw new Error(t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks."));
+  return editRelation(plugin, store, "related", list => list.includes(other) ? list : [...list, other]);
+}
+// Removes an edge from the task that stores it; a related edge may be stored on either side.
+async function removeRelation(plugin, kind, from, to) {
+  if (kind === "parent") return editRelation(plugin, to, "parentId", value => value === from ? "" : value);
+  if (kind === "blocks") return editRelation(plugin, to, "blockedBy", list => list.filter(id => id !== from));
+  const snapshot = plugin.snapshot(), find = id => snapshot.tasks.find(task => task.id === id);
+  const store = (find(from)?.values?.related || []).includes(to) ? from : to, other = store === from ? to : from;
+  return editRelation(plugin, store, "related", list => list.filter(id => id !== other));
+}
+// The tasks related to `record` in either direction: what it stores, its `relatedIds` (the workspace's union, from
+// 0.1.0-dev.5) and, without them, the tasks that store it.
+function relatedTasks(snapshot, record) {
+  const own = graph.relatedOf(record);
+  const stored = Array.isArray(record?.relatedIds) ? [] : snapshot.tasks.filter(task => task.id !== record.id && (task.values?.related || []).includes(record.id)).map(task => task.id);
+  return [...new Set([...own, ...stored])];
+}
+Object.assign(module.exports, { relatedTasks, RELATION_FIELDS, holdsRelated, draftTasks, relationRefusal, editRelation, addRelation, removeRelation, plainTitleOf });
+
+},
+"orbit-collab-core/task-graph.js": (module, exports) => {
+"use strict";
+// Relations between tasks as a graph (Orbit Collab 0.1.0-dev.5): the edges Board's whiteboard draws, the checks a new
+// edge must pass before it is written, the edges that already lie on a cycle, and an automatic layered layout. Pure:
+// records in, plain values out; nothing here reads the vault, imports Obsidian or translates.
+//
+// Edges: `parent` runs from a parent to its subtask (the subtask stores `parentId`), `blocks` from a prerequisite to the
+// task that waits for it (the waiting task stores `blockedBy`), `related` between two tasks (stored once, on either side,
+// in `related`; `relatedIds` on a record is the union of both directions). The checks apply to the edge being added,
+// never to the whole graph: the previous build and merges of two valid edits can already hold cycles, so every walk
+// carries a visited set and every function tolerates them.
+
+const MENTIONS = ["mention", "request"];
+// Refusal reasons; Board shows them through its translation catalog.
+const REASONS = Object.freeze({
+  self: "A task cannot be related to itself.",
+  missing: "Task unavailable.",
+  conflicted: "This task has unresolved conflicts. Resolve them first.",
+  notTask: "Only formal tasks can be related.",
+  inline: "This to-do takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.",
+  cycle: "This would close a cycle of subtasks and prerequisites.",
+  family: "A task cannot wait for its own parent or subtask.",
+});
+
+const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
+const formal = record => Boolean(record?.values) && !MENTIONS.includes(record.nativeKind);
+// An inline to-do takes its parent from the note; a task patch cannot set it.
+const inline = record => Boolean(record?.source && !record.source.managed && !record.source.documentTask && !record.source.personal);
+const list = value => Array.isArray(value) ? value.filter(id => typeof id === "string" && id) : [];
+
+function byId(records) {
+  const map = new Map();
+  for (const record of records || []) if (record?.id && formal(record)) map.set(record.id, record);
+  return map;
+}
+// What a task depends on: its parent and its prerequisites (the graph whose cycles the checks refuse).
+function dependsOn(map, id) {
+  const value = map.get(id)?.values || {};
+  return [value.parentId, ...list(value.blockedBy)].filter(other => other && other !== id && map.has(other));
+}
+// Whether `goal` is reachable from `start` through `next(id)`.
+function reaches(next, start, goal) {
+  const seen = new Set([start]), pending = [start];
+  while (pending.length) {
+    const id = pending.pop();
+    for (const other of next(id)) {
+      if (other === goal) return true;
+      if (!seen.has(other)) { seen.add(other); pending.push(other); }
+    }
+  }
+  return false;
+}
+// A task's ancestors through parentId, nearest first.
+function ancestors(map, id) {
+  const found = [], seen = new Set([id]);
+  for (let parent = map.get(id)?.values?.parentId; parent && map.has(parent) && !seen.has(parent); parent = map.get(parent).values.parentId) {
+    seen.add(parent); found.push(parent);
+  }
+  return found;
+}
+// A task's subtasks at any depth.
+function descendants(map, id) {
+  const children = new Map();
+  for (const record of map.values()) {
+    const parent = record.values.parentId;
+    if (parent && parent !== record.id) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record.id); }
+  }
+  const found = new Set(), pending = [id];
+  while (pending.length) for (const child of children.get(pending.pop()) || []) if (child !== id && !found.has(child)) { found.add(child); pending.push(child); }
+  return found;
+}
+// The tasks a record is related to, both directions.
+function relatedOf(record) {
+  return [...new Set([...list(record?.values?.related), ...list(record?.relatedIds)])].filter(id => id !== record?.id);
+}
+
+// Every edge between the given records: { kind, from, to, key }. A related pair is listed once.
+function edgesOf(records) {
+  const map = byId(records), edges = [], seen = new Set();
+  const add = (kind, from, to) => {
+    if (!from || !to || from === to || !map.has(from) || !map.has(to)) return;
+    const key = kind === "related" ? `related:${[from, to].sort().join(":")}` : `${kind}:${from}:${to}`;
+    if (seen.has(key)) return;
+    seen.add(key); edges.push({ kind, from, to, key });
+  };
+  for (const record of map.values()) {
+    add("parent", record.values.parentId, record.id);
+    for (const blocker of list(record.values.blockedBy)) add("blocks", blocker, record.id);
+    for (const other of list(record.values.related)) add("related", record.id, other);
+  }
+  // Edges stored on a task that is not among the records still show from the side that is.
+  for (const record of map.values()) for (const other of list(record.relatedIds)) add("related", other, record.id);
+  return edges;
+}
+
+// Why the edge `kind` from `from` to `to` cannot be added, or "" when it can: `parent` makes `to` a subtask of `from`,
+// `blocks` makes `to` wait for `from`, `related` relates the two. Permissions are the caller's (they need the actor).
+function refusal(records, kind, from, to) {
+  const map = byId(records), source = map.get(from), target = map.get(to);
+  if (from === to) return REASONS.self;
+  if (!source || !target) return (records || []).some(record => [from, to].includes(record?.id) && !formal(record)) ? REASONS.notTask : REASONS.missing;
+  if (conflicted(source) || conflicted(target)) return REASONS.conflicted;
+  if (kind === "related") return "";
+  if (kind === "parent") {
+    if (target.values.parentId === from) return "";
+    if (inline(target)) return REASONS.inline;
+    // The subtask then depends on the parent: a path back from the parent to the subtask closes a cycle.
+    if (reaches(id => dependsOn(map, id), from, to)) return REASONS.cycle;
+    const above = new Set([from, ...ancestors(map, from)]), below = new Set([to, ...descendants(map, to)]);
+    for (const id of [...above, ...below]) {
+      const own = above.has(id) ? below : above;
+      if (list(map.get(id)?.values?.blockedBy).some(other => own.has(other))) return REASONS.family;
+    }
+    return "";
+  }
+  if (kind === "blocks") {
+    if (list(target.values.blockedBy).includes(from)) return "";
+    if (inline(target)) return REASONS.inline;
+    if (ancestors(map, to).includes(from) || ancestors(map, from).includes(to)) return REASONS.family;
+    if (reaches(id => dependsOn(map, id), from, to)) return REASONS.cycle;
+    return "";
+  }
+  return REASONS.missing;
+}
+
+// The keys of parent and blocks edges that lie on a cycle (strongly connected components of the dependency graph,
+// found without recursion), for drawing them as an error.
+function cycleKeys(records) {
+  const map = byId(records), index = new Map(), low = new Map(), onStack = new Set(), stack = [], component = new Map();
+  let counter = 0, group = 0;
+  for (const root of map.keys()) {
+    if (index.has(root)) continue;
+    const work = [[root, 0]];
+    index.set(root, counter); low.set(root, counter); counter++; stack.push(root); onStack.add(root);
+    while (work.length) {
+      const frame = work[work.length - 1], [id] = frame, next = dependsOn(map, id);
+      if (frame[1] < next.length) {
+        const other = next[frame[1]++];
+        if (!index.has(other)) { index.set(other, counter); low.set(other, counter); counter++; stack.push(other); onStack.add(other); work.push([other, 0]); }
+        else if (onStack.has(other)) low.set(id, Math.min(low.get(id), index.get(other)));
+        continue;
+      }
+      work.pop();
+      if (work.length) { const parent = work[work.length - 1][0]; low.set(parent, Math.min(low.get(parent), low.get(id))); }
+      if (low.get(id) === index.get(id)) {
+        let member;
+        do { member = stack.pop(); onStack.delete(member); component.set(member, group); } while (member !== id);
+        group++;
+      }
+    }
+  }
+  const keys = new Set(), size = new Map();
+  for (const value of component.values()) size.set(value, (size.get(value) || 0) + 1);
+  for (const edge of edgesOf(records)) {
+    if (edge.kind === "related") continue;
+    const a = component.get(edge.from), b = component.get(edge.to);
+    if (a !== undefined && a === b && size.get(a) > 1) keys.add(edge.key);
+  }
+  return keys;
+}
+
+// Automatic positions for tasks that have none: columns by depth (roots on the left; a subtask or a waiting task one
+// column right of its parent and its prerequisites), rows in the given order within a column. A cycle is cut at the
+// edge that would revisit a task. `ids` is the order of the visible tasks; returns Map id → { x, y }.
+function layered(records, ids, { width = 240, height = 96, gapX = 80, gapY = 24, grid = 8 } = {}) {
+  const map = byId(records), shown = new Set(ids), depth = new Map(), visiting = new Set();
+  const before = id => dependsOn(map, id).filter(other => shown.has(other));
+  for (const start of ids) {
+    if (depth.has(start)) continue;
+    const work = [[start, 0]];
+    visiting.add(start);
+    while (work.length) {
+      const frame = work[work.length - 1], [id] = frame, preds = before(id);
+      if (frame[1] < preds.length) {
+        const other = preds[frame[1]++];
+        if (!depth.has(other) && !visiting.has(other)) { visiting.add(other); work.push([other, 0]); }
+        continue;
+      }
+      work.pop(); visiting.delete(id);
+      depth.set(id, Math.max(0, ...preds.filter(other => depth.has(other)).map(other => depth.get(other) + 1)));
+    }
+  }
+  const rows = new Map(), positions = new Map(), snap = value => Math.round(value / grid) * grid;
+  for (const id of ids) {
+    const column = depth.get(id) || 0, row = rows.get(column) || 0;
+    rows.set(column, row + 1);
+    positions.set(id, { x: snap(column * (width + gapX)), y: snap(row * (height + gapY)) });
+  }
+  return positions;
+}
+
+module.exports = { REASONS, edgesOf, refusal, cycleKeys, layered, relatedOf, ancestors: (records, id) => ancestors(byId(records), id), descendants: (records, id) => descendants(byId(records), id) };
+
+},
+"orbit-collab-core/relevance.js": (module, exports) => {
+"use strict";
+// "Related to me": one definition for Board, workspace.query (`member`) and Notify (Orbit Collab 0.1.0). Pure functions
+// over the records that the workspace index and the journal return; nothing here reads the vault or imports Obsidian.
+//
+// A formal task (a member task block, a document task, a task note or a journal task) is related to the people who
+// work on it: its assignees, and its owner while the task waits for the owner (handed in for acceptance, or assigned to
+// nobody). Editors are a permission, not a relation. An inline to-do is related to the people its line names or its
+// list or heading parent hands down (`assignees`), never to the document's owner or editors. A mention or a request is
+// related to the people its own lines name (`ownMentions`, markdown.js): not to people inherited from a parent block,
+// and to everybody through @all only when the caller asks for broadcasts. Closed tasks stay related; lists page them
+// and counts leave them out.
+const MENTION_KINDS = Object.freeze(["mention", "request"]);
+const isMention = record => MENTION_KINDS.includes(record?.nativeKind);
+// Workspace records carry `assignees`; journal tasks only `values.assignee`.
+function assigneesOf(record) {
+  if (Array.isArray(record?.assignees)) return record.assignees;
+  return typeof record?.values?.assignee === "string" && record.values.assignee ? [record.values.assignee] : [];
+}
+// A formal task or an inline to-do.
+function taskRelated(record, actor) {
+  if (!actor || !record?.values || isMention(record)) return false;
+  const assigned = assigneesOf(record), values = record.values;
+  if (record.nativeKind === "todo") return assigned.includes(actor);
+  if (values.archived || Object.keys(record.conflicts || {}).length) return false;
+  if (assigned.includes(actor)) return true;
+  return (values.owner === actor || values.createdBy === actor) && (values.status === "in-review" || !assigned.length);
+}
+// A mention or a request. `converted` (convertedMentions) and `assignedDocuments` (assignedDocuments) are Sets;
+// `broadcast` also lists records that name everybody (@all, @所有人, @everyone). Records of builds that did not store
+// `ownMentions` fall back to `assignees`.
+function mentionRelated(record, actor, { converted = null, assignedDocuments = null, broadcast = false } = {}) {
+  if (!actor || !record || !isMention(record)) return false;
+  const named = (Array.isArray(record.ownMentions) ? record.ownMentions : assigneesOf(record)).includes(actor);
+  if (!named && !(record.broadcast === true && broadcast)) return false;
+  if (converted?.has(record.id)) return false;
+  // Inside a document that is assigned to the actor, a block that does not name the actor repeats that assignment.
+  return named || !assignedDocuments?.has(record.source?.path);
+}
+function relatedTo(record, actor, context = {}) {
+  return isMention(record) ? mentionRelated(record, actor, context) : taskRelated(record, actor);
+}
+// The mentions and requests that a task stands for: converted into it (`sourceId`) or linked to it (`mentions`).
+function convertedMentions(records) {
+  const ids = new Set();
+  for (const record of records || []) {
+    const values = record?.values;
+    if (!values || isMention(record)) continue;
+    if (typeof values.sourceId === "string" && values.sourceId) ids.add(values.sourceId);
+    if (Array.isArray(values.mentions)) for (const id of values.mentions) if (typeof id === "string" && id) ids.add(id);
+  }
+  return ids;
+}
+// The paths of document cards and document tasks assigned to `actor`.
+function assignedDocuments(records, actor) {
+  const paths = new Set();
+  if (!actor) return paths;
+  for (const record of records || []) if (record?.source?.structure === "document" && typeof record.source.path === "string" && assigneesOf(record).includes(actor)) paths.add(record.source.path);
+  return paths;
+}
+module.exports = { MENTION_KINDS, isMention, assigneesOf, taskRelated, mentionRelated, relatedTo, convertedMentions, assignedDocuments };
+
 },
 "orbit-collab-core/excerpt.js": (module, exports) => {
 "use strict";
@@ -10393,6 +11435,14 @@ const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
 
 const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^﻿/, "");
+// Where each line of a text starts (offsets), and the line (0-based) of an offset: shared by navigation, the activity
+// feed and Notify's excerpts.
+const lineStarts = text => { const starts = [0]; for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; };
+function lineAt(starts, offset) {
+  let low = 0, high = starts.length - 1;
+  while (low < high) { const middle = (low + high + 1) >> 1; if (starts[middle] <= offset) low = middle; else high = middle - 1; }
+  return low;
+}
 // Leading whitespace as columns: a tab moves to the next multiple of four.
 function columns(line) {
   let width = 0;
@@ -10563,7 +11613,370 @@ function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
   return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);
 }
 
-module.exports = { normalize, blocks, widenLines, excerptLines, excerptRange, quoteMarkdown, displayLines, balance, dedentLine, columns };
+module.exports = { normalize, lineStarts, lineAt, blocks, widenLines, excerptLines, excerptRange, quoteMarkdown, displayLines, balance, dedentLine, columns };
+
+},
+"orbit-board/src/reviews-panel.js": (module, exports) => {
+"use strict";
+
+// Reviews tab ("审阅"): OrbitBoardView methods applied by plugin.js. Agent pages under review in four lanes (pending,
+// changes requested, revised, approved in the last 30 days), each scrolling on its own and stacking on narrow leaves.
+// A card shows the state, the page, its people and the steps the reader may take now; dragging a card to another lane
+// performs that step. Every step goes through Identity's api.reviews.transition() with the state the card displayed,
+// and its result appears on the card itself.
+const { setIcon } = require("obsidian");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { MOVES, VERDICTS } = __orbitUse("orbit-collab-core/review-state.js");
+const { openTrajectory, reviewsApi, reviewSteps, performStep, stateChip, roundChip, doneText, stepLabel, REVIEW_STATES } = __orbitUse("orbit-collab-core/trajectory.js");
+const { element, button, friendly, errorText, relativeTime, openMenu, selectionWithin, commentsApi, collator } = __orbitUse("orbit-board/src/ui.js");
+
+const DRAG_REVIEW = "application/x-orbit-board-review";
+const LANES = [
+  ["pending", "No pages are waiting for review."],
+  ["changes-requested", "No pages need changes."],
+  ["revised", "No revised pages wait for re-review."],
+  ["approved", "No pages approved in the last 30 days."],
+];
+const RECENT = 30 * 86400000;
+// The member filter's "All I am involved in": pages the reader reviews or wrote, in any state.
+const INVOLVED = "@involved";
+// Clicks on these keep their own behavior and never open the page.
+const INTERACTIVE = "a, button, input, select, textarea, .orbit-person";
+
+// Waiting for the reader, like their reminders: pending or revised pages they review, requested changes on pages they wrote.
+function waitingFor(row, actor) {
+  if (!actor) return false;
+  return ["pending", "revised"].includes(row.state) ? row.reviewers.includes(actor) : row.state === "changes-requested" && row.authors.includes(actor);
+}
+// Why a card cannot move into a lane: the step does not exist from its state, or the reader may not take it.
+function refusal(row, to) {
+  if (!to || row.state === to) return "";
+  if (!MOVES[row.state]?.includes(to)) {
+    return to === "revised" ? "Only pages with requested changes can be marked as revised."
+      : to === "pending" ? "Only approved pages can be reopened for review." : "Reopen the review before changing an approved page.";
+  }
+  return VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page.";
+}
+
+const reviewsPanel = {
+  // Member filter: "Related to me" lists the pages waiting for the reader (the tab count's rule), "All I am involved in"
+  // and a member avatar the pages that member reviews or wrote; search: title and path.
+  reviewMatches(row, snapshot, member = this.state.filters.assignee, query = this.state.filters.query) {
+    const who = member === "@me" || member === INVOLVED ? snapshot.actor : member;
+    if (member === "@me" && !waitingFor(row, who)) return false;
+    if (member && member !== "@me" && (!who || ![...row.reviewers, ...row.authors].includes(who))) return false;
+    const text = String(query || "").trim().toLocaleLowerCase();
+    return !text || [row.title, row.path].some(value => String(value || "").toLocaleLowerCase().includes(text));
+  },
+
+  // Whether a member filter lists a page (openReviews keeps "Related to me" when it does, else switches to All).
+  reviewListed(path, member) {
+    let rows = [];
+    try { rows = reviewsApi(this.app || this.plugin.app)?.list() || []; } catch { return false; }
+    const row = rows.find(item => item.path === path);
+    return Boolean(row) && this.reviewMatches(row, this.plugin.snapshot(), member, "");
+  },
+
+  // Tab count: reviews waiting for the reader that match the search.
+  reviewCount(snapshot) {
+    const reviews = reviewsApi(this.app || this.plugin.app);
+    return (reviews?.list() || []).filter(row => waitingFor(row, snapshot.actor) && this.reviewMatches(row, snapshot, "")).length;
+  },
+
+  renderReviews(snapshot) {
+    this.board.classList.remove("is-list", "is-scroll");
+    this.board.classList.add("is-lanes");
+    const app = this.app || this.plugin.app, reviews = reviewsApi(app);
+    this.reviewCards = new Map();
+    if (!reviews) { element(this.board, "p", "orbit-ui-empty orbit-board-empty", "Update and enable Orbit Identity first."); return; }
+    let rows = [];
+    try { rows = reviews.list(); } catch (error) { element(this.board, "p", "orbit-ui-empty orbit-board-empty").textContent = errorText(error); return; }
+    // A page opened through openReviews stays visible whatever the filters or its age.
+    const focus = this.focusReview || "", now = Date.now();
+    const shown = rows.filter(row => row.path === focus || this.reviewMatches(row, snapshot)), filtered = shown.length < rows.length;
+    const names = collator();
+    const order = this.sortFor?.("reviews") === "title" ? (a, b) => names.compare(a.title, b.title) || b.updated - a.updated
+      : (a, b) => b.updated - a.updated || a.path.localeCompare(b.path);
+    const comments = this.reviewComments(app);
+    for (const [state, empty] of LANES) {
+      let items = shown.filter(row => row.state === state), older = 0;
+      if (state === "approved") {
+        const recent = items.filter(row => now - row.updated <= RECENT || row.path === focus);
+        older = items.length - recent.length; items = recent;
+      }
+      items.sort(order);
+      const lane = element(this.board, "section", "orbit-board-lane orbit-board-review-lane");
+      lane.dataset.lane = state; lane.dataset.group = state;
+      const header = element(lane, "div", "orbit-board-lane-header");
+      element(header, "span", "orbit-board-review-dot").dataset.state = state;
+      const title = element(header, "h3", "orbit-board-lane-title", REVIEW_STATES[state].lane);
+      title.id = `${this.uid || "orbit-board"}-reviews-${state}`;
+      lane.setAttribute("aria-labelledby", title.id);
+      element(header, "span", "orbit-ui-count", String(items.length));
+      const body = element(lane, "div", "orbit-board-lane-body");
+      body.setAttribute("role", "list"); body.setAttribute("aria-labelledby", title.id);
+      this.pageRows(body, `reviews:${state}`, items, row => this.renderReviewCard(body, row, { compact: state === "approved", comments: comments.get(row.path) || 0 }), row => `review:${row.path}`);
+      if (!items.length) {
+        element(body, "p", "orbit-board-lane-empty", filtered ? "No reviews match these filters."
+          : !rows.length && state === "pending" ? "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here." : empty);
+      }
+      if (older) element(body, "p", "orbit-board-lane-footnote").textContent = t("{count} approved earlier are not shown.", { count: older });
+      this.acceptReviewDrops(lane, state);
+    }
+    this.revealReview();
+  },
+
+  // Comments in the page's document threads, by path; counts are optional.
+  reviewComments(app) {
+    const counts = new Map(), comments = commentsApi(app);
+    if (typeof comments?.topics !== "function") return counts;
+    try {
+      for (const topic of comments.topics({}) || []) {
+        if ((topic.topicKind || topic.kind) !== "document" || !topic.path) continue;
+        counts.set(topic.path, (counts.get(topic.path) || 0) + (Number(topic.commentCount) || 0));
+      }
+    } catch { /* A failing comment provider only hides the counts. */ }
+    return counts;
+  },
+
+  // Card: state chip | page name | trajectory and ⋯; one meta line (round first); the steps the reader may take now.
+  renderReviewCard(parent, row, { compact = false, comments = 0 } = {}) {
+    const app = this.app || this.plugin.app, key = `review:${row.path}`;
+    const card = element(parent, "article", `orbit-ui-card orbit-board-review-card${compact ? " is-compact" : ""}`);
+    card.dataset.path = row.path; card.dataset.state = row.state; card.dataset.focusKey = key;
+    card.tabIndex = 0; card.setAttribute("role", "listitem");
+    this.reviewCards.set(row.path, card);
+    const head = element(card, "div", "orbit-board-review-head");
+    stateChip(head, row.state, "orbit-board-review-chip");
+    const title = element(head, "div", "orbit-board-review-title");
+    element(title, "span", "orbit-board-review-name").textContent = friendly(row.title);
+    const actions = element(head, "div", "orbit-ui-card-actions orbit-board-review-actions");
+    this.reviewIcon(actions, "git-graph", "Review trajectory", () => openTrajectory(app, row.path)).dataset.focusKey = `${key}-trajectory`;
+    // The menu opens straight from the click: a run's closing refresh would re-render the card and close it.
+    const more = button(actions, "", event => { event.stopPropagation(); openMenu(this.plugin, this.reviewMenu(row), event, more, this); }, "orbit-ui-icon-btn mod-small");
+    setIcon(more, "more-horizontal"); more.setAttribute("aria-label", t("More actions"));
+    more.dataset.focusKey = `${key}-more`; more.setAttribute("aria-haspopup", "menu");
+    // Two quiet lines: where and when (the folder trail truncates first; the page name is the title above), then who.
+    // Compact cards keep one line: reviewers and time.
+    const meta = element(card, "div", "orbit-ui-meta orbit-board-review-meta");
+    // The round leads the meta line: next to the title it wrapped under the name in narrow lanes.
+    roundChip(meta, row.round);
+    const folder = row.path.split("/").slice(0, -1).filter(Boolean).slice(-2).map(part => friendly(part)).join(" › ");
+    if (folder && !compact) { const trail = element(meta, "span", "orbit-board-review-path"); trail.textContent = folder; trail.title = row.path; }
+    if (compact) this.reviewPeople(meta, "Reviewers", row.reviewers, true);
+    if (row.updated) {
+      const time = element(meta, "time", "orbit-board-review-time"), at = new Date(row.updated);
+      time.textContent = relativeTime(at.toISOString()); time.title = at.toLocaleString(); time.setAttribute("datetime", at.toISOString());
+    }
+    if (comments) {
+      const count = element(meta, "span", "orbit-board-review-comments");
+      setIcon(element(count, "span", "orbit-board-glyph"), "message-square");
+      element(count, "span").textContent = String(comments);
+      count.title = t(comments === 1 ? "1 comment" : "{count} comments", { count: comments });
+    }
+    if (!compact) {
+      const people = element(card, "div", "orbit-ui-meta orbit-board-review-who");
+      this.reviewPeople(people, "Reviewers", row.reviewers, false);
+      this.reviewPeople(people, "Authors", row.authors, false);
+      if (!people.children.length) people.remove();
+    }
+    // Reopening an approved page lives in the ⋯ menu; every other available step is a button.
+    const steps = row.next.filter(to => to !== "pending");
+    if (steps.length && !compact) {
+      reviewSteps(card, row, { app, steps, focusKey: key, report: (text, tone) => this.reviewReport(row.path, text, tone), onDone: to => this.reviewMoved(row.path, to) });
+    }
+    this.renderReviewNote(row.path, card);
+    card.addEventListener("click", event => {
+      if (event.target.closest?.(INTERACTIVE) || selectionWithin(card)) return;
+      void this.plugin.run("Open document", () => this.plugin.openNote(row.path), null, this);
+    });
+    card.addEventListener("keydown", event => this.reviewKey(event, card, row));
+    card.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.reviewMenu(row), event, card, this); });
+    this.reviewDrag(card, row);
+    return card;
+  },
+
+  reviewIcon(parent, icon, label, onClick) {
+    const control = button(parent, "", event => { event.stopPropagation(); void this.plugin.run(label, () => onClick(event), control, this); }, "orbit-ui-icon-btn mod-small");
+    setIcon(control, icon); control.setAttribute("aria-label", t(label));
+    return control;
+  },
+
+  reviewPeople(parent, label, logins, compact) {
+    if (!logins?.length) return;
+    const group = element(parent, "span", "orbit-review-people"), api = this.plugin.provider();
+    if (!compact) element(group, "span", "orbit-review-people-label", label);
+    for (const login of logins.slice(0, 3)) api?.renderPerson?.(group, login);
+    if (logins.length > 3) element(group, "span", "orbit-board-more-people", `+${logins.length - 3}`).title = logins.slice(3).map(login => `@${login}`).join(", ");
+  },
+
+  reviewMenu(row) {
+    const app = this.app || this.plugin.app;
+    return [
+      { title: "Open document", icon: "file-text", action: () => this.plugin.openNote(row.path) },
+      ...(row.decisionId ? [{ title: "Open review decision", icon: "vote", action: () => this.plugin.openDecision(row.decisionId) }] : []),
+      { title: "Copy link", icon: "link", action: async () => {
+        if (!globalThis.navigator?.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
+        await globalThis.navigator.clipboard.writeText(this.plugin.reviewLink(row.path));
+        this.reviewReport(row.path, t("Copied"), "success");
+      } },
+      ...(row.next.includes("pending") ? ["separator", { title: "Reopen review", icon: "rotate-ccw", action: () => this.reviewStep(row, "pending") }] : []),
+      "separator",
+      { title: "Review trajectory", icon: "git-graph", action: () => openTrajectory(app, row.path) },
+    ];
+  },
+
+  // A step from the menu or a drop; buttons use reviewSteps with the same reporting.
+  async reviewStep(row, to) {
+    this.reviewReport(row.path, "", "");
+    try {
+      await performStep(this.app || this.plugin.app, row, to);
+      this.reviewReport(row.path, doneText(to), "success");
+      this.reviewMoved(row.path, to);
+    } catch (error) { this.reviewReport(row.path, errorText(error), "error"); }
+  },
+
+  // The moved card flashes in its new lane and keeps keyboard focus. The metadata cache may report the new state a
+  // moment after the step, so the flash waits for a render that shows it.
+  reviewMoved(path, to) {
+    this.flashReview = { path, state: to, until: Date.now() + 5000 };
+    const document = this.contentEl.ownerDocument, active = document.activeElement;
+    if (!active || active === document.body || this.board.contains(active)) this.pendingFocusKey = `review:${path}`;
+    this.refreshSafely?.(true);
+  },
+
+  // Results of explicit card actions stay on the card: errors until the next action, confirmations for a few seconds.
+  reviewReport(path, text, tone) {
+    this.reviewNotes ||= new Map();
+    clearTimeout(this.reviewNotes.get(path)?.timer);
+    if (!text) this.reviewNotes.delete(path);
+    else {
+      const entry = { text, tone };
+      if (tone !== "error") entry.timer = setTimeout(() => { if (this.reviewNotes.get(path) === entry) { this.reviewNotes.delete(path); this.renderReviewNote(path); } }, 4000);
+      this.reviewNotes.set(path, entry);
+    }
+    this.renderReviewNote(path);
+  },
+
+  renderReviewNote(path, card = this.reviewCards?.get(path)) {
+    if (!card) return;
+    this.reviewNoteNodes ||= new WeakMap();
+    this.reviewNoteNodes.get(card)?.remove();
+    const note = this.reviewNotes?.get(path);
+    if (!note) return;
+    const line = element(card, "p", "orbit-board-review-status");
+    line.textContent = note.text; line.dataset.tone = note.tone;
+    line.setAttribute("role", note.tone === "error" ? "alert" : "status");
+    this.reviewNoteNodes.set(card, line);
+  },
+
+  // Enter opens the page; arrows move between cards, Left and Right across lanes.
+  reviewKey(event, card, row) {
+    if (event.target !== card) return;
+    if (event.key === 'Enter') { event.preventDefault(); void this.plugin.run("Open document", () => this.plugin.openNote(row.path), null, this); return; }
+    const lanes = [...this.board.querySelectorAll(".orbit-board-review-lane")], cardsOf = lane => [...lane.querySelectorAll(".orbit-board-review-card")];
+    const lane = card.closest(".orbit-board-review-lane"), list = cardsOf(lane), index = list.indexOf(card);
+    let target = null;
+    if (event.key === 'ArrowDown') target = list[index + 1];
+    else if (event.key === 'ArrowUp') target = list[index - 1];
+    else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      const cards = cardsOf(lanes[lanes.indexOf(lane) + (event.key === 'ArrowRight' ? 1 : -1)] || card);
+      target = cards[Math.min(index, cards.length - 1)];
+    }
+    if (!target || target === card) return;
+    event.preventDefault(); target.focus();
+  },
+
+  // Drag a card to another lane to take that step. Lanes in row.next accept it and show where it lands; others say why not.
+  reviewDrag(card, row) {
+    card.draggable = row.next.length > 0;
+    card.addEventListener("dragstart", event => {
+      if (!event.dataTransfer || event.target.closest?.(INTERACTIVE)) { event.preventDefault(); return; }
+      this.plugin.dragged = `review:${row.path}`;
+      this.reviewDragging = { row, refused: "", at: 0, dropped: false };
+      event.dataTransfer.setData(DRAG_REVIEW, row.path);
+      event.dataTransfer.effectAllowed = "move";
+      card.classList.add("is-dragging");
+      for (const lane of this.board.querySelectorAll(".orbit-board-review-lane")) {
+        const state = lane.dataset.lane, body = lane.querySelector(".orbit-board-lane-body");
+        lane.classList.add(state === row.state ? "is-drag-source" : row.next.includes(state) ? "is-drop-allowed" : "is-drop-refused");
+        if (!row.next.includes(state) || !body) continue;
+        const zone = element(body, "div", "orbit-board-drop-zone orbit-board-review-zone");
+        zone.textContent = t("Drop here: {step}", { step: stepLabel(state) });
+        body.prepend(zone);
+      }
+    });
+    card.addEventListener("dragend", event => {
+      const drag = this.reviewDragging;
+      card.classList.remove("is-dragging");
+      this.reviewDragging = null; this.plugin.dragged = null;
+      // Released over a lane that refused the card: say why on the card. dragend reports where the pointer was.
+      const point = event.clientX || event.clientY ? card.ownerDocument.elementFromPoint?.(event.clientX, event.clientY) : null;
+      const over = point?.closest?.(".orbit-board-review-lane");
+      const refused = over?.classList.contains("is-drop-refused") ? over.dataset.lane : drag?.refused && Date.now() - drag.at < 250 ? drag.refused : "";
+      this.clearReviewDrag();
+      if (drag && !drag.dropped && refused) this.reviewReport(row.path, t(refusal(row, refused)), "error");
+      this.plugin.notify();
+    });
+  },
+
+  acceptReviewDrops(lane, state) {
+    const hint = () => lane.querySelector(".orbit-board-review-hint");
+    lane.addEventListener("dragover", event => {
+      const drag = this.reviewDragging;
+      if (!drag || drag.row.state === state) return;
+      if (!drag.row.next.includes(state)) {
+        drag.refused = state; drag.at = Date.now();
+        const body = lane.querySelector(".orbit-board-lane-body");
+        if (!hint() && body) { const line = element(body, "p", "orbit-board-review-hint"); line.textContent = t(refusal(drag.row, state)); body.prepend(line); }
+        return;
+      }
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      lane.classList.add("is-drop-target");
+    });
+    lane.addEventListener("dragleave", event => {
+      if (lane.contains(event.relatedTarget)) return;
+      lane.classList.remove("is-drop-target"); hint()?.remove();
+    });
+    lane.addEventListener("drop", event => {
+      event.preventDefault();
+      lane.classList.remove("is-drop-target");
+      const drag = this.reviewDragging;
+      if (!drag || !drag.row.next.includes(state) || event.dataTransfer?.getData(DRAG_REVIEW) !== drag.row.path) return;
+      drag.dropped = true;
+      void this.reviewStep(drag.row, state);
+    });
+  },
+
+  clearReviewDrag() {
+    for (const lane of this.board.querySelectorAll(".orbit-board-review-lane")) {
+      lane.classList.remove("is-drag-source", "is-drop-allowed", "is-drop-refused", "is-drop-target");
+      for (const node of lane.querySelectorAll(".orbit-board-review-zone, .orbit-board-review-hint")) node.remove();
+    }
+  },
+
+  // After a render: flash a card that just moved; scroll to and focus the page openReviews asked for.
+  revealReview() {
+    const flash = this.flashReview, focus = this.focusReview, view = this.contentEl.ownerDocument.defaultView;
+    this.focusReview = "";
+    if (flash && Date.now() > flash.until) this.flashReview = null;
+    const moved = flash && this.reviewCards.get(flash.path);
+    if (moved && moved.dataset.state === flash.state) { this.flashReview = null; this.flashCard(moved); }
+    const card = focus && this.reviewCards.get(focus);
+    if (!card) return;
+    this.flashCard(card);
+    // After renderData restores lane scroll positions.
+    view?.requestAnimationFrame?.(() => { if (card.isConnected) { card.scrollIntoView?.({ block: "nearest" }); card.focus?.({ preventScroll: true }); } });
+  },
+
+  flashCard(card) {
+    card.classList.add("is-flash");
+    setTimeout(() => card.classList.remove("is-flash"), 1800);
+  },
+};
+
+module.exports = { reviewsPanel, waitingFor, refusal, INVOLVED };
 
 },
 "orbit-collab-core/trajectory.js": (module, exports) => {
@@ -10579,7 +11992,7 @@ module.exports = { normalize, blocks, widenLines, excerptLines, excerptRange, qu
 // imported, so any plugin can bundle this module without the comment editor.
 const { Modal, setIcon } = require("obsidian");
 const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
-const { decisionState, voteDeadline, DECISION_FORMAT, EXTENSION_DAYS } = __orbitUse("orbit-collab-core/core.js");
+const { decisionState, voteDeadline, DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS } = __orbitUse("orbit-collab-core/core.js");
 const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = __orbitUse("orbit-collab-core/notifications.js");
 
 // Review states: chip label and tone, and the lane title on the Board.
@@ -10614,6 +12027,53 @@ function identity(app) {
   const api = app?.plugins?.plugins?.["orbit-identity"]?.api;
   return api?.version === 1 ? api : null;
 }
+// Identity's journal revision (it changes whenever list() or get() of a journal kind could answer differently), or null
+// from builds without it.
+function journalRevision(api) {
+  try { return typeof api?.journalRevision === "function" ? api.journalRevision() : null; } catch { return null; }
+}
+// One listing of a journal kind per journal revision, shared by every view that reads it (decision cards, the dialog,
+// history dialogs), and the same records grouped by the decision they belong to (ballots by decisionId or their
+// "<decision>--<login>" ID, comments by decisionId). Without a revision every call lists again. The records are shared:
+// callers never change them.
+const listings = new WeakMap();
+function cachedListing(api, kind) {
+  const revision = journalRevision(api), cache = api && typeof api === "object" ? listings.get(api) : null;
+  if (revision !== null && cache?.[kind]?.revision === revision) return cache[kind];
+  let records = [];
+  try { records = api?.list?.(kind) || []; } catch { records = []; }
+  const entry = { revision, records, byDecision: null };
+  if (revision !== null) listings.set(api, { ...(cache || {}), [kind]: entry });
+  return entry;
+}
+function journalListing(api, kind) { return cachedListing(api, kind).records; }
+function recordsByDecision(api, kind) {
+  const entry = cachedListing(api, kind);
+  if (entry.byDecision) return entry.byDecision;
+  const map = new Map();
+  for (const record of entry.records) {
+    const ids = new Set([record?.values?.decisionId, kind === "ballot" ? String(record?.id || "").split("--")[0] : ""].filter(Boolean));
+    for (const id of ids) { if (!map.has(id)) map.set(id, []); map.get(id).push(record); }
+  }
+  return (entry.byDecision = map);
+}
+const decisionRecords = (api, kind, id) => recordsByDecision(api, kind).get(id) || [];
+// A history dialog reloads on orbit-collab:changed only when what it shows changed: the journal revision first (a change
+// event without a new projection costs nothing), then `key()`, the heads of the records it reads. Builds without a journal
+// revision reload on every event, as before.
+function journalWatch(app, key, reload) {
+  let revision, last = key();
+  return () => {
+    const next = journalRevision(identity(app));
+    if (next !== null && next === revision) return;
+    revision = next;
+    const value = key();
+    if (next !== null && value === last) return;
+    last = value;
+    reload();
+  };
+}
+const headsOf = records => (records || []).map(record => [record.id, record.heads]);
 function reviewsApi(app) {
   const reviews = identity(app)?.reviews;
   return reviews?.version === 1 ? reviews : null;
@@ -10961,6 +12421,7 @@ function describe(row, event, context) {
     else if (event.counts?.length) el(what, "span", "orbit-trajectory-subject", event.counts.map(item => `${shortText(item.label, 18)} ${item.count}`).join(" · "));
     else if (event.waiting === "tiebreak") toneChip(what, t("Tied, waiting for {name}", { name: event.name }), "orange");
     else if (event.tied) toneChip(what, t("Tied"), "gray");
+    else if (event.other) toneChip(what, t("Other leads, waiting for the owner"), "orange");
     else if (event.waiting === "owner") toneChip(what, t(event.empty ? "No votes by the deadline" : "Too few voters by the deadline"), "orange");
     return {};
   }
@@ -11175,11 +12636,21 @@ class TrajectoryModal extends Modal {
     const workspace = this.app.workspace, cache = this.app.metadataCache;
     this.refs = [
       [workspace, workspace?.on?.("orbit-reviews:changed", path => { if (!path || path === this.path) schedule(); })],
-      [workspace, workspace?.on?.("orbit-collab:changed", schedule)],
+      [workspace, workspace?.on?.("orbit-collab:changed", journalWatch(this.app, () => this.journalKey(), schedule))],
       [workspace, workspace?.on?.("orbit-moves:changed", schedule)],
       [cache, cache?.on?.("changed", file => { if (file?.path === this.path) schedule(); })],
     ].filter(([, ref]) => ref);
     void this.load();
+  }
+
+  // The journal records the trajectory reads: the review decision with its ballots, and the threads anchored in the page.
+  journalKey() {
+    const api = identity(this.app);
+    try {
+      const id = reviewsApi(this.app)?.get(this.path)?.decisionId || "", decision = id ? api?.get("decision", id) : null;
+      const comments = journalListing(api, "comment"), roots = new Set(comments.filter(record => record.values?.documentId === record.id && record.values?.anchor?.path === this.path).map(record => record.id));
+      return JSON.stringify([id, decision?.heads || null, headsOf(id ? decisionRecords(api, "ballot", id) : []), headsOf(comments.filter(record => roots.has(record.values?.documentId)))]);
+    } catch { return ""; }
   }
 
   async attempt(action) {
@@ -11303,7 +12774,7 @@ async function decisionTimeline(api, id) {
   catch (error) { notes.push(error instanceof Error ? error.message : String(error || "")); }
   const decision = api.get("decision", id);
   if (!decision) throw new Error("Decision unavailable.");
-  const ballots = (api.list?.("ballot") || []).filter(record => record.values?.decisionId === id || String(record.id).startsWith(`${id}--`));
+  const ballots = decisionRecords(api, "ballot", id);
   // A ballot as its events left it at a time; for the final counts of a multiple-choice vote.
   const ballotAt = (record, at) => {
     let state = null;
@@ -11367,7 +12838,7 @@ async function decisionTimeline(api, id) {
       previous = state;
     }
   }
-  const comments = (api.list?.("comment") || []).filter(record => record.values?.decisionId === id), byId = new Map(comments.map(record => [record.id, record]));
+  const comments = decisionRecords(api, "comment", id), byId = new Map(comments.map(record => [record.id, record]));
   for (const record of comments) {
     if (record.values.deleted) continue;
     let root = record;
@@ -11391,10 +12862,11 @@ async function decisionTimeline(api, id) {
   try { state = Array.isArray(decision.values?.options) ? decisionState(decision, ballots, { team }) : null; } catch { state = null; }
   if (state && !state.conflicted) {
     const current = decision.values, first = Date.parse(current.closesAt || ""), step = EXTENSION_DAYS * 86400000;
-    for (let index = 0; index < state.extensions && Number.isFinite(first); index++) {
+    // At most MAX_EXTENSIONS steps; each is decided once its deadline's grace period passed, so its reason is read then.
+    for (let index = 0; index < Math.min(state.extensions, MAX_EXTENSIONS) && Number.isFinite(first); index++) {
       const at = first + index * step, until = new Date(at + step).toISOString();
       events.push({ type: "extended", computed: true, at, actor: "", until, steps: [{ at, until }],
-        reason: voteDeadline(decision, ballots, DECISION_FORMAT, at).unanswered || state.unanswered });
+        reason: voteDeadline(decision, ballots, DECISION_FORMAT, at + VOTE_GRACE_MS).unanswered || state.unanswered });
     }
     if (state.phase === "ended") {
       const result = state.result || {}, end = { type: "deadline", computed: true, at: Date.parse(state.deadline), actor: "", waiting: state.waiting, empty: Boolean(result.empty) };
@@ -11403,6 +12875,8 @@ async function decisionTimeline(api, id) {
         end.counts = order.map(choice => ({ label: optionLabel(current, choice), count: state.tally?.counts?.[choice] || 0 })).sort((a, b) => b.count - a.count);
       } else if (state.decidedBy === "votes" && state.outcome) end.label = optionLabel(current, state.outcome);
       else if (result.tied?.length) Object.assign(end, { tied: true, name: memberName(api, team?.tieBreaker || current.owner) });
+      // Decision format 2: "Other" leads a single-choice vote, so its owner decides the result.
+      else if (result.other) end.other = true;
       events.push(end);
     }
   }
@@ -11435,15 +12909,19 @@ function withPageEvents(app, timeline) {
 }
 
 // The decision dialog's status chip, translated, from the computed vote (core decisionState): Archived, Conflict, Draft,
-// Voting (投票中), Tied, waiting for the tie-breaker (平票，等待 {name} 拍板) or Closed (已结束: ended at its effective
-// deadline or by its owner). Without a computed state (a malformed record) the stored status decides.
+// Voting (投票中), Counting (计票中: decision format 2, the grace period after the deadline), Tied, waiting for the
+// tie-breaker (平票，等待 {name} 拍板), Other leads, waiting for the owner (format 2) or Closed (已结束: ended at its
+// effective deadline or by its owner). Without a computed state (a malformed record) the stored status decides.
 function decisionStatus(decision, state = null, team = null, name = login => `@${login}`) {
   const values = decision?.values || {};
   if (decision?.archived) return { label: t("Archived"), tone: "gray" };
   if (state?.conflicted || Object.keys(decision?.conflicts || {}).length) return { label: t("Conflict"), tone: "red" };
   const phase = state?.phase || (values.status === "open" ? "voting" : values.status);
   if (phase === "draft") return { label: t("Draft"), tone: "gray" };
+  // Decision format 2: the deadline passed and its grace period runs; no ballot is taken until the vote settles.
+  if (phase === "voting" && state?.counting) return { label: t("Counting"), tone: "orange" };
   if (phase === "voting") return { label: t("Voting"), tone: "accent" };
+  if (state?.waiting === "owner" && state.result?.other) return { label: t("Other leads, waiting for the owner"), tone: "orange" };
   if (state?.waiting === "tiebreak") return { label: t("Tied, waiting for {name}", { name: name(team?.tieBreaker || values.owner) }), tone: "orange" };
   return { label: t("Closed"), tone: "green" };
 }
@@ -11476,11 +12954,22 @@ class DecisionHistoryModal extends Modal {
     // Live: new ballots, comments and steps refresh it in place.
     const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load(); }, 350); };
     const workspace = this.app.workspace;
-    this.refs = ["orbit-collab:changed", "orbit-language:changed", "orbit-moves:changed"].map(name => [workspace, workspace?.on?.(name, schedule)]).filter(([, ref]) => ref);
+    this.refs = [["orbit-collab:changed", journalWatch(this.app, () => this.journalKey(), schedule)], ["orbit-language:changed", schedule], ["orbit-moves:changed", schedule]]
+      .map(([name, handler]) => [workspace, workspace?.on?.(name, handler)]).filter(([, ref]) => ref);
     void this.findSource();
     void this.load();
   }
 
+  // The journal records the history reads: the decision (with its tie-break and archive state), its ballots and comments,
+  // and the team settings that decide its computed vote.
+  journalKey() {
+    const api = identity(this.app);
+    try {
+      const decision = api?.get("decision", this.id), team = typeof api?.team === "function" ? api.team() : null;
+      return JSON.stringify([decision?.heads || null, decision?.archived || null, decision?.tiebreak || null, headsOf(decisionRecords(api, "ballot", this.id)),
+        headsOf(decisionRecords(api, "comment", this.id)), team?.decisionFormat ?? null, team?.tieBreaker ?? null]);
+    } catch { return ""; }
+  }
   decisions() { const api = this.app.plugins?.plugins?.["orbit-decisions"]?.api; return api?.version === 1 ? api : null; }
   async findSource() {
     try { this.found = (await this.decisions()?.locate?.(this.id)) || null; } catch { this.found = null; }
@@ -11520,7 +13009,7 @@ class DecisionHistoryModal extends Modal {
     timeline = withPageEvents(this.app, timeline);
     // The computed vote changes at its effective deadline without any write: load again then.
     clearTimeout(this.deadlineTimer);
-    const due = timeline.state?.phase === "voting" ? Date.parse(timeline.state.deadline || "") - Date.now() : NaN;
+    const due = timeline.state?.phase === "voting" ? Date.parse(timeline.state.deadline || "") + (timeline.state.counting ? VOTE_GRACE_MS : 0) - Date.now() : NaN;
     if (due > 0) this.deadlineTimer = setTimeout(() => { void this.load(); }, Math.min(due + 50, 2147483647));
     const key = JSON.stringify([timeline.events, timeline.lanes, timeline.notes, timeline.decision.values, timeline.decision.archived || null, timeline.status, timeline.state?.outcome || "", language()]);
     if (key === this.key) return;
@@ -11576,7 +13065,8 @@ async function openDecisionHistory(app, id, options = {}) {
 }
 
 module.exports = { openTrajectory, renderTrajectory, decisionTimeline, openDecisionHistory, decisionStatus, reviewsApi, reviewRows, reviewsByDecision, reviewSteps,
-  performStep, stateChip, roundChip, stepLabel, doneText, relativeTime, exactTime, REVIEW_STATES, REVIEW_STEPS, VERDICT_STEPS, VERDICT_LABELS };
+  performStep, stateChip, roundChip, stepLabel, doneText, relativeTime, exactTime, REVIEW_STATES, REVIEW_STEPS, VERDICT_STEPS, VERDICT_LABELS,
+  journalRevision, journalListing, recordsByDecision, decisionRecords };
 
 },
 "orbit-board/src/posts-panel.js": (module, exports) => {
@@ -11587,7 +13077,7 @@ module.exports = { openTrajectory, renderTrajectory, decisionTimeline, openDecis
 // Board search narrows by text. Topics are grouped by document exactly like the Mentions tab (one folding group per
 // note with file icon, name, folder, count and people; fold state kept); topics without a document (journal tasks,
 // decisions) form one group per kind. Groups start folded (an unfold in this view stays; revealPost opens its target's
-// group). Groups, and the threads inside them, follow their newest live comment (its creation, not edits or
+// group); each draws its cards a page at a time. Groups, and the threads inside them, follow their newest live comment (its creation, not edits or
 // resolution), newest first; the card's time is that comment's. A card shows the passage (or the mention's block) as it reads in the note, then the
 // thread folded to its latest two comments. A click on the card or its passage goes where the topic lives: a document
 // thread to its passage in the note, a task or mention to the task details, a decision to its details.
@@ -11597,7 +13087,7 @@ const { quoteMarkdown } = __orbitUse("orbit-collab-core/excerpt.js");
 const { flashElement } = __orbitUse("orbit-collab-core/reveal.js");
 const {
   element, iconButton, conflicted, friendly, richText, sourceMarkdown, renderMarkdown, errorText, commentsPlaceholder, commentsApi,
-  relativeTime, selectionWithin, collator, adminState,
+  relativeTime, selectionWithin, collator, adminState, MENTION_KINDS, assigneesOf,
 } = __orbitUse("orbit-board/src/ui.js");
 const { olderRow, coldTopics, thawTopics } = __orbitUse("orbit-board/src/decisions-panel.js");
 const { documentLifecycle, deletedThread, deletedDocument, boundDecision } = __orbitUse("orbit-collab-core/notifications.js");
@@ -11615,7 +13105,7 @@ const fileName = path => String(path || "").split("/").at(-1).replace(/\.md$/i, 
 
 // Mentions and requests are task-kind comment topics whose source is a mention block.
 function sectionOf(topic) {
-  if (["mention", "request"].includes(topic.kind) || topic.kind === "task" && ["mention", "request"].includes(topic.record?.nativeKind)) return "mention";
+  if (MENTION_KINDS.includes(topic.kind) || topic.kind === "task" && MENTION_KINDS.includes(topic.record?.nativeKind)) return "mention";
   return ["decision", "document"].includes(topic.kind) ? topic.kind : "task";
 }
 // The newest live comment's creation time (edits and resolution do not count; legacy deleted markers are not comments).
@@ -11696,6 +13186,18 @@ function withoutDeletedPages(app, topics) {
     return true;
   });
 }
+// Whether a topic concerns `login` (relevance.md, Posts): they wrote a live comment in it, another member mentioned them
+// in a live comment, or they own the topic's record or are assigned to it (a decision's eligible voters). Mentions in
+// the record's own text are not a relation. `mentionsOf(comment)` gives the logins a comment mentions.
+function postRelated(topic, login, mentionsOf) {
+  const live = (topic.comments || []).filter(comment => !comment.values?.deleted && !conflicted(comment));
+  if (live.some(comment => comment.values.owner === login || (comment.values.owner !== login && mentionsOf(comment).includes(login)))) return true;
+  const record = topic.record, value = record?.values || {};
+  if (value.owner === login) return true;
+  const kind = topic.topicKind || (["decision", "document"].includes(topic.kind) ? topic.kind : "task");
+  if (kind === "decision") return (value.eligible || []).includes(login);
+  return kind === "task" && Boolean(record) && assigneesOf(record).includes(login);
+}
 // Opens a document thread at its passage through Orbit Comments (reveal takes { topicId, commentId } since 2026-10-22;
 // earlier builds take the topic ID alone and have no displayQuote).
 function revealThread(comments, topicId, commentId = "") {
@@ -11710,7 +13212,7 @@ const postsPanel = {
     if (typeof comments?.topics !== "function") { commentsPlaceholder(this.board); return; }
     // The provider hides threads whose source moved into an archive; their journal entries stay.
     let found;
-    try { found = withoutDeletedPages(this.app || this.plugin.app, comments.topics({ member: filter, text: this.state.filters.query }) || []); }
+    try { found = this.postTopics(snapshot, filter, this.state.filters.query); }
     catch (error) { element(this.board, "p", "orbit-ui-empty", errorText(error)); return; }
     // A topic left with nothing to read (all of it deleted) is not listed, except right after the member deleted it:
     // then its card stays where it was, also when a deletion receipt hid the whole thread, and its row offers Undo.
@@ -11789,7 +13291,9 @@ const postsPanel = {
   renderPostGroup(list, group, snapshot, comments) {
     const key = `posts:${group.key}`;
     const details = element(list, "details", "orbit-board-mention-group orbit-board-group orbit-board-post-group");
-    // Folded until the member unfolds it in this view.
+    // Folded until the member unfolds it in this view, or until an opener (Board API openThread) asks for one of its topics.
+    const asked = this.focusPost && group.topics.some(topic => topic.topicKind === this.focusPost.kind && topic.id === this.focusPost.id);
+    if (asked) this.folded.set(key, false);
     details.open = this.folded.get(key) === false;
     details.dataset.group = group.key;
     details.addEventListener("toggle", () => this.folded.set(key, !details.open));
@@ -11808,10 +13312,14 @@ const postsPanel = {
     const authors = [...new Set(group.topics.flatMap(authorsOf))];
     for (const login of authors.slice(0, GROUP_PEOPLE)) api?.renderPerson?.(people, login);
     if (authors.length > GROUP_PEOPLE) element(people, "span", "orbit-board-more-people", `+${authors.length - GROUP_PEOPLE}`);
-    const body = element(details, "div", "orbit-board-posts-group-body");
+    this.renderPostTopics(element(details, "div", "orbit-board-posts-group-body"), key, group, snapshot, comments);
+  },
+
+  // A group's cards, newest comment first, a page at a time.
+  renderPostTopics(body, key, group, snapshot, comments) {
     const placed = group.topics.map(topic => ({ topic, place: placeOf(topic) }))
       .sort((a, b) => newest(a.topic.last, b.topic.last) || (group.path ? a.place.order - b.place.order : 0));
-    for (const { topic, place } of placed) this.renderPostTopic(body, topic, snapshot, comments, place);
+    this.pageRows(body, key, placed, ({ topic, place }) => this.renderPostTopic(body, topic, snapshot, comments, place), ({ topic }) => `${topic.topicKind}:${topic.id}`);
   },
 
   // Packed discussions by the card each would add: a decision with comments, a task's comments (a mention's, when the
@@ -11822,7 +13330,7 @@ const postsPanel = {
     const keys = new Set(), tasks = new Map(snapshot.tasks.map(task => [task.id, task]));
     for (const topic of topics) {
       if (topic.kind === "decision" && !(topic.records || []).some(([record]) => record === "comment")) continue;
-      const section = topic.kind === "decision" ? "decision" : !topic.taskId ? "document" : ["mention", "request"].includes(tasks.get(topic.taskId)?.nativeKind) ? "mention" : "task";
+      const section = topic.kind === "decision" ? "decision" : !topic.taskId ? "document" : MENTION_KINDS.includes(tasks.get(topic.taskId)?.nativeKind) ? "mention" : "task";
       if (kind === "all" || kind === section) keys.add(topic.kind === "decision" ? `decision:${topic.id}` : topic.taskId ? `task:${topic.taskId}` : `document:${topic.id}`);
     }
     return keys.size;
@@ -11937,6 +13445,7 @@ const postsPanel = {
   revealPost(kind, id, commentId = "") {
     const card = [...this.board.querySelectorAll(".orbit-board-post")].find(node => node.dataset.orbitTopicId === id && node.dataset.orbitTopicKind === kind);
     if (!card) return null;
+    if (this.focusPost?.kind === kind && this.focusPost.id === id) this.focusPost = null;
     const group = card.closest("details");
     if (group && !group.open) { group.open = true; this.folded.set(`posts:${group.dataset.group}`, false); }
     flashElement(card, { block: "center" });
@@ -11964,7 +13473,7 @@ const postsPanel = {
   },
 };
 
-module.exports = { postsPanel, revealThread, withoutDeletedPages };
+module.exports = { postsPanel, revealThread, withoutDeletedPages, postRelated };
 
 },
 "orbit-board/src/decisions-panel.js": (module, exports) => {
@@ -11982,6 +13491,7 @@ const { openTrajectory, reviewsByDecision, stateChip } = __orbitUse("orbit-colla
 const { PRIORITIES, tallyDecision, decisionState: computedState } = __orbitUse("orbit-collab-core/core.js");
 const { element, button, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, relativeTime, openMenu, errorText, adminState } = __orbitUse("orbit-board/src/ui.js");
 const { BoardModal, kitButton, chip } = __orbitUse("orbit-board/src/modals.js");
+const { PRIORITY_TONES } = __orbitUse("orbit-collab-core/pickers.js");
 
 // Settled decisions and threads wait in packs (Identity's storage tiers) until something needs them; lists show only
 // loaded records, and Identity builds before the tiers have neither isCold, coldTopics nor thaw. A by-ID view loads a
@@ -12032,7 +13542,8 @@ function olderRow(view, parent, { key, label, countLabel, count, items, near = "
     void view.plugin.run(label, async () => {
       try { await thaw(); } finally { loading.delete(key); }
       if (view.renderDeferred || view.plugin.dragged) return;
-      view.plugin.notify();
+      // Drawn now, so the rows the thaw added can take focus.
+      view.refreshSafely?.(true);
       const shown = node => !node.disabled && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0);
       const listed = [...view.board.querySelectorAll(items)], added = listed.filter(node => !before.has(node.dataset.focusKey));
       if (!added.length && narrowed) view.showStatus?.(t("Older items loaded. None match the current filters."), "info");
@@ -12065,7 +13576,6 @@ const ORDER = {
   deadline: (a, b) => deadline(a).localeCompare(deadline(b)) || rank(b) - rank(a) || byTitle(a, b),
   updated: (a, b) => activity(b).localeCompare(activity(a)) || byTitle(a, b),
 };
-const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "blue" };
 
 // The team's settings for the computed vote (Identity's api.team(): decision format and tie-breaker), or null (format 1).
 function teamOf(plugin) { try { return plugin?.provider?.()?.team?.() || null; } catch { return null; } }
@@ -12120,6 +13630,30 @@ function countsLine(value, result, limit = 3) {
   return counts.slice(0, limit).map(item => `${short(item.label)} ${item.count}`).join(" · ") + (counts.length > limit ? " …" : "");
 }
 
+// Whether a vote waits for `actor` to act (reminders.js's rules): a tie or an unanswered end for its tie-breaker (the
+// team's, else the owner), or, for the owner, a running vote without a deadline that every voter has answered.
+function decisionWaits(record, actor, state, { team = null, members = [] } = {}) {
+  const value = record.values, vote = state?.vote;
+  if (!actor || !vote) return false;
+  if (vote.waiting && (team?.tieBreaker || value.owner) === actor) return true;
+  if (state.key !== "open" || value.owner !== actor || vote.deadline) return false;
+  const voted = new Set((vote.tally?.ballots || []).filter(item => !item.preEdit).map(item => item.actor));
+  const everyone = value.eligible?.length ? value.eligible : members.map(member => member?.id).filter(Boolean);
+  return everyone.length > 0 && everyone.every(login => voted.has(login));
+}
+// "Related to me" for a decision (relevance.md): a draft I own; a running vote I may vote in and have not; a vote that
+// waits for me; a closed vote I owned or voted in. Comments are not a relation. `state` is decisionState's.
+function decisionRelated(record, actor, { ballots = [], state, team = null, members = [] } = {}) {
+  if (!actor || !state || conflicted(record)) return false;
+  const value = record.values, own = value.owner === actor;
+  const ballot = ballots.find(item => item.id === `${record.id}--${actor}`);
+  const voted = Boolean(ballot && !conflicted(ballot) && !ballot.values?.withdrawn);
+  if (state.key === "draft") return own;
+  if (decisionWaits(record, actor, state, { team, members })) return true;
+  if (state.key === "open") return (!value.eligible?.length || value.eligible.includes(actor)) && !voted;
+  return own || voted;
+}
+
 // Every decision linked to a task: its own linked decision (decisionId) first, then decisions that link the task
 // through their taskId or their links (decision format 2), newest change first.
 function linkedDecisions(snapshot, task) {
@@ -12134,12 +13668,9 @@ function linkedDecisions(snapshot, task) {
 const decisionsPanel = {
   // Two lanes: active decisions (drafts and open votes) and closed ones, each with its own scroll. No status sub-sections.
   renderDecisions(snapshot) {
-    const query = this.state.filters.query.trim().toLocaleLowerCase();
-    const records = snapshot.decisions.filter(record => this.memberMatches(record, "decision", snapshot) && (!this.state.filters.priority || record.values.priority === this.state.filters.priority)
-      && (!query || [record.values.title, ...(record.values.options || []).map(option => option.label)].some(text => String(text || "").toLocaleLowerCase().includes(query))));
+    const query = this.state.filters.query.trim().toLocaleLowerCase(), context = this.decisionContext(snapshot), ballots = context.ballots;
+    const records = snapshot.decisions.filter(record => this.decisionMatches(record, snapshot, context, this.state.filters.assignee, query));
     const sort = ORDER[this.sortFor?.("decisions")] ? this.sortFor("decisions") : "priority";
-    let ballots = [];
-    try { ballots = this.plugin.provider()?.list("ballot") || []; } catch { ballots = []; }
     this.board.classList.remove("is-list", "is-scroll");
     this.board.classList.add("is-lanes");
     const app = this.app || this.plugin.app, decisions = app?.plugins?.plugins?.["orbit-decisions"]?.api;
@@ -12149,18 +13680,19 @@ const decisionsPanel = {
     // Settled decisions not loaded yet; drafts among them join Active decisions once loaded. Their state is computed only
     // once they are loaded (a pack's index keeps the stored status).
     const older = coldTopics(this.plugin, { kind: "decision" }).length, narrowed = Boolean(this.state.filters.assignee || this.state.filters.priority || query);
-    // Every vote's state as computed now: a vote past its effective deadline is in Closed like one its owner ended.
-    const team = teamOf(this.plugin), now = Date.now(), name = login => this.memberLabel?.(login) || `@${login}`;
-    this.decisionStates = new Map(records.map(record => [record.id, decisionState(record, ballots, { team, now, name })]));
+    // Every vote's state as computed for this snapshot: a vote past its effective deadline is in Closed like one its
+    // owner ended.
+    const now = context.now;
+    this.decisionStates = context.states;
     const done = record => this.decisionStates.get(record.id)?.key === "closed";
     const lanes = [
       ["active", "Active decisions", live.filter(record => !done(record)), "No active decisions. Type /decision in a note to start one."],
       ["closed", "Closed", live.filter(done), "No closed decisions yet."],
     ];
-    // At the next effective deadline a vote moves to Closed: render again then.
+    // At the next effective deadline a vote moves to Closed: compute the states and draw again then.
     clearTimeout(this.decisionTimer);
     const next = Math.min(...[...this.decisionStates.values()].filter(state => state.key === "open" && state.vote?.deadline).map(state => Date.parse(state.vote.deadline)).filter(time => time > now));
-    if (Number.isFinite(next)) this.decisionTimer = setTimeout(() => this.plugin.notify?.(), Math.min(next - now + 50, 2147483647));
+    if (Number.isFinite(next)) this.decisionTimer = setTimeout(() => { this.decisionCache = null; this.countsKey = null; this.refreshSafely?.(true); }, Math.min(next - now + 50, 2147483647));
     for (const [id, label, items, empty] of lanes) {
       const lane = element(this.board, "section", "orbit-board-lane orbit-board-decision-lane");
       lane.dataset.lane = id;
@@ -12177,7 +13709,7 @@ const decisionsPanel = {
       const body = element(lane, "div", "orbit-board-lane-body");
       const order = id === "closed" && sort === "priority" ? ORDER.updated : ORDER[sort];
       items.sort((a, b) => Number(conflicted(b)) - Number(conflicted(a)) || order(a, b));
-      for (const record of items) this.renderDecisionRow(body, record, snapshot, ballots);
+      this.pageRows(body, `decisions:${id}`, items, record => this.renderDecisionRow(body, record, snapshot, ballots));
       // An empty Closed lane is not empty while older decisions wait to load.
       if (!items.length && !(id === "closed" && older && !filtered)) element(body, "p", "orbit-board-lane-empty", filtered ? "No decisions match the current filters." : empty);
       if (id === "closed" && archived.length) this.renderArchivedDecisions(body, archived, snapshot, ballots);
@@ -12199,7 +13731,7 @@ const decisionsPanel = {
     });
     const list = element(group, "div", "orbit-board-archived-list");
     records.sort((a, b) => String(b.archived?.at || "").localeCompare(String(a.archived?.at || "")) || byTitle(a, b));
-    for (const record of records) this.renderDecisionRow(list, record, snapshot, ballots);
+    this.pageRows(list, "decisions:archived", records, record => this.renderDecisionRow(list, record, snapshot, ballots));
   },
 
   // Card: status chip | title | hover actions, then one meta line. Body click opens the decision's document; a review
@@ -12325,7 +13857,7 @@ const decisionsPanel = {
   // Display name of a member for short phrases such as who archived a decision.
   memberLabel(login) {
     if (!login) return t("Unknown");
-    try { return this.plugin.provider()?.getMembers?.().find(member => member.id === login)?.label || login; } catch { return login; }
+    try { return this.plugin.snapshot().members.find(member => member.id === login)?.values?.label || login; } catch { return login; }
   },
 
   // The decision's own note (its generated reference), else a note that embeds its block, else the linked task's source;
@@ -12442,7 +13974,8 @@ class DecisionSummaryModal extends BoardModal {
   }
 }
 
-module.exports = { decisionsPanel, DecisionSummaryModal, coldRecord, retryCold, warmRecord, coldTopics, thawTopics, olderRow, linkedDecisions, decisionState };
+module.exports = { decisionsPanel, DecisionSummaryModal, coldRecord, retryCold, warmRecord, coldTopics, thawTopics, olderRow, linkedDecisions, decisionState,
+  decisionRelated, decisionWaits };
 
 },
 "orbit-board/src/modals.js": (module, exports) => {
@@ -12586,7 +14119,7 @@ class SaveViewModal extends BoardModal {
 
   onOpen() {
     this.mount("Save a shared view", "narrow");
-    element(this.hero, "p", "orbit-board-dialog-lead", "Saves the current filters, grouping and sort for the whole team. Include archived stays on this device; @me means each reader.");
+    element(this.hero, "p", "orbit-board-dialog-lead", "Saves the current filters, grouping and sort for the whole team; @me means each reader.");
     const form = element(this.contentEl, "form", "orbit-board-dialog-form");
     this.name = kitField(form, "View name", wrap => input(wrap, "text", this.previous?.values.name || ""));
     this.name.required = true;
@@ -12697,7 +14230,7 @@ module.exports = { BoardModal, SaveViewModal, ScopeModal, kitButton, kitField, c
 // short SHA-256 digests of the text with Orbit markers removed and all whitespace runs collapsed, so indentation, trailing
 // spaces, re-wrapped markers and moves never change them, while any edit of the words does.
 const { createHash } = require("node:crypto");
-const { normalize, blocks, widenLines } = __orbitUse("orbit-collab-core/excerpt.js");
+const { normalize, lineStarts, lineAt, blocks, widenLines } = __orbitUse("orbit-collab-core/excerpt.js");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 
 const FLASH_MS = 1800, STYLE_ID = "orbit-reveal-style", FLASH = "orbit-reveal-flash";
@@ -12729,12 +14262,6 @@ function contentKeys(text, start, end = start) {
   return result;
 }
 
-const lineStarts = text => { const starts = [0]; for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; };
-function lineAt(starts, offset) {
-  let low = 0, high = starts.length - 1;
-  while (low < high) { const middle = (low + high + 1) >> 1; if (starts[middle] <= offset) low = middle; else high = middle - 1; }
-  return low;
-}
 const integer = value => Number.isSafeInteger(value) && value >= 0;
 const nearest = (hits, line) => hits.length ? hits.reduce((best, hit) => Math.abs(hit - line) < Math.abs(best - line) ? hit : best) : null;
 const sameQuote = (a, b) => a === b || normalize(a).replace(/\s+/g, " ").trim() === normalize(b).replace(/\s+/g, " ").trim();
@@ -13002,31 +14529,91 @@ async function flashPreview(view, { line, endLine }, flashMs) {
   return sections.length > 0;
 }
 
-// A leaf for the note: one that shows it already, else the most recent main-area Markdown or empty leaf unless pinned,
-// else a new tab.
+// Where a note opens (0.1.0). `newLeaf` takes a mode: falsy or "reuse" (a leaf that shows the note, else the most recent
+// main-area Markdown or empty leaf unless pinned, else a new tab), "current" (that most recent leaf even when another
+// tab shows the note; a new tab when it is pinned), true or "tab" (a new tab), "split" or "window". A leaf that shows the
+// note counts also while it is a deferred background tab that has not loaded yet; leaves in the main area come first.
+const MODES = new Set(["reuse", "current", "tab", "split", "window"]);
+function leafMode(newLeaf) { return newLeaf === true ? "tab" : MODES.has(newLeaf) ? newLeaf : "reuse"; }
 function leafFor(app, file, newLeaf) {
-  const workspace = app.workspace;
-  if (!newLeaf) {
-    const showing = workspace.getLeavesOfType?.("markdown").find(leaf => leaf.view?.file?.path === file.path);
-    if (showing) return showing;
+  const workspace = app.workspace, mode = leafMode(newLeaf);
+  if (mode === "reuse") {
+    const showing = (workspace.getLeavesOfType?.("markdown") || []).filter(leaf => {
+      if (leaf.view?.file?.path === file.path) return true;
+      try { return leaf.getViewState?.()?.state?.file === file.path; } catch { return false; }
+    });
+    const main = showing.find(leaf => leaf.getRoot?.() === workspace.rootSplit);
+    if (main || showing[0]) return main || showing[0];
+  }
+  if (mode === "reuse" || mode === "current") {
     const recent = workspace.getMostRecentLeaf?.(workspace.rootSplit) || workspace.getMostRecentLeaf?.();
     const type = recent?.view?.getViewType?.();
     const pinned = recent && (recent.pinned === true || recent.getViewState?.().pinned === true);
-    if (recent && !pinned && ["markdown", "empty"].includes(type) && recent.getRoot?.() === workspace.rootSplit) return recent;
+    if (recent && !pinned && recent.getRoot?.() === workspace.rootSplit && (mode === "current" || ["markdown", "empty"].includes(type))) return recent;
   }
-  return workspace.getLeaf("tab");
+  return workspace.getLeaf(mode === "split" || mode === "window" ? mode : "tab");
+}
+// The mode of one click: a modifier click (Cmd/Ctrl, with Alt for a split and Shift for a window: Obsidian's Keymap) or
+// a middle click opens apart whatever the setting; otherwise the member's setting ("reuse", "current" or "tab").
+function clickMode(event, setting = "reuse") {
+  if (event && event.button === 1) return "tab";
+  let mod = false;
+  try { mod = event ? require("obsidian").Keymap?.isModEvent?.(event) : false; } catch { mod = false; }
+  if (mod) return mod === true ? "tab" : MODES.has(mod) ? mod : "tab";
+  return MODES.has(setting) ? setting : "reuse";
+}
+// openPlace(app, target, { mode, event, ...options }): the one way a surface opens a place in a note by a click, in the
+// leaf that clickMode(event, mode) names; target and options as revealInNote's.
+function openPlace(app, target, { mode = "reuse", event = null, ...options } = {}) {
+  return revealInNote(app, target, { ...options, newLeaf: clickMode(event, mode) });
 }
 
-// Opens `path` and lands on the target: reuses a leaf that shows the file, else the most recent Markdown leaf unless it
-// is pinned, else a new tab. Scrolls the target into the vertical middle, flashes it, and resolves
+// Folded headings and collapsed callouts that hide lines line..endLine are opened first, so the flash can be seen.
+function unfoldEditor(cm, from, to) {
+  try {
+    const { foldedRanges, unfoldEffect } = require("@codemirror/language"), effects = [];
+    foldedRanges(cm.state).between(0, cm.state.doc.length, (start, end) => { if (start <= to && end >= from) effects.push(unfoldEffect.of({ from: start, to: end })); });
+    if (effects.length) cm.dispatch({ effects });
+  } catch { /* A host without the fold API. */ }
+  expandCallouts(cm.contentDOM, element => { try { const pos = cm.posAtDOM(element); return pos >= from - 1 && pos <= to; } catch { return false; } });
+}
+// A collapsed callout in Live Preview or Reading view: a click on its title opens it, as the member's own click would.
+function expandCallouts(root, within) {
+  for (const callout of root?.querySelectorAll?.(".callout.is-collapsed") || []) {
+    if (!within(callout)) continue;
+    try { callout.querySelector(".callout-title")?.click(); } catch { /* Decoration only. */ }
+  }
+}
+// Reading view: when the line's section is hidden (zero height) under a folded heading, the nearest folded heading above
+// it opens through its own fold toggle; a collapsed callout that holds the line opens too.
+function unfoldPreview(view, line) {
+  const sections = (view.previewMode?.renderer?.sections || []).map(section => ({ el: section?.el, span: sectionLines(section) })).filter(item => item.el && item.span);
+  const own = sections.find(item => item.span.start <= line && item.span.end >= line);
+  if (own && !own.el.offsetHeight) {
+    const folded = sections.filter(item => item.span.start < line && item.el.offsetHeight > 0 && item.el.querySelector?.(".is-collapsed .heading-collapse-indicator, .heading-collapse-indicator.is-collapsed")).at(-1);
+    try { folded?.el.querySelector(".heading-collapse-indicator")?.click(); } catch { /* Decoration only. */ }
+  }
+  if (own) expandCallouts(own.el, () => true);
+}
+const nextFrame = win => new Promise(resolve => (win?.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
+// Whether the document position is inside the editor's visible area.
+function inView(cm, pos) {
+  try { const at = cm.coordsAtPos(pos), box = cm.scrollDOM.getBoundingClientRect(); return Boolean(at) && at.top >= box.top && at.bottom <= box.bottom; } catch { return true; }
+}
+
+// Opens `path` and lands on the target in the leaf leafFor picks (`newLeaf`, above). Opens what hides the target (a
+// folded heading, a collapsed callout), scrolls it into the vertical middle, flashes it, checks one frame later that it
+// is still in view (Obsidian's own scroll to the opened line may land later) and resolves
 // { ok: true, from, to, exact, line, endLine, found } (offsets in LF-normalized text; lines 0-based; exact=false when found
-// again by content or fell back; found is "range" | "blockId" | "key" | "quote" | "line" | "heading" | "top").
-// Throws Error(user-facing message) only when the file itself is unavailable.
+// again by content or fell back; found is "range" | "blockId" | "key" | "quote" | "line" | "heading" | "top"). The leaf
+// is the result's non-enumerable `leaf`. Throws Error(user-facing message) only when the file itself is unavailable.
 async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading, flash = true } = {},
   { flashMs = FLASH_MS, newLeaf = false, focus = true } = {}) {
   const file = typeof path === "string" && path ? app.vault.getAbstractFileByPath(path) : null;
   if (!file || file.children !== undefined || typeof file.extension !== "string") throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path: path || "?" }));
-  const leaf = leafFor(app, file, newLeaf), already = leaf.view?.file?.path === file.path;
+  const leaf = leafFor(app, file, newLeaf);
+  try { await leaf.loadIfDeferred?.(); } catch { /* Opened below. */ }
+  const already = leaf.view?.file?.path === file.path;
   // Resolve against the saved text first, to open Reading view at the right line; the editor text, which may hold unsaved
   // edits, decides the final place in Source and Live Preview.
   let text;
@@ -13040,19 +14627,27 @@ async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey
   if (mode === "source" && view.editor?.cm) {
     const cm = view.editor.cm, live = normalize(cm.state.doc.toString());
     if (live !== normalize(text)) found = resolveTarget(live, target);
-    if (flash) flashEditor(cm, found, flashMs);
-    else cm.dispatch({ effects: flashKit().EditorView.scrollIntoView(Math.min(cm.state.doc.length, found.from), { y: "center" }) });
+    const span = () => { const doc = cm.state.doc, first = Math.min(doc.lines, found.line + 1), last = Math.min(doc.lines, found.endLine + 1); return [doc.line(first).from, doc.line(last).to]; };
+    try { unfoldEditor(cm, ...span()); } catch { /* Nothing folded. */ }
+    const scroll = () => cm.dispatch({ effects: flashKit().EditorView.scrollIntoView(Math.min(cm.state.doc.length, found.range ? found.from : span()[0]), { y: "center" }) });
+    if (flash) flashEditor(cm, found, flashMs); else scroll();
+    // A leaf that was just revealed or opened may not have its final size yet: one frame later, scroll again if needed.
+    await nextFrame(cm.dom?.ownerDocument?.defaultView);
+    try { if (!inView(cm, Math.min(cm.state.doc.length, found.range ? found.from : span()[0]))) scroll(); } catch { /* Destroyed editor. */ }
   } else if (mode === "preview") {
     if (already) { try { view.setEphemeralState?.({ line: found.line }); } catch { /* Scroll below. */ } }
+    try { unfoldPreview(view, found.line); } catch { /* Nothing folded. */ }
     if (flash) await flashPreview(view, found, flashMs);
     else { try { view.previewMode?.applyScroll?.(found.line); } catch { /* Opened at the line already. */ } }
   } else if (already) {
     try { view?.setEphemeralState?.({ line: found.line }); } catch { /* Unknown view: the note is open. */ }
   }
-  return { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
+  const result = { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
+  Object.defineProperty(result, "leaf", { value: leaf, enumerable: false });
+  return result;
 }
 
-module.exports = { revealInNote, flashElement, flashChanges, flashSections, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH, CHANGE, CHANGE_MS };
+module.exports = { revealInNote, openPlace, clickMode, leafFor, flashElement, flashChanges, flashSections, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH, CHANGE, CHANGE_MS };
 
 },
 "orbit-board/src/mentions-panel.js": (module, exports) => {
@@ -13060,20 +14655,21 @@ module.exports = { revealInNote, flashElement, flashChanges, flashSections, reso
 
 // Mentions & requests tab: OrbitBoardView methods applied by plugin.js. One scroll region with one sticky group per
 // source document; each mention is a card whose body is its complete rendered block. An author-declared note is one
-// document card (the whole note, collapsed to a preview). Promotion records a personal task and never rewrites the source.
-// Groups start folded (an unfold in this view stays). "Latest mention" orders groups, and the top-level entries inside
+// document card (the whole note, collapsed to a preview). Promotion records a personal task and never rewrites the source;
+// a converted or linked mention then lives in Tasks and leaves this tab. Groups start folded (an unfold in this view
+// stays); a group builds its rows when it is first opened, a page at a time. "Latest mention" orders groups, and the top-level entries inside
 // them, by the newest time Notify notified the reader about a mention (re-sent rounds count); groups Notify has no time
 // for follow by activity. "Title" orders groups by file name; entries keep document order.
 const { setIcon } = require("obsidian");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 const {
   element, button, iconButton, titleCase, conflicted, friendly, richText, sourceMarkdown, renderMarkdown, hierarchy, assigneesOf, errorText, collator, selectionWithin,
+  MENTION_KINDS,
 } = __orbitUse("orbit-board/src/ui.js");
+const { PRIORITY_TONES } = __orbitUse("orbit-collab-core/pickers.js");
 
-const MENTION_KINDS = ["mention", "request"];
 // Granularity follows the scanned Markdown structure; decision requests keep their own badge.
 const GRANULARITY = { heading: "Section", list: "List", paragraph: "Paragraph", blockquote: "Quote", document: "Document" };
-const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "gray" };
 const MAX_DEPTH = 3;
 // Clicks on these keep their own behavior and never open the source.
 const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
@@ -13158,12 +14754,6 @@ const mentionsPanel = {
       if (!groups.has(path)) groups.set(path, []);
       groups.get(path).push(record);
     }
-    // A mention is converted once a personal task records it as its source, and linked once a task lists it in
-    // `mentions` (Link to task); the card then leads to that task either way.
-    const promoted = new Map(snapshot.tasks.filter(task => task.source?.managed && task.values?.sourceId).map(task => [task.values.sourceId, task]));
-    for (const task of snapshot.tasks) if (task.source?.managed && Array.isArray(task.values?.mentions)) {
-      for (const id of task.values.mentions) if (!promoted.has(id)) promoted.set(id, { ...task, linkedMention: true });
-    }
     const byTitle = (this.sortFor?.("mentions") || "activity") === "title", names = collator();
     const timeOf = this.mentionClock(tasks.map(record => record.id), byTitle);
     const ordered = [...groups].map(([path, records]) => {
@@ -13171,7 +14761,7 @@ const mentionsPanel = {
       return { path, records, notified, activity: byTitle || notified ? 0 : this.mentionActivity(records, snapshot) };
     }).sort((a, b) => (byTitle ? datedFirst(fileName(a.path), fileName(b.path)) || names.compare(fileName(a.path), fileName(b.path))
       : Number(!a.notified) - Number(!b.notified) || b.notified - a.notified || b.activity - a.activity) || a.path.localeCompare(b.path));
-    for (const { path, records } of ordered) this.renderMentionGroup(path, records, snapshot, promoted, byTitle ? null : timeOf);
+    for (const { path, records } of ordered) this.renderMentionGroup(path, records, snapshot, byTitle ? null : timeOf);
     if (!tasks.length) element(this.board, "p", "orbit-ui-empty orbit-board-empty", "No mentions match these filters. Choose All or clear the search.");
   },
 
@@ -13189,7 +14779,7 @@ const mentionsPanel = {
     if (this.mode !== "mentions" || !this.mentionIds || !this.board) return;
     const times = notifyTimes(this.app || this.plugin.app, this.mentionIds);
     const key = this.mentionIds.map(id => { const value = Number(times?.get(id)); return Number.isFinite(value) && value > 0 ? value : 0; }).join(",");
-    if (key !== this.mentionTimesKey) this.refreshSafely();
+    if (key !== this.mentionTimesKey) this.refreshSafely(true);
   },
 
   // Most recent activity: the source file's modification time or the latest comment on one of its mentions.
@@ -13204,12 +14794,14 @@ const mentionsPanel = {
 
   // One disclosure level: the document. Header = file, folder, count, people and a quiet properties toggle.
   // timeOf (Latest mention): top-level entries newest first, each with its children below in document order.
-  renderMentionGroup(path, records, snapshot, promoted, timeOf = null) {
+  renderMentionGroup(path, records, snapshot, timeOf = null) {
     const key = `mentions:${path}`, propertiesKey = `mention-properties:${path}`, first = records[0];
     const group = element(this.board, "details", "orbit-board-mention-group orbit-board-group");
-    // Folded until the member unfolds it in this view.
+    // Folded until the member unfolds it in this view; its rows are built when it first opens.
     group.open = this.folded.get(key) === false;
-    group.addEventListener("toggle", () => this.folded.set(key, !group.open));
+    let built = false;
+    const build = () => { if (built) return; built = true; this.renderMentionRows(body, key, records, snapshot, timeOf); };
+    group.addEventListener("toggle", () => { this.folded.set(key, !group.open); if (group.open) build(); });
     const header = element(group, "summary", "orbit-board-group-header orbit-board-mention-group-header orbit-board-sticky");
     header.dataset.focusKey = key;
     setIcon?.(element(header, "span", "orbit-board-mention-file-icon"), "file-text");
@@ -13238,25 +14830,31 @@ const mentionsPanel = {
       toggle.setAttribute("aria-expanded", String(!properties.hidden));
       toggle.dataset.focusKey = propertiesKey;
     } else properties.remove();
-    // Rows follow the document; a block inside an author-declared document lists compactly under its document card.
+    if (group.open) build();
+  },
+
+  // Rows follow the document; a block inside an author-declared document lists compactly under its document card. They
+  // draw a page at a time.
+  renderMentionRows(body, key, records, snapshot, timeOf) {
     const ordered = [...records].sort((a, b) => (a.source?.line || 0) - (b.source?.line || 0)), boxes = new Map();
-    for (const { record, depth } of timeOf ? newestFirst(hierarchy(ordered), timeOf) : hierarchy(ordered)) {
+    const items = timeOf ? newestFirst(hierarchy(ordered), timeOf) : hierarchy(ordered);
+    this.pageRows(body, key, items, ({ record, depth }) => {
       const box = boxes.get(record.values.parentId);
-      if (record.source?.structure === "document") boxes.set(record.id, this.renderDocumentCard(body, record, snapshot, promoted.get(record.id)));
-      else if (box) { this.renderCompactRow(box, record, snapshot, promoted.get(record.id)); boxes.set(record.id, box); }
-      else this.renderMentionRow(body, record, snapshot, promoted.get(record.id), Math.min(MAX_DEPTH, record.source?.depth ?? depth));
-    }
+      if (record.source?.structure === "document") boxes.set(record.id, this.renderDocumentCard(body, record, snapshot));
+      else if (box) { this.renderCompactRow(box, record, snapshot); boxes.set(record.id, box); }
+      else this.renderMentionRow(body, record, snapshot, Math.min(MAX_DEPTH, record.source?.depth ?? depth));
+    }, item => item.record.id);
   },
 
   // Kind chip, heading trail, people, the converted state and quiet actions on one line; the complete block below.
-  renderMentionRow(parent, record, snapshot, task, depth) {
+  renderMentionRow(parent, record, snapshot, depth) {
     const row = element(parent, "article", "orbit-board-mention-row orbit-ui-card");
     row.style.setProperty("--orbit-depth", depth);
     row.dataset.depth = String(depth);
     row.classList.toggle("is-nested", depth > 0);
     const [kind, label] = granularity(record);
     row.dataset.kind = kind;
-    const comment = this.mentionHead(row, record, snapshot, task, label, kind, breadcrumb(record).join(" › "));
+    const comment = this.mentionHead(row, record, snapshot, label, kind, breadcrumb(record).join(" › "));
     // source.text is the complete paragraph/section/list block, not its first-line title. It renders as it reads in
     // the note: a nested item's indentation never turns it into a code block, and math and code keep their delimiters.
     const body = element(row, "div", "orbit-board-mention-body orbit-ui-markdown");
@@ -13268,12 +14866,12 @@ const mentionsPanel = {
   },
 
   // An author-declared note: one card with the complete note collapsed to a preview. Its checkbox tasks live in Tasks.
-  renderDocumentCard(parent, record, snapshot, task) {
+  renderDocumentCard(parent, record, snapshot) {
     const card = element(parent, "article", "orbit-board-mention-row orbit-board-doc-card orbit-ui-card");
     card.style.setProperty("--orbit-depth", 0);
     card.dataset.depth = "0"; card.dataset.kind = "document";
     const tasks = snapshot.tasks.filter(item => !MENTION_KINDS.includes(item.nativeKind) && (item.parentId || item.values.parentId) === record.id);
-    const comment = this.mentionHead(card, record, snapshot, task, "Document", "document", "", head => {
+    const comment = this.mentionHead(card, record, snapshot, "Document", "document", "", head => {
       if (!tasks.length) return;
       // Shows the Tasks tab searched by this document's path.
       const link = button(head, "", () => this.showDocumentTasks(record.source?.path || ""), "orbit-ui-chip orbit-board-doc-tasks");
@@ -13293,35 +14891,28 @@ const mentionsPanel = {
   },
 
   // A pinned block inside a document card: one line, its thread toggle, and a click that opens the source.
-  renderCompactRow(parent, record, snapshot, task) {
+  renderCompactRow(parent, record, snapshot) {
     const row = element(parent, "div", "orbit-board-compact-row");
     const [kind, label] = granularity(record);
     row.dataset.kind = kind;
-    const comment = this.mentionHead(row, record, snapshot, task, label, kind, plain(record.values.title) || breadcrumb(record).at(-1) || "");
+    const comment = this.mentionHead(row, record, snapshot, label, kind, plain(record.values.title) || breadcrumb(record).at(-1) || "");
     this.mentionError(row, record);
     this.mentionNavigation(row, record);
     this.discussion(row, record, "task", "", comment);
   },
 
   // The head line shared by rows, document cards and compact rows; returns the slot for the comment toggle.
-  mentionHead(row, record, snapshot, task, label, kind, trail, decorate) {
+  mentionHead(row, record, snapshot, label, kind, trail, decorate) {
     const head = element(row, "div", "orbit-board-mention-head");
     element(head, "span", "orbit-board-granularity", label).dataset.kind = kind;
     if (trail) element(head, "span", "orbit-board-breadcrumb").textContent = trail;
     decorate?.(head);
-    if (task) {
-      const open = button(head, "", () => { void this.plugin.run("Open task", () => this.attemptMention(record.id, "Open task", () => this.plugin.openTask(task.id)), open); }, "orbit-board-converted");
-      setIcon?.(element(open, "span", "orbit-board-converted-icon"), "circle-check");
-      element(open, "span", "", task.linkedMention ? "Linked to task" : "Converted to task");
-      open.title = t(task.linkedMention ? "Open the linked task" : "Open the created task"); open.setAttribute("aria-label", open.title);
-      open.dataset.focusKey = `${record.id}-promote`;
-    }
     element(head, "span", "orbit-board-spacer");
     // Quiet actions appear left of the people and the comment toggle, so those never move or hide on hover.
     const actions = element(head, "div", "orbit-board-row-actions orbit-ui-card-actions");
     this.mentionButton(actions, record, "panel-right-open", "Open details", "details", () => this.plugin.openTask(record.id));
-    if (!task) this.mentionButton(actions, record, "list-plus", "Convert to task", "promote", () => this.plugin.promote(record)).disabled = !snapshot.canWrite || conflicted(record);
-    if (!task) this.mentionButton(actions, record, "link", "Link to task", "link", () => this.plugin.linkMention(record)).disabled = !snapshot.canWrite || conflicted(record);
+    this.mentionButton(actions, record, "list-plus", "Convert to task", "promote", () => this.plugin.promote(record)).disabled = !snapshot.canWrite || conflicted(record);
+    this.mentionButton(actions, record, "link", "Link to task", "link", () => this.plugin.linkMention(record)).disabled = !snapshot.canWrite || conflicted(record);
     this.mentionButton(actions, record, "vote", "Propose decision", "propose", () => this.plugin.propose(record.id)).disabled = !snapshot.canWrite || conflicted(record);
     this.renderPeople(head, assigneesOf(record), snapshot, null, { limit: 3, placeholder: false });
     return element(head, "span", "orbit-board-mention-comment");
@@ -13333,7 +14924,7 @@ const mentionsPanel = {
     const line = element(row, "p", "orbit-board-row-error");
     element(line, "span").textContent = failure.text;
     if (!failure.shown) { line.setAttribute("role", "alert"); failure.shown = true; }
-    iconButton(this.plugin, line, "x", "Dismiss", () => { this.mentionErrors.delete(record.id); }).dataset.focusKey = `${record.id}-dismiss`;
+    iconButton(this.plugin, line, "x", "Dismiss", () => { this.mentionErrors.delete(record.id); this.renderData(); }).dataset.focusKey = `${record.id}-dismiss`;
   },
 
   // The row body opens the source at its line; Enter does the same, and Arrow keys move between rows.
@@ -13369,10 +14960,10 @@ const mentionsPanel = {
     return control;
   },
 
-  // Row actions report failures on the row itself, never in a corner toast.
+  // Row actions report failures on the row itself, never in a corner toast; the row redraws only when its error changed.
   async attemptMention(id, label, action) {
-    try { await action(); this.mentionErrors?.delete(id); }
-    catch (error) { (this.mentionErrors ||= new Map()).set(id, { text: t("{field}: {value}", { field: t(label), value: errorText(error) }) }); }
+    try { await action(); if (this.mentionErrors?.delete(id)) this.refreshSafely(true); }
+    catch (error) { (this.mentionErrors ||= new Map()).set(id, { text: t("{field}: {value}", { field: t(label), value: errorText(error) }) }); this.refreshSafely(true); }
   },
 
   // Long blocks clamp to a preview with a soft fade; the toggle appears only once the rendered content overflows
@@ -13425,17 +15016,15 @@ const {
   DRAG_TYPE, OTHER_ASSIGNEES, CORE_STATUSES, element, button, input, titleCase, conflicted, same, copy, taskTitle, richText,
   renderMarkdown, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, between, isOverdue, dueLabel, hierarchy,
   subtaskProgress, taskLocation, openTaskLocation, pickAssignees, iconLabel, chip, openMenu, selectionWithin, fieldValue, rank, nextRank,
+  MENTION_KINDS, descendantsOf, documentLinks, noteName, relationRefusal,
 } = __orbitUse("orbit-board/src/ui.js");
-const { TaskEditorModal, documentLinks, noteName } = __orbitUse("orbit-board/src/task-modals.js");
-const { pickTasks, taskItem } = __orbitUse("orbit-collab-core/pickers.js");
+const { TaskEditorModal } = __orbitUse("orbit-board/src/task-modals.js");
+const { pickTasks, taskItem, STATUS_TONES, PRIORITY_TONES } = __orbitUse("orbit-collab-core/pickers.js");
 const { warmRecord, linkedDecisions } = __orbitUse("orbit-board/src/decisions-panel.js");
 const { deletedDocument } = __orbitUse("orbit-collab-core/notifications.js");
 
 // Status lanes sit side by side from about 880px of leaf width; the lower bound avoids flipping at the scrollbar edge.
 const WIDE = 880, NARROW = 840, MAX_DEPTH = 3;
-const SECONDARY_STATUSES = ["backlog", "canceled"];
-const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "gray" };
-const STATUS_TONES = { backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "purple", done: "green", canceled: "gray" };
 // Clicks on these keep their own behavior and never open the source.
 const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
 
@@ -13444,19 +15033,23 @@ const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-
 const INTO = 0.5;
 // Inline todo lines take their parent from their list indentation in the note; a task patch cannot set it.
 const inlineTask = task => Boolean(task?.source && !task.source.managed && !task.source.documentTask);
-// A task's subtasks at any depth; dropping a task onto one of them would close a cycle.
-function descendantsOf(id, tasks) {
-  const found = new Set(), pending = [id];
-  while (pending.length) {
-    const parent = pending.pop();
-    for (const task of tasks) if (task.values.parentId === parent && task.id !== id && !found.has(task.id)) { found.add(task.id); pending.push(task.id); }
-  }
-  return found;
-}
 
 // Group membership as rendered: a member group lists every task that names the member; other groups compare one field.
 function inGroup(task, field, key) {
   return field === "assignee" && assigneesOf(task).length ? assigneesOf(task).includes(key) : (task.values[field] || "") === key;
+}
+// The patch that moves a card into the group `to`. Between member lanes only the two lanes' members change: the card
+// leaves the lane it came from (`from`; null when unknown) and joins `to`, and everyone else stays assigned. Unassigned
+// removes only `from`. A journal task holds one assignee.
+function groupPatch(task, field, from, to) {
+  if (field !== "assignee") return { [field]: to };
+  if (!task.source) return { assignee: to };
+  return { assignees: [...new Set([...assigneesOf(task).filter(login => from === null || login !== from), ...(to ? [to] : [])])] };
+}
+// The parent a card is drawn under in its group ("" at the top level): only a parent in the same group nests it.
+function drawnParent(record, ids) {
+  const parentId = record.values.parentId;
+  return parentId && parentId !== record.id && ids.has(parentId) ? parentId : "";
 }
 
 const tasksPanel = {
@@ -13494,7 +15087,7 @@ const tasksPanel = {
         frame = 0;
         const size = this.contentEl.clientWidth;
         if (size && (size >= (this.taskLayout.wide ? NARROW : WIDE)) !== this.taskLayout.wide && this.mode === "tasks" && !this.plugin.dragged) {
-          if (typeof this.refreshSafely === "function") this.refreshSafely(); else this.renderData();
+          if (typeof this.refreshSafely === "function") this.refreshSafely(true); else this.renderData();
         }
       });
     });
@@ -13504,6 +15097,7 @@ const tasksPanel = {
 
   renderTasks(tasks, snapshot) {
     this.syncTaskLayout();
+    if (this.layout === "whiteboard") { this.renderWhiteboard(tasks, snapshot); return; }
     const lanes = this.layout === "board", field = this.state.groupBy, byStatus = field === "status";
     this.board.classList.toggle("is-lanes", lanes); this.board.classList.toggle("is-scroll", !lanes); this.board.classList.toggle("is-list", !lanes);
     if (!lanes && !tasks.length) { element(this.board, "p", "orbit-ui-empty orbit-board-empty", "No tasks match these filters. Clear the search or choose All."); return; }
@@ -13517,21 +15111,30 @@ const tasksPanel = {
       if (!lanes && !groupTasks.length) { if (!other) empty.push([key, name]); continue; }
       if (lanes && other && !groupTasks.length) continue;
       const { container, body } = lanes ? this.renderLane(key, name, groupTasks.length, other, snapshot) : this.renderGroup(key, name, groupTasks.length, other, snapshot);
-      // Children render under a parent in the same group; a folded parent hides its subtree.
-      const ids = new Set(groupTasks.map(record => record.id)), childCount = new Map();
+      // Children render under a parent in the same group; a folded parent hides its subtree. Siblings (one drawn parent)
+      // are what Alt+Arrow reorders among.
+      const ids = new Set(groupTasks.map(record => record.id)), childCount = new Map(), siblings = new Map();
       for (const record of groupTasks) {
-        const parentId = record.values.parentId;
-        if (parentId && parentId !== record.id && ids.has(parentId)) childCount.set(parentId, (childCount.get(parentId) || 0) + 1);
+        const parentId = drawnParent(record, ids);
+        if (parentId) childCount.set(parentId, (childCount.get(parentId) || 0) + 1);
+        if (!siblings.has(parentId)) siblings.set(parentId, []);
+        siblings.get(parentId).push(record);
       }
+      const rows = [];
       let hiddenBelow = Infinity;
       for (const { record, depth } of hierarchy(groupTasks)) {
         if (depth > hiddenBelow) continue;
         hiddenBelow = Infinity;
-        const parentId = record.values.parentId;
-        const parentTask = depth === 0 && parentId && parentId !== record.id ? all.get(parentId) || null : null;
-        this.renderCard(body, record, groupTasks, key, snapshot, depth, { children: childCount.get(record.id) || 0, parentTask });
+        rows.push({ record, depth });
         if (childCount.get(record.id) && this.folded.get(`children:${record.id}`)) hiddenBelow = depth;
       }
+      // Cards draw a page at a time; a drop below the last drawn card lands before the first card not drawn yet.
+      const pager = this.pageRows(body, `tasks:${field}:${key}`, rows, ({ record, depth }) => {
+        const parentId = record.values.parentId;
+        const parentTask = depth === 0 && parentId && parentId !== record.id ? all.get(parentId) || null : null;
+        this.renderCard(body, record, siblings.get(drawnParent(record, ids)) || [], key, snapshot, depth, { children: childCount.get(record.id) || 0, parentTask });
+      }, row => row.record.id);
+      body.nextHidden = () => pager.next()?.record.id || null;
       if (!groupTasks.length) element(body, "div", "orbit-board-drop-zone", "Drop here");
       this.acceptDrops(container, body, key, other, snapshot);
     }
@@ -13606,6 +15209,7 @@ const tasksPanel = {
       if (!writable || !event.dataTransfer || event.target.closest?.("button, input, select, textarea, a, .orbit-discussion")) { event.preventDefault(); return; }
       this.plugin.dragged = task.id;
       this.plugin.dragHeads = [...task.heads];
+      this.plugin.dragLane = groupKey;
       event.dataTransfer.setData(DRAG_TYPE, task.id);
       event.dataTransfer.effectAllowed = "move";
       card.classList.add("is-dragging");
@@ -13613,6 +15217,7 @@ const tasksPanel = {
     card.addEventListener("dragend", () => {
       this.plugin.dragged = null;
       this.plugin.dragHeads = null;
+      this.plugin.dragLane = null;
       card.classList.remove("is-dragging");
       this.dropLine?.remove();
       this.clearDropInto();
@@ -13626,7 +15231,7 @@ const tasksPanel = {
       void this.runTask("Open source", () => this.openCard(task));
     });
     card.addEventListener("contextmenu", (event) => { event.preventDefault(); openMenu(this.plugin, this.taskMenu(task, snapshot), event, card, this); });
-    if (!["mention", "request"].includes(task.nativeKind)) {
+    if (!MENTION_KINDS.includes(task.nativeKind)) {
       const check = input(card, "checkbox", value.status === "done"); check.className = "orbit-board-check"; check.setAttribute("aria-label", t("Toggle {title}", { title: taskTitle(task) })); check.disabled = !writable;
       check.dataset.focusKey = `${task.id}-toggle`;
       check.addEventListener("change", () => {
@@ -13736,7 +15341,7 @@ const tasksPanel = {
       { title: "Edit task", icon: "pencil", disabled: !writable, action: () => this.openEditor(task) },
       { title: "Add subtask", icon: "list-plus", disabled: !writable, action: () => this.openEditor(null, { parentId: task.id, assignee: assigneesOf(task)[0] || "", assignees: assigneesOf(task) }) },
       // The keyboard way to what dropping a card on another card (or on a group's free space) does.
-      !["mention", "request"].includes(task.nativeKind) && { title: "Make subtask of…", icon: "list-tree", disabled: !writable || inlineTask(task), action: () => this.chooseParent(task) },
+      !MENTION_KINDS.includes(task.nativeKind) && { title: "Make subtask of…", icon: "list-tree", disabled: !writable || inlineTask(task), action: () => this.chooseParent(task) },
       value.parentId && { title: "Make top-level task", icon: "corner-left-up", disabled: !writable || inlineTask(task), action: () => this.unnestTask(task.id, task.heads) },
       ...decisions,
       !value.decisionId && { title: "Propose decision", icon: "vote", disabled: !writable, action: () => this.plugin.propose(task.id) },
@@ -13859,19 +15464,20 @@ const tasksPanel = {
       container.classList.remove("is-drop-target");
       this.dropLine?.remove();
       this.clearDropInto();
-      const id = this.plugin.dragged, expectedHeads = this.plugin.dragHeads;
+      const id = this.plugin.dragged, expectedHeads = this.plugin.dragHeads, from = this.plugin.dragLane ?? null;
       this.plugin.dragged = null;
       this.plugin.dragHeads = null;
+      this.plugin.dragLane = null;
       if (!id || event.dataTransfer?.getData(DRAG_TYPE) !== id) return;
       const { cards, index, into, free } = slot(event);
-      if (into) { void this.runTask("Make subtask", () => this.nestTask(id, into.dataset.taskId, expectedHeads, key)); return; }
-      void this.runTask("Move task", () => this.dropTask(id, key, cards[index]?.dataset.taskId || null, expectedHeads, free));
+      if (into) { void this.runTask("Make subtask", () => this.nestTask(id, into.dataset.taskId, expectedHeads, key, from)); return; }
+      void this.runTask("Move task", () => this.dropTask(id, key, cards[index]?.dataset.taskId || body?.nextHidden?.() || null, expectedHeads, free, from));
     });
   },
 
   // Within its own group a drop reorders (switching to Manual order first); into another group it changes the field.
   // `free`: the drop landed in the group's free space, where a subtask becomes a top-level task again.
-  dropTask(id, groupKey, beforeId, expectedHeads, free = false) {
+  dropTask(id, groupKey, beforeId, expectedHeads, free = false, from = null) {
     const task = this.plugin.snapshot().tasks.find(record => record.id === id);
     const unparent = free && Boolean(task?.values.parentId) && !inlineTask(task);
     if (task && inGroup(task, this.state.groupBy, groupKey)) {
@@ -13880,7 +15486,7 @@ const tasksPanel = {
       if (this.sortFor("tasks") !== "rank") this.useManualOrder("Switched to Manual order so cards can be dragged into place.");
       return this.move(id, groupKey, beforeId, expectedHeads, true);
     }
-    return this.move(id, groupKey, beforeId, expectedHeads, false, unparent ? { parentId: "" } : {});
+    return this.move(id, groupKey, beforeId, expectedHeads, false, unparent ? { parentId: "" } : {}, from);
   },
 
   // A drop on another card: the dragged task becomes its subtask, last among its subtasks (where ranks apply), and
@@ -13889,7 +15495,7 @@ const tasksPanel = {
   // the parent's own value. An empty assignee lane and the Other assignments group never change the assignees. Never
   // onto itself or one of its own subtasks, never onto a mention, and never for an inline todo line (its parent is its
   // list indentation).
-  async nestTask(id, parentId, expectedHeads, laneKey = null) {
+  async nestTask(id, parentId, expectedHeads, laneKey = null, from = null) {
     const api = await this.plugin.readyProvider(true), snapshot = this.plugin.snapshot();
     if (!snapshot.canWrite) throw new Error(snapshot.reason);
     const task = api.get("task", id), parent = api.get("task", parentId);
@@ -13897,12 +15503,12 @@ const tasksPanel = {
     if (!canEdit(task, api.getActor())) throw new Error("You do not have permission to edit this item.");
     if (!expectedHeads || !same(expectedHeads, task.heads)) throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
     if (inlineTask(task)) throw new Error("This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.");
-    if (!parent || conflicted(parent) || ["mention", "request"].includes(parent.nativeKind)) throw new Error("Only a formal task can hold subtasks.");
+    if (!parent || conflicted(parent) || MENTION_KINDS.includes(parent.nativeKind)) throw new Error("Only a formal task can hold subtasks.");
     if (parentId === id || descendantsOf(id, snapshot.tasks).has(parentId)) throw new Error("A task cannot become a subtask of itself or of one of its own subtasks.");
     const field = this.state.groupBy, lane = laneKey ?? (field === "assignee" ? assigneesOf(parent)[0] || "" : parent.values[field] || "");
     const follow = Boolean(field) && !inGroup(task, field, lane) && (field === "status" ? STATUSES.includes(lane) : field !== "assignee" || (Boolean(lane) && lane !== OTHER_ASSIGNEES));
     if (task.values.parentId === parentId && !follow) return;
-    const patch = { parentId, ...(follow ? { [field]: lane } : {}) };
+    const patch = { parentId, ...(follow ? groupPatch(task, field, from, lane) : {}) };
     if (!task.source || task.source.managed) {
       const siblings = snapshot.tasks.filter(record => record.id !== id && record.values.parentId === parentId && !conflicted(record));
       if (siblings.length && Math.max(...siblings.map(rank)) >= rank(task)) patch.rank = nextRank(siblings);
@@ -13929,10 +15535,10 @@ const tasksPanel = {
   },
 
   chooseParent(task) {
-    const snapshot = this.plugin.snapshot(), below = descendantsOf(task.id, snapshot.tasks);
-    const tasks = snapshot.tasks.filter(record => !["mention", "request"].includes(record.nativeKind) && !conflicted(record));
+    const snapshot = this.plugin.snapshot();
+    const tasks = snapshot.tasks.filter(record => !MENTION_KINDS.includes(record.nativeKind) && !conflicted(record));
     pickTasks(this.app, { tasks, exclude: [task.id], selected: task.values.parentId ? [task.values.parentId] : [], title: t("Make subtask of…"),
-      describe: record => below.has(record.id) ? { ...taskItem(record), disabled: true, hint: t("A task cannot become a subtask of itself or of one of its own subtasks.") } : taskItem(record),
+      describe: record => { const reason = relationRefusal(snapshot, "parent", record.id, task.id); return reason ? { ...taskItem(record), disabled: true, hint: reason } : taskItem(record); },
       onApply: id => { if (id) void this.runTask("Make subtask", () => this.nestTask(task.id, id, task.heads)); } });
   },
 
@@ -13946,8 +15552,10 @@ const tasksPanel = {
     this.plugin.notify();
   },
 
-  // `extra`: fields the drop also changes (parentId "" when a subtask lands in a group's free space).
-  async move(id, groupKey, beforeId, expectedHeads, rankOnly = false, extra = {}) {
+  // `extra`: fields the drop also changes (parentId "" when a subtask lands in a group's free space). `from`: the member
+  // lane the card was dragged from. The new rank sits between the task's drawn siblings around the drop position (the
+  // tasks drawn under the same parent), so a drop between nested cards never ranks it among unrelated tasks.
+  async move(id, groupKey, beforeId, expectedHeads, rankOnly = false, extra = {}, from = null) {
     if (groupKey === OTHER_ASSIGNEES) throw new Error("Other assignments is a display group, not a member. Choose a member or Unassigned.");
     const state = copy(this.state);
     const api = await this.plugin.readyProvider(true);
@@ -13961,12 +15569,17 @@ const tasksPanel = {
     const field = this.state.groupBy;
     if (field === "status" && !STATUSES.includes(groupKey)) throw new Error("Unknown status column.");
     if (rankOnly && !inGroup(task, field, groupKey)) throw new Error("The task changed columns. Reordering will not change its status or assignee.");
-    const patch = { ...(rankOnly || inGroup(task, field, groupKey) ? {} : { [field]: groupKey }), ...(task.values.parentId ? extra : {}) };
+    const patch = { ...(rankOnly || inGroup(task, field, groupKey) ? {} : groupPatch(task, field, from, groupKey)), ...(task.values.parentId ? extra : {}) };
     if (this.state.sortBy === "rank" && (!task.source || task.source.managed)) {
-      const tasks = this.visibleTasks(snapshot).filter((record) => record.id !== id && inGroup(record, field, groupKey));
-      const index = beforeId ? tasks.findIndex((record) => record.id === beforeId) : tasks.length;
+      const group = this.visibleTasks(snapshot).filter(record => inGroup(record, field, groupKey));
+      const ids = new Set(group.map(record => record.id));
+      const order = hierarchy(group).map(item => item.record).filter(record => record.id !== id);
+      const index = beforeId ? order.findIndex(record => record.id === beforeId) : order.length;
       if (index < 0) throw new Error("The target position changed or is filtered out. Retry the move.");
-      const value = between(tasks[index - 1], tasks[index]);
+      const level = patch.parentId === "" ? "" : drawnParent(task, ids);
+      const before = order.slice(0, index).filter(record => drawnParent(record, ids) === level).at(-1);
+      const after = order.slice(index).find(record => drawnParent(record, ids) === level);
+      const value = between(before, after);
       if (value !== task.values.rank) patch.rank = value;
     }
     if (Object.keys(patch).length) await api.mutate("task", id, patch, { expectedHeads });
@@ -13989,160 +15602,38 @@ const { dateField } = __orbitUse("orbit-collab-core/date-picker.js");
 const { createLiveEditor } = __orbitUse("orbit-collab-core/live-editor.js");
 const { flashElement } = __orbitUse("orbit-collab-core/reveal.js");
 const {
-  pickTasks, pickDecision, pickNotes, taskItem, statusChip, taskStatus, chipList, tokenField, comboField, frequencyField, formatFrequency,
+  pickTasks, pickDecision, pickNotes, taskItem, statusChip, chipList, tokenField, comboField, frequencyField, formatFrequency, PRIORITY_TONES,
 } = __orbitUse("orbit-collab-core/pickers.js");
-const { observedItem, stable, changedPair } = __orbitUse("orbit-collab-core/history-store.js");
 const { STATUSES, newId, safeNotePath } = __orbitUse("orbit-collab-core/core.js");
 const {
   VIEW_TYPE, TASK_FIELDS, PERMISSION_LABELS, DEFAULT_TASK, element, button, input, select, titleCase, conflicted, same, copy,
   short, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, firstRank,
   changedFields, assertUnchanged, renderConflicts, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
-  pickAssignees, commentsApi, commentsPlaceholder, relativeTime, dateTime, localDay, options, collator, followTasks,
-  sortableList, compareTasks, between, rank, adminState,
+  pickAssignees, commentsApi, commentsPlaceholder, localDay, options, collator, followTasks,
+  sortableList, compareTasks, between, rank, adminState, MENTION_KINDS, documentLinks, noteName, relatedTasks,
+  holdsRelated, draftTasks, relationRefusal, editRelation, addRelation, removeRelation, plainTitleOf,
 } = __orbitUse("orbit-board/src/ui.js");
 const { BoardModal, kitButton, kitField, chip } = __orbitUse("orbit-board/src/modals.js");
 const { breadcrumb, fileName } = __orbitUse("orbit-board/src/mentions-panel.js");
-const { deletedDocument, documentEvents, documentLifecycle } = __orbitUse("orbit-collab-core/notifications.js");
+const { deletedDocument } = __orbitUse("orbit-collab-core/notifications.js");
 const { coldRecord, retryCold, linkedDecisions, decisionState } = __orbitUse("orbit-board/src/decisions-panel.js");
+const { renderActivity } = __orbitUse("orbit-board/src/task-activity.js");
 
 // Data-format default from Identity's member folders; shown only as the save destination hint.
 const MEMBER_ROOT = "团队/成员与分工";   // Identity's default member root (its setting memberRoot)
 // Pickers list "no priority" first, then the most urgent.
 const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
-const STATUS_TONES = { backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "purple", done: "green", canceled: "gray", archived: "gray" };
-const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "blue" };
-// Audit actions worth showing in a task's history; intents and internal bookkeeping stay hidden. A reconcile is listed
-// because the device that wrote it leaves the task out of its next observation.
-const ACTIVITY = {
-  "create-task-completed": "Created the task", "accept-candidate-completed": "Accepted it as a task", "task-update-completed": "Updated the task",
-  "tasks-api-toggle-completed": "Changed completion", "source-edit-completed": "Edited the source text", "native-bases-reconcile-completed": "Changed completion",
-  "apply-decision-completed": "Applied a decision outcome", "pin-source-completed": "Pinned the source block",
-};
-// Observations are described from what changed for this task (observedChange); old records carry whole documents.
-const OBSERVATIONS = new Set(["source-observation", "initial-index"]);
-
-// Keys that both projections hold and that differ. A key only one side has is no change: builds before 2026-10-20
-// did not write every field yet.
-const differing = (a = {}, b = {}) => Object.keys(a).filter(key => key !== "values" && key !== "source" && a[key] !== undefined && b[key] !== undefined && stable(a[key]) !== stable(b[key]));
-// What one observation says about the task, or null when nothing worth recording changed for it: older builds
-// recorded every item of a document whenever line numbers or hashes moved. Rows are worded passively, because the
-// observer only saw the change. An item without a stable identity gets a new ID when edited, so its appearance or
-// removal is not shown (newer builds no longer record it).
-function observedChange(entry, id) {
-  const find = list => Array.isArray(list) ? list.find(item => item?.id === id) : undefined;
-  const full = [find(entry.before), find(entry.after)], [before, after] = full.map(observedItem);
-  if (!before && !after) return null;
-  // The key names the change itself (the fields that differ), so a whole record of builds before 0.1.0 and a field-only
-  // record of the same change by another observer show once.
-  const key = before && after ? stable(changedPair(before, after)) : stable([before, after]);
-  if ((!before || !after) && full.find(Boolean)?.source?.stable === false) return null;
-  if (!before) return { key, text: entry.action === "initial-index" ? "First recorded" : "Appeared in the source" };
-  if (!after) return { key, text: "Removed from the source" };
-  const item = differing(before, after), source = differing(before.source, after.source), changed = new Set(differing(before.values, after.values));
-  if (!item.length && !source.length && !changed.size) return null;
-  if (item.includes("assignees")) changed.add("assignee");
-  if (item.includes("parentId")) changed.add("parentId");
-  // A scanned item's note is its own path, so a move is not a new linked note.
-  const moved = source.includes("path");
-  if (moved && before.values?.note === before.source.path && after.values?.note === after.source.path) changed.delete("note");
-  const fields = TASK_FIELDS.filter(field => changed.has(field));
-  if (fields.length) return { key, fields };
-  if (moved) return { key, text: "Source moved to {name}", name: noteName(after.source.path) };
-  return { key, text: source.includes("text") ? "The source text changed" : "The source document changed" };
-}
-// Observed rows show an eye, not the observer's avatar: the observer's device only recorded the change.
-function observerMark(row, login, api) {
-  const mark = element(row, "span", "orbit-board-activity-icon"), label = api?.getMembers?.().find(member => member.id === login)?.label;
-  setIcon(mark, "eye"); mark.setAttribute("role", "img");
-  mark.setAttribute("aria-label", t("Recorded by {name}'s device; who made the change is unknown", { name: label && label !== login ? `${label} (@${login})` : `@${login}` }));
-}
-// Moves of the task's related documents and of its source note (another note than the task's own), from Identity's
-// moves (Git renames and this session's): the unified log shows them like changes, with who moved it and when. Only
-// moves after `since` (the task's first record) belong to it. Rows carry no notification; they are read here.
-function movedRows(api, record, since = "") {
-  const moves = api?.moves, rows = [], seen = new Set();
-  if (typeof moves?.history !== "function" || !record) return rows;
-  const name = (path, other) => noteName(path) !== noteName(other) ? noteName(path) : String(path).replace(/\.md$/i, "");
-  const add = (path, text) => {
-    if (typeof path !== "string" || !path || seen.has(path)) return;
-    seen.add(path);
-    let chain = [];
-    try { chain = moves.history(path) || []; } catch { chain = []; }
-    for (const move of chain) {
-      const at = new Date(move.at).toISOString();
-      if (since && at < since) continue;
-      rows.push({ at, actor: move.login || "", text, from: name(move.from, move.to), to: name(move.to, move.from), moved: true });
-    }
-  };
-  const links = documentLinks(record);
-  for (const path of links) add(path, "Related document “{from}” moved to “{to}”");
-  const note = record.values?.note;
-  if (note && note !== record.source?.path && !links.includes(note)) add(note, "Source note “{from}” moved to “{to}”");
-  return rows;
-}
-// Deletions and restores of the task's related documents and of its source note (another note than the task's own),
-// from Identity's document lifecycle (0.1.0), like movedRows; only those after `since` belong to the task.
-function lifecycleRows(app, record, since = "") {
-  const lifecycle = documentLifecycle(app), rows = [], seen = new Set();
-  if (!lifecycle || !record) return rows;
-  const add = (path, kind) => {
-    if (typeof path !== "string" || !path || seen.has(path)) return;
-    seen.add(path);
-    for (const entry of documentEvents(app, path, lifecycle)) {
-      if (!["deleted", "restored"].includes(entry.event)) continue;
-      const at = new Date(entry.at).toISOString();
-      if (since && at < since) continue;
-      const text = entry.event === "deleted" ? (kind === "source" ? "Source note “{from}” was deleted" : "Related document “{from}” was deleted")
-        : kind === "source" ? "Source note “{from}” was restored" : "Related document “{from}” was restored";
-      rows.push({ at, actor: entry.by || "", text, from: noteName(entry.path || path), lifecycle: true });
-    }
-  };
-  const links = documentLinks(record);
-  for (const path of links) add(path, "related");
-  const note = record.values?.note;
-  if (note && note !== record.source?.path && !links.includes(note)) add(note, "source");
-  return rows;
-}
-// Observation rows, newest first. One change seen by several members (equal projections, one after the other) shows
-// once, at the earliest time, with that observer; a member's first index only when nothing earlier is known.
-function observedRows(audit, id) {
-  const rows = [];
-  for (const entry of audit.filter(item => OBSERVATIONS.has(item.action)).sort((a, b) => a.at.localeCompare(b.at))) {
-    const change = observedChange(entry, id);
-    if (!change || rows.at(-1)?.key === change.key || (entry.action === "initial-index" && rows.length)) continue;
-    rows.push({ ...change, at: entry.at, actor: entry.observedBy || "", observed: true });
-  }
-  return rows.reverse();
-}
-
 // Fields a conversion (workspace.promote) may set; relations, permissions, related documents and rank start empty.
 const CONVERT_FIELDS = new Set(["title", "description", "status", "assignee", "priority", "due", "labels", "project", "cycle"]);
 // Inline todo lines keep their original Markdown: title, completion and people only.
 const INLINE_FIELDS = new Set(["title", "status", "assignee"]);
 const MAX_LINKS = 20;
-const NOT_TASKS = ["mention", "request"];
 const PROJECT_ROOT = "项目";   // the default of Board's setting projectRoot
 let panelSerial = 0;
 
 // New tasks are due one week from today unless the caller sets a date.
 function inWeek() { const date = new Date(); date.setDate(date.getDate() + 7); return localDay(date); }
 
-// Documents a task links. Member task notes keep a list (`links`); other tasks have their single linked note, if it is
-// not the task's own source.
-function documentLinks(record) {
-  if (record?.source?.personal) return [...(record.values.links || [])];
-  const note = record?.values?.note;
-  return note && note !== record.source?.path ? [note] : [];
-}
-const noteName = path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""));
-// A related document as a list row: file icon, name, its folder as the meta line; the name opens it. A deleted page
-// (Identity's document lifecycle) keeps its row, muted with a Deleted chip and nothing to open, so the link is not broken.
-function documentRow(path, open, gone = null) {
-  const folder = String(path).split("/").slice(0, -1).join("/");
-  if (gone) return { id: path, icon: "file-x", title: noteName(path), meta: folder ? friendly(folder) : "", chip: { text: t("Deleted"), tone: "gray" }, unavailable: true,
-    hint: t("{path} was deleted", { path: friendly(String(path).replace(/\.md$/i, "")) }) };
-  return { id: path, icon: "file-text", title: noteName(path), meta: folder ? friendly(folder) : "", hint: friendly(String(path).replace(/\.md$/i, "")), onOpen: open, openLabel: "Open linked note" };
-}
 // Task titles are Markdown; plain-text messages show them without emphasis markers or link syntax.
 const plainTitle = task => taskTitle(task).replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
   .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").trim();
@@ -14155,25 +15646,7 @@ function statusChoices({ inline = false, archivable = true, current = "" } = {})
   return ids.map(id => [id, titleCase(id)]);
 }
 // Tasks that pickers offer: never mentions or requests.
-const realTasks = snapshot => snapshot.tasks.filter(task => !NOT_TASKS.includes(task.nativeKind));
-// A task's subtasks at any depth; none of them can become its parent.
-function descendants(id, tasks) {
-  const found = new Set(), pending = [id];
-  while (pending.length) {
-    const parent = pending.pop();
-    for (const task of tasks) if (task.values.parentId === parent && !found.has(task.id) && task.id !== id) { found.add(task.id); pending.push(task.id); }
-  }
-  return found;
-}
-// Tasks that wait for `id`, directly or through others; one of them as a prerequisite of `id` would close a cycle.
-function dependents(id, tasks) {
-  const found = new Set(), pending = [id];
-  while (pending.length) {
-    const blocker = pending.pop();
-    for (const task of tasks) if ((task.values.blockedBy || []).includes(blocker) && !found.has(task.id) && task.id !== id) { found.add(task.id); pending.push(task.id); }
-  }
-  return found;
-}
+const realTasks = snapshot => snapshot.tasks.filter(task => !MENTION_KINDS.includes(task.nativeKind));
 // Labels and projects already in use, so pickers suggest them; projects also list the subfolders of the project root
 // (Board's setting projectRoot, 项目 by default).
 function usedLabels(snapshot) { return [...new Set(snapshot.tasks.filter(task => !conflicted(task)).flatMap(task => task.values.labels || []))].sort(); }
@@ -14273,6 +15746,10 @@ class TaskEditorModal extends BoardModal {
     // Related documents: a list in member task notes and new tasks; one note in journal tasks and older task notes; none
     // for document tasks, whose document is the task.
     if (field === "links") return !this.record || !this.record.source || (this.record.source.managed && !this.record.source.documentTask);
+    // Subtasks are chosen when a task is created (its details adopt more later); related tasks live in member task
+    // blocks and front-matter tasks.
+    if (field === "children") return !this.record;
+    if (field === "related") return !this.record || holdsRelated(this.record);
     return true;
   }
 
@@ -14303,6 +15780,11 @@ class TaskEditorModal extends BoardModal {
     this.archivedValue = Boolean(initial.archived);
     this.rankValue = initial.rank;
     this.links = record ? documentLinks(record) : [];
+    // Related tasks this task stores, and those stored on the other task (shown, removed from that task's details).
+    this.related = [...(record?.values.related || [])]; this.initialRelated = [...this.related];
+    this.incoming = record ? relatedTasks(snapshot, record).filter(id => !this.related.includes(id)) : [];
+    // Subtasks of a new task: existing tasks to adopt ({ id }) and new titles ({ title }).
+    this.children = [];
     this.initialLinks = [...this.links];
     this.blockedBy = [...(initial.blockedBy || [])];
     this.live = this.statusLine();
@@ -14403,6 +15885,24 @@ class TaskEditorModal extends BoardModal {
     }
     this.field("note", () => this.singleDoc && this.supports("links") ? this.links[0] || "" : initial.note || "", value => { if (this.singleDoc) { this.links = value ? [value] : []; this.renderDocs(); } });
     this.destination = element(form, "p", "orbit-board-destination");
+    // Relations: parent, subtasks, related tasks and prerequisites, in their own section (关系).
+    const relations = element(form, "section", "orbit-ui-section orbit-board-relations");
+    element(element(relations, "div", "orbit-ui-section-header"), "span", "orbit-ui-section-title", "Relations");
+    const relationGrid = element(relations, "div", "orbit-ui-form-grid orbit-board-editor-relations");
+    if (this.supports("parentId")) {
+      this.parentValue = initial.parentId || "";
+      this.wraps.parentId = kitBlock(relationGrid, "Parent task", wrap => { this.parentBox = wrap; });
+      this.renderParent();
+    }
+    this.field("parentId", () => this.supports("parentId") ? this.parentValue : initial.parentId || "", value => { this.parentValue = value || ""; this.renderParent(); });
+    if (this.supports("children")) { kitBlock(relationGrid, "Subtasks", wrap => { this.childrenBox = wrap; }, { wide: true }); this.renderChildren(); }
+    if (this.supports("related")) { kitBlock(relationGrid, "Related tasks", wrap => { this.relatedBox = wrap; }, { wide: true }); this.renderRelated(); }
+    if (this.supports("blockedBy")) {
+      this.wraps.blockedBy = kitBlock(relationGrid, "Blocked by", wrap => { this.blockedBox = wrap; }, { wide: true });
+      this.renderBlocked();
+    }
+    this.field("blockedBy", () => [...this.blockedBy], value => { this.blockedBy = [...(value || [])]; this.renderBlocked(); });
+    relations.hidden = !relationGrid.children.length;
     // Rarely used fields stay behind one disclosure; its summary names the ones already filled.
     const more = element(form, "details", "orbit-ui-section orbit-board-more");
     const moreSummary = element(more, "summary", "orbit-ui-section-header");
@@ -14429,23 +15929,12 @@ class TaskEditorModal extends BoardModal {
         this.field("cycle", () => cycle.value, value => { cycle.value = value ?? ""; }, cycle);
       });
     } else this.field("cycle", () => initial.cycle || "", () => {});
-    if (this.supports("parentId")) {
-      this.parentValue = initial.parentId || "";
-      this.wraps.parentId = kitBlock(grid, "Parent task", wrap => { this.parentBox = wrap; });
-      this.renderParent();
-    }
-    this.field("parentId", () => this.supports("parentId") ? this.parentValue : initial.parentId || "", value => { this.parentValue = value || ""; this.renderParent(); });
     if (this.supports("decisionId")) {
       this.decisionValue = initial.decisionId || "";
       this.wraps.decisionId = kitBlock(grid, "Linked decision", wrap => { this.decisionBox = wrap; });
       this.renderDecision();
     }
     this.field("decisionId", () => this.supports("decisionId") ? this.decisionValue : initial.decisionId || "", value => { this.decisionValue = value || ""; this.renderDecision(); });
-    if (this.supports("blockedBy")) {
-      this.wraps.blockedBy = kitBlock(grid, "Blocked by", wrap => { this.blockedBox = wrap; }, { wide: true });
-      this.renderBlocked();
-    }
-    this.field("blockedBy", () => [...this.blockedBy], value => { this.blockedBy = [...(value || [])]; this.renderBlocked(); });
     // Permissions are the owner's choice (and the team's admins'); other members never see a disabled control.
     const admin = adminState(this.app || this.plugin.app), owner = !record || record.values.owner === snapshot.actor;
     if (this.supports("permission") && (owner || admin.admin)) {
@@ -14457,7 +15946,7 @@ class TaskEditorModal extends BoardModal {
     } else this.field("permission", () => initial.permission || "team", () => {});
     this.field("rank", () => this.rankValue, value => { this.rankValue = value; });
     more.hidden = !grid.children.length;
-    const filled = ["labels", "project", "cycle", "parentId", "decisionId", "blockedBy"].filter(field => this.supports(field) && [].concat(initial[field] || []).length);
+    const filled = ["labels", "project", "cycle", "decisionId"].filter(field => this.supports(field) && [].concat(initial[field] || []).length);
     moreHint.textContent = filled.map(fieldLabel).join(t(", "));
     if (record?.source?.documentTask) element(form, "p", "orbit-ui-field-help orbit-board-editor-note", "Document tasks edit frontmatter only. Review status and original prose are preserved.");
     else if (this.inline) element(form, "p", "orbit-ui-field-help orbit-board-editor-note", "Inline tasks keep their original Markdown: title, completion and people change here; open the source for the rest.");
@@ -14514,7 +16003,7 @@ class TaskEditorModal extends BoardModal {
   lock() {
     for (const { el } of Object.values(this.fields)) if (el && "disabled" in el) el.disabled = true;
     this.locked = true;
-    for (const render of [this.renderDocs, this.renderParent, this.renderDecision, this.renderBlocked]) render.call(this);
+    for (const render of [this.renderDocs, this.renderParent, this.renderDecision, this.renderBlocked, this.renderRelated, this.renderChildren]) render.call(this);
   }
 
   renderDocs() {
@@ -14548,10 +16037,76 @@ class TaskEditorModal extends BoardModal {
     }
     if (this.locked) { if (!value) element(box, "span", "orbit-board-prop-empty", "None"); return; }
     kitButton(box, value ? "Change" : "Choose parent task", () => {
-      const tasks = realTasks(this.plugin.snapshot()), below = descendants(this.id, tasks);
-      pickTasks(this.app, { tasks: tasks.filter(task => !below.has(task.id)), exclude: [this.id], selected: value ? [value] : [], title: t("Choose parent task"),
+      pickTasks(this.app, { tasks: realTasks(this.plugin.snapshot()), exclude: [this.id], selected: value ? [value] : [], title: t("Choose parent task"),
+        describe: this.reasons("parent", task => [task.id, this.id]),
         onApply: id => { this.parentValue = id; this.touch("parentId"); this.renderParent(); this.updateDestination(); } });
     }, { icon: value ? "" : "list-tree", mods: ["quiet", "small"] });
+  }
+
+  // The task as the dialog would save it, for the relation checks: its parent, prerequisites, related tasks and the
+  // subtasks it would adopt.
+  draftRelations() {
+    const values = { parentId: this.parentValue ?? this.base.parentId ?? "", blockedBy: [...(this.blockedBy || [])], related: [...(this.related || [])] };
+    return draftTasks(this.plugin.snapshot().tasks, { id: this.id, values }, (this.children || []).filter(child => child.id).map(child => child.id));
+  }
+
+  // A picker's `describe`: a task it cannot take is listed, disabled, with the reason. `ends(task)` gives the edge's
+  // [from, to] for that task.
+  reasons(kind, ends) {
+    const snapshot = this.plugin.snapshot(), tasks = this.draftRelations();
+    return task => {
+      const [from, to] = ends(task), reason = relationRefusal(snapshot, kind, from, to, tasks);
+      return reason ? { ...taskRow(task), disabled: true, hint: reason } : taskRow(task);
+    };
+  }
+
+  // Subtasks of a new task: existing tasks it adopts and new titles, each a row with ×; a picker adds several existing
+  // tasks, the field below adds a new title with Enter.
+  renderChildren() {
+    const box = this.childrenBox;
+    if (!box) return;
+    for (const child of [...box.children]) if (!child.classList.contains("orbit-ui-field-label")) child.remove();
+    const snapshot = this.plugin.snapshot(), find = id => snapshot.tasks.find(task => task.id === id);
+    const rows = this.children.map((child, index) => child.id ? taskListRow(find(child.id), child.id, null)
+      : { id: `new:${index}`, icon: "plus-circle", title: child.title, meta: t("New subtask") });
+    sortableList(this.plugin, box, { rows, focusKey: "editor-child", removeLabel: "Remove subtask", empty: this.locked ? t("None") : "", run: (label, action, control) => this.attempt(label, action, control),
+      onRemove: this.locked ? null : id => { this.children = this.children.filter((child, index) => (child.id || `new:${index}`) !== id); this.renderChildren(); } });
+    if (this.locked) return;
+    const line = element(box, "div", "orbit-board-new-child");
+    const title = input(line, "text", ""); title.placeholder = t("New subtask title"); title.setAttribute("aria-label", t("New subtask title"));
+    const add = () => {
+      const text = title.value.trim();
+      if (!text) return;
+      this.children = [...this.children, { title: text.slice(0, 300) }]; this.renderChildren();
+      this.childrenBox.querySelector?.(".orbit-board-new-child input")?.focus?.();
+    };
+    title.addEventListener("keydown", event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); event.stopPropagation(); add(); } });
+    kitButton(line, "Add", add, { mods: ["quiet", "small"] });
+    kitButton(box, "Choose subtasks", () => {
+      const chosen = this.children.filter(child => child.id).map(child => child.id);
+      pickTasks(this.app, { tasks: realTasks(this.plugin.snapshot()), exclude: [this.id], multiple: true, selected: chosen, title: t("Choose subtasks"), applyLabel: t("Apply"),
+        describe: this.reasons("parent", task => [this.id, task.id]),
+        onApply: ids => { this.children = [...this.children.filter(child => !child.id || ids.includes(child.id)), ...ids.filter(id => !chosen.includes(id)).map(id => ({ id }))]; this.renderChildren(); } });
+    }, { icon: "plus", mods: ["quiet", "small", "flush"] }).dataset.focusKey = "editor-children-add";
+  }
+
+  // Related tasks: the ones this task stores (removable here) and the ones stored on the other task (removed from that
+  // task's details).
+  renderRelated() {
+    const box = this.relatedBox;
+    if (!box) return;
+    for (const child of [...box.children]) if (!child.classList.contains("orbit-ui-field-label")) child.remove();
+    const snapshot = this.plugin.snapshot(), find = id => snapshot.tasks.find(task => task.id === id);
+    const rows = [...this.related.map(id => taskListRow(find(id), id, null)),
+      ...this.incoming.filter(id => !this.related.includes(id)).map(id => ({ ...taskListRow(find(id), id, null), removable: false, hint: t("Stored on the other task: remove it there.") }))];
+    sortableList(this.plugin, box, { rows, focusKey: "editor-related", removeLabel: "Remove related task", empty: this.locked ? t("None") : "", run: (label, action, control) => this.attempt(label, action, control),
+      onRemove: this.locked ? null : id => { this.related = this.related.filter(item => item !== id); this.touch("related"); this.renderRelated(); } });
+    if (this.locked) return;
+    kitButton(box, "Add related tasks", () => {
+      pickTasks(this.app, { tasks: realTasks(this.plugin.snapshot()), exclude: [this.id, ...this.incoming], multiple: true, selected: this.related, title: t("Related tasks"), applyLabel: t("Apply"),
+        describe: this.reasons("related", task => [this.id, task.id]),
+        onApply: ids => { this.related = [...this.related.filter(id => ids.includes(id)), ...ids.filter(id => !this.related.includes(id))].slice(0, 100); this.touch("related"); this.renderRelated(); } });
+    }, { icon: "plus", mods: ["quiet", "small", "flush"] }).dataset.focusKey = "editor-related-add";
   }
 
   renderDecision() {
@@ -14583,9 +16138,8 @@ class TaskEditorModal extends BoardModal {
   }
 
   addPrerequisites() {
-    const tasks = realTasks(this.plugin.snapshot()), waiting = dependents(this.id, tasks);
-    pickTasks(this.app, { tasks, exclude: [this.id], multiple: true, selected: this.blockedBy, title: t("Blocked by"), applyLabel: t("Apply"),
-      describe: task => waiting.has(task.id) ? { ...taskRow(task), disabled: true, hint: t("Task dependencies would form a cycle.") } : taskRow(task),
+    pickTasks(this.app, { tasks: realTasks(this.plugin.snapshot()), exclude: [this.id], multiple: true, selected: this.blockedBy, title: t("Blocked by"), applyLabel: t("Apply"),
+      describe: this.reasons("blocks", task => [task.id, this.id]),
       onApply: ids => { this.blockedBy = [...this.blockedBy.filter(id => ids.includes(id)), ...ids.filter(id => !this.blockedBy.includes(id))]; this.touch("blockedBy"); this.renderBlocked(); } });
   }
 
@@ -14733,6 +16287,9 @@ class TaskEditorModal extends BoardModal {
     if ((!this.record || this.record.source) && !same(this.selectedAssignees, this.record?.assignees || [])) values.assignees = [...this.selectedAssignees];
     // Member task notes and new tasks keep their related documents as a list.
     if (this.supports("links") && (!this.record || this.record.source?.personal) && !same(this.links, this.initialLinks)) values.links = [...this.links];
+    // Relations that exist only from 0.1.0-dev.5 are sent only when set, so a new task saves on an older Identity too.
+    if (this.supports("related") && !same(this.related, this.initialRelated)) values.related = [...this.related];
+    if (this.supports("children") && this.children.length) values.children = this.children.map(child => child.id ? { id: child.id } : { title: child.title });
     if (!values.title) throw new Error("Enter a title.");
     if (!Number.isFinite(values.rank)) values.rank = this.record ? this.base.rank : firstRank(this.plugin.snapshot().tasks);
     if (values.note && !safeNotePath(values.note)) throw new Error("Use a safe vault-relative Markdown path.");
@@ -14756,12 +16313,17 @@ class TaskEditorModal extends BoardModal {
     const missingDecision = Boolean(this.decisionValue) && !snapshot.decisions.some(item => item.id === this.decisionValue);
     if (missingDecision !== Boolean(this.decisionMissing)) { this.decisionMissing = missingDecision; this.renderDecision(); }
     this.latest.hidden = !changed;
-    this.latestBody.replaceChildren();
-    if (current) for (const field of TASK_FIELDS) {
-      element(this.latestBody, "dt", "", fieldLabel(field));
-      element(this.latestBody, "dd", "").textContent = fieldValue(field, current.values[field], snapshot);
+    // The latest saved values are listed only while they differ from the inputs' base, and rebuilt only when they change.
+    const latestKey = changed ? JSON.stringify([current?.heads, current?.values]) : "";
+    if (latestKey !== this.latestKey) {
+      this.latestKey = latestKey;
+      this.latestBody.replaceChildren();
+      if (changed && current) for (const field of TASK_FIELDS) {
+        element(this.latestBody, "dt", "", fieldLabel(field));
+        element(this.latestBody, "dd", "").textContent = fieldValue(field, current.values[field], snapshot);
+      }
+      else if (changed) element(this.latestBody, "dd", "", "Task unavailable");
     }
-    else element(this.latestBody, "dd", "", "Task unavailable");
     this.reload.hidden = !changed;
     this.reload.disabled = !snapshot.available || this.saving;
     this.save.disabled = !snapshot.canWrite || (current && !canWriteTask(current, snapshot.actor, true)) || this.unsupported.length > 0 || this.saving || missing;
@@ -14793,8 +16355,18 @@ class TaskEditorModal extends BoardModal {
       if (this.record) for (const field of ["parentId", "permission", "archived"]) {
         if (!Object.hasOwn(this.base, field) && same(this.rawField(field), this.initialControls[field])) delete patch[field];
       }
-      if (Object.keys(patch).length) await api.mutate("task", this.id, patch, { resolve, ...(this.record ? { expectedHeads: this.record.heads } : {}) });
+      let result = null;
+      try { if (Object.keys(patch).length) result = await api.mutate("task", this.id, patch, { resolve, ...(this.record ? { expectedHeads: this.record.heads } : {}) }); }
+      catch (error) {
+        // An Identity build before 0.1.0-dev.5 knows neither field.
+        if ((patch.related || patch.children) && /Unsupported native task field/.test(String(error?.message || ""))) throw new Error(t("Update Orbit Identity to save related tasks and subtasks."));
+        throw error;
+      }
       this.plugin.notify();
+      // The task exists; subtasks that could not be attached are reported where the reader looks next.
+      const failed = Array.isArray(result?.children) ? result.children.filter(item => item && (item.error || item.ok === false)) : [];
+      if (failed.length) announce(this.plugin, t("Created the task. These subtasks could not be attached: {items}", {
+        items: failed.map(item => `${item.title || plainTitleOf(this.plugin.snapshot().tasks.find(task => task.id === item.id) || { values: {} })}${item.error ? ` (${errorText(new Error(item.error))})` : ""}`).join(t(", ")) }), "error");
       this.close();
     } finally {
       this.saving = false;
@@ -14831,6 +16403,7 @@ class TaskDetailModal extends BoardModal {
     this.documents = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-documents");
     this.subtasks = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-subtasks");
     this.prerequisites = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-prerequisites");
+    this.relatedSection = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-related");
     this.mentions = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-mentions");
     // The discussion stays inline in this dialog, open by default, never routed to another panel.
     const discussion = this.discussionSection = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-thread");
@@ -14849,6 +16422,8 @@ class TaskDetailModal extends BoardModal {
     this.footerStart = start; this.footerEnd = end;
     this.discussion = null; this.threadApi = undefined;
     this.mountDiscussion();
+    // Results of explicit actions (this.error) show at once; the dialog does not wait for a refresh.
+    this.showError = () => this.update();
     this.watch(() => this.update());
     this.update();
     if (this.focusCommentId) this.focusComment(this.focusCommentId);
@@ -14890,7 +16465,8 @@ class TaskDetailModal extends BoardModal {
     const cold = decisionId && !linked ? coldRecord(this.plugin, "decision", decisionId) : null;
     // Rebuild only when the task changed, so a refresh never closes an open select or replaces focus.
     const signature = JSON.stringify([record?.heads, record?.values, record?.assignees, record?.conflicts, record?.progress, record?.source?.path, snapshot.canWrite, snapshot.actor,
-      snapshot.tasks.filter(task => task.values.parentId === this.id || task.id === record?.values.parentId || (task.values.blockedBy || []).includes(this.id) || (record?.values.blockedBy || []).includes(task.id))
+      snapshot.tasks.filter(task => task.values.parentId === this.id || task.id === record?.values.parentId || (task.values.blockedBy || []).includes(this.id) || (record?.values.blockedBy || []).includes(task.id)
+        || (record && relatedTasks(snapshot, record).includes(task.id)))
         .map(task => [task.id, task.heads, task.values.status, task.values.archived]), snapshot.decisions.length, this.error,
       snapshot.tasks.find(task => task.values?.sourceId === this.id)?.id, linked?.heads, cold && [cold.loading, cold.error],
       // Linked mentions (this task's list) and, for a mention, the task that links it.
@@ -14903,13 +16479,13 @@ class TaskDetailModal extends BoardModal {
     // A saving control is disabled and loses focus; pendingFocus brings focus back to its replacement.
     const active = this.contentEl.ownerDocument?.activeElement, focusKey = this.contentEl.contains(active) ? active?.dataset?.focusKey : this.pendingFocus || null;
     this.pendingFocus = null;
-    for (const part of [this.chips, this.meta, this.summary, this.documents, this.subtasks, this.prerequisites, this.mentions, this.side, this.conflictsEl, this.footerStart, this.footerEnd]) part.replaceChildren();
+    for (const part of [this.chips, this.meta, this.summary, this.documents, this.subtasks, this.prerequisites, this.relatedSection, this.mentions, this.side, this.conflictsEl, this.footerStart, this.footerEnd]) part.replaceChildren();
     if (this.summaryOwner) this.renderOwner.removeChild(this.summaryOwner);
     this.summaryOwner = new Component(); this.renderOwner.addChild(this.summaryOwner);
     this.activityLoaded = false;
     if (this.history.open) void this.loadActivity();
-    if (!record) { this.documents.hidden = this.subtasks.hidden = this.prerequisites.hidden = this.mentions.hidden = this.history.hidden = true; return; }
-    const value = record.values, native = ["mention", "request"].includes(record.nativeKind);
+    if (!record) { this.documents.hidden = this.subtasks.hidden = this.prerequisites.hidden = this.relatedSection.hidden = this.mentions.hidden = this.history.hidden = true; return; }
+    const value = record.values, native = MENTION_KINDS.includes(record.nativeKind);
     const writable = snapshot.canWrite && !conflicted(record) && canWriteTask(record, snapshot.actor);
     this.heading.replaceChildren();
     renderMarkdown(this.app, this.heading, richText(record), record.source?.path || value.note, this.summaryOwner);
@@ -14918,6 +16494,7 @@ class TaskDetailModal extends BoardModal {
     this.renderDocuments(record, snapshot, writable, native);
     this.renderSubtasks(record, snapshot, writable, native);
     this.renderPrerequisites(record, snapshot, writable, native);
+    this.renderRelated(record, snapshot, writable, native);
     this.renderLinkedMentions(record, snapshot, writable, native);
     this.renderProperties(record, snapshot, writable, native);
     this.renderFooter(record, snapshot, writable, native);
@@ -15025,6 +16602,13 @@ class TaskDetailModal extends BoardModal {
     if (progress.total) element(header, "span", "orbit-ui-count", `${progress.done}/${progress.total}`);
     element(header, "span", "orbit-ui-spacer");
     if (writable) kitButton(header, "Add subtask", () => new TaskEditorModal(this.plugin, null, { parentId: record.id, assignee: assigneesOf(record)[0] || "", assignees: assigneesOf(record) }).open(), { icon: "plus", mods: ["quiet", "small"] });
+    // Existing tasks become subtasks too; each is written with its own revision, and one that cannot is named.
+    if (snapshot.canWrite && !native && !conflicted(record)) {
+      const adopt = kitButton(header, "Add existing tasks", () => pickTasks(this.app, { tasks: realTasks(this.plugin.snapshot()), exclude: [record.id, ...children.map(task => task.id)], multiple: true,
+        title: t("Choose subtasks"), applyLabel: t("Apply"), describe: this.reasons("parent", task => [record.id, task.id]),
+        onApply: ids => { this.pendingFocus = "subtasks-adopt"; void this.attempt("Add existing tasks", () => this.adopt(record.id, ids), adopt); } }), { icon: "list-tree", mods: ["quiet", "small"] });
+      adopt.dataset.focusKey = "subtasks-adopt";
+    }
     const editable = task => snapshot.canWrite && !conflicted(task) && canWriteTask(task, snapshot.actor);
     const inline = task => Boolean(task.source && !task.source.managed && !task.source.documentTask);
     const rows = children.map(task => ({
@@ -15037,13 +16621,52 @@ class TaskDetailModal extends BoardModal {
         else await api.mutate("task", task.id, { status: task.values.status === "done" ? "todo" : "done" }, { expectedHeads: task.heads });
       } },
       onOpen: async () => { await this.plugin.openTask(task.id); this.close(); }, hint: t("Open details"),
-      chip: conflicted(task) ? { text: t("Conflict"), tone: "red" } : { text: t(titleCase(task.values.status)), tone: STATUS_TONES[task.values.status] || "gray" },
+      chip: conflicted(task) ? { text: t("Conflict"), tone: "red" } : statusChip(task),
       people: assigneesOf(task), sortable: editable(task) && !inline(task), removable: editable(task) && !inline(task),
     }));
     sortableList(this.plugin, this.subtasks, { rows, focusKey: "subtask", empty: t("No subtasks yet."), removeLabel: "Remove from parent",
       run: (label, action, control) => this.attempt(label, action, control),
       onMove: writable || children.some(editable) ? (order, id) => this.rankSubtask(children, order, id) : null,
       onRemove: id => this.detachSubtask(children.find(task => task.id === id)) });
+  }
+
+  // A picker's `describe` for this task's relations: a task that cannot take the edge is disabled with the reason.
+  reasons(kind, ends) {
+    const snapshot = this.plugin.snapshot();
+    return task => { const [from, to] = ends(task), reason = relationRefusal(snapshot, kind, from, to); return reason ? { ...taskRow(task), disabled: true, hint: reason } : taskRow(task); };
+  }
+
+  // Adopts existing tasks as subtasks, one write each; the ones that failed are named together.
+  async adopt(parentId, ids) {
+    const failed = [];
+    for (const id of ids) {
+      try { await addRelation(this.plugin, "parent", parentId, id); }
+      catch (error) { failed.push(`${plainTitleOf(this.plugin.snapshot().tasks.find(task => task.id === id) || { values: {} })}: ${errorText(error)}`); }
+    }
+    if (failed.length) throw new Error(t("These tasks could not become subtasks: {items}", { items: failed.join(t(", ")) }));
+  }
+
+  // Related tasks, both directions, as list rows; × removes the edge from the task that stores it (refused, with that
+  // task named, when the reader may not edit it). One button adds several.
+  renderRelated(record, snapshot, writable, native) {
+    const section = this.relatedSection, ids = relatedTasks(snapshot, record), editable = writable && !native;
+    section.hidden = native || (!ids.length && !(editable && holdsRelated(record)));
+    if (section.hidden) return;
+    const header = element(section, "div", "orbit-board-section-header");
+    element(header, "h3", "orbit-ui-modal-section-title", "Related tasks");
+    if (ids.length) element(header, "span", "orbit-ui-count", ids.length);
+    element(header, "span", "orbit-ui-spacer");
+    if (editable) {
+      const add = kitButton(header, "Add related tasks", () => pickTasks(this.app, { tasks: realTasks(this.plugin.snapshot()), exclude: [record.id, ...ids], multiple: true, title: t("Related tasks"), applyLabel: t("Apply"),
+        describe: this.reasons("related", task => [record.id, task.id]),
+        onApply: chosen => { this.pendingFocus = "related-add"; void this.attempt("Add related tasks", async () => { for (const id of chosen) await addRelation(this.plugin, "related", record.id, id); }, add); } }), { icon: "plus", mods: ["quiet", "small"] });
+      add.dataset.focusKey = "related-add";
+    }
+    const find = id => snapshot.tasks.find(task => task.id === id);
+    const open = id => async () => { await this.plugin.openTask(id); this.close(); };
+    sortableList(this.plugin, section, { rows: ids.map(id => taskListRow(find(id), id, find(id) ? open(id) : null)), focusKey: "related", empty: t("None"), removeLabel: "Remove related task",
+      run: (label, action, control) => this.attempt(label, action, control),
+      onRemove: editable ? id => { this.pendingFocus = "related-add"; return removeRelation(this.plugin, "related", record.id, id); } : null });
   }
 
   // Stores a subtask's place among its siblings: a rank between its new neighbours. When they have no room between them
@@ -15133,9 +16756,9 @@ class TaskDetailModal extends BoardModal {
   }
 
   addPrerequisites(record, snapshot) {
-    const tasks = realTasks(snapshot), waiting = dependents(record.id, tasks), current = record.values.blockedBy || [];
-    pickTasks(this.app, { tasks, exclude: [record.id], multiple: true, selected: current, title: t("Blocked by"), applyLabel: t("Apply"),
-      describe: task => waiting.has(task.id) ? { ...taskRow(task), disabled: true, hint: t("Task dependencies would form a cycle.") } : taskRow(task),
+    const current = record.values.blockedBy || [];
+    pickTasks(this.app, { tasks: realTasks(snapshot), exclude: [record.id], multiple: true, selected: current, title: t("Blocked by"), applyLabel: t("Apply"),
+      describe: this.reasons("blocks", task => [task.id, record.id]),
       onApply: ids => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", [...current.filter(id => ids.includes(id)), ...ids.filter(id => !current.includes(id))], null, record); } });
   }
 
@@ -15222,8 +16845,8 @@ class TaskDetailModal extends BoardModal {
       }
       if (!editable) return;
       const choose = kitButton(cell, value.parentId ? "Change" : "Choose parent task", () => {
-        const tasks = realTasks(this.plugin.snapshot()), below = descendants(record.id, tasks);
-        pickTasks(this.app, { tasks: tasks.filter(task => !below.has(task.id)), exclude: [record.id], selected: value.parentId ? [value.parentId] : [], title: t("Choose parent task"),
+        pickTasks(this.app, { tasks: realTasks(this.plugin.snapshot()), exclude: [record.id], selected: value.parentId ? [value.parentId] : [], title: t("Choose parent task"),
+          describe: this.reasons("parent", task => [task.id, record.id]),
           onApply: id => { this.pendingFocus = "prop-parent"; this.saveField("parentId", id, null, record); } });
       }, { icon: value.parentId ? "" : "list-tree", mods: ["quiet", "small", ...(value.parentId ? [] : ["flush"])] });
       choose.dataset.focusKey = "prop-parent";
@@ -15327,52 +16950,26 @@ class TaskDetailModal extends BoardModal {
     if (label) { label.textContent = t("Copied"); setTimeout(() => { label.textContent = t("Copy link"); }, 1600); }
   }
 
-  // Read lazily when History opens: Board audit entries for document tasks, journal events otherwise.
+  // Read lazily when History opens. Each load has a generation: only the newest one of an open dialog draws.
   async loadActivity() {
     if (this.activityLoaded) return;
     this.activityLoaded = true;
-    const list = this.activityEl, api = this.plugin.provider(), record = api?.get?.("task", this.id);
-    list.replaceChildren();
-    let entries = [];
-    try {
-      // Old observations carry whole documents and mostly drop out, so read further back than the 40 rows shown.
-      const audit = typeof api?.workspace?.history === "function" ? await api.workspace.history(this.id, 200) : [];
-      const intents = new Map(audit.map(entry => [entry.id, entry]));
-      entries = [...audit.filter(entry => ACTIVITY[entry.action]).map(entry => ({ at: entry.at, actor: entry.actor || entry.observedBy || "", text: ACTIVITY[entry.action],
-        fields: Object.keys(intents.get(entry.intent)?.patch || {}) })), ...observedRows(audit, this.id)].sort((a, b) => b.at.localeCompare(a.at));
-      // An admin's change in the owner's name names the admin (`by`, from the journal's admin receipts), as a marked
-      // 0.0.9 event does with its actor; both carry the Admin chip.
-      if (!entries.length) entries = (record?.history || []).map((event, index) => ({ at: event.at, actor: event.by || event.actor, admin: Boolean(event.by) || event.admin === true,
-        text: index ? "Updated the task" : "Created the task", fields: index ? Object.keys(event.patch || {}) : [] })).reverse();
-      const shown = followTasks(api, [record].filter(Boolean))[0], times = [...audit.map(entry => entry.at), ...(record?.history || []).map(event => event.at)].filter(at => typeof at === "string").sort();
-      entries = [...entries, ...movedRows(api, shown, times[0] || ""), ...lifecycleRows(this.app, shown, times[0] || "")].sort((a, b) => b.at.localeCompare(a.at));
-    } catch (error) {
-      element(list, "p", "orbit-ui-field-help").textContent = errorText(error);
-      return;
-    }
-    if (this.disposed || list !== this.activityEl) return;
-    if (!entries.length) { element(list, "p", "orbit-board-dialog-empty", "No recorded activity yet."); return; }
-    for (const entry of entries.slice(0, 40)) {
-      const row = element(list, "div", `orbit-board-activity-row${entry.observed ? " is-observed" : ""}`);
-      if (entry.observed) observerMark(row, entry.actor, api);
-      else if (entry.actor) api?.renderPerson?.(row, entry.actor);
-      if (entry.admin) element(row, "span", "orbit-ui-chip orbit-board-activity-admin", "Admin").dataset.tone = "purple";
-      const text = element(row, "span", "orbit-board-activity-text");
-      const known = [...new Set((entry.fields || []).filter(field => TASK_FIELDS.includes(field) || field === "assignees").map(field => field === "assignees" ? "assignee" : field))];
-      text.textContent = known.length ? t(entry.observed ? "{fields} changed" : "Changed {fields}", { fields: known.map(fieldLabel).join(t(", ")) }) : t(entry.text, { name: entry.name, from: entry.from, to: entry.to });
-      const time = element(row, "time", "orbit-board-activity-time");
-      time.textContent = relativeTime(entry.at); time.title = dateTime(entry.at);
-    }
+    const generation = this.activityGeneration = (this.activityGeneration || 0) + 1, list = this.activityEl;
+    await renderActivity(this.plugin, this.app, this.id, list, () => !this.disposed && generation === this.activityGeneration && list === this.activityEl);
   }
 }
 
-// After a conversion: a short success line with an "Open details" action on the visible Board; a notice otherwise.
-function announceCreated(plugin, task) {
-  const title = plainTitle(task), text = t("Created task “{title}”", { title: title.length > 40 ? `${title.slice(0, 39)}…` : title });
+// A message for after a dialog closed: the status line of the visible Board, else a notice.
+function announce(plugin, text, tone = "success", action = null) {
   const shown = view => { const root = view?.contentEl; return Boolean(root?.isConnected && (typeof root.isShown === "function" ? root.isShown() : root.offsetParent !== null)); };
   const view = (plugin.app.workspace?.getLeavesOfType?.(VIEW_TYPE) || []).map(leaf => leaf.view).find(item => typeof item?.showStatus === "function" && shown(item));
   if (!view) { new Notice(text); return; }
-  view.showStatus(text, "success", { label: t("Open details"), run: () => plugin.openTask(task.id) });
+  view.showStatus(text, tone, action);
+}
+// After a conversion: a short success line with an "Open details" action on the visible Board; a notice otherwise.
+function announceCreated(plugin, task) {
+  const title = plainTitle(task);
+  announce(plugin, t("Created task “{title}”", { title: title.length > 40 ? `${title.slice(0, 39)}…` : title }), "success", { label: t("Open details"), run: () => plugin.openTask(task.id) });
 }
 
 // Converting a mention or decision request: the task editor in "Convert to task" mode, prefilled from the record (title,
@@ -15389,12 +16986,179 @@ function openConvertTask(plugin, record) {
 module.exports = { TaskEditorModal, TaskDetailModal, openConvertTask, documentLinks, noteName };
 
 },
+"orbit-board/src/task-activity.js": (module, exports) => {
+"use strict";
+
+// A task's History section (task details): audit actions, observed changes, moves and deletions of its documents, as one
+// list of rows, newest first. Read when History opens, never on a refresh.
+const { setIcon } = require("obsidian");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { observedItem, stable, changedPair } = __orbitUse("orbit-collab-core/history-store.js");
+const { documentEvents, documentLifecycle } = __orbitUse("orbit-collab-core/notifications.js");
+const { TASK_FIELDS, element, errorText, relativeTime, dateTime, fieldLabel, followTasks, documentLinks, noteName } = __orbitUse("orbit-board/src/ui.js");
+
+// Audit actions worth showing in a task's history; intents and internal bookkeeping stay hidden. A reconcile is listed
+// because the device that wrote it leaves the task out of its next observation.
+const ACTIVITY = {
+  "create-task-completed": "Created the task", "accept-candidate-completed": "Accepted it as a task", "task-update-completed": "Updated the task",
+  "tasks-api-toggle-completed": "Changed completion", "source-edit-completed": "Edited the source text", "native-bases-reconcile-completed": "Changed completion",
+  "apply-decision-completed": "Applied a decision outcome", "pin-source-completed": "Pinned the source block",
+  // Closed tasks rolled into a quarterly page of the member's folder (`to`), and a reopened one moved back (0.1.0-dev.5).
+  "tasks-rolled": "Moved to {name}", "tasks-returned": "Moved back to the task list",
+};
+// Observations are described from what changed for this task (observedChange); old records carry whole documents.
+const OBSERVATIONS = new Set(["source-observation", "initial-index"]);
+const ROWS = 40;
+
+// Keys that both projections hold and that differ. A key only one side has is no change: builds before 2026-10-20
+// did not write every field yet.
+const differing = (a = {}, b = {}) => Object.keys(a).filter(key => key !== "values" && key !== "source" && a[key] !== undefined && b[key] !== undefined && stable(a[key]) !== stable(b[key]));
+// What one observation says about the task, or null when nothing worth recording changed for it: older builds
+// recorded every item of a document whenever line numbers or hashes moved. Rows are worded passively, because the
+// observer only saw the change. An item without a stable identity gets a new ID when edited, so its appearance or
+// removal is not shown (newer builds no longer record it).
+function observedChange(entry, id) {
+  const find = list => Array.isArray(list) ? list.find(item => item?.id === id) : undefined;
+  const full = [find(entry.before), find(entry.after)], [before, after] = full.map(observedItem);
+  if (!before && !after) return null;
+  // The key names the change itself (the fields that differ), so a whole record of builds before 0.1.0 and a field-only
+  // record of the same change by another observer show once.
+  const key = before && after ? stable(changedPair(before, after)) : stable([before, after]);
+  if ((!before || !after) && full.find(Boolean)?.source?.stable === false) return null;
+  if (!before) return { key, text: entry.action === "initial-index" ? "First recorded" : "Appeared in the source" };
+  if (!after) return { key, text: "Removed from the source" };
+  const item = differing(before, after), source = differing(before.source, after.source), changed = new Set(differing(before.values, after.values));
+  if (!item.length && !source.length && !changed.size) return null;
+  if (item.includes("assignees")) changed.add("assignee");
+  if (item.includes("parentId")) changed.add("parentId");
+  // A scanned item's note is its own path, so a move is not a new linked note.
+  const moved = source.includes("path");
+  if (moved && before.values?.note === before.source.path && after.values?.note === after.source.path) changed.delete("note");
+  const fields = TASK_FIELDS.filter(field => changed.has(field));
+  if (fields.length) return { key, fields };
+  if (moved) return { key, text: "Source moved to {name}", name: noteName(after.source.path) };
+  return { key, text: source.includes("text") ? "The source text changed" : "The source document changed" };
+}
+// Observed rows show an eye, not the observer's avatar: the observer's device only recorded the change.
+function observerMark(row, login, api) {
+  const mark = element(row, "span", "orbit-board-activity-icon"), label = api?.getMembers?.().find(member => member.id === login)?.label;
+  setIcon(mark, "eye"); mark.setAttribute("role", "img");
+  mark.setAttribute("aria-label", t("Recorded by {name}'s device; who made the change is unknown", { name: label && label !== login ? `${label} (@${login})` : `@${login}` }));
+}
+// Moves of the task's related documents and of its source note (another note than the task's own), from Identity's
+// moves (Git renames and this session's): the unified log shows them like changes, with who moved it and when. Only
+// moves after `since` (the task's first record) belong to it. Rows carry no notification; they are read here.
+function movedRows(api, record, since = "") {
+  const moves = api?.moves, rows = [], seen = new Set();
+  if (typeof moves?.history !== "function" || !record) return rows;
+  const name = (path, other) => noteName(path) !== noteName(other) ? noteName(path) : String(path).replace(/\.md$/i, "");
+  const add = (path, text) => {
+    if (typeof path !== "string" || !path || seen.has(path)) return;
+    seen.add(path);
+    let chain = [];
+    try { chain = moves.history(path) || []; } catch { chain = []; }
+    for (const move of chain) {
+      const at = new Date(move.at).toISOString();
+      if (since && at < since) continue;
+      rows.push({ at, actor: move.login || "", text, from: name(move.from, move.to), to: name(move.to, move.from), moved: true });
+    }
+  };
+  const links = documentLinks(record);
+  for (const path of links) add(path, "Related document “{from}” moved to “{to}”");
+  const note = record.values?.note;
+  if (note && note !== record.source?.path && !links.includes(note)) add(note, "Source note “{from}” moved to “{to}”");
+  return rows;
+}
+// Deletions and restores of the task's related documents and of its source note (another note than the task's own),
+// from Identity's document lifecycle (0.1.0), like movedRows; only those after `since` belong to the task.
+function lifecycleRows(app, record, since = "") {
+  const lifecycle = documentLifecycle(app), rows = [], seen = new Set();
+  if (!lifecycle || !record) return rows;
+  const add = (path, kind) => {
+    if (typeof path !== "string" || !path || seen.has(path)) return;
+    seen.add(path);
+    for (const entry of documentEvents(app, path, lifecycle)) {
+      if (!["deleted", "restored"].includes(entry.event)) continue;
+      const at = new Date(entry.at).toISOString();
+      if (since && at < since) continue;
+      const text = entry.event === "deleted" ? (kind === "source" ? "Source note “{from}” was deleted" : "Related document “{from}” was deleted")
+        : kind === "source" ? "Source note “{from}” was restored" : "Related document “{from}” was restored";
+      rows.push({ at, actor: entry.by || "", text, from: noteName(entry.path || path), lifecycle: true });
+    }
+  };
+  const links = documentLinks(record);
+  for (const path of links) add(path, "related");
+  const note = record.values?.note;
+  if (note && note !== record.source?.path && !links.includes(note)) add(note, "source");
+  return rows;
+}
+// Observation rows, newest first. One change seen by several members (equal projections, one after the other) shows
+// once, at the earliest time, with that observer; a member's first index only when nothing earlier is known.
+function observedRows(audit, id) {
+  const rows = [];
+  for (const entry of audit.filter(item => OBSERVATIONS.has(item.action)).sort((a, b) => a.at.localeCompare(b.at))) {
+    const change = observedChange(entry, id);
+    if (!change || rows.at(-1)?.key === change.key || (entry.action === "initial-index" && rows.length)) continue;
+    rows.push({ ...change, at: entry.at, actor: entry.observedBy || "", observed: true });
+  }
+  return rows.reverse();
+}
+
+// Every row of a task's history: Board audit entries for scanned tasks, journal events otherwise, plus moves and
+// deletions of its documents.
+async function activityEntries(plugin, app, id) {
+  const api = plugin.provider(), record = api?.get?.("task", id);
+  // Old observations carry whole documents and mostly drop out, so read further back than the rows shown.
+  const audit = typeof api?.workspace?.history === "function" ? await api.workspace.history(id, 200) : [];
+  const intents = new Map(audit.map(entry => [entry.id, entry]));
+  let entries = [...audit.filter(entry => ACTIVITY[entry.action]).map(entry => ({ at: entry.at, actor: entry.actor || entry.observedBy || "", text: ACTIVITY[entry.action],
+    fields: Object.keys(intents.get(entry.intent)?.patch || {}), name: typeof entry.to === "string" ? noteName(entry.to) : "" })), ...observedRows(audit, id)].sort((a, b) => b.at.localeCompare(a.at));
+  // An admin's change in the owner's name names the admin (`by`, from the journal's admin receipts), as a marked
+  // 0.0.9 event does with its actor; both carry the Admin chip.
+  if (!entries.length) entries = (record?.history || []).map((event, index) => ({ at: event.at, actor: event.by || event.actor, admin: Boolean(event.by) || event.admin === true,
+    text: index ? "Updated the task" : "Created the task", fields: index ? Object.keys(event.patch || {}) : [] })).reverse();
+  const shown = followTasks(api, [record].filter(Boolean))[0], times = [...audit.map(entry => entry.at), ...(record?.history || []).map(event => event.at)].filter(at => typeof at === "string").sort();
+  return [...entries, ...movedRows(api, shown, times[0] || ""), ...lifecycleRows(app, shown, times[0] || "")].sort((a, b) => b.at.localeCompare(a.at));
+}
+
+// Fills `list` with the task's history. `current()` says whether this load is still the one the dialog wants: a load
+// that a newer one replaced, or that finishes after the dialog closed, draws nothing, so rows never appear twice.
+async function renderActivity(plugin, app, id, list, current) {
+  let entries;
+  try { entries = await activityEntries(plugin, app, id); }
+  catch (error) {
+    if (!current()) return;
+    list.replaceChildren();
+    element(list, "p", "orbit-ui-field-help").textContent = errorText(error);
+    return;
+  }
+  if (!current()) return;
+  list.replaceChildren();
+  if (!entries.length) { element(list, "p", "orbit-board-dialog-empty", "No recorded activity yet."); return; }
+  const api = plugin.provider();
+  for (const entry of entries.slice(0, ROWS)) {
+    const row = element(list, "div", `orbit-board-activity-row${entry.observed ? " is-observed" : ""}`);
+    if (entry.observed) observerMark(row, entry.actor, api);
+    else if (entry.actor) api?.renderPerson?.(row, entry.actor);
+    if (entry.admin) element(row, "span", "orbit-ui-chip orbit-board-activity-admin", "Admin").dataset.tone = "purple";
+    const text = element(row, "span", "orbit-board-activity-text");
+    const known = [...new Set((entry.fields || []).filter(field => TASK_FIELDS.includes(field) || field === "assignees").map(field => field === "assignees" ? "assignee" : field))];
+    text.textContent = known.length ? t(entry.observed ? "{fields} changed" : "Changed {fields}", { fields: known.map(fieldLabel).join(t(", ")) }) : t(entry.text, { name: entry.name, from: entry.from, to: entry.to });
+    const time = element(row, "time", "orbit-board-activity-time");
+    time.textContent = relativeTime(entry.at); time.title = dateTime(entry.at);
+  }
+}
+
+module.exports = { renderActivity, observedChange, observedRows, movedRows, lifecycleRows };
+
+},
 "orbit-collab-core/history-store.js": (module, exports) => {
 "use strict";
 // Observation history in the store's history place (store-layout.js; by month in layout 2): the part of an index item worth recording, which devices record
 // a change, and an indexed reader over loose records and immutable packs. A record keeps the shape
 // {schema: 1, id, observedBy, at, action, actor, before, after, note}. Builds before 2026-10-21 list only
 // history/*.json, so packs stay invisible to them and leave them fewer, recent files.
+const { createHash } = require("node:crypto");
 const { newId, validLogin, gitIgnores } = __orbitUse("orbit-collab-core/core.js");
 const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
 const { place, recordAt, currentLayout, monthFolder } = __orbitUse("orbit-collab-core/store-layout.js");
@@ -15432,6 +17196,12 @@ const SOURCE_FIELDS = ["path", "text", "checkbox", "checkStatus", "blockId", "ma
 const MEMBER_METADATA = /^<!-- orbit-task:\{[^\r\n]*\} -->(?:\r?\n)?/gm, MEMBER_META_LINE = /^[^\r\n]*<!-- orbit-meta -->\r?(?:\n|$)/gm;
 const MEMBER_COMMENTS = /^<!-- orbit-comments:begin [0-9a-f-]{36} [0-9a-f]{64} -->\r?\n[\s\S]*?^<!-- orbit-comments:end [0-9a-f-]{36} -->(?:\r?\n)?/gm;
 
+// A recorded text longer than this is stored as its digest (0.1.0-dev.5). A mention whose block is a whole note used to
+// put the note into every observation of it, twice; readers only ever compared the text, and a digest compares the same.
+const TEXT_LIMIT = 240, TEXT_DIGEST = /^sha256:[0-9a-f]{64}$/;
+const textDigest = text => `sha256:${createHash("sha256").update(text).digest("hex")}`;
+// The recorded form of a source text: itself when short (or already a digest), else its digest.
+const recordedText = text => typeof text === "string" && text.length > TEXT_LIMIT && !TEXT_DIGEST.test(text) ? textDigest(text) : text;
 const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -15453,6 +17223,7 @@ function observedItem(item) {
   if (plain(item.values)) result.values = pick(item.values, VALUE_FIELDS);
   if (plain(item.source)) result.source = pick(item.source, SOURCE_FIELDS);
   if (item.source?.personal === true && typeof result.source.text === "string") result.source.text = result.source.text.replace(MEMBER_METADATA, "").replace(MEMBER_META_LINE, "").replace(MEMBER_COMMENTS, "");
+  if (typeof result.source?.text === "string") result.source.text = recordedText(result.source.text);
   return result;
 }
 // What changed between two projections (observedItem) of one item: both sides keep the ID and, for each part (the item,
@@ -15551,6 +17322,10 @@ function packChunks(records, observer, limits, skipped) {
 const cachedEntry = value => Array.isArray(value) && value.length === 6 && RECORD_ID.test(value[0]) && isoTime(value[1]) && typeof value[2] === "string" && value[2]
   && Array.isArray(value[3]) && value[3].every(item => typeof item === "string") && typeof value[4] === "string" && validLogin(value[5]);
 const CACHE_SAVE_MS = 5000;
+// latest() reuses the last listing of the history folders this long, unless a vault event said they changed (invalidate):
+// a flush asks for it every minute, and the folders change only when a sync arrives or this device writes.
+const LISTING_REUSE_MS = 600000;
+const REMOVAL_ACTIONS = Object.freeze({ "moved-to-archive": "archived", "source-deleted": "deleted" });
 
 class HistoryStore {
   // `cache` (optional) is a device-local file path where the index entries of loose records are kept between sessions
@@ -15559,6 +17334,13 @@ class HistoryStore {
   constructor(adapter, { cache = "", logger = null } = {}) {
     this.adapter = adapter; this.loose = new Map(); this.packs = new Map(); this.bodies = new Map(); this.problems = new Map(); this.lock = Promise.resolve();
     this.cachePath = typeof cache === "string" ? cache : ""; this.cached = null; this.cacheTimer = null; this.logger = logger;
+    this.listedAt = 0; this.stale = true;
+  }
+  // The history folders changed (a vault event): the next reader lists them again.
+  invalidate() { this.stale = true; }
+  // A record this device just wrote at `file`: known without another listing.
+  added(file, record) {
+    if (this.listedAt && !recordProblem(record, baseName(file).slice(0, -".json".length))) { this.loose.set(file, { ...entryOf(record), observedBy: record.observedBy, file }); this.saveCacheSoon(); }
   }
   async loadCache() {
     if (this.cached) return this.cached;
@@ -15591,20 +17373,29 @@ class HistoryStore {
   locked(operation) { const run = this.lock.then(operation); this.lock = run.catch(() => {}); return run; }
   read(path) { assertPhysicalPath(this.adapter.getBasePath?.(), path); return this.adapter.read(path); }
   // A parsed loose record, null when the file is not a valid record (skipped, never changed), undefined once it is gone.
-  async readLoose(file) {
+  async readLoose(file) { const read = await this.readLooseSized(file); return read ? read.record : read; }
+  // The same with the file's size: { record, bytes }.
+  async readLooseSized(file) {
     let raw;
     try { raw = await this.read(file); } catch (error) { if (!await this.adapter.exists(file)) return undefined; throw error; }
     let record = null; try { record = JSON.parse(raw); } catch { /* reported below */ }
     const problem = recordProblem(record, baseName(file).slice(0, -".json".length));
     if (problem) { this.problems.set(file, problem); return null; }
-    return record;
+    return { record, bytes: Buffer.byteLength(raw) };
   }
-  // Lists both folders and reads only names not seen before: history files are immutable.
-  async refresh() {
+  // Lists both folders and reads only names not seen before: history files are immutable. With `reuse`, a listing that
+  // is recent and that no vault event has outdated stands.
+  async refresh({ reuse = false } = {}) {
     const adapter = this.adapter;
-    const listed = await historyFiles(adapter);
-    if (!listed) { this.loose.clear(); this.packs.clear(); return; }
-    const files = listed.filter(path => path.startsWith(`${HISTORY_ROOT_OF()}/`) && LOOSE.test(baseName(path)));
+    if (reuse && !this.stale && Date.now() - this.listedAt < LISTING_REUSE_MS) return;
+    this.stale = false; // Before the listing: a change seen while it runs asks for the next one.
+    let listed;
+    try { listed = await historyFiles(adapter); } catch (error) { this.stale = true; throw error; }
+    this.listedAt = Date.now();
+    // A store without the loose folder may still hold packs: after a compaction every record is in one, and Git keeps
+    // no empty folder on the devices that pull it. (Builds before 0.1.0-dev.5 stopped here and read no pack; the
+    // compaction therefore always leaves one loose record, see workspace.compactHistory.)
+    const files = (listed || []).filter(path => path.startsWith(`${HISTORY_ROOT_OF()}/`) && LOOSE.test(baseName(path)));
     const present = new Set(files), cache = await this.loadCache();
     let fresh = files.filter(file => !this.loose.has(file));
     for (const file of this.loose.keys()) if (!present.has(file)) this.loose.delete(file);
@@ -15651,7 +17442,9 @@ class HistoryStore {
     return (await this.packRecords(location.pack))?.[location.index] || null;
   }
   // Records about `id` (a task or item ID; all records when empty), newest first, at most `limit`. Only matching bodies
-  // are read. Copies of one record in several places count once; copies that differ are an error.
+  // are read. Copies of one record in several places count once; copies that differ are an error, unless one is the
+  // compacted form of the others (history-compact.js: a loose original beside its pack copy, while a compaction's commit
+  // is on its way or after a pass that stopped halfway): then the compact copy is the record.
   query(id = "", limit = 50) {
     return this.locked(async () => {
       await this.refresh();
@@ -15665,8 +17458,13 @@ class HistoryStore {
         const copies = [];
         for (const location of locations) { const copy = await this.copy(location); if (copy) copies.push(copy); }
         if (!copies.length) continue;
-        if (copies.length > 1 && new Set(copies.map(stable)).size > 1) throw new Error(`History record ${entry.id} has differing copies; keep both and review.`);
-        result.push(clone(copies[0]));
+        let copy = copies[0];
+        if (copies.length > 1 && new Set(copies.map(stable)).size > 1) {
+          const { compactedFrom } = __orbitUse("orbit-collab-core/history-compact.js"); // Looked up here: that module loads this one.
+          copy = copies.reduce((small, next) => JSON.stringify(next).length < JSON.stringify(small).length ? next : small);
+          if (!copies.every(other => compactedFrom(copy, other))) throw new Error(`History record ${entry.id} has differing copies; keep both and review.`);
+        }
+        result.push(clone(copy));
       }
       return result;
     });
@@ -15675,7 +17473,7 @@ class HistoryStore {
   // id → record; only the matching record bodies are read.
   latest(ids, observer) {
     return this.locked(async () => {
-      await this.refresh();
+      await this.refresh({ reuse: true });
       const wanted = new Set(ids), best = new Map();
       const consider = (entry, observedBy, location) => {
         if (observedBy !== observer || !OBSERVATION_ACTIONS.has(entry.action)) return;
@@ -15696,11 +17494,35 @@ class HistoryStore {
       return result;
     });
   }
-  // Removes a loose file only while its current content equals the verified pack copy.
+  // The item IDs that `moved-to-archive` and `source-deleted` records name, of every observer: { archived, deleted }
+  // (Sets; a deleted ID is in both). Only index entries are used, so a device with an entry cache reads no record.
+  removedItems() {
+    return this.locked(async () => {
+      await this.refresh();
+      const result = { archived: new Set(), deleted: new Set() };
+      const take = entry => { const kind = REMOVAL_ACTIONS[entry.action]; if (!kind) return; for (const id of entry.items) { result.archived.add(id); if (kind === "deleted") result.deleted.add(id); } };
+      for (const entry of this.loose.values()) if (entry) take(entry);
+      for (const pack of this.packs.values()) if (pack) pack.entries.forEach(take);
+      return result;
+    });
+  }
+  // The time (`at`) of the newest record that names each of `ids`, as its task or among its items: a Map of id → at,
+  // from the index entries alone.
+  touched(ids) {
+    return this.locked(async () => {
+      await this.refresh({ reuse: true });
+      const wanted = new Set(ids), newest = new Map();
+      const take = entry => { for (const id of entry.taskId ? [entry.taskId, ...entry.items] : entry.items) if (wanted.has(id) && !(compare(newest.get(id) || "", entry.at) >= 0)) newest.set(id, entry.at); };
+      for (const entry of this.loose.values()) if (entry) take(entry);
+      for (const pack of this.packs.values()) if (pack) pack.entries.forEach(take);
+      return newest;
+    });
+  }
+  // Removes a loose file only while its current content equals the verified pack copy, or compacts to it.
   async removeLoose(file, copy) {
     const current = await this.readLoose(file);
     if (current === undefined) { this.loose.delete(file); return false; }
-    if (!current || stable(current) !== stable(copy)) throw new Error(`History record ${file} differs from its packed copy; both are kept for review.`);
+    if (!current || (stable(current) !== stable(copy) && !__orbitUse("orbit-collab-core/history-compact.js").compactedFrom(copy, current))) throw new Error(`History record ${file} differs from its packed copy; both are kept for review.`);
     assertPhysicalPath(this.adapter.getBasePath?.(), file);
     await this.adapter.remove(file); this.loose.delete(file); return true;
   }
@@ -15774,10 +17596,221 @@ class HistoryStore {
     });
   }
 }
-module.exports = { HistoryStore, observedItem, involved, stable, entryOf, changedPair, sameChange, PACK_LIMITS };
+module.exports = { HistoryStore, observedItem, involved, stable, entryOf, changedPair, sameChange, recordedText, packChunks, PACK_LIMITS };
 // Read at access time: the places follow the vault's store layout.
 Object.defineProperty(module.exports, "HISTORY_ROOT", { get: HISTORY_ROOT_OF, enumerable: true });
 Object.defineProperty(module.exports, "PACK_ROOT", { get: PACK_ROOT_OF, enumerable: true });
+
+},
+"orbit-collab-core/history-compact.js": (module, exports) => {
+"use strict";
+// History compaction (Orbit Collab 0.1.0-dev.5): a one-off pass that a maintainer starts (workspace.compactHistory, the
+// request history.compact). Builds of October 2026 wrote whole index items into every observation, every observing
+// device wrote the same change, and intents repeated a task's values; the store's history folder grew to tens of MB of
+// which a tenth says something. The pass rewrites every loose record into packs (history-store.js) and removes the
+// loose files:
+//
+//   1. An observation (`source-observation`, `initial-index`) keeps, per item, only what observedItem records. An item on
+//      both sides keeps the fields that differ (changedPair); an item whose sides differ in nothing recorded (hash and
+//      line churn) goes; a record left without items goes.
+//   2. A recorded text longer than 240 characters becomes its digest (observedItem does this for new records too).
+//   3. The same change of the same item recorded again within an hour (another observer's device, or a second device
+//      of one account) goes; the earliest stays.
+//   4. An intent loses `before` (the task's values before the write); no reader uses it.
+//   5. What remains is written as packs with the same record IDs, one observer per pack, read back and compared record
+//      by record; only then is each loose original read once more, compared with what was packed, and removed.
+//
+// Readers of every build see the result as ordinary packs: the pack format is unchanged, and a reader drops the index
+// entries of loose files that are gone. The packs and the removals must reach the other devices as one commit (the
+// caller pauses Orbit Sync): a device that held a loose original beside its compacted pack copy would meet two
+// differing copies of one record. A pass that stopped halfway is finished by running it again. A dry run reads and
+// counts and writes nothing.
+const { createHash } = require("node:crypto");
+const { gitIgnores, validLogin } = __orbitUse("orbit-collab-core/core.js");
+const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { observedItem, changedPair, stable, entryOf, packChunks, PACK_LIMITS } = __orbitUse("orbit-collab-core/history-store.js");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+
+const OBSERVATIONS = new Set(["source-observation", "initial-index"]);
+const HOUR_MS = 3600000, READ_BATCH = 16;
+const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const digest = text => createHash("sha256").update(text).digest("hex");
+// The items of one side by ID, or null when the side is not a list of items with distinct string IDs (such a record is
+// left as it is: nothing here guesses).
+function sideOf(list) {
+  if (list === undefined) return new Map();
+  if (!Array.isArray(list)) return null;
+  const items = new Map();
+  for (const item of list) {
+    if (!plain(item) || typeof item.id !== "string" || !item.id || items.has(item.id)) return null;
+    items.set(item.id, item);
+  }
+  return items;
+}
+// Steps 1, 2 and 4 for one record, without looking at any other: the same record in its compact form (a new object when
+// something changed, the record itself otherwise). An observation may come back with no items; compactHistory drops it.
+function compactRecord(record) {
+  if (!plain(record) || typeof record.action !== "string") return record;
+  if (/-intent$/.test(record.action) && plain(record.before)) { const { before: _before, ...rest } = record; return rest; }
+  if (!OBSERVATIONS.has(record.action) || (record.before === undefined && record.after === undefined)) return record;
+  const before = sideOf(record.before), after = sideOf(record.after);
+  if (!before || !after) return record;
+  const left = [], right = []; let pairs = false;
+  for (const id of new Set([...before.keys(), ...after.keys()])) {
+    const old = before.has(id) ? observedItem(before.get(id)) : null, next = after.has(id) ? observedItem(after.get(id)) : null;
+    if (old && next) {
+      const [l, r] = changedPair(old, next);
+      if (Object.keys(l).length === 1 && Object.keys(r).length === 1) continue; // Nothing recorded differs.
+      left.push(l); right.push(r); pairs = true;
+    } else if (old) left.push(old); else right.push(next);
+  }
+  const compact = { ...record, before: left, after: right };
+  if (pairs) compact.changes = "fields";
+  return stable(compact) === stable(record) ? record : compact;
+}
+// Whether `copy` is `original` or what a compaction made of it: the original's compact form, possibly without items
+// that step 3 dropped as repeated. A loose original and its pack copy relate like this.
+function compactedFrom(copy, original) {
+  if (stable(copy) === stable(original)) return true;
+  try {
+    const full = compactRecord(original);
+    if (stable(copy) === stable(full)) return true;
+    if (!plain(copy) || !OBSERVATIONS.has(full.action) || !Array.isArray(copy.before) || !Array.isArray(copy.after) || !Array.isArray(full.before) || !Array.isArray(full.after)) return false;
+    const { before: fullBefore, after: fullAfter, ...head } = full, { before: copyBefore, after: copyAfter, ...copyHead } = copy;
+    const within = (items, list) => { const known = new Set(list.map(stable)); return items.every(item => known.has(stable(item))); };
+    return stable(head) === stable(copyHead) && within(copyBefore, fullBefore) && within(copyAfter, fullAfter);
+  } catch { return false; }
+}
+const itemless = record => OBSERVATIONS.has(record.action) && Array.isArray(record.before) && Array.isArray(record.after) && !record.before.length && !record.after.length;
+// Step 3 over compacted records in time order: returns the records that stay (new objects where items left) and counts
+// the items and records that went.
+function dropDuplicates(records, counts) {
+  const seen = new Map(), kept = [];
+  for (const record of records) {
+    if (!OBSERVATIONS.has(record.action) || !Array.isArray(record.before) || !Array.isArray(record.after)) { kept.push(record); continue; }
+    const at = Date.parse(record.at), before = sideOf(record.before), after = sideOf(record.after);
+    if (!before || !after || !Number.isFinite(at)) { kept.push(record); continue; }
+    const gone = new Set();
+    for (const id of new Set([...before.keys(), ...after.keys()])) {
+      const key = `${id}\0${stable([before.get(id) ?? null, after.get(id) ?? null])}`, earlier = seen.get(key);
+      if (earlier !== undefined && at - earlier <= HOUR_MS) gone.add(id); else seen.set(key, at);
+    }
+    if (!gone.size) { kept.push(record); continue; }
+    counts.duplicateItems += gone.size;
+    const next = { ...record, before: record.before.filter(item => !gone.has(item.id)), after: record.after.filter(item => !gone.has(item.id)) };
+    if (itemless(next)) counts.duplicate++; else kept.push(next);
+  }
+  return kept;
+}
+// Compacts every loose record of `store` (a HistoryStore). options:
+//   dryRun   count only, write and remove nothing
+//   now      the packs' time (ms)
+//   prepare  async, creates the pack folder before the first pack
+//   check    async, called before every write and removal; it throws to stop the pass (identity changed, a scan runs)
+//   ignored  async paths => true when Git ignores them (the pass stops before it removes anything)
+// Returns { dryRun, records: { loose, kept, rewritten, unchanged, empty, duplicate, duplicateItems, skipped },
+//   bytes: { before, after }, packs: [ids], removed }. `bytes.before` counts the loose files as they are stored,
+//   `bytes.after` the pack bodies and indexes (estimated from the records in a dry run).
+function compactHistory(store, { dryRun = false, now = Date.now(), prepare = async () => {}, check = async () => {}, limits = PACK_LIMITS,
+  ignored = paths => gitIgnores(store.adapter.getBasePath?.(), paths) } = {}) {
+  return store.locked(async () => {
+    const summary = { dryRun: Boolean(dryRun), records: { loose: 0, kept: 0, rewritten: 0, unchanged: 0, empty: 0, duplicate: 0, duplicateItems: 0, skipped: 0 }, bytes: { before: 0, after: 0 }, packs: [], removed: 0 };
+    const span = store.logger?.span?.("history.compact");
+    try {
+      await store.refresh();
+      const files = [...store.loose].filter(([, entry]) => entry).map(([file]) => file);
+      summary.records.skipped = store.loose.size - files.length; // Files that are no valid record stay where they are.
+      // A record already in a pack (an earlier pass stopped before it removed the loose file) is only removed below.
+      const packed = new Map();
+      for (const pack of store.packs.values()) if (pack) pack.entries.forEach((entry, index) => { if (!packed.has(entry.id)) packed.set(entry.id, { pack, index }); });
+      // Pass 1: one record at a time, so the whole history is never in memory in its stored form. `plans` keeps, per
+      // file, the compact record and a digest of it for the comparison before the file is removed.
+      const plans = [];
+      for (let start = 0; start < files.length; start += READ_BATCH) await Promise.all(files.slice(start, start + READ_BATCH).map(async file => {
+        const read = await store.readLooseSized(file);
+        if (!read) { if (read === null) summary.records.skipped++; return; }
+        const { record, bytes } = read, compact = compactRecord(record);
+        plans.push({ file, id: record.id, at: record.at, bytes, compact, digest: digest(stable(compact)), changed: compact !== record });
+      }));
+      plans.sort((a, b) => compare(a.at, b.at) || compare(a.id, b.id));
+      summary.records.loose = plans.length;
+      for (const plan of plans) summary.bytes.before += plan.bytes;
+      // Steps 1 and 3: records without items go, then repeated changes.
+      const live = plans.filter(plan => !packed.has(plan.id) && !itemless(plan.compact));
+      summary.records.empty = plans.filter(plan => !packed.has(plan.id) && itemless(plan.compact)).length;
+      const kept = new Map(dropDuplicates(live.map(plan => plan.compact), summary.records).map(record => [record.id, record]));
+      for (const plan of live) {
+        const final = kept.get(plan.id);
+        if (!final) continue;
+        summary.records.kept++;
+        if (plan.changed || final !== plan.compact) summary.records.rewritten++; else summary.records.unchanged++;
+      }
+      // Step 5: one observer per pack, within the pack limits.
+      const byObserver = new Map();
+      for (const record of kept.values()) { if (!byObserver.has(record.observedBy)) byObserver.set(record.observedBy, []); byObserver.get(record.observedBy).push(record); }
+      const chunks = [], oversized = [];
+      for (const [observer, records] of [...byObserver].sort(([a], [b]) => compare(a, b))) {
+        if (!validLogin(observer)) throw new Error("A history record names an invalid observer; nothing was compacted.");
+        for (const chunk of packChunks(records, observer, limits, oversized)) chunks.push({ observer, records: chunk });
+      }
+      // A record too large for any pack stays loose, as it is.
+      const loose = new Set(oversized);
+      summary.records.skipped += loose.size; summary.records.kept -= loose.size;
+      if (dryRun) {
+        for (const { observer, records } of chunks) {
+          const body = Buffer.byteLength(`${JSON.stringify({ schema: 1, id: "00000000-0000-4000-8000-000000000000", observer, at: new Date(now).toISOString(), records })}\n`);
+          const index = Buffer.byteLength(`${JSON.stringify({ schema: 1, id: "00000000-0000-4000-8000-000000000000", observer, at: new Date(now).toISOString(), entries: records.map(entryOf), count: records.length, bytes: body })}\n`);
+          summary.bytes.after += body + index;
+        }
+        for (const plan of plans) if (loose.has(plan.id)) summary.bytes.after += plan.bytes;
+        summary.packs = chunks.map(() => "");
+        return summary;
+      }
+      if (!plans.length) return summary;
+      await prepare(); await check();
+      let guarded = false;
+      const guard = async pack => {
+        if (guarded) return;
+        if (await ignored([pack.file, pack.body]) === true) throw new Error(t("Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.", { path: `${pack.file.slice(0, pack.file.lastIndexOf("/"))}/` }));
+        guarded = true;
+      };
+      // Every pack is written and verified before the first loose file goes: a pass that stops here leaves duplicates
+      // that the next pass removes, never a gap.
+      const stored = new Map();
+      for (const { observer, records } of chunks) {
+        await check();
+        const written = await store.writePack(observer, records, new Date(now).toISOString());
+        await guard(written.pack);
+        summary.packs.push(written.pack.id);
+        summary.bytes.after += written.pack.bytes + Buffer.byteLength(await store.read(written.pack.file));
+        for (const record of written.records) stored.set(record.id, record);
+      }
+      // Removal: the file must still compact to what the plan saw. A kept record must also be in a verified pack (this
+      // pass's, or an earlier pass's with the same content); a dropped record needs no copy.
+      for (const plan of plans) {
+        if (loose.has(plan.id)) { summary.bytes.after += plan.bytes; continue; }
+        await check();
+        const current = await store.readLoose(plan.file);
+        if (current === undefined) { store.loose.delete(plan.file); continue; }
+        if (!current || digest(stable(compactRecord(current))) !== plan.digest) throw new Error(`History record ${plan.file} changed while it was compacted; the remaining loose files are kept.`);
+        const earlier = packed.get(plan.id);
+        if (earlier) {
+          const copy = await store.copy(earlier);
+          if (!copy || !compactedFrom(copy, current)) throw new Error(`History record ${plan.file} differs from its packed copy; both are kept for review.`);
+          await guard(earlier.pack);
+        } else if (kept.has(plan.id) && stable(stored.get(plan.id)) !== stable(kept.get(plan.id))) throw new Error(`History record ${plan.file} is missing from the new packs; the remaining loose files are kept.`);
+        assertPhysicalPath(store.adapter.getBasePath?.(), plan.file);
+        await store.adapter.remove(plan.file); store.loose.delete(plan.file); summary.removed++;
+      }
+      store.saveCacheSoon();
+      return summary;
+    } finally {
+      span?.end({ dryRun: summary.dryRun, loose: summary.records.loose, kept: summary.records.kept, removed: summary.removed, packs: summary.packs.length, before: summary.bytes.before, after: summary.bytes.after });
+    }
+  });
+}
+module.exports = { compactRecord, compactedFrom, dropDuplicates, compactHistory };
 
 },
 "orbit-collab-core/live-editor.js": (module, exports) => {
@@ -16032,12 +18065,15 @@ const { t } = __orbitUse("orbit-collab-core/i18n.js");
 // Render off-DOM and publish only the newest completed native Markdown/math render.
 // Obsidian has no render AbortSignal: unload superseded children immediately and
 // again after settlement, so late work never installs stale output or resources.
+// The render on screen stays until its successor is published, so a body never flashes empty while it re-renders.
 function liveMarkdown(app, owner, target, sourcePath = "") {
-  let current = null, alive = true;
+  let current = null, shown = null, alive = true;
   const release = job => { if (job) { owner.removeChild(job.component); job.target.replaceChildren(); } };
+  const replaceShown = job => { if (shown && shown !== job) release(shown); shown = job; };
   async function update(text) {
     if (!alive) return false;
-    release(current);
+    // A render still in flight is superseded at once; the one on screen waits for this one.
+    if (current && current !== shown) release(current);
     const job = { component: new Component(), target: target.ownerDocument.createElement("div") };
     job.target.className = "orbit-comment-render markdown-rendered";
     current = job; owner.addChild(job.component);
@@ -16045,17 +18081,467 @@ function liveMarkdown(app, owner, target, sourcePath = "") {
     try {
       await MarkdownRenderer.render(app, text || "", job.target, typeof sourcePath === "function" ? sourcePath() : sourcePath, job.component);
       if (!alive || current !== job) { release(job); return false; }
-      target.replaceChildren(); target.appendChild(job.target); return true;
+      target.replaceChildren(); target.appendChild(job.target); replaceShown(job); return true;
     } catch {
-      if (alive && current === job) target.textContent = t("Preview unavailable. Your text is kept.");
+      if (alive && current === job) { target.textContent = t("Preview unavailable. Your text is kept."); replaceShown(null); }
       release(job); return false;
     } finally { if (alive && current === job) target.setAttribute("aria-busy", "false"); }
   }
-  function dispose() { if (!alive) return; alive = false; release(current); current = null; }
+  function dispose() { if (!alive) return; alive = false; if (current !== shown) release(current); release(shown); current = null; shown = null; }
   owner.register(dispose);
   return { update, dispose };
 }
 module.exports = { liveMarkdown };
+
+},
+"orbit-collab-core/date-picker.js": (module, exports) => {
+"use strict";
+// Date picker for due dates and deadlines: a Linear/Notion-style popover with a typed entry, quick choices and a
+// Monday-first month calendar. Contract (stable for Board, Notify and Decisions):
+// - openDatePicker(anchor, { value, onPick, onClear }) opens the popover next to anchor and returns a close function;
+//   onPick(YYYY-MM-DD) and onClear() run only on an explicit choice, never on a keystroke.
+// - dateField(parent, { value, onChange, placeholder, disabled, label, overdue, className }) renders a field button that
+//   shows the date (or the placeholder) and opens the picker. onChange(YYYY-MM-DD or "") runs once per explicit choice
+//   that changes the value, then the button fires "change". Its `value` property reads and sets the date like a form
+//   control. `label` names the field for assistive technology; `overdue(date)` decides the red tone (default: past).
+// Explicit choices: a calendar day, a quick choice, Enter in the typed entry, or leaving the popover with a complete
+// typed date (year, month and day). Only dates from 2000-01-01 to 2100-12-31 commit.
+const { Platform, Scope, setIcon } = require("obsidian");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+
+const MIN = "2000-01-01", MAX = "2100-12-31", DAY = 86400000;
+const pad = number => String(number).padStart(2, "0");
+const iso = date => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+function today() { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), now.getDate()); }
+function fromIso(value) {
+  const match = /^(\d{4})-(\d\d)-(\d\d)$/.exec(value || "");
+  const date = match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null;
+  return date && iso(date) === value ? date : null;
+}
+const addDays = (date, days) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+const monthStart = (date, offset = 0) => new Date(date.getFullYear(), date.getMonth() + offset, 1);
+const daysIn = date => new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+// The same day in another month, clamped to that month's length (Jan 31 + 1 month = Feb 28).
+function addMonths(date, months) { const first = monthStart(date, months); return new Date(first.getFullYear(), first.getMonth(), Math.min(date.getDate(), daysIn(first))); }
+const weekday = date => (date.getDay() + 6) % 7; // Monday 0 … Sunday 6
+const inRange = value => value >= MIN && value <= MAX;
+const daysFrom = value => Math.round((fromIso(value) - today()) / DAY);
+const locale = () => language() === "en" ? "en-US" : "zh-CN";
+
+// "10月28日 周三" this year, "2027年1月5日 周二" otherwise, "Wed, Oct 28" in English; yesterday, today and tomorrow as words.
+function formatDate(value, { relative = true } = {}) {
+  const date = fromIso(value);
+  if (!date) return String(value || "");
+  const offset = daysFrom(value), other = date.getFullYear() !== today().getFullYear();
+  if (relative && Math.abs(offset) <= 1) return t(["Yesterday", "Today", "Tomorrow"][offset + 1]);
+  if (language() === "en") return date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", ...(other ? { year: "numeric" } : {}) });
+  return `${other ? `${date.getFullYear()}年` : ""}${date.getMonth() + 1}月${date.getDate()}日 ${date.toLocaleDateString("zh-CN", { weekday: "short" })}`;
+}
+function longDate(date) { return date.toLocaleDateString(locale(), { year: "numeric", month: "long", day: "numeric", weekday: "long" }); }
+function relativeDays(value) {
+  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(daysFrom(value), "day"); } catch { return ""; }
+}
+
+// Small counts in digits or Chinese numerals: 3, 三, 两, 十, 十二, 二十.
+const NUMERALS = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+function amount(text) {
+  if (/^\d{1,3}$/.test(text)) return Number(text);
+  const match = /^([一二两三四五六七八九])?(十)?([一二三四五六七八九])?$/.exec(text);
+  if (!text || !match || (!match[2] && match[3])) return NaN;
+  return match[2] ? (match[1] ? NUMERALS[match[1]] : 1) * 10 + (match[3] ? NUMERALS[match[3]] : 0) : NUMERALS[match[1]];
+}
+const ENGLISH_DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+// 日 and 天 both name Sunday (周日, 周天).
+const dayIndex = word => word.length === 1 ? "一二三四五六日天".indexOf(word) === 7 ? 6 : "一二三四五六日天".indexOf(word) : word.length >= 3 ? ENGLISH_DAYS.findIndex(name => name.startsWith(word)) : -1;
+const WORDS = { 今天: 0, 今日: 0, today: 0, 明天: 1, 明日: 1, tomorrow: 1, tmr: 1, 后天: 2, 大后天: 3, 昨天: -1, 昨日: -1, yesterday: -1, 前天: -2 };
+
+// Typed text → { value, complete } (complete: year, month and day were typed) or { error: "unrecognized" | "range" };
+// null when empty. Without a year, a date means its next occurrence: "1/5" typed in October is next January.
+function parseDate(input, base = today()) {
+  const text = String(input ?? "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
+  if (!text) return null;
+  const done = (date, complete = false) => date ? inRange(iso(date)) ? { value: iso(date), complete } : { error: "range" } : { error: "unrecognized" };
+  const exact = (year, month, day) => { const date = new Date(year, month - 1, day); return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date : null; };
+  let match = /^(\d{4}) ?[-/.年] ?(\d{1,2}) ?[-/.月] ?(\d{1,2}) ?[日号]?$/.exec(text);
+  if (match) return done(exact(+match[1], +match[2], +match[3]), true);
+  if ((match = /^(\d{1,2}) ?[-/.月] ?(\d{1,2}) ?[日号]?$/.exec(text))) {
+    const date = exact(base.getFullYear(), +match[1], +match[2]);
+    return done(date && date < base ? exact(base.getFullYear() + 1, +match[1], +match[2]) : date);
+  }
+  if ((match = /^(\d{1,2}) ?[日号]$/.exec(text))) {
+    // This month's day, or a later month's when it has passed or does not exist (31 号 in November).
+    for (let offset = 0; offset < 3; offset++) {
+      const month = monthStart(base, offset), date = exact(month.getFullYear(), month.getMonth() + 1, +match[1]);
+      if (date && date >= base) return done(date);
+    }
+    return done(null);
+  }
+  if (Object.hasOwn(WORDS, text)) return done(addDays(base, WORDS[text]));
+  match = /^(本|这|下)?个?(?:周|星期|礼拜)([一二三四五六日天])$/.exec(text) || /^(this |next )?([a-z]{3,9})$/.exec(text);
+  const day = match ? dayIndex(match[2]) : -1;
+  if (day >= 0) {
+    const which = (match[1] || "").trim(), monday = addDays(base, -weekday(base));
+    if (which === "下" || which === "next") return done(addDays(monday, 7 + day));
+    // 本周五 is this week's Friday even when it has passed; a bare 周五 is the next one, today included.
+    return done(which ? addDays(monday, day) : addDays(base, (day - weekday(base) + 7) % 7));
+  }
+  if (/^下个?(?:周|星期|礼拜)$|^next week$/.test(text)) return done(addDays(base, 7 - weekday(base)));
+  if (/^(?:本|这个?)?周末$|^(?:this )?weekend$/.test(text)) return done(weekday(base) === 6 ? base : addDays(base, 5 - weekday(base)));
+  // "3 天后", "两周", "1 个月后"; a bare "3 月" is a month name, not an offset.
+  if ((match = /^(\d{1,3}|[一二两三四五六七八九十]{1,3}) ?个?(天|日|周|星期|礼拜|月)(后|以后|之后)?$/.exec(text)) && (match[3] || !/^[日月]$/.test(match[2]))) {
+    const count = amount(match[1]);
+    if (Number.isFinite(count)) return done(match[2] === "月" ? addMonths(base, count) : addDays(base, /天|日/.test(match[2]) ? count : count * 7));
+  }
+  // "in 3 days", "2w", "+5" (days).
+  if ((match = /^(?:in |\+)?(\d{1,3}) ?(d|days?|w|wks?|weeks?|mos?|months?)$/.exec(text) || /^\+(\d{1,3})()$/.exec(text))) {
+    const count = Number(match[1]), unit = match[2][0] || "d";
+    return done(unit === "m" ? addMonths(base, count) : addDays(base, unit === "w" ? count * 7 : count));
+  }
+  if (/^下个?月$|^next month$/.test(text)) return done(addMonths(base, 1));
+  if ((match = /^(本|这个?|下个?)?月(?:底|末)$/.exec(text) || /^end of (?:the |this |(next) )?month$/.exec(text))) {
+    const month = monthStart(base, /^下|^next/.test(match[1] || "") ? 1 : 0);
+    return done(new Date(month.getFullYear(), month.getMonth(), daysIn(month)));
+  }
+  return { error: "unrecognized" };
+}
+
+function create(doc, tag, className = "", text) {
+  const node = doc.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+const append = (parent, tag, className, text) => parent.appendChild(create(parent.ownerDocument, tag, className, text));
+function iconButton(parent, icon, label, action) {
+  const control = append(parent, "button", "orbit-ui-icon-btn mod-small");
+  control.type = "button"; setIcon?.(control, icon); control.setAttribute("aria-label", label);
+  control.addEventListener("click", action);
+  return control;
+}
+
+let current = null; // At most one picker is open at a time.
+let fieldSerial = 0;
+
+class DatePicker {
+  constructor(anchor, { value, onPick, onClear }) {
+    this.anchor = anchor; this.value = value; this.onPick = onPick; this.onClear = onClear;
+    this.doc = anchor.ownerDocument; this.win = this.doc.defaultView || globalThis;
+    this.active = fromIso(value) || today(); this.view = monthStart(this.active); this.typed = null;
+  }
+
+  open() {
+    const root = this.root = create(this.doc, "div", "orbit-ui-date-picker");
+    root.setAttribute("role", "dialog"); root.setAttribute("aria-label", t("Choose a date"));
+    const entry = append(root, "div", "orbit-ui-date-picker-entry");
+    const input = this.input = append(entry, "input", "orbit-ui-date-picker-input");
+    input.type = "text"; input.spellcheck = false; input.autocomplete = "off";
+    input.placeholder = t("Type a date: 10-28, tomorrow, next Monday"); input.setAttribute("aria-label", t("Type a date"));
+    this.preview = append(entry, "div", "orbit-ui-date-picker-preview");
+    this.preview.hidden = true; this.preview.setAttribute("aria-live", "polite");
+    const body = append(root, "div", "orbit-ui-date-picker-body");
+    this.quick = append(body, "div", "orbit-ui-date-picker-quick");
+    this.quick.setAttribute("role", "group"); this.quick.setAttribute("aria-label", t("Quick choices"));
+    this.renderQuick();
+    const calendar = append(body, "div", "orbit-ui-date-picker-calendar"), head = append(calendar, "div", "orbit-ui-date-picker-month");
+    this.prev = iconButton(head, "chevron-left", t("Previous month"), () => this.shift(-1));
+    this.title = append(head, "div", "orbit-ui-date-picker-month-title");
+    this.next = iconButton(head, "chevron-right", t("Next month"), () => this.shift(1));
+    this.grid = append(calendar, "div", "orbit-ui-date-picker-grid");
+    this.grid.setAttribute("role", "grid");
+    this.renderMonth();
+    input.addEventListener("compositionstart", () => { this.composing = true; });
+    input.addEventListener("compositionend", () => { this.composing = false; });
+    input.addEventListener("input", () => this.onType());
+    input.addEventListener("keydown", event => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Enter") { event.preventDefault(); this.commitTyped(); }
+      else if (event.key === "ArrowDown") { event.preventDefault(); this.focusDay(); }
+    });
+    this.grid.addEventListener("click", event => { const day = event.target.closest?.("[data-date]"); if (day && !day.disabled) this.pick(day.dataset.date); });
+    this.grid.addEventListener("keydown", event => this.gridKey(event));
+    root.addEventListener("keydown", event => this.trapTab(event));
+    // Inside a dialog the popover joins its modal container, so the dialog's scrolling body never clips it.
+    (this.anchor.closest?.(".modal-container") || this.doc.body).appendChild(root);
+    // Obsidian's keymap would close the dialog on Escape before the popover sees the key; a pushed scope takes it first.
+    const app = this.win.app || globalThis.app;
+    if (typeof Scope === "function" && app?.keymap) {
+      this.keymap = app.keymap; this.scope = new Scope(app.scope);
+      this.scope.register([], "Escape", () => { if (!this.composing) this.close({ focus: true }); return false; });
+      this.keymap.pushScope(this.scope);
+    }
+    this.onPointer = event => { if (!root.contains(event.target) && !this.anchor.contains(event.target)) this.close({ commit: true }); };
+    this.onMove = () => this.place();
+    this.doc.addEventListener("pointerdown", this.onPointer, true);
+    this.doc.addEventListener("scroll", this.onMove, true);
+    this.win.addEventListener("resize", this.onMove);
+    // A refresh can replace or disable the field while the popover is open; the popover then goes with it.
+    this.timer = this.win.setInterval(() => { if (!this.anchor.isConnected || this.anchor.disabled) this.close(); }, 400);
+    this.anchor.setAttribute("aria-expanded", "true");
+    this.place();
+    // Touch devices start on the calendar, so the on-screen keyboard does not cover it.
+    if (Platform?.isMobile) this.focusDay(); else input.focus({ preventScroll: true });
+  }
+
+  // Below the field, or above it when there is no room; always inside the window.
+  place() {
+    if (!this.root?.isConnected) return;
+    if (!this.anchor.isConnected) { this.close(); return; }
+    const box = this.anchor.getBoundingClientRect(), width = this.root.offsetWidth, height = this.root.offsetHeight;
+    const margin = 8, gap = 6, right = this.win.innerWidth - margin, bottom = this.win.innerHeight - margin;
+    const below = box.bottom + gap, above = box.top - gap - height;
+    const top = below + height <= bottom || above < margin ? Math.max(margin, Math.min(below, bottom - height)) : above;
+    this.root.style.left = `${Math.round(Math.max(margin, Math.min(box.left, right - width)))}px`;
+    this.root.style.top = `${Math.round(top)}px`;
+  }
+
+  renderQuick() {
+    this.quick.replaceChildren();
+    const base = today(), weekend = weekday(base) > 4;
+    const choices = [["Today", base], ["Tomorrow", addDays(base, 1)],
+      // On a weekend this week's Friday has passed, so the choice offers next Friday instead.
+      weekend ? ["Next Friday", addDays(base, 11 - weekday(base))] : ["This Friday", addDays(base, 4 - weekday(base))],
+      ["Next Monday", addDays(base, 7 - weekday(base))], ["In one week", addDays(base, 7)], ["In two weeks", addDays(base, 14)]];
+    for (const [label, date] of choices) {
+      const value = iso(date), option = append(this.quick, "button", "orbit-ui-date-picker-option");
+      option.type = "button";
+      append(option, "span", "orbit-ui-date-picker-option-label", t(label));
+      append(option, "span", "orbit-ui-date-picker-option-date", formatDate(value, { relative: false }));
+      option.classList.toggle("is-selected", value === this.value);
+      if (value === this.value) option.setAttribute("aria-current", "true");
+      option.addEventListener("click", () => this.pick(value));
+    }
+    if (!this.value) return;
+    append(this.quick, "div", "orbit-ui-date-picker-divider");
+    const clear = append(this.quick, "button", "orbit-ui-date-picker-option mod-clear");
+    clear.type = "button";
+    setIcon?.(append(clear, "span", "orbit-ui-date-picker-option-icon"), "x");
+    append(clear, "span", "orbit-ui-date-picker-option-label", t("Clear"));
+    clear.addEventListener("click", () => { this.close({ focus: true }); this.onClear?.(); });
+  }
+
+  // Six Monday-first weeks, so the popover keeps its height; one roving tab stop on the active day.
+  renderMonth() {
+    const view = this.view, grid = this.grid, base = iso(today()), active = iso(this.active), candidate = this.typed?.value;
+    this.title.textContent = view.toLocaleDateString(locale(), { year: "numeric", month: "long" });
+    grid.setAttribute("aria-label", this.title.textContent);
+    this.prev.disabled = iso(view) <= MIN; this.next.disabled = iso(view) >= "2100-12-01";
+    grid.replaceChildren();
+    const head = append(grid, "div", "orbit-ui-date-picker-row");
+    head.setAttribute("role", "row");
+    for (let index = 0; index < 7; index++) {
+      const monday = new Date(2024, 0, 1 + index), name = language() === "en" ? monday.toLocaleDateString("en-US", { weekday: "short" }).slice(0, 2) : monday.toLocaleDateString("zh-CN", { weekday: "narrow" });
+      append(head, "span", "orbit-ui-date-picker-weekday", name).setAttribute("role", "columnheader");
+    }
+    const start = addDays(view, -weekday(view));
+    for (let week = 0; week < 6; week++) {
+      const row = append(grid, "div", "orbit-ui-date-picker-row");
+      row.setAttribute("role", "row");
+      for (let index = 0; index < 7; index++) {
+        const date = addDays(start, week * 7 + index), value = iso(date), day = append(row, "button", "orbit-ui-date-picker-day", String(date.getDate()));
+        day.type = "button"; day.dataset.date = value; day.tabIndex = value === active ? 0 : -1; day.disabled = !inRange(value);
+        day.setAttribute("role", "gridcell"); day.setAttribute("aria-label", longDate(date)); day.setAttribute("aria-selected", String(value === this.value));
+        if (value === base) day.setAttribute("aria-current", "date");
+        day.classList.toggle("is-outside", date.getMonth() !== view.getMonth());
+        day.classList.toggle("is-past", value < base);
+        day.classList.toggle("is-today", value === base);
+        day.classList.toggle("is-selected", value === this.value);
+        day.classList.toggle("is-candidate", value === candidate && value !== this.value);
+      }
+    }
+  }
+
+  shift(months) {
+    const view = monthStart(this.view, months);
+    if (iso(view) < MIN || iso(view) > "2100-12-01") return;
+    this.view = view;
+    this.active = new Date(view.getFullYear(), view.getMonth(), Math.min(this.active.getDate(), daysIn(view)));
+    this.renderMonth();
+  }
+
+  focusDay() {
+    const value = iso(this.active);
+    [...this.grid.querySelectorAll("[data-date]")].find(day => day.dataset.date === value)?.focus();
+  }
+
+  // Arrows move by day and week, Home/End to the week's ends, PageUp/PageDown by month (with Shift by year).
+  gridKey(event) {
+    const day = event.target.closest?.("[data-date]");
+    if (!day) return;
+    const date = fromIso(day.dataset.date), steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+    let next = null;
+    if (Object.hasOwn(steps, event.key)) next = addDays(date, steps[event.key]);
+    else if (event.key === "Home") next = addDays(date, -weekday(date));
+    else if (event.key === "End") next = addDays(date, 6 - weekday(date));
+    else if (event.key === "PageUp" || event.key === "PageDown") next = addMonths(date, (event.key === "PageUp" ? -1 : 1) * (event.shiftKey ? 12 : 1));
+    else if (event.key === "Enter") { event.preventDefault(); if (!day.disabled) this.pick(day.dataset.date); return; }
+    else return;
+    event.preventDefault();
+    if (!inRange(iso(next))) return;
+    this.active = next;
+    if (next.getMonth() !== this.view.getMonth() || next.getFullYear() !== this.view.getFullYear()) { this.view = monthStart(next); this.renderMonth(); }
+    else for (const cell of this.grid.querySelectorAll("[data-date]")) cell.tabIndex = cell.dataset.date === iso(next) ? 0 : -1;
+    this.focusDay();
+  }
+
+  // The preview names the parsed date; the calendar moves to it. Nothing commits until Enter.
+  onType() {
+    const parsed = this.typed = parseDate(this.input.value), preview = this.preview;
+    preview.replaceChildren(); preview.hidden = !parsed;
+    if (parsed?.value) {
+      preview.dataset.state = "ok";
+      append(preview, "span", "orbit-ui-date-picker-preview-date", formatDate(parsed.value, { relative: false }));
+      append(preview, "span", "orbit-ui-date-picker-preview-relative", relativeDays(parsed.value));
+      append(preview, "span", "orbit-ui-date-picker-preview-hint", t("Press Enter to set"));
+      this.active = fromIso(parsed.value); this.view = monthStart(this.active);
+    } else if (parsed) {
+      preview.dataset.state = "error";
+      preview.textContent = t(parsed.error === "range" ? "Choose a date between 2000 and 2100" : "Unrecognized date");
+    }
+    this.renderMonth();
+    this.place();
+  }
+
+  commitTyped() {
+    const parsed = parseDate(this.input.value);
+    if (parsed?.value) this.pick(parsed.value);
+    else if (!parsed) this.close({ focus: true });
+  }
+
+  trapTab(event) {
+    if (event.key !== "Tab") return;
+    const items = [...this.root.querySelectorAll("input, button")].filter(item => !item.disabled && item.tabIndex >= 0);
+    const first = items[0], last = items.at(-1), active = this.doc.activeElement;
+    if (event.shiftKey ? active === first : active === last) { event.preventDefault(); (event.shiftKey ? last : first)?.focus(); }
+  }
+
+  pick(value) {
+    if (!fromIso(value) || !inRange(value)) return;
+    this.close({ focus: true });
+    this.onPick?.(value);
+  }
+
+  // commit: leaving by an outside click keeps a complete typed date (year, month and day), as a native field would.
+  close({ commit = false, focus = false } = {}) {
+    if (this.closed) return;
+    this.closed = true;
+    if (current === this) current = null;
+    const typed = commit ? parseDate(this.input?.value) : null;
+    this.root?.remove();
+    if (this.scope) this.keymap.popScope(this.scope);
+    this.doc.removeEventListener("pointerdown", this.onPointer, true);
+    this.doc.removeEventListener("scroll", this.onMove, true);
+    this.win.removeEventListener("resize", this.onMove);
+    this.win.clearInterval(this.timer);
+    this.anchor.setAttribute?.("aria-expanded", "false");
+    if (focus && this.anchor.isConnected && !this.anchor.disabled) this.anchor.focus({ preventScroll: true });
+    if (typed?.complete && typed.value !== this.value) this.onPick?.(typed.value);
+  }
+}
+
+function openDatePicker(anchor, { value = "", onPick, onClear } = {}) {
+  current?.close();
+  const picker = current = new DatePicker(anchor, { value: fromIso(value) ? value : "", onPick, onClear });
+  picker.open();
+  return () => picker.close();
+}
+
+function dateField(parent, { value = "", onChange, placeholder = t("Choose a date"), disabled = false, label = "", overdue, className = "" } = {}) {
+  const doc = parent.ownerDocument, field = create(doc, "button", `orbit-ui-date-field${className ? ` ${className}` : ""}`);
+  field.type = "button";
+  field.setAttribute("aria-haspopup", "dialog"); field.setAttribute("aria-expanded", "false");
+  setIcon?.(append(field, "span", "orbit-ui-date-field-icon"), "calendar");
+  const text = append(field, "span", "orbit-ui-date-field-text");
+  // The accessible name ("Due date: Oct 28") comes from a hidden span, not aria-label: Obsidian turns aria-label into
+  // a hover tooltip that would cover the open picker.
+  const name = label ? append(field, "span", "orbit-ui-date-field-name") : null;
+  if (name) { name.id = `orbit-ui-date-field-${++fieldSerial}`; field.setAttribute("aria-labelledby", name.id); }
+  let date = "";
+  const render = () => {
+    const late = Boolean(date) && (typeof overdue === "function" ? overdue(date) : date < iso(today()));
+    const shown = date ? formatDate(date) : placeholder, full = date ? formatDate(date, { relative: false }) : placeholder;
+    text.textContent = shown;
+    field.dataset.state = !date ? "empty" : late ? "overdue" : "set";
+    // "Today" or "Tomorrow" shows the full date on hover.
+    if (shown !== full) field.title = full; else field.removeAttribute?.("title");
+    if (name) name.textContent = t("{field}: {value}", { field: label, value: date ? full : t("Not set") });
+  };
+  // Stored dates outside the commit range still display; new choices are checked by the picker.
+  Object.defineProperty(field, "value", { configurable: true, get: () => date, set: next => { date = fromIso(next) ? next : ""; render(); } });
+  field.value = value;
+  field.disabled = Boolean(disabled);
+  const choose = next => {
+    if (next === date) return;
+    field.value = next;
+    onChange?.(next);
+    const Change = doc.defaultView?.Event;
+    if (Change) field.dispatchEvent(new Change("change", { bubbles: true }));
+  };
+  field.addEventListener("click", () => {
+    if (field.disabled) return;
+    if (current?.anchor === field) current.close({ focus: true });
+    else openDatePicker(field, { value: date, onPick: choose, onClear: () => choose("") });
+  });
+  parent.appendChild(field);
+  return field;
+}
+
+module.exports = { openDatePicker, dateField, formatDate, parseDate };
+
+},
+"orbit-collab-core/windowed-list.js": (module, exports) => {
+"use strict";
+// Windowed lists (Orbit Collab 0.1.0). A long list draws its first page of rows and adds the next page when the end of
+// what is drawn comes near the viewport, so opening a pane or a tab never builds hundreds of rows, excerpts and avatars at
+// once. The caller owns the rows and the count of rows it has drawn; this module owns only the end marker:
+//
+//   const end = sentinel(listEl, { root: scrollEl, more: () => drawNextPage(), label: left => t("Show {count} more", { count: left }) });
+//   end.update(total - drawn);   // after every draw: hides the marker when nothing is left, else keeps it last in the list
+//   end.disconnect();            // when the list goes away
+//
+// `more` runs when the marker comes within `margin` pixels of the root's lower edge, and when its button is pressed
+// (keyboard users, and hosts without IntersectionObserver, where the button is the only way). It runs once at a time; a
+// promise it returns is awaited. After `more` the caller calls update() again, which re-arms the observer, so a page
+// that still leaves the marker in view loads the next one. Nothing here reads layout or keeps a timer.
+const PAGE = 30;
+const MARGIN = 600;
+
+// The number of rows to draw next: `drawn` plus one page, never above `total`.
+function nextCount(drawn, total, page = PAGE) { return Math.min(Math.max(0, total | 0), Math.max(0, drawn | 0) + page); }
+
+function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
+  const doc = parent.ownerDocument, win = doc.defaultView;
+  const el = doc.createElement("div"); el.className = "orbit-ui-sentinel"; el.hidden = true;
+  const button = doc.createElement("button"); button.type = "button"; button.className = "orbit-ui-sentinel-more";
+  el.appendChild(button); parent.appendChild(el);
+  let left = 0, busy = false, gone = false;
+  const grow = async () => {
+    if (busy || gone || left <= 0 || typeof more !== "function") return;
+    busy = true;
+    try { await more(); } finally { busy = false; }
+  };
+  button.addEventListener("click", event => { event.stopPropagation?.(); void grow(); });
+  const Observer = win?.IntersectionObserver;
+  const observer = typeof Observer === "function"
+    ? new Observer(entries => { if (entries.some(entry => entry.isIntersecting)) void grow(); }, { root, rootMargin: `0px 0px ${margin}px 0px` })
+    : null;
+  return {
+    el,
+    // Rows left to draw. Keeps the marker after the last row and observes it again, which reports its position anew.
+    update(count) {
+      if (gone) return;
+      left = Math.max(0, count | 0);
+      el.hidden = left === 0;
+      button.textContent = left && typeof label === "function" ? String(label(left)) : "";
+      if (parent.lastElementChild !== el) parent.appendChild(el);
+      if (!observer) return;
+      observer.unobserve(el);
+      if (left) observer.observe(el);
+    },
+    disconnect() { gone = true; observer?.disconnect(); el.remove(); },
+  };
+}
+
+module.exports = { PAGE, MARGIN, nextCount, sentinel };
 
 },
 "orbit-collab-core/schedule.js": (module, exports) => {
@@ -16107,12 +18593,18 @@ module.exports = { frameBatched, hiddenWindow };
 // Record (JSONL, schema v1):
 //   {"v":1,"ts":"2026-11-09T04:00:00.000Z","login":"yhyfhgs","device":"dd0a0f1d","plugin":"orbit-sync",
 //    "build":"0.0.9+2026.11.09-dev.4","level":"perf","event":"sync.cycle","ms":312,"data":{"phase":"merge"}}
-// Levels: error and warn are always kept; perf is kept when it took at least `slowMs` (250 ms by default) and otherwise
-// counted in the `perf.summary` record of the next flush; info stays in memory unless `keep: true`.
+// Levels: error and warn are always kept; perf is kept when it took at least `slowMs` (250 ms by default) and is among the
+// three slowest records of its event in a flush (SLOWEST), and otherwise counted in the `perf.summary` record of that
+// flush; info stays in memory unless `keep: true`.
+// The files stay bounded (fileWriter): above three quarters of a month file's size limit only errors, warnings and kept
+// info records are written, and the writing device removes its own files of months that ended over three months ago.
+// A perf record never includes time the device slept (sleepGuard).
 // Privacy: callers MUST NOT pass note text, front matter values, tokens or e-mail addresses. Vault paths, counts, timings,
 // error names, messages and stacks are allowed. Strings are cut to 300 characters (messages 500, stacks 2000).
 // Before a record is kept, the sink redacts local details that error messages and stacks carry: the vault's absolute path
 // becomes `<vault>` (configure's `base`), the home directory `~`, and anything shaped like an e-mail address `<email>`.
+// Credentials go too, which a Git error message can carry: the user part of a URL (`https://user:token@host/…`,
+// `https://token@host/…`) becomes `<credentials>`, and a GitHub token (`ghp_…`, `gho_…`, `github_pat_…`) `<token>`.
 
 const SINK_VERSION = 1;
 const LEVELS = Object.freeze(["error", "warn", "perf", "info"]);
@@ -16125,15 +18617,25 @@ const DEFAULTS = Object.freeze({
   maxPending: 1000, // records waiting for a writer; older ones are dropped first
 });
 const MAX_STRING = 300, MAX_MESSAGE = 500, MAX_STACK = 2000, MAX_DEPTH = 3, MAX_ITEMS = 20, MAX_KEYS = 30;
+// Per flush and event the slowest perf records are written, the rest only counted. A device's month file takes perf
+// records up to PERF_BYTES and everything else up to FILE_BYTES, so errors and warnings always have room; a device keeps
+// its files of the current month and the KEEP_MONTHS before it. A perf record that spans a sleep of the device (the wall
+// clock ran SLEEP_MS or more ahead of the monotonic one) is dropped.
+const SLOWEST = 3, FILE_BYTES = 4 * 1048576, PERF_BYTES = 3 * 1048576, KEEP_MONTHS = 3, SLEEP_MS = 60 * 1000;
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
 const now = () => Date.now();
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+// The user part of a URL's authority (everything between `scheme://` and `@`), and GitHub's token shapes (personal,
+// OAuth, user, server and refresh tokens, and fine-grained personal tokens), also when a cut string holds only a part.
+const URL_USER = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/gi, TOKEN = /\b(?:gh[pousr]_[A-Za-z0-9]{4,}|github_pat_[A-Za-z0-9_]{4,})/g;
 function homeDirectory() {
   try { const home = require("os").homedir(); if (typeof home === "string" && home.length > 1) return home; } catch { /* No os module. */ }
   try { const home = typeof process !== "undefined" ? process.env?.HOME || process.env?.USERPROFILE : ""; if (typeof home === "string" && home.length > 1) return home; } catch { /* No process. */ }
   return "";
 }
-// A redactor for strings: each local path (and its forward-slash form) by its placeholder, longest first, then e-mails.
+// A redactor for strings: each local path (and its forward-slash form) by its placeholder, longest first, then the
+// credentials of URLs (before e-mails, which would take `token@host` and the host with it), tokens and e-mails.
 function redactor(base, home) {
   const pairs = [];
   for (const [path, mark] of [[base, "<vault>"], [home, "~"]]) {
@@ -16145,6 +18647,8 @@ function redactor(base, home) {
   return text => {
     let out = text;
     for (const [path, mark] of pairs) if (out.includes(path)) out = out.split(path).join(mark);
+    if (out.includes("@")) out = out.replace(URL_USER, "$1<credentials>@");
+    if (out.includes("_")) out = out.replace(TOKEN, "<token>");
     return out.includes("@") ? out.replace(EMAIL, "<email>") : out;
   };
 }
@@ -16188,6 +18692,50 @@ function errorFields(error) {
   if (error.code !== undefined) fields.code = cut(String(error.code), 60);
   if (typeof error.stack === "string") fields.stack = cut(error.stack, MAX_STACK);
   return fields;
+}
+
+// The records worth writing of one flush: every record that is not a perf record, of each event the SLOWEST perf
+// records, and one `perf.summary` that also counts the perf records left out ({n, total, max, slow: how many of them
+// were at or above slowMs}). The order of the kept records stays; applying it twice changes nothing.
+function thin(records) {
+  const byEvent = new Map(), kept = new Set(), summaries = [];
+  for (const record of records) {
+    if (record?.level !== "perf") continue;
+    if (record.event === "perf.summary") { summaries.push(record); continue; }
+    if (!byEvent.has(record.event)) byEvent.set(record.event, []);
+    byEvent.get(record.event).push(record);
+  }
+  let data = null;
+  const count = (event, entry) => {
+    data ||= {};
+    const sum = data[event] || (data[event] = { n: 0, total: 0, max: 0 });
+    sum.n += Number(entry.n) || 0; sum.total += Number(entry.total) || 0; sum.max = Math.max(sum.max, Number(entry.max) || 0);
+    if (entry.slow || sum.slow) sum.slow = (sum.slow || 0) + (Number(entry.slow) || 0);
+  };
+  for (const summary of summaries) for (const [event, entry] of Object.entries(summary.data || {})) count(event, entry || {});
+  for (const [event, list] of byEvent) {
+    const slowest = [...list].sort((a, b) => (b.ms || 0) - (a.ms || 0)).slice(0, SLOWEST);
+    for (const record of slowest) kept.add(record);
+    for (const record of list) if (!kept.has(record)) count(event, { n: 1, total: record.ms || 0, max: record.ms || 0, slow: 1 });
+  }
+  const out = records.filter(record => record?.level !== "perf" || kept.has(record));
+  const from = summaries.at(-1) || records.at(-1);
+  if (data) out.push({ v: 1, ts: from.ts, login: from.login, device: from.device, plugin: "orbit", level: "perf", event: "perf.summary", data });
+  return out;
+}
+
+// Whether a perf record of `ms` milliseconds, ending now, spans a sleep of the device. Between two calls a sleep shows as
+// the wall clock running ahead of the monotonic one (performance.now stands still while macOS or Linux sleeps; where it
+// does not, as on Windows, nothing is detected). A caller that measured with the wall clock (Date.now) across the sleep
+// reports a duration at least as long as the sleep, from before it began: that record says nothing about the code.
+function sleepGuard(wallClock = now, ticks = () => (typeof performance !== "undefined" && performance.now ? performance.now() : NaN)) {
+  let wall = wallClock(), mono = ticks(), sleep = null;
+  return ms => {
+    const nextWall = wallClock(), nextMono = ticks(), gap = (nextWall - wall) - (nextMono - mono);
+    if (gap >= SLEEP_MS) sleep = { until: nextWall, ms: gap };
+    wall = nextWall; mono = nextMono;
+    return Boolean(sleep) && ms >= sleep.ms && nextWall - ms <= sleep.until - sleep.ms;
+  };
 }
 
 // The shared sink of an app, created by the first plugin that asks for it.
@@ -16281,16 +18829,18 @@ function createSink(options = {}) {
       if (flushing) return flushing;
       if (!writer || !pending.length && !summary.size && !dropped) return 0;
       flushing = (async () => {
-        const batch = pending.splice(0, settings.maxPerFlush);
-        if (pending.length) { dropped += pending.length; pending.length = 0; }
-        const time = now();
+        const time = now(), waiting = pending.splice(0);
         if (summary.size) {
           const data = {};
           for (const [event, entry] of summary) data[event] = { n: entry.n, total: Math.round(entry.total), max: Math.round(entry.max) };
           summary.clear();
-          batch.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
-            plugin: "orbit", level: "perf", event: "perf.summary", data: clean(data) });
+          waiting.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
+            plugin: "orbit", level: "perf", event: "perf.summary", data });
         }
+        // Of each event only the slowest perf records are written, so slow paths never crowd out errors.
+        const all = thin(waiting), batch = all.slice(0, settings.maxPerFlush);
+        for (const entry of batch) if (entry.event === "perf.summary") entry.data = clean(entry.data);
+        dropped += all.length - batch.length;
         if (dropped) {
           batch.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
             plugin: "orbit", level: "warn", event: "diagnostics.dropped", data: { count: dropped } });
@@ -16303,7 +18853,8 @@ function createSink(options = {}) {
         }
         let written = 0;
         for (const [month, text] of byMonth) {
-          try { await writer(month, text); written += text.split("\n").length - 1; }
+          // A writer may leave lines out (fileWriter) and then answers with the number it wrote.
+          try { const count = await writer(month, text); written += Number.isInteger(count) ? count : text.split("\n").length - 1; }
           catch (error) { remember({ v: 1, ts: iso(now()), plugin: "orbit", level: "warn", event: "diagnostics.write-failed", data: scrubDeep(errorFields(error), scrub) }); }
         }
         counts.written += written;
@@ -16327,9 +18878,10 @@ function createSink(options = {}) {
 
 // A plugin's logger. `build` is the suite build this plugin reports (Identity's `<version>+<BUILD>`, else the manifest version).
 function createLogger(app, { plugin, build } = {}) {
-  const sink = sinkOf(app), name = String(plugin || "orbit");
+  const sink = sinkOf(app), name = String(plugin || "orbit"), asleep = sleepGuard();
   sink.attach(name);
-  const push = (level, event, extra = {}) => sink.push({ plugin: name, build, level, event, ...extra });
+  // A perf record that spans a sleep of the device is not recorded at all.
+  const push = (level, event, extra = {}) => level === "perf" && asleep(Number(extra.ms) || 0) ? null : sink.push({ plugin: name, build, level, event, ...extra });
   const logger = {
     sink,
     info(event, data, { keep = false } = {}) { return push("info", event, { data, keep }); },
@@ -16365,13 +18917,52 @@ function createLogger(app, { plugin, build } = {}) {
 
 // The path of a device's diagnostics file for a month, relative to the store's log folder: diagnostics/<YYYY-MM>/<login>--<device>.jsonl.
 function diagnosticsFile(month, login, device) {
-  if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
+  if (!MONTH.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
   const who = String(login || "unknown").toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 39) || "unknown";
   const id = String(device || "device").replace(/[^A-Za-z0-9-]/g, "").slice(0, 36) || "device";
   return `diagnostics/${month}/${who}--${id}.jsonl`;
 }
 
-module.exports = { SINK_VERSION, LEVELS, DEFAULTS, sinkOf, createSink, createLogger, diagnosticsFile, errorFields, clean };
+
+// The writer that the store's owner gives the sink (`configure({write})`): it appends a flush's lines to this device's
+// file of a month and keeps the files bounded. `adapter` is the vault's adapter; `folder()` returns the store's
+// diagnostics place now; `check(path)` runs before a path is touched and throws when it must not be (the store is
+// moving, the path leaves the vault); `mkdir(path)` creates the parent folders of a new file. The writer
+// - thins the lines again (thin), for a sink that an earlier build of another plugin created and that is still in use;
+// - writes no perf line once the file has reached PERF_BYTES, and nothing above FILE_BYTES (the write then fails, as
+//   before), so errors and warnings keep their room for the rest of the month;
+// - once per month and session removes this device's own files of months before the KEEP_MONTHS that precede it.
+// It resolves with the number of lines written.
+function fileWriter({ adapter, folder, login, device, check = () => {}, mkdir = async () => {} }) {
+  let pruned = "";
+  const own = month => diagnosticsFile(month, login, device).slice("diagnostics/".length);
+  return async (month, text) => {
+    const root = folder(), path = `${root}/${own(month)}`;
+    await check(path);
+    const exists = await adapter.exists(path), size = exists && typeof adapter.stat === "function" ? Number((await adapter.stat(path))?.size) || 0 : 0;
+    if (size > FILE_BYTES) throw new Error("This month's diagnostics file is full.");
+    const parsed = [];
+    for (const line of String(text).split("\n")) { if (!line) continue; try { parsed.push(JSON.parse(line)); } catch { /* A line that is not JSON is not a record. */ } }
+    const records = thin(parsed).filter(record => size < PERF_BYTES || record.level !== "perf"), lines = records.map(record => `${JSON.stringify(record)}\n`).join("");
+    if (lines && exists) await adapter.append(path, lines);
+    else if (lines) { await mkdir(path); await adapter.write(path, lines); }
+    if (pruned !== month && typeof adapter.list === "function" && typeof adapter.remove === "function") {
+      pruned = month;
+      try {
+        const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 - KEEP_MONTHS, oldest = `${String(Math.floor(index / 12)).padStart(4, "0")}-${String(index % 12 + 1).padStart(2, "0")}`;
+        for (const sub of (await adapter.list(root)).folders || []) {
+          const name = sub.slice(sub.lastIndexOf("/") + 1), old = `${root}/${name}/${own(month).slice(month.length + 1)}`;
+          if (!MONTH.test(name) || name >= oldest) continue;
+          await check(old);
+          if (await adapter.exists(old)) await adapter.remove(old);
+        }
+      } catch { /* Old files are removed with a later month's first write. */ }
+    }
+    return records.length;
+  };
+}
+
+module.exports = { SINK_VERSION, LEVELS, DEFAULTS, sinkOf, createSink, createLogger, diagnosticsFile, errorFields, clean, thin, sleepGuard, fileWriter, FILE_BYTES, PERF_BYTES, KEEP_MONTHS };
 
 },
 "orbit-collab-core/bases-view.js": (module, exports) => {
@@ -16380,6 +18971,19 @@ const { BasesView, Notice, setIcon } = require("obsidian");
 const { safePath, within } = __orbitUse("orbit-collab-core/markdown.js");
 const { place } = __orbitUse("orbit-collab-core/store-layout.js");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
+// The members chosen for a row's task, saved against the task as it is now: the heads of a member task note change with
+// any block in it, so the check is that the assignees are still the ones the picker started from. Failures show a
+// Notice (a Base has no inline status line).
+function assign(plugin, task, selected) {
+  const fail = error => { new Notice(t(error instanceof Error ? error.message : "The action could not be completed.")); };
+  try {
+    const live = plugin.provider(), current = live?.get?.("task", task.id);
+    if (!live?.workspace || !current) throw new Error("This task is no longer available.");
+    if (JSON.stringify(current.assignees || []) !== JSON.stringify(task.assignees || [])) throw new Error("The task changed since it was displayed. Review it and try again.");
+    return Promise.resolve(live.workspace.updateTask(task.id, { assignees: selected }, { expectedHeads: current.heads })).catch(fail);
+  } catch (error) { fail(error); return undefined; }
+}
+
 // Feature-detected: older supported Obsidian versions keep the ordinary board.
 function registerBoardBase(plugin) {
   if (typeof BasesView !== "function" || typeof plugin.registerBasesView !== "function") return false;
@@ -16414,7 +19018,7 @@ function registerBoardBase(plugin) {
           link.addEventListener("click", () => { void plugin.openTask(task.id).catch(e => new Notice(t(e.message))); });
           row.createSpan({ cls: "orbit-board-chip", text: t(task.values.status) });
           const people = row.createSpan({ cls: "orbit-board-people" });
-          for (const id of task.assignees.length ? task.assignees : [""]) api.renderPerson(people, id, { onClick: () => plugin.provider().pickMembers(task.assignees, selected => plugin.provider().workspace.updateTask(task.id, { assignees: selected }, { expectedHeads: task.heads })) });
+          for (const id of task.assignees.length ? task.assignees : [""]) api.renderPerson(people, id, { onClick: () => plugin.provider().pickMembers(task.assignees, selected => assign(plugin, task, selected)) });
           const source = row.createEl("button", { cls: "clickable-icon" }); source.setAttribute("aria-label", t("Open task note")); setIcon(source, "arrow-up-right");
           source.addEventListener("click", () => { void plugin.provider().workspace.openSource(task.id).catch(e => new Notice(t(e.message))); });
           fragment.appendChild(row);
