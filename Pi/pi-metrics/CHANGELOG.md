@@ -4,6 +4,16 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
 
+## Unreleased
+
+### Changed
+
+- Document how metric records relate to Pi 1.5 usage. Pi 1.5 adds the optional boolean `cost.totalFromProvider`: it is true when `cost.total` is the provider's billed cost, and false or absent when `cost.total` is a catalog estimate. Records keep allowlisted numeric usage only and do not copy this flag; read it from the assistant entry that `messageEntryId` names.
+
+### Fixed
+
+- Make the test suite pass on Pi 1.5. The real-SDK integration test required a record's usage to equal Pi's usage exactly, so the new flag made it fail and its three subtests (disk resume, provider error and SDK disposal) did not run. It now compares every field except that flag, and a unit regression pins that the flag is not retained.
+
 ## 0.0.8 — 2026-10-29
 
 ### Changed

@@ -289,7 +289,7 @@ New request/activity records identify the EFF TPS formula with `throughputBasis:
 Records preserve all available numerical measurements:
 
 - Activity/request observed TTFT, first text/thinking/tool arguments, full response time, observed stream span, ISO timestamps, timing/throughput definitions and unavailable-rate reasons.
-- Requested/response model, provider/API, stop reason, provider duration, starting thinking level, allowlisted final Pi usage/cost, normalized reasoning breakdown and explicit unknown hidden-thinking fields.
+- Requested/response model, provider/API, stop reason, provider duration, starting thinking level, allowlisted final Pi usage/cost, normalized reasoning breakdown and explicit unknown hidden-thinking fields. The usage allowlist is numeric: on Pi 1.5 and later, Pi's optional boolean `cost.totalFromProvider` (true when `cost.total` is the provider's billed cost; false or absent when it is a catalog estimate) is not copied; read it from the assistant entry that `messageEntryId` names.
 - Per-kind observed character counts, delta counts, estimates and sample timestamps/rates/cumulative character counts, including samples during silent waits.
 - Starting/ending context snapshots, whole-session usage/cost, request coverage and weighted activity throughput.
 - Individual tool identifiers, names, parent IDs, request IDs, start/end offsets, elapsed time and error/finished status. **Parallel/nested tool wall time is the union of intervals**, not their sum. Reused provider tool IDs are scoped to their request.

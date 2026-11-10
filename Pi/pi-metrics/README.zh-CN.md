@@ -289,7 +289,7 @@ const childMetrics = createAgentMetricsBridge({
 记录保留所有可获得的数值测量：
 
 - 活动／请求的可观测 TTFT、首文本／思考／工具参数、完整响应时间、已观测流区间、ISO 时间戳、计时／吞吐量定义及速率不可用原因。
-- 请求／实际响应模型、provider／API、停止原因、provider 时长、开始时的 thinking level、白名单中的最终 Pi 用量／费用、标准化推理细分及明确未知的隐藏思考字段。
+- 请求／实际响应模型、provider／API、停止原因、provider 时长、开始时的 thinking level、白名单中的最终 Pi 用量／费用、标准化推理细分及明确未知的隐藏思考字段。用量白名单只含数值：在 Pi 1.5 及更高版本中，Pi 的可选布尔字段 `cost.totalFromProvider`（`cost.total` 是 provider 报告的实际计费费用时为 true，是按价目表估算时为 false 或缺失）不会被复制；需要时请从 `messageEntryId` 指向的 assistant 条目读取。
 - 分类已观测字符数、delta 数、估算值及采样的时间戳／速率／累计字符数，包括静默等待期间的采样。
 - 请求起止上下文快照、整个会话用量／费用、请求覆盖率及加权活动吞吐量。
 - 每个工具的标识、名称、父 ID、请求 ID、起止偏移、时长及错误／完成状态。**并行／嵌套工具的墙钟时长按区间并集计算**，而非直接相加。Provider 重复使用的工具 ID 按请求区分。
