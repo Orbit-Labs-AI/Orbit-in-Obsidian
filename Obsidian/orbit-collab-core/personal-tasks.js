@@ -78,7 +78,23 @@ function stableJson(value) {
 // (0.1.0; builds before 0.1.0 knew only 团队/成员与分工/<member>/).
 const MEMBER_FILE = name => new RegExp(`^(?:[^/]+/)*[^/]+ \\(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\\)/${name}$`, "i");
 const TASK_FILE = MEMBER_FILE("任务与待办\\.md");
-function isPersonalTaskPath(path) { return typeof path === "string" && TASK_FILE.test(path); }
+// A period page beside it (0.1.0-dev.5): "已完成任务 <YYYY> Q<n>.md" holds the closed tasks that the owner's device rolled
+// out of the live file, as a whole member task document (`orbit_kind: personal-tasks`, the same region and blocks), so
+// every build indexes them with the same IDs. Vault data, not UI text; the name holds no archive word, because sources
+// under an archive segment are never scanned.
+const ROLLED_NAME = "已完成任务", ROLLED_FILE = MEMBER_FILE(`${ROLLED_NAME} \\d{4} Q[1-4]\\.md`);
+function isLiveTaskPath(path) { return typeof path === "string" && TASK_FILE.test(path); }
+function isRolledTaskPath(path) { return typeof path === "string" && ROLLED_FILE.test(path); }
+// A member task document by its path: the live file or one of its period pages.
+function isPersonalTaskPath(path) { return isLiveTaskPath(path) || isRolledTaskPath(path); }
+// The period page of a task last changed at `at` (ms), beside the member task document `path`: by quarter, on the team
+// clock (UTC+08:00), so every device of the member names the same page.
+function rolledTaskPath(path, at) {
+  const time = new Date(at + TEAM_OFFSET_MS), folder = path.slice(0, path.lastIndexOf("/") + 1);
+  return `${folder}${ROLLED_NAME} ${time.getUTCFullYear()} Q${Math.floor(time.getUTCMonth() / 3) + 1}.md`;
+}
+// A period page's own name, for its heading.
+function rolledTitle(path) { return path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, ""); }
 function validateMetadata(data) {
   if (!data || data.version !== 1 || !ID.test(data.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
   if (!STATUSES.includes(data.status)) throw new Error("Personal task has an unsupported orbit_status.");
@@ -215,6 +231,30 @@ function updatePersonalTask(raw, id, patch, context = {}) {
   }
   return raw.slice(0, task.start) + block + raw.slice(task.end);
 }
+// Takes whole task blocks out of a member task document: { raw, blocks } with the text that remains and the blocks
+// ({ data, text }) in their order. A block leaves with the separator line that insertion added, like a status move.
+function removeBlocks(raw, ids) {
+  const parsed = parsePersonalTasks(raw), wanted = new Set(ids), tasks = (parsed?.tasks || []).filter(task => wanted.has(task.data.id));
+  if (tasks.length !== wanted.size) throw new Error("A task block to move is no longer in its note.");
+  let next = raw;
+  for (const task of [...tasks].reverse()) {
+    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
+    next = next.slice(0, task.start) + next.slice(end);
+  }
+  return { raw: next, blocks: tasks.map(task => ({ data: task.data, text: task.text })) };
+}
+// Puts whole blocks (from removeBlocks) into a member task document, each in the section of its status, in their order.
+// The text of a block is kept byte for byte: description, comments and their digest move as they are.
+function insertBlocks(raw, blocks) {
+  const parsed = parsePersonalTasks(raw);
+  if (!parsed) throw new Error("Missing task region or invalid status.");
+  const known = new Set(parsed.tasks.map(task => task.data.id));
+  if (blocks.some(block => known.has(block.data.id))) throw new Error("Task already exists; nothing was overwritten.");
+  if (blocks.some(block => block.text.includes("\r\n") !== (eolOf(raw) === "\r\n") && block.text.includes("\n"))) throw new Error("The two task notes use different line endings; nothing was moved.");
+  let next = raw;
+  for (const block of [...blocks].reverse()) next = insertBlock(next, block.text, block.data.status);
+  return next;
+}
 function projectComments(comments, taskId, eol = "\n") {
   const items = comments.filter(record => record.values.taskId === taskId);
   if (items.some(record => Object.keys(record.conflicts || {}).length)) throw new Error("Resolve comment conflicts before projection.");
@@ -281,4 +321,4 @@ function syncComments(raw, id, comments) {
   const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
   return raw.slice(0, start) + next + raw.slice(end);
 }
-module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonalTaskPath, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
+module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, syncComments, projectComments };

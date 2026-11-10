@@ -119,7 +119,9 @@ test("legacy Bases property and native checkbox changes reconcile with unknown e
 test("incompatible concurrent legacy checkbox and status edits preserve the source", async () => {
   const f = fixture(); const record = await legacyTask(f, "Managed"); const p = record.source.path;
   const changed = f.files.get(p).replace('"orbit_status": "todo"', '"orbit_status": "in-review"').replace("- [ ]", "- [x]");
-  f.put(p, changed); await f.service.scan(); assert.equal(f.files.get(p), changed); assert.match(f.service.diagnostics[0], /incompatibly/);
+  // The note is quarantined (0.1.0-dev.5) instead of blocking the whole index.
+  f.put(p, changed); await f.service.scan(); assert.equal(f.files.get(p), changed); assert.match(f.service.quarantined()[0].message, /incompatibly/);
+  assert.deepEqual(f.service.diagnostics, []);
 });
 test("native source writes reject stale heads and stale raw file content", async () => {
   const f = fixture({ "Notes/a.md": "- [ ] Before @alice" }); await f.service.scan(); const old = f.service.list()[0];
@@ -167,7 +169,7 @@ test("automatic attribution requires captured local creation intent, not an untr
   const extension = new IdentityExtension(f.plugin); extension.ready = true;
   await extension.attribute(f.objects.get("Notes/imported.md")); assert.equal(gitReads, 0); assert.equal(f.files.get("Notes/imported.md"), "Imported prose");
   extension.localCreates.set("Notes/new.md", { actor: "alice", file: f.objects.get("Notes/new.md") }); await extension.attribute(f.objects.get("Notes/new.md"));
-  const properties = md.splitFrontmatter(f.files.get("Notes/new.md"), parseYaml).properties;
+  const properties = require("../properties").parse(f.files.get("Notes/new.md")).frontmatter;
   assert.deepEqual(properties.Author, ["alice"]); assert.equal(properties.orbit_owner, "alice");
   assert.equal(properties.orbit_author, undefined); assert.equal(properties.tags, undefined); assert.equal(gitReads, 1);
 });

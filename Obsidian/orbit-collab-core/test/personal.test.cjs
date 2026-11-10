@@ -200,7 +200,9 @@ test("external checkbox and metadata status changes reconcile and move blocks wi
   f.put(p, f.files.get(p).replace('"status":"todo"', '"status":"in-progress"')); await f.service.scan();
   assert.equal(personal.parsePersonalTasks(f.files.get(p)).tasks[0].section, "in-progress");
   const conflict = f.files.get(p).replace('"status":"in-progress"', '"status":"in-review"').replace('- [ ] Managed', '- [x] Managed');
-  f.put(p, conflict); await f.service.scan(); assert.match(f.service.diagnostics[0], /incompatibly/); assert.equal(f.files.get(p), conflict);
+  // The note is quarantined (0.1.0-dev.5): its last good record stays and nothing else is blocked.
+  f.put(p, conflict); await f.service.scan(); assert.match(f.service.quarantined()[0].message, /incompatibly/); assert.equal(f.service.quarantined()[0].path, p);
+  assert.deepEqual(f.service.diagnostics, []); assert.equal(f.service.get(task.id).values.status, "in-progress"); assert.equal(f.files.get(p), conflict);
 });
 
 test("legacy managed notes and inline todos retain their original location and guarded editing", async () => {
@@ -286,8 +288,12 @@ test("an incremental scan rereads only sources whose stat changed", async () => 
   assert.deepEqual(f.reads.filter(p => p.startsWith("Notes/")).slice(first), ["Notes/a.md"]);
   const box = title => f.service.list().find(record => record.values.title === title)?.source.checkbox;
   assert.equal(box("Alpha"), "x"); assert.equal(box("Beta"), " ");
-  // Records handed out are copies: changing one never changes the next scan's result.
-  f.service.records.get(f.service.list().find(record => record.values.title === "Beta").id).values.title = "Changed";
+  // Records handed out are copies: changing one never changes the index or the next scan's result. (The index itself
+  // keeps one object per record from 0.1.0-dev.5, so the copy is the one that get() and list() hand out.)
+  f.service.list().find(record => record.values.title === "Beta").values.title = "Changed";
+  assert.ok(f.service.list().some(record => record.values.title === "Beta"));
+  const revision = f.service.revision;
   await f.service.scan();
   assert.ok(f.service.list().some(record => record.values.title === "Beta"));
+  assert.equal(f.service.revision, revision, "a scan that changes nothing keeps the revision");
 });

@@ -3,6 +3,7 @@
 // a change, and an indexed reader over loose records and immutable packs. A record keeps the shape
 // {schema: 1, id, observedBy, at, action, actor, before, after, note}. Builds before 2026-10-21 list only
 // history/*.json, so packs stay invisible to them and leave them fewer, recent files.
+const { createHash } = require("node:crypto");
 const { newId, validLogin, gitIgnores } = require("./core");
 const { assertPhysicalPath } = require("./markdown");
 const { place, recordAt, currentLayout, monthFolder } = require("./store-layout");
@@ -40,6 +41,12 @@ const SOURCE_FIELDS = ["path", "text", "checkbox", "checkStatus", "blockId", "ma
 const MEMBER_METADATA = /^<!-- orbit-task:\{[^\r\n]*\} -->(?:\r?\n)?/gm, MEMBER_META_LINE = /^[^\r\n]*<!-- orbit-meta -->\r?(?:\n|$)/gm;
 const MEMBER_COMMENTS = /^<!-- orbit-comments:begin [0-9a-f-]{36} [0-9a-f]{64} -->\r?\n[\s\S]*?^<!-- orbit-comments:end [0-9a-f-]{36} -->(?:\r?\n)?/gm;
 
+// A recorded text longer than this is stored as its digest (0.1.0-dev.5). A mention whose block is a whole note used to
+// put the note into every observation of it, twice; readers only ever compared the text, and a digest compares the same.
+const TEXT_LIMIT = 240, TEXT_DIGEST = /^sha256:[0-9a-f]{64}$/;
+const textDigest = text => `sha256:${createHash("sha256").update(text).digest("hex")}`;
+// The recorded form of a source text: itself when short (or already a digest), else its digest.
+const recordedText = text => typeof text === "string" && text.length > TEXT_LIMIT && !TEXT_DIGEST.test(text) ? textDigest(text) : text;
 const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -61,6 +68,7 @@ function observedItem(item) {
   if (plain(item.values)) result.values = pick(item.values, VALUE_FIELDS);
   if (plain(item.source)) result.source = pick(item.source, SOURCE_FIELDS);
   if (item.source?.personal === true && typeof result.source.text === "string") result.source.text = result.source.text.replace(MEMBER_METADATA, "").replace(MEMBER_META_LINE, "").replace(MEMBER_COMMENTS, "");
+  if (typeof result.source?.text === "string") result.source.text = recordedText(result.source.text);
   return result;
 }
 // What changed between two projections (observedItem) of one item: both sides keep the ID and, for each part (the item,
@@ -159,6 +167,10 @@ function packChunks(records, observer, limits, skipped) {
 const cachedEntry = value => Array.isArray(value) && value.length === 6 && RECORD_ID.test(value[0]) && isoTime(value[1]) && typeof value[2] === "string" && value[2]
   && Array.isArray(value[3]) && value[3].every(item => typeof item === "string") && typeof value[4] === "string" && validLogin(value[5]);
 const CACHE_SAVE_MS = 5000;
+// latest() reuses the last listing of the history folders this long, unless a vault event said they changed (invalidate):
+// a flush asks for it every minute, and the folders change only when a sync arrives or this device writes.
+const LISTING_REUSE_MS = 600000;
+const REMOVAL_ACTIONS = Object.freeze({ "moved-to-archive": "archived", "source-deleted": "deleted" });
 
 class HistoryStore {
   // `cache` (optional) is a device-local file path where the index entries of loose records are kept between sessions
@@ -167,6 +179,13 @@ class HistoryStore {
   constructor(adapter, { cache = "", logger = null } = {}) {
     this.adapter = adapter; this.loose = new Map(); this.packs = new Map(); this.bodies = new Map(); this.problems = new Map(); this.lock = Promise.resolve();
     this.cachePath = typeof cache === "string" ? cache : ""; this.cached = null; this.cacheTimer = null; this.logger = logger;
+    this.listedAt = 0; this.stale = true;
+  }
+  // The history folders changed (a vault event): the next reader lists them again.
+  invalidate() { this.stale = true; }
+  // A record this device just wrote at `file`: known without another listing.
+  added(file, record) {
+    if (this.listedAt && !recordProblem(record, baseName(file).slice(0, -".json".length))) { this.loose.set(file, { ...entryOf(record), observedBy: record.observedBy, file }); this.saveCacheSoon(); }
   }
   async loadCache() {
     if (this.cached) return this.cached;
@@ -199,18 +218,25 @@ class HistoryStore {
   locked(operation) { const run = this.lock.then(operation); this.lock = run.catch(() => {}); return run; }
   read(path) { assertPhysicalPath(this.adapter.getBasePath?.(), path); return this.adapter.read(path); }
   // A parsed loose record, null when the file is not a valid record (skipped, never changed), undefined once it is gone.
-  async readLoose(file) {
+  async readLoose(file) { const read = await this.readLooseSized(file); return read ? read.record : read; }
+  // The same with the file's size: { record, bytes }.
+  async readLooseSized(file) {
     let raw;
     try { raw = await this.read(file); } catch (error) { if (!await this.adapter.exists(file)) return undefined; throw error; }
     let record = null; try { record = JSON.parse(raw); } catch { /* reported below */ }
     const problem = recordProblem(record, baseName(file).slice(0, -".json".length));
     if (problem) { this.problems.set(file, problem); return null; }
-    return record;
+    return { record, bytes: Buffer.byteLength(raw) };
   }
-  // Lists both folders and reads only names not seen before: history files are immutable.
-  async refresh() {
+  // Lists both folders and reads only names not seen before: history files are immutable. With `reuse`, a listing that
+  // is recent and that no vault event has outdated stands.
+  async refresh({ reuse = false } = {}) {
     const adapter = this.adapter;
-    const listed = await historyFiles(adapter);
+    if (reuse && !this.stale && Date.now() - this.listedAt < LISTING_REUSE_MS) return;
+    this.stale = false; // Before the listing: a change seen while it runs asks for the next one.
+    let listed;
+    try { listed = await historyFiles(adapter); } catch (error) { this.stale = true; throw error; }
+    this.listedAt = Date.now();
     if (!listed) { this.loose.clear(); this.packs.clear(); return; }
     const files = listed.filter(path => path.startsWith(`${HISTORY_ROOT_OF()}/`) && LOOSE.test(baseName(path)));
     const present = new Set(files), cache = await this.loadCache();
@@ -259,7 +285,9 @@ class HistoryStore {
     return (await this.packRecords(location.pack))?.[location.index] || null;
   }
   // Records about `id` (a task or item ID; all records when empty), newest first, at most `limit`. Only matching bodies
-  // are read. Copies of one record in several places count once; copies that differ are an error.
+  // are read. Copies of one record in several places count once; copies that differ are an error, unless one is the
+  // compacted form of the others (history-compact.js: a loose original beside its pack copy, while a compaction's commit
+  // is on its way or after a pass that stopped halfway): then the compact copy is the record.
   query(id = "", limit = 50) {
     return this.locked(async () => {
       await this.refresh();
@@ -273,8 +301,13 @@ class HistoryStore {
         const copies = [];
         for (const location of locations) { const copy = await this.copy(location); if (copy) copies.push(copy); }
         if (!copies.length) continue;
-        if (copies.length > 1 && new Set(copies.map(stable)).size > 1) throw new Error(`History record ${entry.id} has differing copies; keep both and review.`);
-        result.push(clone(copies[0]));
+        let copy = copies[0];
+        if (copies.length > 1 && new Set(copies.map(stable)).size > 1) {
+          const { compactedFrom } = require("./history-compact"); // Looked up here: that module loads this one.
+          copy = copies.reduce((small, next) => JSON.stringify(next).length < JSON.stringify(small).length ? next : small);
+          if (!copies.every(other => compactedFrom(copy, other))) throw new Error(`History record ${entry.id} has differing copies; keep both and review.`);
+        }
+        result.push(clone(copy));
       }
       return result;
     });
@@ -283,7 +316,7 @@ class HistoryStore {
   // id → record; only the matching record bodies are read.
   latest(ids, observer) {
     return this.locked(async () => {
-      await this.refresh();
+      await this.refresh({ reuse: true });
       const wanted = new Set(ids), best = new Map();
       const consider = (entry, observedBy, location) => {
         if (observedBy !== observer || !OBSERVATION_ACTIONS.has(entry.action)) return;
@@ -304,11 +337,35 @@ class HistoryStore {
       return result;
     });
   }
-  // Removes a loose file only while its current content equals the verified pack copy.
+  // The item IDs that `moved-to-archive` and `source-deleted` records name, of every observer: { archived, deleted }
+  // (Sets; a deleted ID is in both). Only index entries are used, so a device with an entry cache reads no record.
+  removedItems() {
+    return this.locked(async () => {
+      await this.refresh();
+      const result = { archived: new Set(), deleted: new Set() };
+      const take = entry => { const kind = REMOVAL_ACTIONS[entry.action]; if (!kind) return; for (const id of entry.items) { result.archived.add(id); if (kind === "deleted") result.deleted.add(id); } };
+      for (const entry of this.loose.values()) if (entry) take(entry);
+      for (const pack of this.packs.values()) if (pack) pack.entries.forEach(take);
+      return result;
+    });
+  }
+  // The time (`at`) of the newest record that names each of `ids`, as its task or among its items: a Map of id → at,
+  // from the index entries alone.
+  touched(ids) {
+    return this.locked(async () => {
+      await this.refresh({ reuse: true });
+      const wanted = new Set(ids), newest = new Map();
+      const take = entry => { for (const id of entry.taskId ? [entry.taskId, ...entry.items] : entry.items) if (wanted.has(id) && !(compare(newest.get(id) || "", entry.at) >= 0)) newest.set(id, entry.at); };
+      for (const entry of this.loose.values()) if (entry) take(entry);
+      for (const pack of this.packs.values()) if (pack) pack.entries.forEach(take);
+      return newest;
+    });
+  }
+  // Removes a loose file only while its current content equals the verified pack copy, or compacts to it.
   async removeLoose(file, copy) {
     const current = await this.readLoose(file);
     if (current === undefined) { this.loose.delete(file); return false; }
-    if (!current || stable(current) !== stable(copy)) throw new Error(`History record ${file} differs from its packed copy; both are kept for review.`);
+    if (!current || (stable(current) !== stable(copy) && !require("./history-compact").compactedFrom(copy, current))) throw new Error(`History record ${file} differs from its packed copy; both are kept for review.`);
     assertPhysicalPath(this.adapter.getBasePath?.(), file);
     await this.adapter.remove(file); this.loose.delete(file); return true;
   }
@@ -382,7 +439,7 @@ class HistoryStore {
     });
   }
 }
-module.exports = { HistoryStore, observedItem, involved, stable, entryOf, changedPair, sameChange, PACK_LIMITS };
+module.exports = { HistoryStore, observedItem, involved, stable, entryOf, changedPair, sameChange, recordedText, packChunks, PACK_LIMITS };
 // Read at access time: the places follow the vault's store layout.
 Object.defineProperty(module.exports, "HISTORY_ROOT", { get: HISTORY_ROOT_OF, enumerable: true });
 Object.defineProperty(module.exports, "PACK_ROOT", { get: PACK_ROOT_OF, enumerable: true });

@@ -35,14 +35,16 @@ function safePath(path, extension = "md") {
       && !/^(private|archive|archives|archived|私有|私人|归档)$/i.test(part));
 }
 // Every check walks the path with synchronous lstat/realpath calls, and one scan, refresh or comment pass asks for the
-// same paths thousands of times. A result (pass, or the outside-the-vault error) is reused for PHYSICAL_TTL ms per
-// base, path and hidden roots; Identity forgets all of them on every vault create, delete and rename, so a link that
-// Obsidian sees appear is checked again at once. Unexpected filesystem errors are never cached.
-const PHYSICAL_TTL = 2000, PHYSICAL_MAX = 20000, physicalChecks = new Map();
+// same paths thousands of times. A result (pass, or the outside-the-vault error) is reused per base, path and hidden
+// roots until Identity forgets all of them, which it does on every vault create, delete and rename: a link that Obsidian
+// sees appear is checked again at once, and scans that follow edits (which change no path) check nothing again. Dot
+// folders raise no vault events, so a path through one is reused for PHYSICAL_TTL ms only; PHYSICAL_BACKSTOP bounds
+// every other result, for a change that Obsidian's file watcher missed. Unexpected filesystem errors are never cached.
+const PHYSICAL_TTL = 2000, PHYSICAL_BACKSTOP = 600000, PHYSICAL_MAX = 20000, physicalChecks = new Map();
 function forgetPhysicalPaths() { physicalChecks.clear(); }
 function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
   const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`, now = Date.now(), cached = physicalChecks.get(key);
-  if (cached && now - cached.at < PHYSICAL_TTL) { if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path."); return; }
+  if (cached && now - cached.at < (hiddenPath(relative) ? PHYSICAL_TTL : PHYSICAL_BACKSTOP)) { if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path."); return; }
   let outside = false;
   try { checkPhysicalPath(base, relative, allowHiddenRoots); }
   catch (error) { if (error?.physical !== true) throw error; outside = true; }
@@ -133,8 +135,10 @@ function memberAliases(members) {
 function mentionSpans(text, members = []) {
   const masked = maskLiterals(text), names = memberAliases(members), result = [];
   // A token followed by "/" is a package scope or path (@orbit/sdk), never a person.
-  const re = members.length ? /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]))/gu
-    : /(^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-])/g;
+  // A token directly followed by "." and a letter or digit is a file name or a domain (@name.md, @name.example), never a
+  // person; a full stop that ends the sentence ("ask @name.") still leaves the mention.
+  const re = members.length ? /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}]))/gu
+    : /(^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-]|\.[\p{L}\p{N}])/gu;
   for (const match of masked.matchAll(re)) {
     const token = members.length ? match[2] || match[3] : match[2], key = token.normalize("NFKC").toLowerCase();
     const choices = names.get(key), from = match.index + match[1].length, to = match.index + match[0].length;
@@ -147,7 +151,7 @@ function mentionSpans(text, members = []) {
   }
   if (members.length) return result;
   // The login pattern cannot see @所有人 or @{all}; this zero-width pass resumes right after each "@", as that pattern does.
-  for (const match of masked.matchAll(/(^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+))/gu)) {
+  for (const match of masked.matchAll(/(^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}]))/gu)) {
     if (!isBroadcastToken(match[2] ?? match[3])) continue;
     const from = match.index + match[1].length;
     result.push({ login: "", all: true, from, to: from + 1 + (match[2] === undefined ? match[3].length : match[2].length + 2) });
@@ -156,6 +160,27 @@ function mentionSpans(text, members = []) {
 }
 // A broadcast names every member in roster order, deduplicated with the other logins; without a roster it names nobody.
 function mentions(text, members = []) { return [...new Set(mentionSpans(text, members).flatMap(item => item.all ? memberIds(members) : [item.login]))]; }
+// The people a text names itself: explicit logins in order, and whether it holds a broadcast. A broadcast is never
+// expanded here, so "related to me" (relevance.js) can tell a personal mention from @all.
+function ownPeople(text, members = []) {
+  const logins = []; let all = false;
+  for (const span of mentionSpans(text, members)) { if (span.all) all = true; else if (!logins.includes(span.login)) logins.push(span.login); }
+  return { logins, all };
+}
+// The same for an `orbit_assignees` value, which resolveAssignments expands.
+function ownAssignments(value, members = []) {
+  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
+  const names = memberAliases(members), logins = []; let all = false;
+  for (const item of entries) {
+    if (typeof item !== "string") continue;
+    if (item.startsWith("@")) { const own = ownPeople(item, members); all ||= own.all; logins.push(...own.logins); continue; }
+    if (isBroadcastToken(item)) { all = true; continue; }
+    const tokens = item.trim().split(/\s+/), alias = names.has(item.trim().normalize("NFKC").toLowerCase());
+    if (!alias && tokens.some(isBroadcastToken)) { all = true; logins.push(...resolveAssignments(tokens.filter(token => !isBroadcastToken(token)), members)); }
+    else logins.push(...resolveAssignments([item], members));
+  }
+  return { logins: [...new Set(logins)], all };
+}
 function resolveAssignments(value, members = []) {
   if (!members.length) return loginList(value);
   const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
@@ -333,6 +358,9 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
   const declared = mentions(declaration, members);
   const isDeclaration = !managed && !personal && declared.length && /^[\s,，;；、]*$/.test(replaceMentions(declaration, [], members));
   if (isDeclaration) assignedDocument.push(...declared.filter(login => !assignedDocument.includes(login)));
+  // What the document's own assignment names: `orbit_assignees` and the declaration line, broadcasts not expanded.
+  const documentOwn = ownAssignments(fm.orbit_assignees, members);
+  if (isDeclaration) { const own = ownPeople(declaration, members); documentOwn.all ||= own.all; documentOwn.logins = [...new Set([...documentOwn.logins, ...own.logins])]; }
   let document = null;
   if (!managed && !personal && (assignedDocument.length || documentTask) && body.trim()) {
     document = { type: "document", start: 0, end: lines.length - 1, ownText: String(fm.orbit_title || path.split("/").at(-1).replace(/\.md$/i, "")), parent: null };
@@ -378,6 +406,9 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     }
     if (container) {
       for (const login of mentions(ownText, members)) if (!container.record.assignees.includes(login)) folded.add(container), (container.folded ||= new Set()).add(login);
+      // The container shows this prose as its own text, so the people it names are the container's own mentions too.
+      const own = ownPeople(ownText, members);
+      if (own.logins.length || own.all) { folded.add(container); container.foldedOwn = [...(container.foldedOwn || []), ...own.logins]; container.foldedAll ||= own.all; }
       continue;
     }
     // A block that only inherits people is already inside its assigned parent's text. Count it above so surviving
@@ -400,13 +431,23 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
         note: managed ? String(fm.orbit_related_note || "") : path, parentId: managed || wholeTask ? String(fm.orbit_parent_id || "") : "", rank: Number.isFinite(fm.orbit_rank) ? fm.orbit_rank : offset + node.start, ...(priority ? { priority } : {}) },
       { line: offset + node.start, primaryLine: offset + node.start, anchorLine, endLine: offset + node.end, blockId: anchor, text: block, hash: digest(block), checkbox, managed, documentTask: wholeTask, stable: Boolean(explicit || managed), checkStatus, structure: node.type,
         headings: trail.map(headingText).filter(Boolean), headingLink: target ? headingLink(target) : "" });
+    // A mention, a request and an inline to-do also say who their own lines name (never inherited people, never the
+    // expansion of a broadcast) and whether they hold a broadcast; `assignees` stays as every build reads it.
+    if (!managed && !wholeTask) {
+      const own = node.type === "document" ? documentOwn : ownPeople(assignmentText, members);
+      record.ownMentions = [...own.logins]; if (own.all) record.broadcast = true;
+    }
     node.record = record; records.push(record);
     if (!managed && !explicit) provisional.push({ record, key, nth });
     if (managed) primaryFound = true;
   }
   if (managed && !primaryFound) throw new Error("Task note is missing its matching primary checkbox anchor; no substitute task was selected.");
   // People mentioned inside a listed container follow its own assignees, so member filters still find it.
-  for (const node of folded) node.record.assignees = [...new Set([...node.record.assignees, ...node.folded])];
+  for (const node of folded) {
+    node.record.assignees = [...new Set([...node.record.assignees, ...(node.folded || [])])];
+    node.record.ownMentions = [...new Set([...node.record.ownMentions, ...(node.foldedOwn || [])])];
+    if (node.foldedAll) node.record.broadcast = true;
+  }
   // Reserve pinned IDs before allocating transient siblings, even when they moved or changed text.
   const persistent = records.filter(record => record.source.stable).map(record => record.id), used = new Set(persistent);
   if (used.size !== persistent.length) throw new Error("Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.");
@@ -469,4 +510,4 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
   lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
   return lines.join(eol);
 }
-module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
+module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, ownPeople, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
