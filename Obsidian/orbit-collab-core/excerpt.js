@@ -16,6 +16,14 @@ const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
 
 const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^﻿/, "");
+// Where each line of a text starts (offsets), and the line (0-based) of an offset: shared by navigation, the activity
+// feed and Notify's excerpts.
+const lineStarts = text => { const starts = [0]; for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; };
+function lineAt(starts, offset) {
+  let low = 0, high = starts.length - 1;
+  while (low < high) { const middle = (low + high + 1) >> 1; if (starts[middle] <= offset) low = middle; else high = middle - 1; }
+  return low;
+}
 // Leading whitespace as columns: a tab moves to the next multiple of four.
 function columns(line) {
   let width = 0;
@@ -186,4 +194,4 @@ function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
   return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);
 }
 
-module.exports = { normalize, blocks, widenLines, excerptLines, excerptRange, quoteMarkdown, displayLines, balance, dedentLine, columns };
+module.exports = { normalize, lineStarts, lineAt, blocks, widenLines, excerptLines, excerptRange, quoteMarkdown, displayLines, balance, dedentLine, columns };

@@ -30,11 +30,32 @@ const RECENT_MS = 6 * 3600000, RECENT_MAX = 300;
 const EPISODE_MS = DAY;
 const FATAL = ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"];
 const idle = actor => ({ state: "idle", reason: "", actor, at: 0, failures: 0, since: 0, freshUntil: 0, catchingUp: false });
+// Reachability inside a window's graph (git.graph: sha → parents, merges included), so the feed never asks Git per pair.
+// The commits `sha` reaches, itself included, following parents inside the graph.
+function reach(graph, sha) {
+  const seen = new Set(), stack = [sha];
+  while (stack.length) { const at = stack.pop(); if (seen.has(at) || !graph.has(at)) continue; seen.add(at); stack.push(...graph.get(at)); }
+  return seen;
+}
+// Whether `from` descends from `target` through the graph (`target` itself may lie outside it, as a window's base does).
+function descends(graph, from, target) {
+  if (from === target) return true;
+  const seen = new Set(), stack = [from];
+  while (stack.length) {
+    const at = stack.pop();
+    if (seen.has(at) || !graph.has(at)) continue;
+    seen.add(at);
+    for (const parent of graph.get(at)) { if (parent === target) return true; stack.push(parent); }
+  }
+  return false;
+}
 class ActivityFeed {
   // onStart(actor) runs once when a reader's feed starts from scratch (a new device or a rebuild), before its backfill.
   // maintainers() lists the team's maintainers, who may always send a page's mentions again (activity.js mayResend).
-  constructor({ app, delivery, current, parseYaml, clock = Date.now, onStart = () => {}, maintainers = async () => [] }) {
-    Object.assign(this, { app, delivery, current, parseYaml, clock, onStart, maintainers });
+  // git() resolves to the plugin's Git reader (one per plugin, kept for its life; 0.1.0), dropGit() forgets it after Git
+  // could not start, so the next run looks up the binary again.
+  constructor({ app, delivery, current, parseYaml, git, dropGit = () => {}, clock = Date.now, onStart = () => {}, maintainers = async () => [] }) {
+    Object.assign(this, { app, delivery, current, parseYaml, git, dropGit, clock, onStart, maintainers });
     this.status = idle(""); this.retryAt = 0; this.running = null; this.disposed = false; this.checked = "";
     this.memory = this.fresh("");
   }
@@ -71,13 +92,10 @@ class ActivityFeed {
     if (this.status.actor !== actor) { this.status = idle(actor); this.retryAt = 0; }
     if (this.memory.actor !== actor) this.memory = this.fresh(actor);
     if (!force && this.clock() < this.retryAt) return {};
-    let git, result = {};
+    let result = {};
     try {
-      const root = this.root();
-      if (!root) throw new Error("Git activity needs a desktop vault folder.");
-      const modules = this.modules(), { GitHistory, gitBinary, planBatch } = modules;
-      const gitPath = await gitBinary(this.app), checked = `${root}\0${gitPath}`;
-      git = this.remembering(new GitHistory({ root, gitPath }), checked);
+      if (!this.root()) throw new Error("Git activity needs a desktop vault folder.");
+      const modules = this.modules(), { planBatch } = modules, git = await this.git(), checked = `${git.root}\0${git.gitPath}`;
       // The repository check runs once per root and Git binary; any failure repeats it.
       if (this.checked !== checked) { if (!(await git.available())) throw new Error("The vault is not a Git repository with commits."); this.checked = checked; }
       // A reader whose rows predate feed 2 starts again from an empty inbox (its receipts stay, so unchanged IDs stay silent).
@@ -119,34 +137,31 @@ class ActivityFeed {
       const freshUntil = settled ? this.clock() + GRACE : this.status.freshUntil || 0;
       this.status = { ...idle(actor), state: "ok", at: this.clock(), freshUntil, catchingUp: Boolean(result.more) }; this.retryAt = 0;
     } catch (error) { await this.fail(actor, api, error); result = {}; }
-    finally { try { git?.dispose(); } catch { /* Already closed. */ } }
     return result;
   }
-  // Whether one commit is an ancestor of another, and their merge base, never change for the same two commits. Every
-  // refresh plans its batch again and reads the same few, so the answers are kept per vault and Git binary (at most 512);
-  // anything else, a missing commit included, always asks Git.
-  remembering(git, checked) {
-    if (this.facts?.checked !== checked) this.facts = { checked, answers: new Map() };
-    const answers = this.facts.answers, full = value => typeof value === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(value);
-    for (const name of ["isAncestor", "mergeBase"]) {
-      const ask = git[name].bind(git);
-      git[name] = async (a, b) => {
-        if (!full(a) || !full(b)) return ask(a, b);
-        const key = `${name}\0${a}\0${b}`;
-        if (answers.has(key)) return answers.get(key);
-        const answer = await ask(a, b);
-        if (answers.size >= 512) answers.clear();
-        answers.set(key, answer);
-        return answer;
-      };
+  // The window base..head: its non-merge commits (git.log with details) and its graph (git.graph). While HEAD moves on (a
+  // backfill, held changes) or the cursor moves forward inside it, the last window is extended instead of read again
+  // (0.1.0): commits after its head are appended and those at or behind a new base that lies inside it are dropped.
+  async windowOf(git, base, head) {
+    const last = this.memory.window;
+    if (last?.base === base && last.head === head) return last;
+    if (last && (base === last.base || descends(last.graph, base, last.base)) && (head === last.head || await git.isAncestor(last.head, head))) {
+      let commits = last.commits, graph = last.graph;
+      if (head !== last.head) {
+        const [more, added] = await Promise.all([git.log(last.head, head, { details: true }), git.graph(last.head, head)]);
+        commits = [...commits, ...more]; graph = new Map([...added, ...graph]);
+      }
+      if (base !== last.base) { const behind = reach(graph, base); commits = commits.filter(commit => !behind.has(commit.sha)); graph = new Map([...graph].filter(([sha]) => !behind.has(sha))); }
+      return { base, head, commits, graph };
     }
-    return git;
+    const [commits, graph] = await Promise.all([git.log(base, head, { details: true }), git.graph(base, head)]);
+    return { base, head, commits, graph };
   }
   // One window base..head: journal events first, then every finished change that is not analyzed yet, then the cursor.
   async window(actor, api, git, { analyzeBatch, groupChanges, sameText }, { base, head, quiet }) {
     const memory = this.memory, started = this.clock();
-    if (memory.window?.base !== base || memory.window?.head !== head) memory.window = { base, head, commits: await git.log(base, head, { details: true }) };
-    const commits = memory.window.commits, index = new Map(commits.map((commit, at) => [commit.sha, at])), now = this.clock();
+    memory.window = await this.windowOf(git, base, head);
+    const { commits, graph } = memory.window, index = new Map(commits.map((commit, at) => [commit.sha, at])), now = this.clock();
     for (const commit of commits) if (!memory.arrived.has(commit.sha)) memory.arrived.set(commit.sha, now);
     if (memory.arrived.size > ARRIVALS) for (const sha of [...memory.arrived.keys()].slice(0, memory.arrived.size - ARRIVALS)) memory.arrived.delete(sha);
     // Every commit of the window is grouped again on each run, and the same paths recur across commits: one answer per
@@ -172,11 +187,15 @@ class ActivityFeed {
     const maintainers = await this.maintainers().catch(() => []);
     const analyze = (from, to, extra) => analyzeBatch({ git, actor, members: api.getMembers(), base: from, head: to, allowed: path => this.allowed(path, api), parseYaml: this.parseYaml,
       journal, locate: id => api.comments?.location?.(id) ?? null, maintainers, ...extra });
-    // Journal events (comments, decisions) as they arrive, from where the last run stopped.
+    // Journal events (comments, decisions) as they arrive, from where the last run stopped: the window's commits after it
+    // (the graph tells which), so the batch reads no log of its own.
     if (memory.eventsTo !== head) {
-      let from = base;
-      if (memory.eventsTo && memory.eventsTo !== base && await git.isAncestor(base, memory.eventsTo) && await git.isAncestor(memory.eventsTo, head)) from = memory.eventsTo;
-      await this.events(actor, api, git, analyze, from, head, quiet);
+      let from = base, since = commits;
+      if (memory.eventsTo && memory.eventsTo !== base && graph.has(memory.eventsTo) && descends(graph, memory.eventsTo, base)) {
+        const seen = reach(graph, memory.eventsTo);
+        from = memory.eventsTo; since = commits.filter(commit => !seen.has(commit.sha));
+      }
+      await this.events(actor, api, git, analyze, from, head, quiet, since);
       memory.eventsTo = head;
     }
     // Finished changes by other members, oldest first; this reader's own changes need no analysis.
@@ -203,8 +222,10 @@ class ActivityFeed {
       if (episode) {
         // The episode's net diff, from the version before the editor's first change: every commit since then counts, so
         // Git reads the whole range (blame still tells other members' lines apart).
+        // The log is limited to the note's names (0.1.0): the episode can start before the window.
         const names = [...new Set([...unit.paths, episode.path, episode.change.path])];
-        const net = await analyze(episode.change.base, unit.last, { scope: { paths: names, sender: unit.sender, key: unit.key, at: unit.at, events: false }, limits: UNLIMITED });
+        const span = await git.log(episode.change.base, unit.last, { details: true, paths: names });
+        const net = await analyze(episode.change.base, unit.last, { scope: { paths: names, sender: unit.sender, key: unit.key, at: unit.at, events: false }, commits: span, limits: UNLIMITED });
         edits = net.rows.filter(row => row.kind === "edit").slice(0, 1).map(row => ({ ...row, id: episode.id }));
         notices.push(...net.notices);
       }
@@ -242,7 +263,7 @@ class ActivityFeed {
     if (quiet && more) return { more };
     // The cursor moves to the newest commit of the parent chain that no unanalyzed change reaches back past.
     const open = units.filter(unit => unit.sender !== actor && !memory.done.has(doneKey(unit))).map(unit => (unit.type === "bulk" ? unit.commit.sha : unit.first));
-    const settled = await this.settle(git, base, head, open, index), cursor = this.delivery.cursor(actor);
+    const settled = this.settle(memory.window, open), cursor = this.delivery.cursor(actor);
     if (settled && settled !== cursor?.head && (settled !== base || !cursor)) await this.ingest(actor, api, { cursor: { head: settled, at: this.clock() } });
     // Nothing settled yet (a change right after the backfill's start is still open): the backfill's start is the cursor.
     else if (!settled && !cursor) await this.ingest(actor, api, { cursor: { head: base, at: this.clock() } });
@@ -275,27 +296,36 @@ class ActivityFeed {
       && !own.has(row.id) && row.at <= unit.at && first - row.at < EPISODE_MS && !read(row)).sort((a, b) => b.at - a.at)[0];
     return found || null;
   }
-  // The newest commit of the chain base -> head that has none of the open changes' first commits among its ancestors
-  // (that only grows towards base, so a binary search finds it); head when nothing is open, null when none qualifies.
-  async settle(git, base, head, open, index) {
+  // The newest commit of the parent chain base -> head (git.ancestry's chain, from the window's graph) that has none of
+  // the open changes' first commits among its ancestors; head when nothing is open, null when none qualifies. Every open
+  // change counts (before 0.1.0 only the eight earliest were asked, so a later one merged earlier could be passed over).
+  settle({ base, head, graph }, open) {
     if (!open.length) return head;
-    const chain = await git.ancestry(base, head);
-    if (!chain.length) return null;
-    // The earliest open commits decide; a few suffice, since later changes mostly descend from them.
-    const firsts = [...new Set(open)].sort((a, b) => (index.get(a) ?? 0) - (index.get(b) ?? 0)).slice(0, 8);
-    const clear = async sha => { for (const first of firsts) if (first === sha || await git.isAncestor(first, sha)) return false; return true; };
-    let low = 0, high = chain.length - 1, found = -1;
-    while (low <= high) {
-      const middle = (low + high) >> 1;
-      if (await clear(chain[middle])) { found = middle; low = middle + 1; } else high = middle - 1;
+    const firsts = new Set(open), onPath = new Set(), held = new Set();
+    // Parents first: a commit is on the path when a parent is base or on it, held when it is an open first or a parent is held.
+    for (const sha of [...graph.keys()].reverse()) {
+      const parents = graph.get(sha);
+      if (parents.some(parent => parent === base || onPath.has(parent))) onPath.add(sha);
+      if (firsts.has(sha) || parents.some(parent => held.has(parent))) held.add(sha);
     }
-    return found >= 0 ? chain[found] : null;
+    const chain = [], seen = new Set();
+    let current = head;
+    while (current && current !== base && onPath.has(current) && !seen.has(current)) {
+      seen.add(current); chain.push(current);
+      current = graph.get(current).find(parent => parent === base || onPath.has(parent));
+    }
+    if (current !== base) return null;
+    // Held only grows towards head along the chain.
+    let found = null;
+    for (const sha of chain.reverse()) { if (held.has(sha)) break; found = sha; }
+    return found;
   }
   // Journal events of from..head, split at commits of the ancestry chain when the batch is too large. Each part ingests
-  // on its own; the cursor is not touched here (stable event row IDs make a repeat silent).
-  async events(actor, api, git, analyze, from, head, quiet) {
-    const batch = (a, b, limits) => analyze(a, b, { scope: { pages: false }, limits });
-    const whole = await batch(from, head, LIMITS);
+  // on its own; the cursor is not touched here (stable event row IDs make a repeat silent). `commits` are the window's
+  // commits of from..head, so the whole batch reads no log.
+  async events(actor, api, git, analyze, from, head, quiet, commits) {
+    const batch = (a, b, limits, given) => analyze(a, b, { scope: { pages: false }, limits, ...(given ? { commits: given } : {}) });
+    const whole = await batch(from, head, LIMITS, commits);
     if (!whole.tooLarge) return this.ingest(actor, api, { rows: whole.rows, notices: whole.notices, quiet });
     let start = from, rest = [...whole.tooLarge.commits];
     while (start !== head) {
@@ -325,6 +355,7 @@ class ActivityFeed {
   // row adds one visible inbox notice.
   async fail(actor, api, error) {
     this.checked = "";
+    if (error?.code === "ENOENT") this.dropGit();
     const now = this.clock(), failures = this.status.failures + 1, since = this.status.since || now;
     this.status = { state: "unavailable", reason: String(error?.message || "Git activity failed.").slice(0, 300), actor, at: now, failures, since, freshUntil: this.status.freshUntil || 0, catchingUp: false };
     // A failed run vouches for nothing: no page counts as held until the feed answers again.

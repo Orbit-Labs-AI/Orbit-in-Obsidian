@@ -177,12 +177,23 @@ let gitLogger = null;
 function useGitLogger(logger) { gitLogger = logger || null; }
 class GitHistory {
   // `logger` (diagnostics.js; by default the one this bundle set with useGitLogger) times each Git command (perf
-  // "git.<command>") and records failures.
-  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576, logger = gitLogger } = {}) {
+  // "git.<command>") and records failures. `remember` (0.1.0): keep the answers of isAncestor and mergeBase for two full
+  // SHAs, which never change, for the reader's life (at most 512), so a long-lived reader plans a batch without asking again.
+  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576, logger = gitLogger, remember = false } = {}) {
     this.root = root; this.gitPath = gitPath; this.execFile = execFile; this.spawn = spawn; this.logger = logger;
     this.timeout = Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 15000;
     this.maxBlob = Number.isSafeInteger(maxBlob) && maxBlob >= 0 ? maxBlob : 1048576;
-    this.children = new Set(); this.disposed = false;
+    this.children = new Set(); this.disposed = false; this.answers = remember ? new Map() : null;
+  }
+  // A kept answer for two full SHAs, else Git's (a missing commit, HEAD or a short name always asks Git).
+  async remembered(name, a, b, ask) {
+    if (!this.answers || !SHA.test(a || "") || !SHA.test(b || "")) return ask();
+    const key = `${name}\0${a}\0${b}`;
+    if (this.answers.has(key)) return this.answers.get(key);
+    const answer = await ask();
+    if (this.answers.size >= 512) this.answers.clear();
+    this.answers.set(key, answer);
+    return answer;
   }
   ready() {
     if (this.disposed) throw disposedError();
@@ -230,41 +241,80 @@ class GitHistory {
     return (await this.run(["rev-parse", "--verify", "--quiet", `${revision(sha, false)}^{commit}`], { codes: [1] })).code === 0;
   }
   async isAncestor(a, b) {
-    return (await this.run(["merge-base", "--is-ancestor", revision(a), revision(b)], { codes: [1] })).code === 0;
+    return this.remembered("isAncestor", a, b, async () => (await this.run(["merge-base", "--is-ancestor", revision(a), revision(b)], { codes: [1] })).code === 0);
   }
   async mergeBase(a, b) {
-    const { code, stdout } = await this.run(["merge-base", revision(a), revision(b)], { codes: [1] });
-    const sha = code ? "" : stdout.toString("utf8").trim().split("\n")[0];
-    return SHA.test(sha) ? sha : null;
+    return this.remembered("mergeBase", a, b, async () => {
+      const { code, stdout } = await this.run(["merge-base", revision(a), revision(b)], { codes: [1] });
+      const sha = code ? "" : stdout.toString("utf8").trim().split("\n")[0];
+      return SHA.test(sha) ? sha : null;
+    });
   }
-  // details: true adds `parents` (SHAs) and `message` (the full commit message, for editing-session trailers).
-  async log(base, head, { details = false } = {}) {
+  // details: true adds `parents` (SHAs) and `message` (the full commit message, for editing-session trailers). paths
+  // (optional, 0.1.0) limits the log to commits that touch those repository paths (both names of a rename keep it paired).
+  async log(base, head, { details = false, paths: only = [] } = {}) {
     const format = details ? `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B` : `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
+    const limit = [...new Set(Array.from(only || [], repoPath))].map(path => `:(literal)${path}`);
     const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--name-status", "-z", "-M", "--no-color", "--no-show-signature",
-      format, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
+      format, `${revision(base)}..${revision(head)}`, "--", ...limit], { maxBuffer: LARGE });
     return parseLog(stdout.toString("utf8"), details);
+  }
+  // Non-merge commits that touch Markdown files, oldest first, in git.log's details shape without messages ({ sha, email,
+  // login, at, parents, message: "", paths }): those of base..head (base null for all of head's history), committed at or
+  // after `since` (ms, 0 for no limit), at most `max` of the newest. `more` says that older ones were left out (0.1.0:
+  // Notify's team activity, one read when its view opens).
+  async markdownLog({ base = null, head = "HEAD", since = 0, max = 2000 } = {}) {
+    const count = Number.isSafeInteger(max) && max > 0 ? Math.min(max, 20000) : 2000, range = base ? `${revision(base)}..${revision(head)}` : revision(head);
+    const after = Number.isSafeInteger(since) && since > 0 ? [`--since=${Math.floor(since / 1000)}`] : [];
+    const { stdout } = await this.run(["log", "--no-merges", "--name-status", "-z", "-M", "--no-color", "--no-show-signature", `-n${count + 1}`,
+      `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00`, ...after, range, "--", ":(glob,icase)**/*.md"], { maxBuffer: LARGE });
+    const commits = parseLog(stdout.toString("utf8"), true), more = commits.length > count;
+    return { commits: commits.slice(0, count).reverse(), more };
+  }
+  // Every commit of base..head, merges included, with its parents, children before parents (Git's topological order):
+  // Map(sha → [parent SHAs]). One process; callers compute reachability from it instead of asking Git per pair (0.1.0).
+  async graph(base, head) {
+    const { stdout } = await this.run(["rev-list", "--parents", "--topo-order", `${revision(base, false)}..${revision(head, false)}`, "--"], { maxBuffer: LARGE });
+    const graph = new Map();
+    for (const line of stdout.toString("utf8").split("\n")) {
+      const [sha, ...parents] = line.trim().split(" ");
+      if (SHA.test(sha || "")) graph.set(sha, parents.filter(parent => SHA.test(parent)));
+    }
+    return graph;
   }
   // Every commit reachable from HEAD that changed one path, oldest first, without following renames or simplifying
   // history: { sha, email, login, at, status } (A, M, D, R or T; "merge" for a merge whose result for that path differs
   // from every parent, i.e. a merge that wrote its own content there). Used to check who wrote a release record.
-  async pathHistory(path) {
-    const file = repoPath(path), format = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
+  async pathHistory(path) { return (await this.histories(repoPath(path))).get(path) || []; }
+  // pathHistory for every file below `folder` in one pair of walks (0.1.0: the release records are checked together):
+  // Map(path → the same list).
+  async folderHistory(folder) {
+    const spec = repoPath(folder), prefix = `${spec}/`, found = new Map();
+    for (const [path, list] of await this.histories(spec)) if (path.startsWith(prefix)) found.set(path, list);
+    return found;
+  }
+  async histories(spec) {
+    const format = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, found = new Map();
+    const add = (path, entry) => { if (!found.has(path)) found.set(path, []); found.get(path).push(entry); };
     const [plain, merges] = await Promise.all([
-      this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE }),
-      // --cc (dense combined) names the path only for merges that differ from all parents there.
-      this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE }),
+      this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${spec}`], { maxBuffer: LARGE }),
+      // --cc (dense combined) names a path only for merges that differ from all parents there.
+      this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${spec}`], { maxBuffer: LARGE }),
     ]);
-    const list = parseLog(plain.stdout.toString("utf8")).map(commit => ({ sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: commit.paths.find(entry => entry.path === file)?.status || "" }));
+    for (const commit of parseLog(plain.stdout.toString("utf8"))) {
+      for (const entry of commit.paths) add(entry.path, { sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: entry.status || "" });
+    }
     const tokens = merges.stdout.toString("utf8").split("\0");
     for (let i = 0; i < tokens.length; i++) {
       if (tokens[i].replace(/^\n+/, "") !== MARK) continue;
       const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
       if (!SHA.test(sha || "")) throw unexpected("log");
-      let changed = false;
-      while (i + 1 < tokens.length && tokens[i + 1].replace(/^\n+/, "") !== MARK) { if (tokens[i + 1].replace(/^\n+/, "") === file) changed = true; i++; }
-      if (changed) list.push({ sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, status: "merge" });
+      const changed = new Set();
+      while (i + 1 < tokens.length && tokens[i + 1].replace(/^\n+/, "") !== MARK) { const name = tokens[i + 1].replace(/^\n+/, ""); if (name) changed.add(name); i++; }
+      for (const path of changed) add(path, { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, status: "merge" });
     }
-    return list.sort((a, b) => a.at - b.at);
+    for (const list of found.values()) list.sort((a, b) => a.at - b.at);
+    return found;
   }
   // Every addition, deletion and rename of non-merge commits, oldest first in Git's topological order, with blob IDs:
   // [{ sha, email, login, at, changes: [{ status: "A"|"D"|"R", path, oldPath, oldBlob, newBlob }] }]. Rename detection

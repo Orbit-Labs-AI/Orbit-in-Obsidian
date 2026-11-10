@@ -148,7 +148,19 @@ body .orbit-notify-row button.orbit-notify-overflow { position: absolute; top: -
 .orbit-notify-conflict { min-width: 0; }
 .orbit-notify-row.is-conflict > .orbit-notify-main { position: relative; }
 .orbit-notify-empty p { max-width: 280px; margin: 0; }
-.orbit-notify-footer { display: flex; justify-content: center; padding: 10px 0 0; }
+/* The end of a pane's drawn rows (windowed-list.js): the next page loads when it comes near; its button serves keyboard
+   users and hosts without IntersectionObserver. */
+.orbit-notify-pane-body > .orbit-ui-sentinel { display: flex; justify-content: center; padding: 8px 0 0; }
+.orbit-notify-pane-body > .orbit-ui-sentinel[hidden] { display: none; }
+.orbit-notify-pane-body .orbit-ui-sentinel-more { height: auto; padding: 2px 10px; border: 0; background: none; box-shadow: none; color: var(--text-faint); font-size: 12px; cursor: pointer; }
+.orbit-notify-pane-body .orbit-ui-sentinel-more:hover, .orbit-notify-pane-body .orbit-ui-sentinel-more:focus-visible { color: var(--text-normal); }
+/* "{n} new": rows that arrived above while the member reads further down; a click scrolls back to them. */
+.orbit-notify-pane-header .orbit-notify-new { height: 18px; margin-inline-start: 4px; padding: 0 7px; border: 0; font-size: 10.5px; cursor: pointer; }
+.orbit-notify-pane-header .orbit-notify-new[hidden] { display: none; }
+/* A wrapped relative time ("Archived 2 days ago") reads as the rest of the meta line. */
+.orbit-notify-time.is-wrapped { color: inherit; }
+/* Task checkboxes in excerpts are pictures, never controls: a click on one opens the row. */
+.orbit-notify-excerpt input[type="checkbox"] { pointer-events: none; }
 .orbit-notify-refresh.is-busy svg { animation: orbit-notify-spin 900ms linear infinite; }
 @keyframes orbit-notify-spin { to { transform: rotate(360deg); } }
 
@@ -167,3 +179,35 @@ body .orbit-notify-row button.orbit-notify-overflow { position: absolute; top: -
 }
 /* A notice has nothing to open. */
 .orbit-notify-row.is-static { cursor: default; }
+
+/* The team activity board (团队动态): a main-area tab with a header (title, Mark all as seen, the range and grouping
+   switches and Include my own) and groups of rows by member or by top-level folder; the list grows by pages. */
+.orbit-notify-bulletin { --orbit-notify-bg: var(--background-primary); max-width: 860px; margin: 0 auto; padding: 16px 20px 40px !important; }
+.orbit-notify-bulletin-header { display: flex; flex-direction: column; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--background-modifier-border); }
+.orbit-notify-bulletin-header .orbit-notify-titlebar { gap: 6px; }
+.orbit-notify-bulletin-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.orbit-notify-bulletin-own { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 12.5px; cursor: pointer; }
+.orbit-notify-bulletin-header .orbit-notify-bulletin-meta { color: var(--text-faint); font-size: 12px; }
+.orbit-notify-bulletin-note { color: var(--text-muted); font-size: 12.5px; }
+.orbit-notify-bulletin-list { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; }
+.orbit-notify-bulletin-group { display: flex; align-items: center; gap: 8px; margin: 14px 0 4px; color: var(--text-normal); font-weight: 600; font-size: 13.5px; }
+.orbit-notify-bulletin-group svg { width: 15px; height: 15px; color: var(--text-muted); }
+.orbit-notify-bulletin-group .orbit-person { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }
+.orbit-notify-bulletin-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: 8px; }
+.orbit-notify-bulletin-row:hover { background: var(--background-modifier-hover); }
+.orbit-notify-bulletin-icon { display: inline-flex; flex: none; margin-top: 2px; color: var(--text-muted); }
+.orbit-notify-bulletin-icon svg { width: 15px; height: 15px; }
+.orbit-notify-bulletin-row.is-created .orbit-notify-bulletin-icon { color: var(--color-green); }
+.orbit-notify-bulletin-row.is-deleted .orbit-notify-bulletin-icon { color: var(--color-red); }
+.orbit-notify-bulletin-main { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; }
+.orbit-notify-bulletin-title { display: flex; flex: 1 1 100%; align-items: center; gap: 8px; min-width: 0; }
+.orbit-notify-bulletin-title .orbit-notify-bulletin-page { overflow: hidden; height: auto; padding: 0; border: 0; background: none; box-shadow: none; color: var(--text-normal); font-weight: 600; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-notify-bulletin-title button.orbit-notify-bulletin-page { cursor: pointer; }
+.orbit-notify-bulletin-title button.orbit-notify-bulletin-page:hover { color: var(--text-accent); }
+.orbit-notify-bulletin-row.is-deleted .orbit-notify-bulletin-page { color: var(--text-muted); text-decoration: line-through; }
+.orbit-notify-bulletin-main .orbit-notify-bulletin-meta { flex: 1 1 auto; color: var(--text-muted); font-size: 12px; }
+.orbit-notify-bulletin-folder { color: var(--text-faint); overflow-wrap: anywhere; }
+.orbit-notify-bulletin-actions { flex: none; }
+.orbit-notify-bulletin > .orbit-ui-sentinel { display: flex; justify-content: center; padding: 10px 0 0; }
+.orbit-notify-bulletin > .orbit-ui-sentinel[hidden] { display: none; }
+.orbit-notify-bulletin .orbit-ui-sentinel-more { height: auto; padding: 2px 10px; border: 0; background: none; box-shadow: none; color: var(--text-faint); font-size: 12px; cursor: pointer; }

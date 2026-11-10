@@ -362,7 +362,8 @@ class NotificationDelivery {
     this.queue = Promise.resolve(); this.disposed = false;
   }
   serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
-  async persist(next) { validateState(next); const saved = clone(next); saved.kinds = storedKinds(saved.kinds); await this.save(saved); this.state = next; }
+  // One validated copy goes to the file (validateState returns it); `next` becomes the state.
+  async persist(next) { const saved = validateState(next); saved.kinds = storedKinds(saved.kinds); await this.save(saved); this.state = next; }
   cursor(actor) { return this.state.actors[actor]?.cursor || null; }
   receipt(actor, id) { return this.state.actors[actor]?.receipts[id] || null; }
   inbox(actor) { const bucket = this.state.actors[actor]; return bucket ? bucket.inbox.map(row => ({ ...clone(row), delivery: bucket.receipts[row.id]?.status || "" })) : []; }
@@ -455,9 +456,11 @@ class NotificationDelivery {
       // analyzed(path) tells whether the Git feed reads that page at all; candidates on other pages keep their banners.
       // held(path): another member is still editing that page; its mention reminders wait for the feed's row instead.
       const { reminders = [], feedHealthy = false, analyzed = () => true, held = () => false } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
-      const rows = validRows(reminders), now = this.clock(), next = clone(this.state);
-      let dirty = !Object.hasOwn(next.actors, actor), baseline = false;
-      const bucket = next.actors[actor] || (next.actors[actor] = emptyActor());
+      // Copy on write (0.1.0): only this actor's bucket and its receipts and folds are copied for the cycle, never the whole
+      // state; the inbox and the other buckets are shared with the current state, which nothing here changes.
+      const rows = validRows(reminders), now = this.clock(), dirty0 = !Object.hasOwn(this.state.actors, actor), own = this.state.actors[actor] || emptyActor();
+      const bucket = { ...own, receipts: { ...own.receipts }, folds: { ...own.folds } }, next = { ...this.state, actors: { ...this.state.actors, [actor]: bucket } };
+      let dirty = dirty0, baseline = false;
       // First activation per identity and the schema migration record current reminders quietly. A returning
       // device keeps its receipts, so work that arrived while Obsidian was closed is not baselined.
       if (bucket.rebaseline) {
@@ -571,21 +574,6 @@ class NotificationDelivery {
       await this.persist(next);
     });
   }
-  // Read state is device-local, like the rest of this file; null marks every row of the actor.
-  setRead(actor, ids, read, context) {
-    return this.serial(async () => {
-      if (!validLogin(actor) || !this.current(actor, context)) throw new Error("Identity changed. Refresh before acting on notifications.");
-      if (ids !== null && (!Array.isArray(ids) || ids.length > INBOX || ids.some(id => typeof id !== "string" || !HASH.test(id)))) throw new Error("Invalid notification IDs.");
-      const next = clone(this.state), wanted = ids && new Set(ids);
-      let changed = 0;
-      for (const row of next.actors[actor]?.inbox || []) if (row.read !== read && (!wanted || wanted.has(row.id))) { row.read = read; changed++; }
-      if (changed) await this.persist(next);
-      return { changed };
-    });
-  }
-  markRead(actor, ids, context) { return this.setRead(actor, ids, true, context); }
-  markUnread(actor, ids, context) { if (!Array.isArray(ids)) return Promise.reject(new Error("Invalid notification IDs.")); return this.setRead(actor, ids, false, context); }
-  markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
 

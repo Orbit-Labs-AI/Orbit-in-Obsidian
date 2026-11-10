@@ -14,6 +14,7 @@ const { contentKeys } = require("./reveal");
 const { parseTrailers, HOLD_MS, STALE_MS, GROUP_GAP_MS } = require("./editing");
 // The line diff (Myers) lives in diff.js, shared with Notify's excerpts and the diff view of document changes.
 const { diffKeys } = require("./diff");
+const { lineStarts, lineAt } = require("./excerpt");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -53,19 +54,14 @@ const limit = (value, fallback) => Number.isSafeInteger(value) && value >= 0 ? v
 const range = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_, index) => from + index);
 // Missing Git, a disposed reader or a refused spawn fail the whole batch, so Notify keeps its cursor.
 const fatal = error => ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"].includes(error?.code);
-const lineKey = line => line.replace(MARKERS, " ").replace(/\s+/g, " ").trim();
+// A line's text as mention row IDs key it: Orbit markers out, white space collapsed (not reveal.js's hashed lineKey).
+const mentionText = line => line.replace(MARKERS, " ").replace(/\s+/g, " ").trim();
 const squash = keys => keys.join("").replace(/\s+/g, "");
 // Link destinations: what Obsidian rewrites in other notes (and in a moved note) when a page moves or is renamed. A wikilink
 // keeps only its alias, a Markdown link its text and title, so a changed target, relative depth or %20 encoding is no edit.
 const LINKS = /(!?\[\[)[^\]|\n]*(\|[^\]\n]*)?\]\]|\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(\s+"[^"\n]*")?\)/g;
 const linkless = key => key.replace(LINKS, (match, open, alias, title) => (open ? `${open}${alias || ""}]]` : `](${title || ""})`));
 const stripCode = line => line.replace(/(`+)[\s\S]*?\1/g, " ");
-const lineStarts = text => { const starts = [0]; for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; };
-function lineAt(starts, offset) {
-  let low = 0, high = starts.length - 1;
-  while (low < high) { const middle = (low + high + 1) >> 1; if (starts[middle] <= offset) low = middle; else high = middle - 1; }
-  return low;
-}
 function rowId(actor, ...parts) { return digest(JSON.stringify([actor, ...parts])); }
 function iso(value) {
   try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; } catch { return false; }
@@ -138,7 +134,11 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   const started = Date.now(), roster = Array.isArray(members) ? members : [];
   const only = scope && typeof scope.key === "string" && scope.key ? scope : null, wantEvents = scope?.events !== false && !only, wantPages = scope?.pages !== false;
   // With details, so each commit's message tells whether an agent helped write it.
-  const commits = Array.isArray(given) ? given : await git.log(base, head, { details: true }), changes = only ? await git.diff(base, head, only.paths) : await git.diff(base, head);
+  // A batch of journal events only (pages: false) diffs only the event folders of both layouts and both root spellings,
+  // never the whole tree (0.1.0).
+  const eventRoots = () => [...new Set([storePath(1, "events"), LAYOUT2_EVENTS(), spelledLike("Collaboration/x", LAYOUT2_EVENTS())])];
+  const commits = Array.isArray(given) ? given : await git.log(base, head, { details: true });
+  const changes = only ? await git.diff(base, head, only.paths) : await git.diff(base, head, !wantPages && wantEvents ? eventRoots() : []);
   // In a change scope only the change's author sends rows: another member's lines in the same span belong to their own change.
   const authorKey = author => (author?.login ? author.login : `email:${String(author?.email || "").toLowerCase()}`);
   const fromChange = author => !only || !only.sender || authorKey(author) === only.sender;
@@ -481,7 +481,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     try { ({ properties, body, offset, prefix } = splitFrontmatter(raw, parseYaml)); }
     catch { properties = {}; const match = FRONTMATTER.exec(raw); if (match) { prefix = match[0]; body = raw.slice(prefix.length); offset = prefix.split("\n").length - 1; } }
     const lines = body.split("\n");
-    return { properties: plain(properties) ? properties : {}, body, offset, prefix, lines, keys: lines.map(lineKey), size: lines.length - (!body || body.endsWith("\n") ? 1 : 0) };
+    return { properties: plain(properties) ? properties : {}, body, offset, prefix, lines, keys: lines.map(mentionText), size: lines.length - (!body || body.endsWith("\n") ? 1 : 0) };
   };
   // Reader mentions per body line, one per occurrence: each span naming the reader or everyone (@all) counts.
   const mentionLines = body => {
@@ -824,7 +824,7 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
   return { units, commits: byCommit };
 }
 
-// lineKey lets the inbox find a mention row's line again by its ID after edits above it.
+// mentionText lets the inbox find a mention row's line again by its ID after edits above it.
 // diffKeys serves Notify's edit excerpts, which diff a block's old and new lines and words with the same algorithm.
 // Whether two versions of a page say the same, by the rules edits are judged by: the body after front matter, with Orbit
 // markers, white space and link destinations left out. The feed withdraws an edit row only when its episode's base and
@@ -832,7 +832,7 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
 function sameText(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
   const body = text => { const raw = String(text).replace(/\r\n?/g, "\n").replace(/^\uFEFF/, ""), match = FRONTMATTER.exec(raw); return match ? raw.slice(match[0].length) : raw; };
-  const plainText = text => squash(body(text).split("\n").map(lineKey).map(linkless));
+  const plainText = text => squash(body(text).split("\n").map(mentionText).map(linkless));
   return plainText(a) === plainText(b);
 }
-module.exports = { planBatch, analyzeBatch, groupChanges, rowId, lineKey, diffKeys, sameText, mayResend, notifyRound };
+module.exports = { planBatch, analyzeBatch, groupChanges, rowId, mentionText, diffKeys, sameText, mayResend, notifyRound };

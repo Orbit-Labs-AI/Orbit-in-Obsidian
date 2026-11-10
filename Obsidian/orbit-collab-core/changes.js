@@ -13,9 +13,12 @@
 //
 // revealChange(app, change, options?) → Promise<boolean>
 //   Opens `change.path` (reusing a leaf that shows it) and flashes the passages that base → head added or changed for a
-//   few seconds, the first one scrolled into view. Resolves false, after opening the note at `options.line` (0-based,
-//   as reveal.js counts lines; else its top), when the commits are unavailable or nothing changed; the note is opened in
-//   every case where it exists, so callers never open it again.
+//   few seconds, the first one scrolled into view. The note opens at the first passage as it reads now (head's lines
+//   mapped to the current text). Resolves false, after opening the note at `options.line` (0-based, as reveal.js counts
+//   lines; else its top), when the commits are unavailable, nothing changed or no changed line is still there; the note
+//   is opened in every case where it exists, so callers never open it again. Options (0.1.0, all optional): `path`, where
+//   the note lives now when it moved after head (Git still reads change.path); `newLeaf`, where it opens (reveal.js
+//   leafFor); `focus`; `flashMs`; `git`, a caller's long-lived GitHistory, used and left open.
 // openChanges(app, path, options?) → Promise<void>
 //   Opens the diff view of a note: its changes by editor and time, newest first, and the net diff of the selected one.
 //   `options.change` selects a change first.
@@ -40,7 +43,8 @@ function validChange(change) {
   return Boolean(change) && typeof change === "object" && typeof change.path === "string" && change.path.length > 0
     && (change.base === "" || SHA.test(change.base || "")) && SHA.test(change.head || "");
 }
-async function withGit(app, work) {
+async function withGit(app, work, given = null) {
+  if (given) return work(given);
   const root = app?.vault?.adapter?.getBasePath?.();
   if (typeof root !== "string" || !root) throw new Error(t("Changes need a desktop vault that is a Git repository."));
   const git = new GitHistory({ root, gitPath: await gitBinary(app) });
@@ -85,8 +89,9 @@ async function listChanges(app, path, { limit = LIMIT } = {}) {
   });
 }
 // Both versions of a change as LF text: { before, after, oldPath } (before is "" for a created note, after null when
-// head no longer has the note). The name at base comes from the change, else from Git's rename detection.
-async function readChange(app, change) {
+// head no longer has the note). The name at base comes from the change, else from Git's rename detection. options.git: a
+// caller's reader, left open.
+async function readChange(app, change, { git: given = null } = {}) {
   if (!validChange(change)) throw new Error(t("This change is unavailable."));
   return withGit(app, async git => {
     let oldPath = typeof change.oldPath === "string" ? change.oldPath : change.path;
@@ -100,7 +105,7 @@ async function readChange(app, change) {
     const before = change.base && oldPath ? blobText(blobs, `${change.base}:${oldPath}`) : "", after = blobText(blobs, `${change.head}:${change.path}`);
     if (before === null && blobs.get(`${change.base}:${oldPath}`)?.tooLarge) throw new Error(t("This note is over 1 MiB, so its changes are not shown."));
     return { before: before ?? "", after, oldPath };
-  });
+  }, given);
 }
 // The sizes of many changes in one Git read: Map(change → { added, removed }); a change whose versions cannot be read
 // (a rename not recorded in the change, a large file) is left out.
@@ -187,35 +192,43 @@ function markSeen(app, actor, path, at = Date.now()) {
 // ----- Highlight in the note -----
 async function revealChange(app, change, options = {}) {
   const line = Number.isSafeInteger(options?.line) && options.line >= 0 ? options.line : undefined;
+  const path = typeof options?.path === "string" && options.path ? options.path : change?.path;
+  const open = { focus: options?.focus !== false, ...(options?.newLeaf ? { newLeaf: options.newLeaf } : {}) };
+  const file = () => (path ? app?.vault?.getAbstractFileByPath?.(path) : null);
   const fallback = async () => {
-    try { if (change?.path && app.vault.getAbstractFileByPath(change.path)) await revealInNote(app, { path: change.path, line, flash: line !== undefined }); }
+    try { if (file()) await revealInNote(app, { path, line, flash: line !== undefined }, open); }
     catch { /* The note is gone; the caller says so. */ }
     return false;
   };
-  if (!validChange(change) || !app?.vault?.getAbstractFileByPath?.(change.path)) return fallback();
+  if (!validChange(change) || !file()) return fallback();
   let texts;
-  try { texts = await readChange(app, change); } catch { return fallback(); }
+  try { texts = await readChange(app, change, { git: options?.git || null }); } catch { return fallback(); }
   if (texts.after === null) return fallback();
   const diff = lineDiff(texts.before, texts.after), found = headMarks(diff);
   if (!found.lines.length && !found.marks.length && !found.gaps.length) return fallback();
-  const first = Math.min(...[...found.lines, ...found.marks.map(mark => mark.line), ...found.gaps]);
-  // Open at the first change without the ordinary flash; the change highlight follows once the view shows the note.
+  // Head's changed lines in a text as it reads now; a deletion shows where the text was (the line after it, or before it
+  // at the end), only when nothing was added.
+  const place = current => {
+    const map = lineMap(diff.b, current.split("\n")), lines = found.lines.map(item => map.get(item)).filter(Number.isInteger);
+    for (const gap of found.gaps) { const at = map.get(Math.min(gap, diff.b.length - 1)) ?? map.get(gap - 1); if (Number.isInteger(at) && !found.lines.length && !found.marks.length) lines.push(at); }
+    const marks = found.marks.map(mark => ({ ...mark, line: map.get(mark.line) })).filter(mark => Number.isInteger(mark.line));
+    return { lines, marks, first: Math.min(...lines, ...marks.map(mark => mark.line)) };
+  };
+  // The saved text decides where the note opens (before 0.1.0 it opened at head's line, which is off when the note
+  // changed above the passage); an open editor's text, which may hold unsaved edits, decides the highlight.
+  let saved;
+  try { saved = normalize(await app.vault.cachedRead(file())); } catch { saved = texts.after; }
+  let spot = place(saved);
+  if (!Number.isFinite(spot.first)) return fallback();
   let opened;
-  try { opened = await revealInNote(app, { path: change.path, line: first, flash: false }, { focus: options.focus !== false }); } catch { return fallback(); }
+  try { opened = await revealInNote(app, { path, line: spot.first, flash: false }, open); } catch { return fallback(); }
   if (!opened?.ok) return fallback();
-  const leaf = app.workspace.getLeavesOfType?.("markdown").find(item => item.view?.file?.path === change.path), view = leaf?.view, mode = view?.getMode?.();
-  let current;
-  if (mode === "source" && view.editor?.cm) current = normalize(view.editor.cm.state.doc.toString());
-  else { try { current = normalize(await app.vault.cachedRead(view?.file || app.vault.getAbstractFileByPath(change.path))); } catch { current = texts.after; } }
-  const map = lineMap(diff.b, current.split("\n"));
-  const lines = found.lines.map(item => map.get(item)).filter(Number.isInteger);
-  // A deletion shows where the text was: the line after it (or before it at the end).
-  for (const gap of found.gaps) { const at = map.get(Math.min(gap, diff.b.length - 1)) ?? map.get(gap - 1); if (Number.isInteger(at) && !found.lines.length && !found.marks.length) lines.push(at); }
-  const marks = found.marks.map(mark => ({ ...mark, line: map.get(mark.line) })).filter(mark => Number.isInteger(mark.line));
+  const view = opened.leaf?.view || app.workspace.getLeavesOfType?.("markdown").find(item => item.view?.file?.path === path)?.view, mode = view?.getMode?.();
+  if (mode === "source" && view.editor?.cm) { const live = normalize(view.editor.cm.state.doc.toString()); if (live !== saved) spot = place(live); }
   const ms = Number.isSafeInteger(options?.flashMs) ? options.flashMs : CHANGE_MS;
   try {
-    if (mode === "source" && view.editor?.cm) return flashChanges(view.editor.cm, { lines, marks }, ms) > 0;
-    if (mode === "preview") return (await flashSections(view, [...lines, ...marks.map(mark => mark.line)], ms)) > 0;
+    if (mode === "source" && view.editor?.cm) return flashChanges(view.editor.cm, { lines: spot.lines, marks: spot.marks }, ms) > 0;
+    if (mode === "preview") return (await flashSections(view, [...spot.lines, ...spot.marks.map(mark => mark.line)], ms)) > 0;
   } catch { /* The note is open; nothing to flash. */ }
   return false;
 }
