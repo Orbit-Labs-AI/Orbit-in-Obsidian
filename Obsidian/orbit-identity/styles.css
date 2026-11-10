@@ -943,3 +943,28 @@ body button.orbit-ui-sentinel-more:focus-visible { outline: none; box-shadow: va
 .orbit-ui-panes.is-resizing { cursor: row-resize; user-select: none; }
 .orbit-ui-panes.is-resizing .orbit-ui-pane-body { pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .orbit-ui-pane-header::before, .orbit-ui-pane-divider::after { transition: none; } }
+
+/* Owners and permissions (0.1.0): the bar on a note the member may not edit, the dialog 负责人与权限 and the live block. */
+.orbit-access-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 8px; padding: 6px 12px; border-bottom: 1px solid var(--background-modifier-border); background: var(--background-secondary); color: var(--text-muted); font-size: var(--orbit-ui-meta-size, 12px); }
+.orbit-access-bar[data-enforced="true"] { color: var(--text-normal); }
+.orbit-access-bar-icon { display: inline-flex; color: var(--text-faint); }
+.orbit-access-bar-icon svg { width: 14px; height: 14px; }
+.orbit-access-bar-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.orbit-access-bar-note { color: var(--text-faint); }
+.orbit-access-dialog .orbit-ui-segmented { margin: 8px 0 12px; }
+.orbit-access-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 30px; }
+.orbit-access-line > .orbit-ui-field-label { flex: 0 0 5em; }
+.orbit-access-value { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.orbit-access-duty { flex: 1 1 16em; min-width: 0; }
+.orbit-access-honest { margin-top: 12px; }
+.orbit-access-note { display: block; }
+.orbit-access-note a { margin-inline-start: 4px; }
+.orbit-access-block .orbit-ui-list-people { margin-inline-start: auto; }
+/* The getting started guide (0.1.0). */
+.orbit-guide-steps { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.orbit-guide-step { display: flex; align-items: flex-start; gap: 10px; }
+.orbit-guide-mark { flex: none; display: inline-flex; padding-top: 2px; color: var(--text-faint); }
+.orbit-guide-mark svg { width: 16px; height: 16px; }
+.orbit-guide-step[data-done="true"] .orbit-guide-mark { color: var(--color-green, var(--interactive-accent)); }
+.orbit-guide-body { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.orbit-guide-title { font-weight: 600; }

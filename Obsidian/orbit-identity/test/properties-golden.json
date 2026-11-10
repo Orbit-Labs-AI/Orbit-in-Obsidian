@@ -735,6 +735,58 @@
         "kept": [],
         "refused": ""
       }
+    },
+    {
+      "name": "orbit_related and orbit_published rank last among the standard keys, after editor-width; a scalar orbit_related becomes one item",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\norbit_published: https://github.com/example/docs/pull/1\norbit_related: 3f2a9c1e-0b7d-4e5a-9c21-7d4f6b8a7c55\neditor-width: 40\nsource: interview\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: []\norbit_kind: document-task\n---\nBody\n",
+      "output": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: []\norbit_kind: document-task\neditor-width: 40\norbit_related:\n  - 3f2a9c1e-0b7d-4e5a-9c21-7d4f6b8a7c55\norbit_published: https://github.com/example/docs/pull/1\nsource: interview\n---\nBody\n",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": "orbit_related",
+            "what": "value"
+          },
+          {
+            "key": null,
+            "what": "order"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
+    },
+    {
+      "name": "orbit_related is a block list; an empty orbit_published goes",
+      "options": {
+        "section": "human",
+        "location": "human"
+      },
+      "input": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: []\norbit_related: [3f2a9c1e-0b7d-4e5a-9c21-7d4f6b8a7c55, 9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d]\norbit_published: \"\"\n---\n",
+      "output": "---\nadded: 2026-11-01\nupdated: 2026-11-10\nAuthor: []\norbit_related:\n  - 3f2a9c1e-0b7d-4e5a-9c21-7d4f6b8a7c55\n  - 9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d\n---\n",
+      "report": {
+        "changed": true,
+        "kind": "human",
+        "changes": [
+          {
+            "key": "orbit_published",
+            "what": "removed"
+          },
+          {
+            "key": "orbit_related",
+            "what": "format"
+          }
+        ],
+        "missing": [],
+        "kept": [],
+        "refused": ""
+      }
     }
   ]
 }

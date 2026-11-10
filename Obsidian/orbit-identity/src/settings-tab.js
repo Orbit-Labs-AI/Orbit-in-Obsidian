@@ -87,6 +87,11 @@ class IdentitySettingsTab extends PluginSettingTab {
       .setDesc(t("Where a member's weekly folder is created: {member} is the member folder, {name} is “<alias> (@<login>)”. Default: 团队/进展汇报/周报/{name}; for a weekly folder inside the member folder: {member}/周报."))
       .addText(text => lock("weeklyFolder", text.setValue(draft.weeklyFolder).setPlaceholder(DEFAULT_LAYOUT.weeklyFolder).onChange(value => { draft.weeklyFolder = value.trim(); edited(); })));
 
+    heading(t("New members"));
+    new Setting(container).setName(t("Full guide page"))
+      .setDesc(t("The vault note that “Full guide” in the getting started guide opens, for example 知识与指南/使用说明.md. Empty: no link."))
+      .addText(text => lock("guidePage", text.setValue(draft.guidePage || "").setPlaceholder("知识与指南/使用说明.md").onChange(value => { draft.guidePage = value.trim(); edited(); })));
+
     heading(t("Privacy"));
     new Setting(container).setName(t("Additional excluded folders"))
       .setDesc(t("One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too."))
@@ -98,7 +103,7 @@ class IdentitySettingsTab extends PluginSettingTab {
 
     const save = new Setting(container).setName(t("Save settings"))
       .setDesc(t("Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own."));
-    const allLocked = ["language", "autoAttributeNewNotes", "enableFolderAttribution", "defaultFolder", "remindersEnabled", "excludedFolders", "memberRoot", "weeklyFolder", ...textWidth.KEYS].every(lockedKey);
+    const allLocked = ["language", "autoAttributeNewNotes", "enableFolderAttribution", "defaultFolder", "remindersEnabled", "excludedFolders", "memberRoot", "weeklyFolder", "guidePage", ...textWidth.KEYS].every(lockedKey);
     save.addButton((control) => control.setButtonText(t("Save")).setCta().setDisabled(allLocked).onClick(async () => {
       control.setDisabled(true);
       statusEl.setText(""); delete statusEl.dataset.state;
@@ -131,6 +136,15 @@ class IdentitySettingsTab extends PluginSettingTab {
     this.storeRef = this.app.workspace.on("orbit-store:changed", () => this.renderStore());
     this.storeTeamRef = this.app.workspace.on("orbit-team:changed", () => this.renderStore());
     this.renderStore();
+    // Folder owners and edit permissions (access.js): the rules are shared through <Tools>/obsidian/access.json and only
+    // maintainers change them; enforcing them is one switch.
+    heading(t("Owners and permissions")).setDesc(t("Who is in charge of which folders, from {path}. A guard in the interface, not confidentiality: every member's device holds the whole vault.", { path: this.plugin.access?.file || "access.json" }));
+    const maintainer = this.plugin.isAdmin(this.plugin.getActor()), rules = Object.keys(this.plugin.access?.rules?.() || {}).length;
+    new Setting(container).setName(t("Enforce the rules"))
+      .setDesc(t("Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, and Orbit Split View refuses to create, move, rename or delete there. {count} rule(s) are set.", { count: rules }))
+      .addToggle(toggle => toggle.setValue(Boolean(this.plugin.access?.enforce?.())).setDisabled(!maintainer).onChange(value => {
+        void this.plugin.access.setEnforce(value).catch(error => { this.plugin.notifyError(error); toggle.setValue(!value); });
+      }));
     container.createEl("p", { cls: "orbit-identity-settings-footnote", text: t("The journal is checked every 5 seconds and when the window gets focus. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.") });
   }
 

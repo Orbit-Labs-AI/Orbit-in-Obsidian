@@ -11,6 +11,7 @@ const { revealInNote, lineKey, blockKey } = require("./reveal");
 const { decisionState } = require("./core");
 const { dateText, ACCEPTANCE, documentLifecycle, boundDecision, deletedThread } = require("./notifications");
 const { AccountState } = require("./account-state");
+const { taskRelated, mentionRelated, convertedMentions, assignedDocuments: assignedDocumentsOf } = require("./relevance");
 // Receipts live in the account state (namespace "identity"), so every device of one account agrees: acknowledging on
 // one device archives the reminder on all. Keys are `reminder.shown:<id>` and `reminder.ack:<id>`, values the time (ms).
 const RECEIPT = Object.freeze({ shown: "reminder.shown:", acknowledged: "reminder.ack:" });
@@ -32,6 +33,8 @@ const TIE = "Tied at the deadline: break the tie", TIE_LATER = "Tied at the dead
 const UNANSWERED = Object.freeze({ empty: "No votes by the deadline: the vote waits until decision editing is switched on", quorum: "Too few voters by the deadline: the vote waits until decision editing is switched on" });
 const EXTENDED = Object.freeze({ empty: "No votes by the deadline: the vote now runs until {date}", quorum: "Too few voters by the deadline: the vote now runs until {date}" });
 const ENDED = "Voting has ended: open it to see the result";
+// Decision format 2: "Other" leads a single-choice vote at its deadline, so its owner decides the outcome.
+const OTHER = "Other leads at the deadline: decide the outcome";
 const EDITED = "Edited after your vote: review it and vote again", VOIDED = "Your vote no longer counts after an edit: vote again";
 
 // Deterministic local inbox. Never sends watched note text to a network service.
@@ -43,14 +46,15 @@ const EDITED = "Edited after your vote: review it and vote again", VOIDED = "You
 function collectReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, bound = () => null, now = new Date() }) {
   if (!actor) return [];
   const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
-  const rows = [], assignedDocuments = new Set(tasks.filter(r => r.source?.structure === "document" && r.assignees?.includes(actor)).map(r => r.source.path));
+  // Whether an item concerns the actor follows the suite's one definition (relevance.js); the reminder rules below then
+  // pick what the actor has to do about it.
+  const rows = [], assignedDocuments = assignedDocumentsOf(tasks, actor);
   // Agent pages under review: reviewers act on pending and revised pages, the page's authors on requested changes.
   const reviews = pages.filter(page => typeof page?.path === "string").map(page => ({ page, info: reviewState(page.frontmatter) })).filter(({ info }) => info);
   const reviewed = new Set(reviews.filter(({ info }) => info.reviewers.includes(actor)).map(({ page }) => page.path));
   // A mention or request already turned into a task (sourceId), linked to an existing task (mentions) or turned into a
   // decision (taskId) is one to-do: the result's.
-  const converted = new Set([...tasks.flatMap(r => [r.values?.sourceId, ...(Array.isArray(r.values?.mentions) ? r.values.mentions : [])]),
-    ...decisions.map(r => r.values?.taskId)].filter(Boolean));
+  const converted = new Set([...convertedMentions(tasks), ...decisions.map(r => r.values?.taskId).filter(Boolean)]);
   // A page's review decision is that review's vote: the page's review row is its one to-do. A page links it through
   // orbit_review_decision; an approved or out-of-scope page is recognized by the decision's own shape.
   const reviewDecisions = new Set(reviews.map(({ info }) => info.decisionId).filter(Boolean));
@@ -65,17 +69,18 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     if (!clean(record) || record.values.archived) continue;
     const assigned = record.assignees || (record.values.assignee ? [record.values.assignee] : []), owner = record.values.owner;
     const candidate = ["mention", "request"].includes(record.nativeKind);
+    // A mention or request reminds the people its own lines name, unless it became a task or decision; a block inside a
+    // document assigned to the actor that does not name them repeats that assignment (relevance.js mentionRelated).
+    if (candidate ? !mentionRelated(record, actor, { converted, assignedDocuments: record.source?.structure === "document" ? null : assignedDocuments }) : !taskRelated(record, actor)) continue;
     // A task submitted for acceptance (`in-review`, Board's 待验收) waits for its owner, not for its assignees: the owner
     // gets one to-do that Complete accepts, with the due date as context; the assignees' assignment and deadline
     // reminders end, because their part is handed in. A task without a known owner keeps reminding its assignees.
     const submitted = !candidate && record.values.status === "in-review" && typeof owner === "string" && owner !== "";
     if (submitted && owner === actor) add("task", record, ACCEPTANCE, [record.id, "acceptance"], "assignment");
-    if (!assigned.includes(actor)) continue;
+    if (!candidate && !assigned.includes(actor)) continue;
     // An agent page that names the reader as reviewer shows one review row, not a second document review.
     if (record.source?.structure === "document" && record.values.documentReview && !reviewed.has(record.source.path)) add("task", record, "Document review pending", [record.id, "document-review"], "document-review");
     if (submitted || ["done", "canceled"].includes(record.values.status)) continue;
-    // Inherited paragraph candidates do not each repeat a document assignment.
-    if (candidate && (converted.has(record.id) || record.source?.structure !== "document" && assignedDocuments.has(record.source?.path))) continue;
     const assignment = [record.id, "assignment"];
     if (candidate) add("task", record, record.nativeKind === "request" ? "Decision requested" : "Mentioned or assigned", assignment, record.nativeKind === "request" ? "decision-request-candidate" : "mention-candidate");
     else if (!record.values.due) add("task", record, "Deadline needs confirmation", assignment, "assignment");
@@ -93,7 +98,9 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     const eligible = !value.eligible?.length || value.eligible.includes(actor);
     if (state.phase === "ended") {
       // One reminder per member and end (a new end after an edit is announced again).
-      if (state.waiting && breaker === actor) {
+      if (state.waiting === "owner" && state.result?.other) {
+        if (value.owner === actor) add("decision", record, OTHER, [record.id, "other", due], "decision-unanswered", value.title, { due });
+      } else if (state.waiting && breaker === actor) {
         const tie = state.waiting === "tiebreak";
         add("decision", record, tie ? (team.decisionFormat === 2 || breaker === value.owner ? TIE : TIE_LATER) : UNANSWERED[state.result.empty ? "empty" : "quorum"],
           [record.id, tie ? "tie" : "unanswered", due], tie ? "decision-tie" : "decision-unanswered", value.title, { due });
@@ -103,7 +110,8 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
       continue;
     }
     // Each step that moved the deadline of a vote nobody (or too few) answered tells the tie-breaker (decision format 2).
-    if (state.extensions && state.unanswered && breaker === actor) add("decision", record, EXTENDED[state.unanswered], [record.id, "extended", due], "decision-unanswered", value.title, { due });
+    // While the deadline's grace period runs (decision format 2, `counting`) nothing is announced as ended or unanswered.
+    if (!state.counting && state.extensions && state.unanswered && breaker === actor) add("decision", record, EXTENDED[state.unanswered], [record.id, "extended", due], "decision-unanswered", value.title, { due });
     if (value.owner === actor && !due && state.phase === "voting") {
       const voted = new Set(state.tally.ballots.filter(item => !item.preEdit).map(item => item.actor));
       const everyone = value.eligible?.length ? value.eligible : members.map(member => member?.id).filter(Boolean);
@@ -346,7 +354,8 @@ class ReminderService {
     try { device = this.plugin.deviceId?.() || null; } catch { device = null; }
     if (!actor || !device || !this.app?.vault) return;
     let store;
-    try { store = new AccountState(this.app, { login: actor, namespace: "identity", device, onChange: () => this.remoteChanged() }); }
+    // The first-run guide's mark (guide.js) shares this store and never expires.
+    try { store = new AccountState(this.app, { login: actor, namespace: "identity", device, forever: ["onboarding.v1"], onChange: () => this.remoteChanged() }); }
     catch (error) { console.error("Orbit reminders", error); return; }
     this.store = store;
     void store.load().then(() => {

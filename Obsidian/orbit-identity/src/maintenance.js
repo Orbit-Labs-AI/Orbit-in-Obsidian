@@ -83,9 +83,14 @@ async function sharedItems(plugin) {
   const adapter = plugin.app.vault.adapter, now = Date.now(), items = [], build = plugin.suiteBuild();
   const records = [...plugin.devices.values()].map(entry => entry.record).filter(Boolean);
   const old = records.filter(record => now - Date.parse(record.at) <= 30 * DAY && compareBuild(record.build, build) < 0);
-  const snapshots = (await listOf(adapter, place("index"))).files.filter(path => /\.json$/.test(path));
+  const index = await listOf(adapter, place("index")), snapshots = index.files.filter(path => /\.json$/.test(path));
   if (snapshots.length && old.length) items.push({ action: "wait", what: "dead-index", count: snapshots.length, devices: old.map(record => `${record.login} (${record.device.slice(0, 8)}, ${record.build})`) });
-  else for (const path of snapshots) items.push({ action: "delete", what: "dead-index", path, shared: true });
+  else {
+    for (const path of snapshots) items.push({ action: "delete", what: "dead-index", path, shared: true });
+    // The place itself goes once nothing but its README (written by earlier builds) is left in it.
+    const rest = index.files.filter(path => !snapshots.includes(path) && nameOf(path) !== "README.md");
+    if (!rest.length && !index.folders.length && await adapter.exists(place("index"))) items.push({ action: "delete", what: "dead-index-folder", path: place("index"), folder: true, shared: true });
+  }
   const files = new Map(), own = plugin.deviceId();
   let accounts = { files: [] };
   try { accounts = await walk(adapter, place("accounts")); } catch { accounts = { files: [] }; }
@@ -180,7 +185,7 @@ const WHAT = Object.freeze({
   "old-index": "Index snapshot of another login", "reminder-receipts": "Earlier reminder receipts (now in your account)",
   "journal-cache": "Journal cache", "history-cache": "Task history cache", "path-checks": "Path checks", lifecycle: "Document lifecycle index",
   catalog: "Store catalog", trash: "Obsidian's trash ({count} items)", "dead-index": "Index snapshot that no build reads any more",
-  "silent-device": "File of a device silent for 180 days ({device})",
+  "silent-device": "File of a device silent for 180 days ({device})", "dead-index-folder": "The index folder, which no build uses any more",
 });
 const CHANGE = Object.freeze({ legacy: "legacy key", value: "changed value", removed: "empty, removed", format: "property format", patch: "changed value", fill: "filled",
   order: "property order", bom: "byte order mark", blank: "blank lines" });

@@ -20,15 +20,15 @@ const { DocumentLifecycle } = require("../../orbit-collab-core/document-lifecycl
 const properties = require("../../orbit-collab-core/properties");
 const textWidth = require("../../orbit-collab-core/text-width");
 const vaultPaths = require("../../orbit-collab-core/vault-paths");
-const { createLogger, sinkOf, diagnosticsFile } = require("../../orbit-collab-core/diagnostics");
+const { createLogger, sinkOf, diagnosticsFile, fileWriter } = require("../../orbit-collab-core/diagnostics");
 const { watchHead, useGitLogger } = require("../../orbit-collab-core/git-history");
 const { catalogOf, catalogText } = require("../../orbit-collab-core/store-catalog");
 const maintenance = require("./maintenance");
 const { PRIORITY_LABELS, PERMISSION_LABELS, teamSettings, messageOf, hasConflicts } = require("./ui");
 const { IdentityOverviewModal, MemberCardModal, NewNoteModal, MemberProfileModal, DocumentPolicyModal } = require("./dialogs");
 const { IdentitySettingsTab } = require("./settings-tab");
-// A device's diagnostics file stops growing at this size for the month; later records are counted, not written.
-const DIAGNOSTICS_MAX_BYTES = 4 * 1048576;
+const { AccessHost } = require("./access");
+const { GuideService } = require("./guide");
 
 // Store changes (a pull, another plugin's write) refresh at once through vault events (0.1.0); the poll is a fallback for
 // what Obsidian does not index (the legacy .orbit-collab folder) and stops while the window is hidden. Before 0.1.0 the
@@ -91,6 +91,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   weeklyFolder: DEFAULT_LAYOUT.weeklyFolder,
   // Text width (orbit-collab-core/text-width.js): the status-bar slider, the team default and the slider's length.
   ...textWidth.DEFAULTS,
+  // The vault page that the first-run guide's "Full guide" opens (team setting, 0.1.0); empty for none.
+  guidePage: "",
 });
 const PROTECTED_FOLDER = /^(?:private|archive|archives|archived|私有|私人|归档)$/i;
 // Orbit Comments owns the comment service and registers it here; Identity keeps only the provider slot.
@@ -126,7 +128,7 @@ function settingsFrom(data) {
   const settings = { ...DEFAULT_SETTINGS, ...data };
   if (typeof settings.autoAttributeNewNotes !== "boolean" || typeof settings.enableFolderAttribution !== "boolean" || typeof settings.remindersEnabled !== "boolean" || typeof settings.defaultFolder !== "string"
     || !Array.isArray(settings.excludedFolders) || settings.excludedFolders.length > 100 || !["zh-CN", "en"].includes(settings.language)
-    || !textWidth.validSettings(settings)) {
+    || !textWidth.validSettings(settings) || typeof settings.guidePage !== "string" || settings.guidePage.length > 512) {
     throw new Error(t("Local settings are invalid. Review and save the settings to reset them safely."));
   }
   relativeSegments(settings.defaultFolder, true);
@@ -141,6 +143,8 @@ function settingsFrom(data) {
     textWidthSlider: settings.textWidthSlider,
     textWidthDefault: settings.textWidthDefault,
     textWidthSliderLength: settings.textWidthSliderLength,
+    // A guide page that is not a vault path is ignored, never a reason to refuse the settings.
+    guidePage: settings.guidePage && /\.md$/i.test(settings.guidePage) && (() => { try { relativeSegments(settings.guidePage); return true; } catch { return false; } })() ? settings.guidePage : "",
     // An invalid layout falls back to the default rather than refusing the settings.
     ...memberLayoutOf(settings),
   };
@@ -197,6 +201,8 @@ class OrbitIdentityPlugin extends Plugin {
     this.devices = new Map();
     this.journal = new Journal({
       adapter: this.app.vault.adapter,
+      // The device-local journal cache lives in Identity's plugin folder (core.js cacheDir).
+      configDir: this.app.vault.configDir,
       logger: this.logger,
       team: () => this.team(),
       // Obsidian's file index tells whether a journal file changed, so a refresh reads only new or changed files.
@@ -216,6 +222,9 @@ class OrbitIdentityPlugin extends Plugin {
       },
     });
     this.reminderService = new ReminderService(this);
+    // Folder owners and edit permissions (access.js) and the first-run guide (guide.js) start after Identity's start.
+    this.access = new AccessHost(this);
+    this.guide = new GuideService(this);
     this.reviewService = new ReviewService(this);
     // Where renamed documents went (Git renames and this session's renames): relations resolve old paths through it.
     this.moves = new PathMoves({ app: this.app, actor: () => this.getActor(), onChange: () => { if (!this.disposed) this.app.workspace.trigger("orbit-moves:changed"); } });
@@ -317,6 +326,15 @@ class OrbitIdentityPlugin extends Plugin {
       transition: (path, to, options) => this.reviewService.transition(path, to, options), timeline: path => this.reviewService.timeline(path),
       ensureDecision: path => this.reviewService.ensureDecision(path) });
     Object.defineProperty(api, "reviews", { enumerable: true, get: () => this.disposed ? null : reviews });
+    // Folder owners and edit permissions (0.1.0): can(action, path, { actor, to }) → { ok, reason, owners, enforced } for
+    // edit, create, rename, move, delete and manage; "orbit-access:changed" fires when the rules, the admins or the actor
+    // change. set, remove and setEnforce are for maintainers. A guard in the interface, not access control.
+    const accessApi = Object.freeze({ version: 1,
+      can: (action, path, options = {}) => this.access.can(action, path, { actor: options?.actor, to: options?.to }),
+      effective: path => this.access.effective(path), rules: () => this.access.rules(), enforce: () => this.access.enforce(),
+      set: (path, rule) => this.access.set(path, rule), remove: path => this.access.remove(path), setEnforce: value => this.access.setEnforce(value),
+      openDialog: path => this.access.openDialog(path), history: (path, options) => this.access.history(path, options) });
+    Object.defineProperty(api, "access", { enumerable: true, get: () => this.disposed ? null : accessApi });
     this.api = Object.freeze(api);
 
     this.statusEl = this.addStatusBarItem();
@@ -371,6 +389,9 @@ class OrbitIdentityPlugin extends Plugin {
       this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => { this.settingTab?.settingsChanged?.(); void this.refreshAdmins(); }));
       this.watchAdmins();
       this.watchStore();
+      // Notes the workspace could not parse are set aside; one status issue names them, so a member learns why their
+      // tasks are stale.
+      this.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.quarantineIssue()));
       this.startDocumentUi();
       this.textWidth?.start();
       this.watchTeamFiles();
@@ -387,7 +408,9 @@ class OrbitIdentityPlugin extends Plugin {
         if (this.disposed) return;
         this.setIssue("startup", null);
         await this.reminderService.start();
-        if (this.disposed) this.reminderService.dispose();
+        if (this.disposed) { this.reminderService.dispose(); return; }
+        this.access.start();
+        this.guide.start();
       }).catch(error => this.setIssue("startup", error));
       this.app.workspace.trigger("orbit-identity:loaded");
     });
@@ -436,6 +459,13 @@ class OrbitIdentityPlugin extends Plugin {
       const file = this.activeMarkdownFile();
       if (!this.policyTarget(file)) return false;
       if (!checking) this.openDocumentPolicy(file);
+      return true;
+    } });
+    this.addCommand({ id: "open-guide", name: t("Open the getting started guide"), callback: () => this.guide?.open() });
+    this.addCommand({ id: "open-access", name: t("Owners and permissions of this note"), checkCallback: checking => {
+      const file = this.activeMarkdownFile();
+      if (!file || this.disposed) return false;
+      if (!checking) this.access.openDialog(file.path);
       return true;
     } });
     this.addCommand({ id: "normalize-all-document-properties", name: t("Normalize all document properties"), callback: () => { if (!this.disposed) new maintenance.NormalizeReportModal(this).open(); } });
@@ -1163,20 +1193,13 @@ class OrbitIdentityPlugin extends Plugin {
     if (this.diagnosticsKey === key) return;
     this.diagnosticsKey = key;
     const sink = sinkOf(this.app), adapter = this.app.vault.adapter;
-    const write = async (month, text) => {
-      if (this.storeMoving) throw new Error("The store is moving; diagnostics wait for the next flush.");
-      const path = `${place("diagnostics")}/${diagnosticsFile(month, actor, device).slice("diagnostics/".length)}`;
-      assertPhysicalPath(adapter.getBasePath?.(), path);
-      const exists = await adapter.exists(path);
-      if (exists) {
-        const stat = typeof adapter.stat === "function" ? await adapter.stat(path) : null;
-        if (stat?.size > DIAGNOSTICS_MAX_BYTES) throw new Error("This month's diagnostics file is full.");
-        await adapter.append(path, text);
-      } else {
-        await this.ensureFolders(parentFolders(path));
-        await adapter.write(path, text);
-      }
-    };
+    // The bounded writer of diagnostics.js: it thins timings, keeps room for errors and removes this device's old months.
+    const write = fileWriter({ adapter, folder: () => place("diagnostics"), login: actor, device,
+      check: path => {
+        if (this.storeMoving) throw new Error("The store is moving; diagnostics wait for the next flush.");
+        assertPhysicalPath(adapter.getBasePath?.(), path);
+      },
+      mkdir: path => this.ensureFolders(parentFolders(path)) });
     sink.configure({ login: actor, device, write, base: adapter.getBasePath?.() || "" });
     sink.orbitOwner = this;
     void this.writeCatalog().catch(error => this.logger?.warn("catalog.write-failed", { error: messageOf(error) }));
@@ -1289,6 +1312,12 @@ class OrbitIdentityPlugin extends Plugin {
   // api.documentLifecycle never throws: a failure answers like an unknown document.
   lifecycleCall(read, fallback) {
     try { return this.disposed || !this.lifecycle ? fallback : read(); } catch { return fallback; }
+  }
+
+  quarantineIssue() {
+    const list = typeof this.workspaceService?.quarantined === "function" ? this.workspaceService.quarantined() : [];
+    this.setIssue("quarantine", list.length ? new Error(t("{count} note(s) could not be read for tasks and are set aside, so their tasks may be out of date: {files}", {
+      count: list.length, files: list.slice(0, 3).map(item => item.path).join(", ") })) : null);
   }
 
   // Persistent, keyed status problems (startup, attribution, projections …); null clears one.
@@ -1532,7 +1561,8 @@ class OrbitIdentityPlugin extends Plugin {
         return this.reminderService.open(row);
       }
       case "workspace.query": return this.workspaceService.query(args);
-      case "workspace.scan": await this.workspaceService.scan(); return { items: this.workspaceService.list().length, diagnostics: this.workspaceService.diagnostics };
+      case "workspace.scan": await this.workspaceService.scan(); this.quarantineIssue();
+        return { items: this.workspaceService.list().length, diagnostics: this.workspaceService.diagnostics, quarantined: this.workspaceService.quarantined?.() || [] };
       case "workspace.canvas": return this.workspaceService.exportCanvas(args.ids, { title: args.title });
       case "document.create": return this.workspaceService.createDocument(args.path, args.content || "");
       case "document.author": return this.extension.setAuthor(args.path, args.member);
@@ -1547,6 +1577,15 @@ class OrbitIdentityPlugin extends Plugin {
       case "maintenance.status": return maintenance.status(this);
       case "maintenance.clean": return maintenance.clean(this, { dryRun: args.dryRun ?? true, shared: args.shared ?? false });
       // Maintainers fold old task history (Workspace's compactHistory, when this build's workspace has it).
+      // Folder owners and edit permissions (access.js): read, check, and for maintainers set and remove a rule.
+      case "access.get": case "access.check": case "access.set": case "access.remove": return this.access.request(operation, args);
+      // The Board's whiteboard positions (workspace.js), one file per device.
+      case "board.layout.get":
+        if (typeof this.workspaceService.boardLayout !== "function") throw new Error(t("Update Orbit Identity to save the whiteboard layout."));
+        return this.workspaceService.boardLayout();
+      case "board.layout.set":
+        if (typeof this.workspaceService.setBoardLayout !== "function") throw new Error(t("Update Orbit Identity to save the whiteboard layout."));
+        return this.workspaceService.setBoardLayout({ nodes: args.nodes });
       case "history.compact":
         if (!this.isAdmin(this.getActor())) throw new Error(t("Only a maintainer can compact the task history."));
         if (typeof this.workspaceService.compactHistory !== "function") throw new Error(t("History compaction is unavailable. Update the collaboration plugins together."));
@@ -1779,6 +1818,10 @@ class OrbitIdentityPlugin extends Plugin {
     this.commentsService?.dispose();
     this.commentsService = null; this.commentsRegistration = null;
     this.extension?.dispose();
+    this.access?.dispose();
+    this.guide?.dispose();
+    // Stops the journal's timers and writes its device cache.
+    void this.journal?.dispose?.()?.catch?.(() => {});
     this.lifecycle?.dispose();
     this.moves?.dispose();
     this.actor = null;

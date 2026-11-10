@@ -11,7 +11,7 @@ const GROUP_TEXT = {
   team: "Team settings and people: team.json, the scan scope (scope.json), members.json and the member folder maps (folders/).",
   records: "What people open: task notes (tasks/) and their Bases view (tasks.base), decision drafts (decisions/), Canvas snapshots (canvases/) and suite release records (releases/).",
   log: "The append-only log: journal events (events/) and history observations (history/) in one folder per month, their packs (packs/), deletion receipts (purged/) and flags (flags/).",
-  state: "What devices and accounts know: account state (accounts/), device records (devices/), comment anchor hints (anchors/), index snapshots (index/) and sync conflict records (conflicts/).",
+  state: "What devices and accounts know: account state (accounts/), device records (devices/), comment anchor hints (anchors/) and sync conflict records (conflicts/).",
   reports: "Agent run reports.",
 };
 function storeReadme(layout, root, folder) {
@@ -27,9 +27,11 @@ function storeReadme(layout, root, folder) {
 const packsReadme = layout => `# packs\n\nImmutable packs of settled history records: a body \`<uuid>.json\` with its index \`<uuid>.index.json\`. Orbit reads them together with the loose records. Never edit or remove them.\n\n[History](${layout === 2 ? "../../history/README.md" : "../README.md"})\n`;
 // The task Bases file; its filter names the layout's task folder.
 const tasksBase = layout => `filters:\n  and:\n    - 'file.inFolder("${storePath(layout, "tasks")}")'\n    - 'orbit_kind == "task"'\nproperties:\n  note.orbit_title:\n    displayName: Task\n  note.orbit_assignees:\n    displayName: Assigned to\n  note.orbit_status:\n    displayName: Status\nviews:\n  - type: table\n    name: Tasks\n    order:\n      - orbit_title\n      - orbit_assignees\n      - orbit_status\n      - orbit_priority\n      - orbit_due\n      - orbit_project\n      - orbit_decision\n      - file.name\n  - type: orbit-board\n    name: Board\n`;
-// The folders whose README the store writes, root first; layout 2 adds its group folders before the places in them.
+// The folders whose README the store writes, root first; layout 2 adds its group folders before the places in them. The
+// index place is dead since 0.1.0 (index snapshots stay on each device): its README is no longer written, and a
+// maintainer's shared clean-up removes the folder once nothing else is in it.
 function readmeFolders(layout) {
-  const root = rootOf(layout), places = ["tasks", "index", "history", "decisions", "events", "canvases", "memberFolders"].map(key => storePath(layout, key));
+  const root = rootOf(layout), places = ["tasks", "history", "decisions", "events", "canvases", "memberFolders"].map(key => storePath(layout, key));
   return layout === 2 ? [root, ...GROUPS.map(group => `${root}/${group}`), ...places] : [root, ...places];
 }
 // What the store writes at a path in a layout (a README page without its front matter), or "" where it writes nothing.
@@ -38,7 +40,8 @@ function pageText(layout, path) {
   if (path === storePath(layout, "tasksBase")) return tasksBase(layout);
   if (path === `${storePath(layout, "historyPacks")}/README.md`) return packsReadme(layout);
   const folder = path.endsWith("/README.md") ? path.slice(0, -"/README.md".length) : "";
-  return folder && readmeFolders(layout).includes(folder) ? storeReadme(layout, rootOf(layout), folder) : "";
+  // Earlier builds wrote the index place's README: it still counts as the store's own page.
+  return folder && (readmeFolders(layout).includes(folder) || folder === storePath(layout, "index")) ? storeReadme(layout, rootOf(layout), folder) : "";
 }
 // A page's text as pages are compared: without its front matter (the dates it was written on) and the destinations of
 // its Markdown links (Obsidian rewrites them when pages move), line endings and outer white space aside.
