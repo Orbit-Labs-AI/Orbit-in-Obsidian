@@ -10617,7 +10617,7 @@ class SyncEngine {
     let open = new Set();
     try { open = new Set(((await this.hooks.openPaths?.()) || []).map(pathKey)); } catch { open = new Set(); }
     const isOpen = path => { const key = pathKey(path); return open.has(key) || [...open].some(item => item.startsWith(`${key}/`)); };
-    const moved = [], errors = {}, planned = new Set();
+    const moved = [], errors = {}, planned = new Set(), plan = [];
     let waiting = 0, failed = 0;
     const fail = error => { failed += 1; const code = String(error?.code || "error").slice(0, 40); errors[code] = (errors[code] || 0) + 1; };
     const taken = async candidate => planned.has(pathKey(candidate)) || this.lexists(candidate);
@@ -10625,9 +10625,15 @@ class SyncEngine {
       if (kind !== "move") continue;
       const path = listedPath.replace(/\/$/, "");
       if (isOpen(path)) { waiting += 1; continue; }
+      try { const target = await destination(listedPath, folder, taken); planned.add(pathKey(target)); plan.push({ path, target }); }
+      catch (error) { fail(error); }
+    }
+    // Only a destination that Git ignores is safe: a private folder that Git shares (a wrong setting, a negated rule)
+    // would put these files into the next commit. One check for all of them; the others stay where they are.
+    const ignoredTargets = plan.length ? await this.ignoredPaths(plan.map(item => item.target)) : new Set();
+    for (const { path, target } of plan) {
       try {
-        const target = await destination(listedPath, folder, taken);
-        planned.add(pathKey(target));
+        if (!ignoredTargets.has(nfc(target))) throw Object.assign(new Error("not ignored"), { code: "UNIGNORED" });
         await this.fs.mkdir(nodePath.dirname(this.workFile(target)), { recursive: true });
         if (await this.lexists(target)) throw Object.assign(new Error("taken"), { code: "EEXIST" });
         await this.moveAside(path, target);
@@ -10687,6 +10693,13 @@ class SyncEngine {
   async lexists(path) {
     try { await this.fs.lstat(this.workFile(path)); return true; }
     catch (error) { return !["ENOENT", "ENOTDIR"].includes(error?.code); }
+  }
+  // The paths of `paths` (NFC) that Git ignores (git check-ignore, which counts a tracked path as not ignored).
+  // check-ignore refuses --literal-pathspecs, and a name that starts with ":" would read as pathspec magic: each path goes
+  // in as "./<path>", which Git echoes back as given.
+  async ignoredPaths(paths) {
+    const result = await this.git.run(["check-ignore", "-z", "--stdin"], { input: paths.map(path => `./${path}\0`).join(""), ok: [0, 1], literal: false });
+    return new Set(result.stdout.toString("utf8").split("\0").filter(Boolean).map(path => nfc(path.replace(/^\.\//, ""))));
   }
   // Whether a *.key file starts like a ZIP archive (a Keynote document, not a private key).
   async zipFile(path) {
