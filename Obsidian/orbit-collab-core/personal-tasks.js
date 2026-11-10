@@ -110,6 +110,10 @@ function validateMetadata(data) {
   // Optional linked mentions (Orbit Collab 0.0.6): candidate IDs in the member's chosen order. Builds before 0.0.6 do
   // not read the field, and keep it when they rewrite the metadata ({ ...data, ...patch }).
   if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
+  // Optional related tasks (0.1.0-dev.5): task IDs, stored once on the task the member was editing; the index gives both
+  // sides `relatedIds`. The readable meta line never shows them. Builds before 0.1.0-dev.5 do not read the field and
+  // keep it when they rewrite the metadata ({ ...data, ...patch }).
+  if (data.related !== undefined && (!Array.isArray(data.related) || data.related.length > 100 || data.related.some(id => !ID.test(id) || id === data.id) || new Set(data.related).size !== data.related.length)) throw new Error("Invalid personal task related tasks.");
   if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
   if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
   // When and by whom the task was created and last changed through Orbit (0.1.0). Builds before 0.1.0 do not read these

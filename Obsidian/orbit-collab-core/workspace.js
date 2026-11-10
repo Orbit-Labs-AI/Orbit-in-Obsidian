@@ -11,9 +11,12 @@ const { appendTask, updatePersonalTask, parsePersonalTasks, staleParentLabel, sy
 const { t } = require("./i18n");
 const { canonicalAuthors, documentAuthors, documentOwner } = require("./document-metadata");
 const { HistoryStore, observedItem, involved, stable, changedPair, sameChange } = require("./history-store");
-const { ordered, ORDER, KINDS, LEGACY_KEYS, kindOf } = require("./properties");
+const { ordered, ORDER, KINDS, LEGACY_KEYS, kindOf, serialize, plan } = require("./properties");
+const { parse: parseLayout, serialize: serializeLayout, fold: foldLayout, merge: mergeLayout, node: layoutNode, fileName, fileOwner, MAX_NODES } = require("./board-layout");
+const { deviceIdOf } = require("./account-state");
 const { relatedTo, convertedMentions, assignedDocuments } = require("./relevance");
 const { compactHistory } = require("./history-compact");
+const { refusal, REASONS } = require("./task-graph");
 // A key's place in the canonical property order (properties.js); keys it does not list come after the listed ones.
 const propertyRank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -26,10 +29,12 @@ const REPAIR_DELAY_MS = 2500;
 // Rollover of member task files (tidyTaskFiles): a pass at most once a day, when the live file is larger than 256 KiB
 // or holds closed tasks untouched for 90 days; it moves closed subtrees untouched for 30 days, with Orbit Sync paused
 // for at most two minutes.
+// Whiteboard position files: one over this size is not read, and a vault event in their folder is folded this much later.
+const BOARD_FILE_BYTES = 4194304, BOARD_EVENT_MS = 300;
 const DAY_MS = 86400000, ROLL_EVERY_MS = DAY_MS, ROLL_BYTES = 262144, ROLL_STALE_MS = 90 * DAY_MS, ROLL_AGE_MS = 30 * DAY_MS, ROLL_PAUSE_MS = 120000, ROLL_RETRY_MS = 600000;
 const OBSERVED = "Observed source state, not proof that the observing member authored external changes.";
 const primaryText = record => record.source.text.split("\n")[(record.source.primaryLine ?? record.source.line) - record.source.line] || "";
-const MAP = { note: "orbit_related_note", title: "orbit_title", description: "orbit_description", status: "orbit_status", priority: "orbit_priority", labels: "orbit_labels", project: "orbit_project", cycle: "orbit_cycle", due: "orbit_due", decisionId: "orbit_decision", blockedBy: "orbit_blocked_by", rank: "orbit_rank", archived: "orbit_archived", parentId: "orbit_parent_id", permission: "orbit_permission", editors: "orbit_editors" };
+const MAP = { note: "orbit_related_note", title: "orbit_title", description: "orbit_description", status: "orbit_status", priority: "orbit_priority", labels: "orbit_labels", project: "orbit_project", cycle: "orbit_cycle", due: "orbit_due", decisionId: "orbit_decision", blockedBy: "orbit_blocked_by", rank: "orbit_rank", archived: "orbit_archived", parentId: "orbit_parent_id", permission: "orbit_permission", editors: "orbit_editors", related: "orbit_related" };
 // The task Bases file; its filter names the active layout's task folder (store-pages.js has the store's own pages).
 const BASE = () => tasksBase(currentLayout());
 function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
@@ -44,6 +49,7 @@ function createdKey(record) {
   if (Number.isFinite(rank) && Math.abs(rank) >= 1e11) return [0, Math.abs(rank)];
   return [1, Number.isFinite(rank) ? rank : 0];
 }
+const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 function validateTaskPatch(patch) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(k => ![...Object.keys(MAP), "assignee", "assignees", "note", "links", "mentions"].includes(k))) throw new Error("Unsupported native task field.");
   // Linked mentions (member task notes only): up to 100 distinct candidate IDs, in the member's order.
@@ -61,14 +67,54 @@ function validateTaskPatch(patch) {
   if (patch.assignee !== undefined && patch.assignee !== "" && !validLogin(patch.assignee)) throw new Error("Invalid assignee.");
   if (patch.rank !== undefined && !Number.isFinite(patch.rank)) throw new Error("Invalid rank.");
   if (patch.archived !== undefined && typeof patch.archived !== "boolean") throw new Error("Invalid archived value.");
+  // Related tasks (0.1.0-dev.5; member task blocks, task notes and document tasks): up to 100 distinct task IDs.
+  if (patch.related !== undefined && (!Array.isArray(patch.related) || patch.related.length > 100 || patch.related.some(id => typeof id !== "string" || !TASK_ID.test(id)) || new Set(patch.related).size !== patch.related.length)) throw new Error("Relate up to 100 distinct tasks.");
   for (const key of ["labels", "blockedBy"]) if (patch[key] !== undefined && (!Array.isArray(patch[key]) || patch[key].length > 100 || patch[key].some(v => typeof v !== "string" || v.length > 100))) throw new Error(`Invalid ${key}.`);
   if (patch.note && !safePath(patch.note)) throw new Error("Use a safe Markdown related-note path.");
   if (patch.due && (!/^\d{4}-\d\d-\d\d$/.test(patch.due) || Number.isNaN(Date.parse(patch.due)) || new Date(patch.due).toISOString().slice(0, 10) !== patch.due)) throw new Error("Use a valid YYYY-MM-DD due date.");
 }
-function patchProperties(raw, changes) {
+// The lines of one property in canonical form (properties.js serialize); a nested value, which that form does not
+// hold, is written as the host writes YAML.
+function propertyLines(key, value) {
+  try { return serialize({ [key]: value }).split("\n").slice(1, -2); }
+  catch { return stringifyYaml({ [key]: value }).trimEnd().split(/\r?\n/); }
+}
+// Changes properties of a note's front matter. The result is the canonical form (properties.js: what Obsidian's own
+// writer emits, the keys in canonical order) wherever the canonical writer can read the block: `plan` applies the
+// standard keys and writes the whole block, after the keys outside the model were set line by line. A block it refuses
+// (a comment, a duplicate, a flow mapping, a line it cannot read) is edited line by line as before, touching only the
+// changed keys. `options` ({ path, section, location }) tell the writer the note's kind. Every path checks the result
+// with the host's parser before it returns: the changed keys hold the new values and no other value changed.
+function patchProperties(raw, changes, options = {}) {
   const parsed = splitFrontmatter(raw, parseYaml), eol = raw.includes("\r\n") ? "\r\n" : "\n";
-  if (!parsed.prefix) return `---${eol}${stringifyYaml(changes).trimEnd().replace(/\r?\n/g, eol)}${eol}---${eol}${raw}`;
+  if (!parsed.prefix) {
+    try { return `${serialize(changes).replace(/\n/g, eol)}${raw}`; }
+    catch { return `---${eol}${stringifyYaml(changes).trimEnd().replace(/\r?\n/g, eol)}${eol}---${eol}${raw}`; }
+  }
   const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---/.exec(parsed.prefix);
+  if (!match[1].trim().startsWith("{")) {
+    const planned = planProperties(raw, parsed, match, changes, eol, options);
+    if (planned !== null) return planned;
+  }
+  return editProperties(parsed, match, changes, eol);
+}
+function planProperties(raw, parsed, match, changes, eol, { path = "", section = null, location = null } = {}) {
+  try {
+    const standard = {}, other = {};
+    for (const [key, value] of Object.entries(changes)) (ORDER.includes(key) ? standard : other)[key] = value;
+    const text = Object.keys(other).length ? editProperties(parsed, match, other, eol) : raw;
+    const result = plan(text, { path, section, location, patch: standard });
+    if (result.refused) return null;
+    // Keys that the writer folded or normalized (legacy names, value forms) may differ; every other key must not.
+    const after = splitFrontmatter(result.text, parseYaml).properties, touched = new Set(result.changes.filter(change => change.key && !["format", "patch"].includes(change.what)).map(change => change.key));
+    for (const key of new Set([...Object.keys(parsed.properties), ...Object.keys(after), ...Object.keys(changes)])) {
+      const wanted = Object.prototype.hasOwnProperty.call(changes, key) ? changes[key] : parsed.properties[key];
+      if (JSON.stringify(after[key]) !== JSON.stringify(wanted) && (Object.prototype.hasOwnProperty.call(changes, key) || !touched.has(key))) return null;
+    }
+    return result.text;
+  } catch { return null; }
+}
+function editProperties(parsed, match, changes, eol) {
   let yaml = match[1];
   if (yaml.trim().startsWith("{")) {
     // JSON is valid YAML. Edit individual values without reformatting other properties.
@@ -101,7 +147,7 @@ function patchProperties(raw, changes) {
     for (const [key, value] of Object.entries(changes)) {
       const lines = yaml.split(/\r?\n/), hits = lines.map((line, index) => line.startsWith(`${key}:`) ? index : -1).filter(index => index >= 0);
       if (hits.length > 1) throw new Error("Duplicate frontmatter key; preserve it for review.");
-      const replacement = stringifyYaml({ [key]: value }).trimEnd().split(/\r?\n/);
+      const replacement = propertyLines(key, value);
       // A new key goes before the first top-level key that the canonical order puts after it (else at the end).
       if (!hits.length) {
         const after = lines.findIndex(line => { const name = /^([^\s#-][^:]*):/.exec(line)?.[1]?.trim(); return name !== undefined && propertyRank(name) > propertyRank(key); });
@@ -283,6 +329,7 @@ class WorkspaceService {
       if (this.allowedSource(file.path)) this.schedule();
     }));
     this.plugin.registerEvent(this.app.vault.on("modify", file => {
+      this.boardFileChanged(file.path);
       if (file.path === place("scope")) { void this.loadScope().then(() => this.schedule()).catch(e => this.fail(e)); return; }
       if (this.allowedSource(file.path) || file.path === this.scope.rosterSource) this.schedule();
     }));
@@ -324,6 +371,7 @@ class WorkspaceService {
   vaultChanged(path) {
     this.vaultGeneration++;
     if (typeof path === "string" && (within(path, place("history")) || within(path, place("historyPacks")))) this.historyStore.invalidate?.();
+    this.boardFileChanged(path);
   }
   // Removes every record, signature and document under oldPath without waiting for the debounced scan.
   // A destination in Archive or Excluded files marks the IDs as archived for Posts, Comments and history.
@@ -426,7 +474,7 @@ class WorkspaceService {
       await this.ensureFolder(folder);
       const path = `${folder}/README.md`;
       if (!await this.app.vault.adapter.exists(path)) {
-        await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\n---\n\n${storeReadme(layout, root, folder)}`);
+        await this.app.vault.create(path, `${serialize({ added: localDate(), updated: localDate(), workspace: "agent" })}\n${storeReadme(layout, root, folder)}`);
       }
     }
     const base = place("tasksBase");
@@ -887,36 +935,76 @@ class WorkspaceService {
       this.plugin.logger?.warn?.("history.compact-failed", { error: error?.name || "Error" });
       throw new Error(state === "paused" ? t("History compaction stopped before it finished: {error} Orbit Sync stays paused so that nothing half-done is shared. Run the compaction again, then resume the sync.", { error: error?.message || String(error) }) : error?.message || String(error));
     }
+    // One loose record says what the pass did. It also keeps the loose folder in the commit: a build before 0.1.0-dev.5
+    // reads no pack while that folder is missing, and Git removes a folder whose last file went.
+    if (result.removed || result.packs.length) {
+      try { await this.audit({ action: "history-compacted", actor, packs: result.packs, records: result.records, bytes: result.bytes }); }
+      catch (error) { this.plugin.logger?.warn?.("history.compact-record-failed", { error: error?.name || "Error" }); }
+    }
     if (state === "paused") await sync.resume();
     return { ...result, sync: state };
   }
   async ensurePackFolder() {
     await this.ensureFolder(place("historyPacks")); const path = `${place("historyPacks")}/README.md`;
-    if (!await this.app.vault.adapter.exists(path)) await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\n---\n\n${packsReadme(currentLayout())}`);
+    if (!await this.app.vault.adapter.exists(path)) await this.app.vault.create(path, `${serialize({ added: localDate(), updated: localDate(), workspace: "agent" })}\n${packsReadme(currentLayout())}`);
   }
-  validateRelations(id, values) {
-    const task = target => this.get(target) || this.plugin.journal.get("task", target);
-    const visited = new Set();
-    const visit = target => {
-      if (target === id) throw new Error("Task dependencies would form a cycle.");
-      if (visited.has(target)) return; visited.add(target);
-      const record = task(target); if (!record || Object.keys(record.conflicts).length) throw new Error("A dependency is missing or conflicted.");
-      for (const parent of record.values.blockedBy || []) visit(parent);
-    };
-    for (const parent of values.blockedBy || []) visit(parent);
-    const ancestors = new Set([id]); let parentId = this.get(id)?.source.managed === false && !this.get(id)?.source.documentTask ? "" : values.parentId || "";
-    while (parentId) {
-      if (ancestors.has(parentId)) throw new Error("Task parents would form a cycle."); ancestors.add(parentId);
-      const parent = task(parentId);
-      if (!parent || Object.keys(parent.conflicts || {}).length || ["mention", "request"].includes(parent.nativeKind)) throw new Error("Task parent is missing, conflicted, or not a formal task.");
-      parentId = parent.source && !parent.source.managed && !parent.source.documentTask ? "" : parent.values.parentId || "";
+  // Checks the relations that a write adds, never the whole graph: the previous build and merges of two valid edits can
+  // already hold a cycle or name a task that is gone, and such a task must stay editable. `values` are the task's values
+  // after the write, `previous` those before it (null for a new task). The rules are task-graph.js's (refusal): a new
+  // parent or prerequisite must not close a cycle over parents and prerequisites, a task never waits for its own parent
+  // or subtask, and every task named must be a formal task without conflicts. Each edge is checked against the graph
+  // with the edges before it already added, so two edges of one write cannot slip past each other. Adding a subtask to
+  // a task whose permission is `owner` or `participants` needs the right to edit that task.
+  validateRelations(id, values, previous = null) {
+    const before = previous || {}, ids = value => Array.isArray(value) ? value.filter(other => typeof other === "string" && other) : [];
+    const parent = values.parentId && values.parentId !== (before.parentId || "") ? values.parentId : "";
+    const blockers = ids(values.blockedBy).filter(other => !ids(before.blockedBy).includes(other));
+    const related = ids(values.related).filter(other => !ids(before.related).includes(other));
+    if (parent || blockers.length || related.length) {
+      const draft = { ...(this.records.get(id) || { conflicts: {} }), id, values: { ...values, parentId: parent ? "" : values.parentId || "",
+        blockedBy: ids(values.blockedBy).filter(other => !blockers.includes(other)), related: ids(values.related).filter(other => !related.includes(other)) } };
+      const records = [...this.records.values()].filter(record => record.id !== id);
+      for (const task of this.plugin.journal.list("task")) if (task.id !== id && !this.records.has(task.id)) records.push(task);
+      records.push(draft);
+      const refuse = reason => { if (reason) throw new Error(reason); };
+      if (parent) {
+        refuse(refusal(records, "parent", parent, id));
+        const target = records.find(record => record.id === parent);
+        if (["owner", "participants"].includes(target?.values?.permission) && !canEdit(target, this.actor)) throw Object.assign(new Error("Only the people who may edit “{title}” can give it subtasks."), { values: { title: String(target.values.title || "") } });
+        draft.values.parentId = parent;
+      }
+      for (const other of blockers) { refuse(refusal(records, "blocks", other, id)); draft.values.blockedBy.push(other); }
+      for (const other of related) refuse(refusal(records, "related", id, other));
     }
     // A link to a deleted decision is inert; it never blocks edits of the task. A packed decision is settled and
-    // conflict-free (packing requires both), so the link stays valid while it waits in its pack.
-    if (values.decisionId && !this.plugin.journal.purged?.has(`decision/${values.decisionId}`) && !this.plugin.journal.isCold?.("decision", values.decisionId)) {
+    // conflict-free (packing requires both), so the link stays valid while it waits in its pack. Like the relations, the
+    // link is checked when a write sets it.
+    if (values.decisionId && values.decisionId !== (before.decisionId || "") && !this.plugin.journal.purged?.has(`decision/${values.decisionId}`) && !this.plugin.journal.isCold?.("decision", values.decisionId)) {
       const decision = this.plugin.journal.get("decision", values.decisionId);
       if (!decision || Object.keys(decision.conflicts).length) throw new Error("The linked decision is missing or conflicted.");
     }
+  }
+  // The subtasks named when a task was created (`children`: [{ id } | { title }]): an existing task is adopted with its
+  // own current heads, a title becomes a new subtask with the parent's assignees. Each child stands alone: the result
+  // is the task with `children: [{ id?, title?, ok, error? }]`, one entry per child in the given order.
+  async attachChildren(record, children, actor) {
+    const results = [];
+    for (const child of children) {
+      const entry = child.id ? { id: child.id } : { title: child.title };
+      try {
+        this.assertActor(actor);
+        if (child.id) {
+          const current = this.get(child.id);
+          if (!current) throw new Error(REASONS.missing);
+          if (current.values.parentId !== record.id) await this.updateTask(child.id, { parentId: record.id }, { expectedHeads: current.heads });
+        } else entry.id = (await this.createTask({ title: child.title, parentId: record.id, assignees: record.assignees || [] })).id;
+        results.push({ ...entry, ok: true });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        results.push({ ...entry, ok: false, error: error?.values && typeof error.values === "object" ? t(message, error.values) : message });
+      }
+    }
+    return { ...(this.get(record.id) || record), children: results };
   }
   async memberTaskPath(login) {
     let folders;
@@ -948,7 +1036,7 @@ class WorkspaceService {
   // Orbit-managed Board data, not Agent prose: no origin or Agent provenance. Author: [] keeps creation attribution away.
   personalDocument(member) {
     const fm = { added: localDate(), updated: localDate(), Author: [], orbit_kind: "personal-tasks", orbit_owner: member, orbit_member: member };
-    return `---\n${stringifyYaml(ordered(fm)).trimEnd()}\n---\n\n${MANAGED_NOTICE}\n\n# ${t("Tasks and todos")}\n`;
+    return `${serialize(fm)}\n${MANAGED_NOTICE}\n\n# ${t("Tasks and todos")}\n`;
   }
   async ensurePersonalTasks(member) {
     const actor = this.actor; this.assertActor(actor);
@@ -973,6 +1061,18 @@ class WorkspaceService {
   }
   createTask(values, id = newId(), options = {}) {
     const actor = this.actor;
+    // `children` names subtasks to adopt or create once the task exists (attachChildren); it is no field of the task.
+    let children;
+    if (values && typeof values === "object" && !Array.isArray(values) && values.children !== undefined) {
+      ({ children, ...values } = values);
+      if (!Array.isArray(children) || children.length > 100 || children.some(child => !child || typeof child !== "object" || Array.isArray(child) || Object.keys(child).length !== 1
+        || !(typeof child.id === "string" ? TASK_ID.test(child.id) && child.id !== id : typeof child.title === "string" && child.title.trim() && child.title.length <= 300 && !/[\r\n\0]/.test(child.title)))
+        || new Set(children.filter(child => child.id).map(child => child.id)).size !== children.filter(child => child.id).length) return Promise.reject(new Error("Name up to 100 subtasks, each by the id of an existing task or by a one-line title."));
+    }
+    const created = this.createOne(values, id, options, actor);
+    return children ? created.then(record => this.attachChildren(record, children, actor)) : created;
+  }
+  createOne(values, id, options, actor) {
     return this.enqueue(async () => {
       this.assertActor(actor); validateTaskPatch(values); values = clone(values); this.validateRelations(id, values);
       if (!values.title?.trim()) throw new Error("Task title is required.");
@@ -1033,6 +1133,13 @@ class WorkspaceService {
       await this.scan(); return this.get(id);
     });
   }
+  // What the canonical property writer needs to know about a note: its path, Split Explorer's section and the section
+  // its location gives (Identity's extension knows both; unknown without it).
+  propertyOptions(path) {
+    const extension = this.plugin.extension; let section = null, location = null;
+    try { section = extension?.sectionOf?.(path) ?? null; location = extension?.locationOf?.(path) ?? null; } catch { section = null; location = null; }
+    return { path, section, location };
+  }
   assertActor(actor) { this.assertWrite(); if (this.actor !== actor) throw new Error("Identity changed before the workspace write."); }
   assertSourceEditor(record, file = this.app.vault.getAbstractFileByPath(record.source.path), actor = this.actor) {
     this.assertActor(actor);
@@ -1062,7 +1169,7 @@ class WorkspaceService {
       if (digest(raw) !== record.source.documentHash) throw new Error("Task note changed; refresh before writing.");
       const live = scanMarkdown(file.path, raw, parseYaml, this.members()).find(item => item.id === record.id);
       if (!live?.source.managed) throw new Error("Task identity changed.");
-      assertCanEdit(live, writer, patch); this.validateRelations(record.id, { ...live.values, ...patch });
+      assertCanEdit(live, writer, patch); this.validateRelations(record.id, { ...live.values, ...patch }, live.values);
       if (live.source.personal) {
         assertCanEdit(this.documentSnapshot(file.path, raw), writer);
         // Any write of the task also stores the current paths of documents that moved since (the patch's own win).
@@ -1085,7 +1192,7 @@ class WorkspaceService {
       if (patch.status !== undefined) blockPatch.status = patch.status;
       if (patch.title !== undefined) blockPatch.title = patch.title;
       const updated = Object.keys(blockPatch).length ? patchBlock(raw, record, blockPatch, false, this.members()) : raw;
-      return patchProperties(updated, changes);
+      return patchProperties(updated, changes, this.propertyOptions(file.path));
     });
     await this.audit({ action: `${action}-completed`, actor, taskId: record.id, intent, path: file.path });
   }
@@ -1098,7 +1205,7 @@ class WorkspaceService {
     if (this.diagnostics.length) throw new Error("Resolve workspace diagnostics before source edits.");
     this.assertSourceEditor(record); assertCanEdit(record, actor, patch);
     if (options.expectedHeads && JSON.stringify(options.expectedHeads) !== JSON.stringify(record.heads)) throw new Error("Task changed after display; review before saving.");
-    this.validateRelations(id, { ...record.values, ...patch });
+    this.validateRelations(id, { ...record.values, ...patch }, record.values);
     if (record.source.documentTask) {
       if (patch.note !== undefined && patch.note !== record.source.path) throw new Error("Document task source paths cannot be changed by a task patch.");
       const properties = { ...patch }; delete properties.note;
@@ -1121,7 +1228,7 @@ class WorkspaceService {
         this.assertSourceEditor(record, file, actor); options.beforeWrite?.();
         if (digest(raw) !== record.source.documentHash) throw new Error("Source document changed. Refresh before editing.");
         const live = scanMarkdown(file.path, raw, parseYaml, this.members()).find(item => item.id === id);
-        assertCanEdit(live, actor, patch); this.validateRelations(id, { ...live.values, ...patch });
+        assertCanEdit(live, actor, patch); this.validateRelations(id, { ...live.values, ...patch }, live.values);
         return patchBlock(raw, record, patch, false, this.members());
       });
       await this.audit({ action: "source-edit-completed", actor, taskId: id, intent, path: file.path });
@@ -1190,7 +1297,7 @@ class WorkspaceService {
       this.assertSourceEditor(record, file, actor);
       if (digest(raw) !== record.source.documentHash) throw new Error("Source document changed. Refresh before linking.");
       assertCanEdit(scanMarkdown(file.path, raw, parseYaml, this.members()).find(item => item.id === id), actor);
-      const next = record.source.structure === "document" ? patchProperties(raw, { orbit_document_id: record.id }) : patchBlock(raw, record, {}, false, this.members());
+      const next = record.source.structure === "document" ? patchProperties(raw, { orbit_document_id: record.id }, this.propertyOptions(file.path)) : patchBlock(raw, record, {}, false, this.members());
       pinnedHash = digest(next); return next;
     });
     await this.audit({ action: "pin-source-completed", actor, taskId: id, intent, path: file.path });
@@ -1557,7 +1664,7 @@ class WorkspaceService {
   // A period page of `member`: the same front matter and region as the live file, under the page's own name.
   rolledDocument(member, path, eol) {
     const fm = { added: localDate(), updated: localDate(), Author: [], orbit_kind: "personal-tasks", orbit_owner: member, orbit_member: member };
-    return `---\n${stringifyYaml(ordered(fm)).trimEnd()}\n---\n\n${MANAGED_NOTICE}\n\n# ${rolledTitle(path)}\n\n${emptyRegion("\n")}`.replace(/\r?\n/g, eol);
+    return `${serialize(fm)}\n${MANAGED_NOTICE}\n\n# ${rolledTitle(path)}\n\n${emptyRegion("\n")}`.replace(/\r?\n/g, eol);
   }
   // Moves the blocks of `ids` from one of `actor`'s task files to another (created when it is a missing period page),
   // then records the move once. Runs inside enqueue, on a fresh index.
@@ -1626,6 +1733,63 @@ class WorkspaceService {
     const a = before.source.path, b = after.source.path;
     return isPersonalTaskPath(a) && isPersonalTaskPath(b) && a.slice(0, a.lastIndexOf("/")) === b.slice(0, b.lastIndexOf("/"));
   }
+  // ---- Whiteboard positions (board-layout.js, 0.1.0-dev.5) ----
+  // Each device keeps the positions of the cards it moved in its own file of <store>/state/boards/default/ and rewrites
+  // only that file; the layout everyone sees is the fold of all files (per task the newest move).
+  boardFolder() { return `${place("boards")}/default`; }
+  // The fold of every device's file: { nodes: [{ id, x, y, at }] }, sorted by task ID.
+  async boardLayout() {
+    const nodes = await this.foldBoardFiles();
+    this.boardKey = stable(nodes);
+    return { nodes };
+  }
+  async foldBoardFiles() {
+    const adapter = this.app.vault.adapter, folder = this.boardFolder(), lists = [];
+    if (!await adapter.exists(folder)) return [];
+    for (const file of (await adapter.list(folder)).files) {
+      if (!fileOwner(file.slice(folder.length + 1)) || (this.app.vault.getAbstractFileByPath?.(file)?.stat?.size || 0) > BOARD_FILE_BYTES) continue;
+      assertPhysicalPath(adapter.getBasePath?.(), file);
+      try { lists.push(parseLayout(await adapter.read(file))); } catch { /* A file that went away mid-sync counts next time. */ }
+    }
+    return foldLayout(lists);
+  }
+  // Merges the cards this device moved (`nodes`: [{ id, x, y, at }]) into its own file: per task the newer move stays,
+  // entries of tasks that no longer exist leave (only while a complete index can say so), and the file is written only
+  // when its text changes. Resolves with { path, changed }.
+  setBoardLayout({ nodes } = {}) {
+    const run = (this.boardQueue || Promise.resolve()).then(async () => {
+      this.assertWrite(); const actor = this.actor;
+      if (!Array.isArray(nodes) || nodes.length > MAX_NODES || nodes.some(item => !layoutNode(item))) throw new Error("Provide nodes as a list of { id, x, y, at }: a task id, two finite numbers and an ISO time.");
+      const device = deviceIdOf(this.app);
+      if (!device) throw new Error("This device has no Orbit device ID yet. Reload Orbit Identity, then move the card again.");
+      const adapter = this.app.vault.adapter, folder = this.boardFolder(), path = `${folder}/${fileName(actor, device)}`;
+      assertPhysicalPath(adapter.getBasePath?.(), path);
+      const before = await adapter.exists(path) ? await adapter.read(path) : "";
+      const complete = Boolean(this.stateKey) && !this.diagnostics.length && !this.quarantine.size;
+      const exists = id => !complete || this.records.has(id) || Boolean(this.plugin.journal.get("task", id));
+      const text = serializeLayout(mergeLayout(parseLayout(before), nodes, exists));
+      this.assertActor(actor);
+      if (text !== before) { await this.ensureFolder(folder); await adapter.write(path, text); }
+      await this.boardLayoutChanged();
+      return { path, changed: text !== before };
+    });
+    this.boardQueue = run.catch(() => {});
+    return run;
+  }
+  // Tells the views when the fold changed: after this device's own write, and after a vault event in the board's folder
+  // (another device's file arrived with a sync).
+  async boardLayoutChanged() {
+    if (this.disposed) return;
+    const key = stable(await this.foldBoardFiles());
+    if (key === this.boardKey) return;
+    this.boardKey = key; this.app.workspace.trigger("orbit-board-layout:changed");
+  }
+  boardFileChanged(path) {
+    if (this.disposed || typeof path !== "string" || !within(path, place("boards"))) return;
+    clearTimeout(this.boardTimer);
+    this.boardTimer = setTimeout(() => { this.boardTimer = null; void this.boardLayoutChanged().catch(() => {}); }, BOARD_EVENT_MS);
+    this.boardTimer?.unref?.();
+  }
   async openSource(id) {
     const record = this.get(id); if (!record) throw new Error("Source is unavailable.");
     const file = this.app.vault.getAbstractFileByPath(record.source.path);
@@ -1661,7 +1825,15 @@ class WorkspaceService {
     if (!fm.added) fm.added = localDate();
     if (!fm.updated) fm.updated = fm.added;
     this.assertActor(actor); this.plugin.validateNotePath(path);
-    const file = await this.app.vault.create(path, `---\n${stringifyYaml(ordered(fm)).trimEnd()}\n---\n${parsed.body}`);
+    // Canonical front matter (properties.js): serialize writes the block, plan gives every standard value its canonical
+    // form. A nested value, which that form does not hold, is written as the host writes YAML.
+    let text;
+    try {
+      text = `${serialize(fm)}${parsed.body}`;
+      const planned = plan(text, { path, section });
+      if (!planned.refused && planned.changed) text = planned.text;
+    } catch { text = `---\n${stringifyYaml(ordered(fm)).trimEnd()}\n---\n${parsed.body}`; }
+    const file = await this.app.vault.create(path, text);
     await this.audit({ action: "create-document", actor, path }); return { path: file.path, authors: Array.isArray(fm.Author) ? fm.Author : [] };
   }
   async updateDocument(path, patch, expectedHash, options = {}) {
@@ -1681,7 +1853,7 @@ class WorkspaceService {
       assertCanEdit(record, actor, patch);
       if (fm.orbit_kind !== "document-task" && Object.keys(patch).some(key => !["priority", "permission", "editors", "assignee", "assignees", "decisionId"].includes(key))) throw new Error("Mark the source as orbit_kind: document-task before editing its execution properties.");
       const task = scanMarkdown(path, current, parseYaml, this.members()).find(item => item.source.structure === "document");
-      if (task) this.validateRelations(task.id, { ...task.values, ...patch });
+      if (task) this.validateRelations(task.id, { ...task.values, ...patch }, task.values);
       else if (patch.decisionId) this.validateRelations(stableId(path), patch);
     };
     this.assertSourceEditor(snapshot, file, actor); checkAuthor(raw);
@@ -1699,7 +1871,7 @@ class WorkspaceService {
       changes.updated = localDate();
       // A workflow operation identifies its audit actor, not a prose contributor.
       // Keep Author (including explicit []) unchanged; document.author is deliberate.
-      const next = patchProperties(current, changes);
+      const next = patchProperties(current, changes, this.propertyOptions(path));
       scanMarkdown(path, next, parseYaml, this.members());
       resultHash = digest(next); return next;
     });
@@ -1730,9 +1902,9 @@ class WorkspaceService {
     return { path: file.path, count: records.length, snapshot: true };
   }
   dispose() {
-    this.disposed = true; clearTimeout(this.timer); clearTimeout(this.packTimer); clearTimeout(this.repairTimer);
+    this.disposed = true; clearTimeout(this.timer); clearTimeout(this.packTimer); clearTimeout(this.repairTimer); clearTimeout(this.boardTimer);
     void this.flushHistory({ final: true }).catch(() => {}); // Started, never awaited: unload does not wait for it.
     void this.historyStore.dispose?.().catch?.(() => {});
   }
 }
-module.exports = { WorkspaceService, BASE, MAP, localDate, validateTaskPatch };
+module.exports = { WorkspaceService, BASE, MAP, localDate, validateTaskPatch, createdKey };

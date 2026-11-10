@@ -8,7 +8,7 @@ const md = require("../markdown");
 const { captureAnchor, resolveAnchor } = require("../comment-anchor");
 const { CommentsService, discussionTopics } = require("../comments");
 class TFile { constructor(path, raw) { this.path = path; this.extension = "md"; this.stat = { size: Buffer.byteLength(raw) }; } }
-const { WorkspaceService } = loadLocal(path.join(__dirname, "../workspace.js"), { TFile, parseYaml: JSON.parse, stringifyYaml: JSON.stringify });
+const { WorkspaceService } = loadLocal(path.join(__dirname, "../workspace.js"), { TFile, parseYaml: text => { try { return JSON.parse(text); } catch { return require("../properties").parse(`---\n${text}\n---\n`).frontmatter; } }, stringifyYaml: JSON.stringify });
 function fixture(entries = { "Notes/a.md": "Before\nA selected passage\nAfter\n" }) {
   const files = new Map(), objects = new Map(), folders = new Set(), writes = [], reads = [];
   let actor = "alice";

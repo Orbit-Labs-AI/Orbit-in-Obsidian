@@ -237,8 +237,10 @@ class HistoryStore {
     let listed;
     try { listed = await historyFiles(adapter); } catch (error) { this.stale = true; throw error; }
     this.listedAt = Date.now();
-    if (!listed) { this.loose.clear(); this.packs.clear(); return; }
-    const files = listed.filter(path => path.startsWith(`${HISTORY_ROOT_OF()}/`) && LOOSE.test(baseName(path)));
+    // A store without the loose folder may still hold packs: after a compaction every record is in one, and Git keeps
+    // no empty folder on the devices that pull it. (Builds before 0.1.0-dev.5 stopped here and read no pack; the
+    // compaction therefore always leaves one loose record, see workspace.compactHistory.)
+    const files = (listed || []).filter(path => path.startsWith(`${HISTORY_ROOT_OF()}/`) && LOOSE.test(baseName(path)));
     const present = new Set(files), cache = await this.loadCache();
     let fresh = files.filter(file => !this.loose.has(file));
     for (const file of this.loose.keys()) if (!present.has(file)) this.loose.delete(file);

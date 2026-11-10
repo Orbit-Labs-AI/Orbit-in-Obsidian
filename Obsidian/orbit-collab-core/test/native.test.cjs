@@ -5,7 +5,8 @@ const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
 const core = require("../core");
 const md = require("../markdown");
-const parseYaml = text => JSON.parse(text); // JSON is a YAML subset; host YAML parsing is not asserted here.
+// The suite writes canonical YAML front matter (properties.js) from 0.1.0-dev.5; fixtures still write JSON, a YAML subset.
+const parseYaml = text => { try { return JSON.parse(text); } catch { return require("../properties").parse(`---\n${text}\n---\n`).frontmatter; } };
 class TFile { constructor(path, body) { this.path = path; this.extension = path.split(".").at(-1); this.stat = { size: Buffer.byteLength(body) }; } }
 const host = { TFile, parseYaml, stringifyYaml: object => JSON.stringify(object, null, 2), FuzzySuggestModal: class {}, Modal: class {}, EditorSuggest: class {}, MarkdownView: class {}, Notice: class {} };
 const { WorkspaceService } = loadLocal(path.join(__dirname, "../workspace.js"), host);
@@ -205,7 +206,7 @@ test("API status completion also honors Tasks instead of bypassing recurrence", 
 
 test("native task relations reject self-cycles and unknown targets", async () => {
   const f = fixture(); const task = await f.service.createTask({ title: "Task" });
-  await assert.rejects(f.service.updateTask(task.id, { blockedBy: [task.id] }, { expectedHeads: task.heads }), /cycle/);
+  await assert.rejects(f.service.updateTask(task.id, { blockedBy: [task.id] }, { expectedHeads: task.heads }), /itself/); // task-graph.js's wording
   await assert.rejects(f.service.createTask({ title: "Task", decisionId: core.newId() }), /decision is missing/);
 });
 

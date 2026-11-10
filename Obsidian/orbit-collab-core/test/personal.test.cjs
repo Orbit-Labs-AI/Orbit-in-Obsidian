@@ -4,7 +4,8 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
 const md = require("../markdown"), personal = require("../personal-tasks"), core = require("../core");
-const parseYaml = JSON.parse;
+// The suite writes canonical YAML front matter (properties.js) from 0.1.0-dev.5; fixtures still write JSON, a YAML subset.
+const parseYaml = text => { try { return JSON.parse(text); } catch { return require("../properties").parse(`---\n${text}\n---\n`).frontmatter; } };
 class TFile { constructor(path, body) { this.path = path; this.extension = path.split(".").at(-1); this.stat = { size: Buffer.byteLength(body) }; } }
 const host = { TFile, parseYaml, stringifyYaml: value => JSON.stringify(value, null, 2) };
 const { WorkspaceService } = loadLocal(path.join(__dirname, "../workspace.js"), host);
@@ -107,8 +108,9 @@ test("parentId supports subtasks and rejects missing parents, self-links and cyc
   const child = await f.service.createTask({ title: "Child", parentId: root.id, assignees: ["bob"] });
   assert.equal(child.parentId, root.id); assert.equal(child.depth, 1);
   await assert.rejects(update(f, root.id, { parentId: child.id }), /cycle/);
-  await assert.rejects(update(f, child.id, { parentId: child.id }), /cycle/);
-  await assert.rejects(f.service.createTask({ title: "Orphan", parentId: core.newId() }), /parent is missing/);
+  // The refusals are task-graph.js's from 0.1.0-dev.5 (checked for the edge a write adds).
+  await assert.rejects(update(f, child.id, { parentId: child.id }), /itself/);
+  await assert.rejects(f.service.createTask({ title: "Orphan", parentId: core.newId() }), /Task unavailable/);
   await update(f, child.id, { parentId: "" }); assert.equal(f.service.get(child.id).depth, 0);
 });
 
