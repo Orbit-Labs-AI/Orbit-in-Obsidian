@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from 'node:util';
-import { PI_COMPATIBILITY, supportsPi } from './compatibility.ts';
+import { hasMethods, hasWritableMethods } from './compatibility.ts';
 import { randomUUID } from 'node:crypto';
 import type { VisualSource } from './visual-types.ts';
 import type { MarkdownTransformContext } from '@earendil-works/pi-coding-agent';
@@ -14,7 +14,7 @@ import { recoverCjkLabels } from './inline-labels.ts';
 import { KittyTransport, placeholderSupport, type SequenceSink } from './kitty.ts';
 
 type Tui = typeof import('@earendil-works/pi-tui');
-// This deliberately small compatibility surface is private to the allowlisted Pi releases.
+// This deliberately small private compatibility surface is checked at runtime.
 // Never modify release files, tokens, message content, or the model's context.
 interface NativeMarkdown {
   text: string;
@@ -85,22 +85,27 @@ export interface AdapterOptions {
 const OWNER = Symbol.for('fhgs.pi.rich-markdown.adapter');
 
 export function installAdapter(tui: Tui, version: string, options: AdapterOptions) {
-  if (!supportsPi(version)) throw new Error(`Rich Markdown supports Pi ${PI_COMPATIBILITY}; found ${version}. Native rendering retained.`);
+  if (!hasMethods(tui, ['Markdown', 'Box', 'Text', 'Image', 'visibleWidth', 'wrapTextWithAnsi',
+    'truncateToWidth', 'sliceByColumn', 'stripTerminalSequences', 'getCapabilities', 'getCellDimensions',
+    'getTerminalColorMode', 'renderLatex', 'foregroundAnsi', 'backgroundAnsi', 'rgbColor'])) {
+    throw new Error(`Required TUI APIs are missing in Pi ${version}. Native rendering retained.`);
+  }
   const prototype = tui.Markdown.prototype as unknown as NativeMarkdown & { [OWNER]?: boolean };
+  if (!prototype) throw new Error('The Markdown prototype is missing. Native rendering retained.');
   const originalRender = prototype.render;
   const originalToken = prototype.renderToken;
   const originalInline = prototype.renderInlineTokens;
   const originalInvalidate = prototype.invalidate;
-  const writable = (owner: object, names: string[]) => names.every(name => Object.getOwnPropertyDescriptor(owner, name)?.writable === true);
   if (prototype[OWNER] || !Object.isExtensible(prototype) ||
-    !writable(prototype, ['render', 'renderToken', 'renderInlineTokens']) ||
-    !writable(tui.Box.prototype, ['render']) || !writable(tui.Text.prototype, ['render']) ||
+    !hasWritableMethods(prototype, ['render', 'renderToken', 'renderInlineTokens']) ||
+    !hasWritableMethods(tui.Box.prototype, ['render']) || !hasWritableMethods(tui.Text.prototype, ['render']) ||
     [originalRender, originalToken, originalInline, originalInvalidate, prototype.applyDefaultStyle,
       tui.Box.prototype.render, tui.Text.prototype.render].some(method => typeof method !== 'function')) {
     throw new Error('Another renderer is active or the Markdown API changed. Native rendering retained.');
   }
   const probe = new tui.Markdown('', 0, 0, {} as MarkdownTheme) as unknown as NativeMarkdown;
-  if (typeof probe.text !== 'string' || typeof probe.paddingX !== 'number' || !probe.options) {
+  if (typeof probe.text !== 'string' || typeof probe.paddingX !== 'number' ||
+    typeof probe.paddingY !== 'number' || !probe.theme || !probe.options || typeof probe.options !== 'object') {
     throw new Error('The Markdown component shape changed. Native rendering retained.');
   }
 

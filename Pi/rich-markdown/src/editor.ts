@@ -1,13 +1,13 @@
 import type { CustomEditor } from '@earendil-works/pi-coding-agent';
 import type { TuiMouseEvent, TuiMouseEventResult } from '@earendil-works/pi-tui';
 import { MarkdownAssist, type EditPlan } from './editor-assist.ts';
-import { supportsPi } from './compatibility.ts';
+import { hasMethods, hasWritableMethods } from './compatibility.ts';
 import { editorBlocks, lineOffsets, sourcePosition, type EditorBlock } from './editor-document.ts';
 
 type Tui = typeof import('@earendil-works/pi-tui');
 type VisualLine = { logicalLine: number; startCol: number; length: number };
 type LayoutLine = { text: string; hasCursor: boolean; cursorPos?: number };
-// This is an exact-version guarded compatibility surface, not a public API.
+// This is a shape/ownership-guarded compatibility surface, not a public API.
 // No live source/state projection is ever swapped into the editor.
 interface NativeEditor {
   state: { lines: string[]; cursorLine: number; cursorCol: number };
@@ -56,7 +56,11 @@ export interface RichInputOptions {
 /** Keep the actual native editor, undo stack, paste registry and app shortcuts.
  * Only the default editor gets projected layout, hit-testing and local assists.
  * Edits are explicit native transactions; rendering never writes source. */
-export function installRichInput(Editor: typeof CustomEditor, tui: Tui, version: string, options: RichInputOptions) {
+export function installRichInput(Editor: typeof CustomEditor, tui: Tui, _version: string, options: RichInputOptions) {
+  const unavailable = { ready: false, invalidate() {}, dispose() {} };
+  if (!Editor?.prototype || !tui.Editor?.prototype || !hasMethods(tui, ['visibleWidth', 'stripTerminalSequences',
+    'sliceByColumn', 'truncateToWidth', 'getCellDimensions', 'getCapabilities', 'getTerminalColorMode',
+    'getKeybindings', 'isKeyRelease', 'matchesKey', 'decodeKittyPrintable']) || !tui.TUI_KEYBINDINGS) return unavailable;
   const prototype = Editor.prototype as unknown as NativeEditor;
   const native = tui.Editor.prototype as unknown as NativeEditor;
   const names = ['layoutText', 'buildVisualLineMap', 'moveToVisualLine', 'handleMouse', 'invalidate', 'setText', 'insertTextAtCursor'] as const;
@@ -64,12 +68,11 @@ export function installRichInput(Editor: typeof CustomEditor, tui: Tui, version:
   const input = native.handleInput;
   let disposed = false, epoch = 0, active = false;
   let records = new WeakMap<NativeEditor, { assist: MarkdownAssist; frame?: Frame }>();
-  const unavailable = { ready: false, invalidate() {}, dispose() {} };
-  if (!supportsPi(version) || !Object.isExtensible(prototype) ||
+  if (!Object.isExtensible(prototype) ||
       names.some(name => Object.hasOwn(prototype, name) || prototype[name] !== native[name] || typeof native[name] !== 'function') ||
-      Object.getOwnPropertyDescriptor(native, 'handleInput')?.writable !== true ||
-      ['getText', 'getCursor', 'segment', 'setCursorCol', 'cancelAutocomplete', 'pushUndoSnapshot', 'exitHistoryBrowsing']
-        .some(name => typeof (native as unknown as Record<string, unknown>)[name] !== 'function')) return unavailable;
+      !hasWritableMethods(native, ['handleInput']) ||
+      !hasMethods(native, ['render', 'getPaddingX', 'isShowingAutocomplete', 'getText', 'getCursor', 'segment',
+        'setCursorCol', 'cancelAutocomplete', 'pushUndoSnapshot', 'exitHistoryBrowsing'])) return unavailable;
 
   function record(editor: NativeEditor) {
     let value = records.get(editor);

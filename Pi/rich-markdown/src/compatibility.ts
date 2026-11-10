@@ -1,9 +1,11 @@
-// Private Markdown/editor hooks are audited for these exact host releases only.
-// Do not replace this allowlist with a semver range without testing each host.
-export const SUPPORTED_PI_VERSIONS: readonly string[] = ['1.3.0', '1.4.0'];
-export const PI_VERSION = '1.4.0';
-export const PI_COMPATIBILITY = SUPPORTED_PI_VERSIONS.join(' or ');
+// Compatibility is determined by the APIs we use, never a Pi version label.
+// Keep these probes side-effect-free; adapters check ownership before patching.
+export function hasMethods(value: unknown, names: readonly string[]): boolean {
+  if (!value || (typeof value !== 'object' && typeof value !== 'function')) return false;
+  return names.every(name => typeof (value as Record<string, unknown>)[name] === 'function');
+}
 
-export function supportsPi(version: string): boolean {
-  return SUPPORTED_PI_VERSIONS.includes(version);
+export function hasWritableMethods(value: unknown, names: readonly string[]): boolean {
+  return hasMethods(value, names) && names.every(name =>
+    Object.getOwnPropertyDescriptor(value, name)?.writable === true);
 }

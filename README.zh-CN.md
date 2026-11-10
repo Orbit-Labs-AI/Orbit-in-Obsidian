@@ -29,7 +29,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，使用 Pi 当前工具配置，支持持久并行任务、双向媒体、引用续聊、共享偏好／目标、有界任务／每日记忆、单独开启的小时反馈、指定范围复盘、有上下文的提醒及静默等待的编号结果 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
 | [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 活动 TTFT／TPS 和性能优先单行页脚；显式接入子／其他智能体观测，显示原生用量及独立的 Translator 收据小计 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
 | [pi-notify](Pi/pi-notify/README.zh-CN.md) | 默认 macOS 原生横幅，可选声音／铃声、Pi 适配器及 Orbit Notify 复用的原生模块；可见性由系统权限控制 | macOS 12+、Python 3.10+；已验证 Pi 1.4.0；桌面 JS 适配器 | [简体中文](Pi/pi-notify/README.zh-CN.md) · [English](Pi/pi-notify/README.md) |
-| [Rich Markdown（richmd）](Pi/rich-markdown/) | 丰富 Markdown／公式、本地输入辅助与可缩放图表／图像，以及私密预览；不改写已存消息 | Pi 版本恰好为 1.3.0 或 1.4.0 | [简体中文](Pi/rich-markdown/README.zh-CN.md) · [English](Pi/rich-markdown/README.md) |
+| [Rich Markdown（richmd）](Pi/rich-markdown/) | 丰富 Markdown／公式、本地输入辅助与可缩放图表／图像，以及私密预览；不改写已存消息 | Pi；运行时 API／冲突检查（0.0.11 包含 1.5.0） | [简体中文](Pi/rich-markdown/README.zh-CN.md) · [English](Pi/rich-markdown/README.md) |
 
 ### Translator
 
@@ -141,17 +141,17 @@ pi -e ./Pi/pi-metrics/index.ts
 
 ### Rich Markdown（richmd）
 
-Markdown 渲染器，要求 **Pi 版本恰好为 1.3.0 或 1.4.0**。**0.0.10 — 2026-10-29** 将许可证版权人改为 Orbit Labs，其余与 **0.0.9 — 2026-10-28** 相同；0.0.9 以 **`fhgs-pi-rich-markdown`** 准备首次公开 npm 分发，采用精确的运行时／文档文件允许列表并随包提供 MIT 许可证。渲染、命令、偏好及依赖固定版本均与 0.0.8 保持一致。提供增强标题／列表／表格／代码、整行彩色区域、结构化文本公式、兼容终端上的 MathJax 图像、终端 Mermaid，以及有资源上限的本地栅格缩略图。显式命令可创建使用随包资源的私密浏览器预览；每次预览加载远程图像都需要用户同意。不会调用模型、改写源消息或修改 Pi 发布文件。
+Markdown 渲染器 **Rich Markdown 0.0.11 — 2026-11-06** 使用运行时 API／冲突检查，默认接受 **Pi 1.5.0 及后续版本**，不再以版本号限制。API 缺失／不兼容、检测到冲突或渲染出错时保留原生回退并警告。提供增强标题／列表／表格／代码、整行彩色区域、结构化文本公式、兼容终端上的 MathJax 图像、终端 Mermaid，以及有资源上限的本地栅格缩略图。显式命令可创建使用随包资源的私密浏览器预览；每次预览加载远程图像都需要用户同意。不会调用模型、改写源消息或修改 Pi 发布文件。依赖和偏好设置不变；npm 发布与 GitHub 发布相互独立。
 
 [Rich Markdown **0.0.7**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/rich-markdown-v0.0.7) 新增以块为单位、进入时展开源码的富输入、本地列表／配对／数学补全，可选的独立草稿预览区，以及带缩放／平移查看器的完整引擎 Mermaid／图像预览。Mermaid 使用已安装的本地 Chrome／Chromium，不下载浏览器；像素预览需要直接运行 Ghostty／Kitty。支持全屏滚轮／按钮与键盘控制，不支持原生捏合。渲染仍只影响显示；输入辅助会显式编辑草稿文字。真实终端图形、IME 和 Linux 执行仍未验证。
 
-已有安装不会自动更新。从 **0.0.9**、**0.0.8**、更早发布版或**本地 0.0.7 候选快照**升级时，请选择 [npm 迁移](Pi/rich-markdown/README.zh-CN.md#npm-安装与升级)或[全新目录源码升级](Pi/rich-markdown/README.zh-CN.md#从-006-或本地-007-快照升级)。只移除／替换旧登记，保留过滤条件和旧稳定源码以便回滚，不要同时加载两份。升级受管理 npm 副本前先停止使用它的会话。相同的本地版本号不能证明已安装发布版功能或修复；不带参数的 `pi update` 更新的是 Pi 本身，不只是本扩展。
+已有安装不会自动更新。从 **0.0.10**、**0.0.9**、**0.0.8**、更早发布版或**本地 0.0.7 候选快照**升级时，请选择 [npm 迁移](Pi/rich-markdown/README.zh-CN.md#npm-安装与升级)或[全新目录源码升级](Pi/rich-markdown/README.zh-CN.md#从-006-或本地-007-快照升级)。只移除／替换旧登记，保留过滤条件和旧稳定源码以便回滚，不要同时加载两份。升级受管理 npm 副本前先停止使用它的会话。相同的本地版本号不能证明已安装发布版功能或修复；不带参数的 `pi update` 更新的是 Pi 本身，不只是本扩展。
 
-0.0.6 提供的只读状态覆盖层及需要显式批准的引导式安装仍然可用。首次仓库源码 **0.0.4** 导入到 `Pi/rich-markdown`。原始本地 README 记载了 0.0.1–0.0.3，但没有可用的独立快照；这些版本只保留为文档历史，不编造标签。npm **0.0.10** 发布后，可通过 Pi 默认 npm 后端首次安装（先检查是否已有登记）：
+0.0.6 提供的只读状态覆盖层及需要显式批准的引导式安装仍然可用。首次仓库源码 **0.0.4** 导入到 `Pi/rich-markdown`。原始本地 README 记载了 0.0.1–0.0.3，但没有可用的独立快照；这些版本只保留为文档历史，不编造标签。npm **0.0.11** 发布后，可通过 Pi 默认 npm 后端首次安装（先检查是否已有登记）：
 
 ```sh
 pi list
-npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.10
+npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.11
 ```
 
 npm 包不含测试、开发／安装器脚本、凭据、历史或日志；引导式安装器和完整锁定依赖仍可通过源码快照使用。这些命令要求对应版本已经发布；准备本次发布不会发布包或改变正在使用的安装。仓库外的 npm／源码安装、升级与移除、`/rich-markdown` 命令、本地图像自动读取、隐私、兼容性及视觉测试边界见 [Rich Markdown 使用指南](Pi/rich-markdown/README.zh-CN.md)；完整的已记录版本演进见[更新日志](Pi/rich-markdown/CHANGELOG.zh-CN.md)。
@@ -241,7 +241,7 @@ npm --prefix Pi/pi-metrics run test:package
 
 打包检查覆盖 dry-run／实际 tarball 内容及隔离 SDK 加载，不执行安装或调用 provider。npm 包不包含测试和开发脚本。缺少 Pi 时，依赖宿主的测试会跳过；真实 fullscreen／regular 终端测试还需要 macOS／Linux 上的 tmux。可用 `npm --prefix Pi/pi-metrics run test:cli` 单独运行隔离的安装／卸载、JSON、重载与终端检查。类型检查需要 Pi SDK 和现有 TypeScript 编译器。[测试说明](Pi/pi-metrics/README.zh-CN.md#开发与测试)涵盖 `PI_SDK_PATH`、`PI_TSC_PATH`、本机已验证结果，以及尚待完成的桌面终端／provider 验证。
 
-Rich Markdown 完整测试要求 macOS／Linux，且 Pi SDK/TUI 必须配套、版本恰好为 1.3.0 或 1.4.0；缺少必需的宿主测试依赖时会失败，而非跳过。不使用付费模型或个人设置：
+Rich Markdown 完整测试要求 macOS／Linux、已安装的 Pi SDK 及其自身的 TUI；使用 `PI_SDK_PATH` 选择 Pi 1.5.0 及可用的旧回归宿主，不以宿主版本号限制；缺少必需的宿主测试依赖时会失败，而非跳过。不使用付费模型或个人设置：
 
 ```sh
 cd Pi/rich-markdown
