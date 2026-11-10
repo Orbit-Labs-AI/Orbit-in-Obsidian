@@ -9,18 +9,22 @@
 // Exception: a member's change to appearance.json stays on the device as appearance overrides (config-state.json),
 // laid over each team version; it is never committed.
 //
-// Author guard: a change to team configuration counts only when the last commit that touched the file was written by a
-// maintainer (login from the GitHub noreply address; Identity's members map other addresses). Other devices read the
-// last maintainer-written version of the shared files and do not apply other changes live; a maintainer's device puts
-// the last maintainer-written version back, as an ordinary synced change, and says so once.
+// Author guard (trust.js): a change to team configuration counts only when the commits that wrote the file are the
+// maintainers' (login from the GitHub noreply address; Identity's members map other addresses). Merge commits never
+// count, and a member's change that no maintainer's commit of the file builds on makes the file untrusted. Other devices
+// read the last maintainer-written version of the shared files and do not apply other changes live; a maintainer's
+// device puts the last maintainer-written version back, as an ordinary synced change, and says so once.
 
 const { Notice, Setting } = require("obsidian");
 const { t } = require("../../orbit-collab-core/i18n");
 const policy = require("./config-policy");
 const { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup } = require("./config-apply");
 const { resolveTop, rootNames, agentFolderOf, TEAM_CONFIG } = require("../../orbit-collab-core/vault-paths");
-const { parseProtection, rulesFor, hookScript, HOOK_MARK, FALLBACK, protectText } = require("./protection");
-const { language } = require("../../orbit-collab-core/i18n");
+const { parseProtection, rulesFor, hookScript, HOOK_MARK, FALLBACK } = require("./protection");
+const trust = require("./trust");
+const { NOREPLY } = require("./login");
+const { TAKEOVER } = require("./takeover");
+const { KEEP_DAYS, DAY } = require("./engine-local");
 // After a failed read of protection.json the next try waits this long (1, 5, then every 15 minutes).
 const PROTECTION_RETRY_MS = [60000, 300000, 900000];
 const { scrubText } = require("./engine");
@@ -29,6 +33,17 @@ const READ_FAILED = Symbol("protection read failed");
 
 const STATE_FILE = "config-state.json";
 const IDLE_MS = 5000, RETRY_MS = 3000, CAPTURE_MS = 2000, ROLE_POLL_MS = 2000, ROLE_WAIT_MS = 120000, GITIGNORE_EVERY_MS = 30000;
+// Reloads that still wait after RELOAD_LATE_MS (a plugin view in front all day) are looked at this often instead of
+// every RETRY_MS, and at once when another tab comes to the front.
+const RELOAD_SLOW_MS = 15000;
+// A plugin whose update did not load is tried this many times before the panel only reports it.
+const RELOAD_TRIES = 3;
+const GIT_PLUGIN = "obsidian-git";
+// Build files that a failed update was rolled back to: they differ from HEAD on purpose and are neither committed nor
+// undone until the next update arrives. Shared across Orbit Sync's own reload in this window.
+const ROLLED_BACK = Symbol.for("orbit-sync.rolled-back");
+// A conflict copy's name: "<name> (conflict <login> <YYYY-MM-DD HHmm>)<ext>" (merge.js copyPath).
+const CONFLICT_COPY = /\(conflict [^()]+ (\d{4})-(\d{2})-(\d{2}) \d{4}\)(?:\.[^/]*)?$/;
 // Convergence guard: a plugin that rewrites its shared settings on load, or a file that keeps coming back after an
 // undo, is left alone after this many attempts until the shared state changes.
 const MAX_ATTEMPTS = 3;
@@ -57,14 +72,6 @@ const loadedAt = () => (globalThis[LOADED_AT] ||= new Map());
 
 const messageOf = error => String(error?.message || error || "");
 const pathsOf = entries => (Array.isArray(entries) ? entries : []).map(entry => typeof entry === "string" ? entry : entry?.path).filter(path => typeof path === "string");
-// GitHub noreply addresses carry the login; other addresses are mapped through Identity's members.
-function loginOf(email, name, members = []) {
-  const match = /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i.exec(String(email || "").trim());
-  if (match) return match[1].toLowerCase();
-  const lower = String(name || "").trim().toLowerCase(), local = String(email || "").split("@")[0].toLowerCase();
-  const member = members.find(item => [String(item.id || "").toLowerCase(), String(item.label || "").toLowerCase()].some(value => value && (value === lower || value === local)));
-  return member ? String(member.id).toLowerCase() : "";
-}
 
 class ConfigSync {
   constructor(plugin) {
@@ -73,6 +80,10 @@ class ConfigSync {
     this.sync = null;           // Parsed sync.json, or null.
     this.syncError = null;      // { error: "missing" | "invalid" | "newer", … }
     this.role = "unknown";      // "maintainer" | "member" | "unknown" (Orbit Identity has no actor yet).
+    this.roleAssumed = false;   // "member" only because no account could be found (waitForRole): nothing is ever undone.
+    this.buildBefore = new Map(); // plugin ID → the commit before the pull that changed its build (for a rollback)
+    this.rolledBack = (globalThis[ROLLED_BACK] ||= new Set());
+    this.gitignoreSeen = new Map(); // block text this device replaced → how often, this session
     this.login = null;
     this.sharedList = null;     // community-plugins.json as last read.
     this.failedPlugins = new Map();
@@ -164,6 +175,8 @@ class ConfigSync {
     this.onInput = () => { this.lastInput = Date.now(); };
     for (const name of ["keydown", "pointerdown", "wheel"]) window.addEventListener(name, this.onInput, true);
     this.rawRef = this.app.vault.on("raw", path => this.onRaw(path));
+    // A plugin whose view was in front held its reload back: when another tab comes to the front it can go.
+    this.leafRef = this.app.workspace.on("active-leaf-change", () => { if (this.reloads.size && Date.now() - (this.reloadsSince || 0) >= RELOAD_LATE_MS) this.scheduleReloads(true); });
     await this.ensureState();
     await this.refreshHeadTops();
     await this.serial(async () => {
@@ -199,6 +212,7 @@ class ConfigSync {
     if (this.buffered.length) (globalThis[HANDOFF] ||= []).push(...this.buffered.splice(0));
     if (this.onInput) for (const name of ["keydown", "pointerdown", "wheel"]) window.removeEventListener(name, this.onInput, true);
     if (this.rawRef) this.app.vault.offref(this.rawRef);
+    if (this.leafRef) this.app.workspace.offref(this.leafRef);
     window.clearTimeout(this.teamTimer);
     for (const id of this.timers) window.clearTimeout(id);
     for (const id of this.captureTimers.values()) window.clearTimeout(id);
@@ -217,24 +231,15 @@ class ConfigSync {
   }
   deviceTrusted() { return !!this.login && this.trustedMaintainers().includes(String(this.login).toLowerCase()); }
 
-  // History of a path, newest first: [{ sha, login }]. Cached until the next pull or undo. A Git failure throws and is
-  // never cached: "no history" (untracked) and "could not tell" must not look alike.
-  async history(path) {
-    if (this.trustCache.has(path)) return this.trustCache.get(path);
-    const text = await this.git.text(["log", "--format=%H%x00%ae%x00%an", "-n", "200", "--", path], { ok: [0] });
-    const members = this.members();
-    const list = text.split("\n").filter(Boolean).map(line => { const [sha, email, name] = line.split("\0"); return { sha, login: loginOf(email, name, members) }; });
-    this.trustCache.set(path, list);
-    return list;
-  }
-  // { trusted, login, sha, untracked }: whether the last commit of a path was a maintainer's, and the last maintainer
-  // commit of it.
+  // { trusted, login, sha, untracked }: whether the committed content of a path is the maintainers' (trust.js: merge
+  // commits never count), and the last maintainer commit of it. Cached until the next pull or undo. A Git failure throws
+  // and is never cached: "no history" (untracked) and "could not tell" must not look alike.
   async authorship(path) {
     if (!this.git) return { trusted: true, login: "", sha: null };
-    const maintainers = this.trustedMaintainers(), list = await this.history(path);
-    if (!list.length) return { trusted: true, login: "", sha: null, untracked: true };
-    const last = list[0], good = list.find(item => maintainers.includes(item.login));
-    return { trusted: maintainers.includes(last.login), login: last.login, sha: good?.sha || null };
+    if (this.trustCache.has(path)) return this.trustCache.get(path);
+    const result = await trust.authorship(this.git, path, this.trustedMaintainers(), this.members());
+    this.trustCache.set(path, result);
+    return result;
   }
   // The text of a shared file this device may use: the working copy on a maintainer's device or without Git, else the
   // last version a maintainer committed (null when there is none).
@@ -315,7 +320,7 @@ class ConfigSync {
     const login = (typeof api?.getActor === "function" ? api.getActor() : null) || this.login;
     this.login = login || null;
     const maintainers = this.sync?.maintainers || this.trustedMaintainers(), before = this.role;
-    if (login) this.role = maintainers.includes(String(login).toLowerCase()) ? "maintainer" : "member";
+    if (login) { this.role = maintainers.includes(String(login).toLowerCase()) ? "maintainer" : "member"; this.roleAssumed = false; this.problems.delete("role"); }
     else if (this.role !== "member") this.role = "unknown";
     if (before !== this.role) this.teamSettingsChanged();
   }
@@ -336,7 +341,9 @@ class ConfigSync {
   }
 
   // Orbit Identity names the actor after its first Git check. Until then nothing under the shared patterns is committed
-  // or undone; without an actor after two minutes this device follows the team settings as a member.
+  // or undone; without an actor after two minutes this device follows the team settings as a member. That role is only
+  // assumed (roleAssumed): the device may be a maintainer's whose account could not be found, so the team settings apply
+  // to it, but its own changes to team files and to protected paths are held and never undone or restored.
   waitForRole(since) {
     this.later(() => {
       if (!this.running) return;
@@ -344,7 +351,11 @@ class ConfigSync {
       if (this.role === "unknown" && Date.now() - since < ROLE_WAIT_MS) { this.waitForRole(since); return; }
       void this.serial(async () => {
         if (this.role === "unknown") await this.loginFromGit();
-        if (this.role === "unknown") this.role = "member";
+        if (this.role === "unknown") {
+          this.role = "member"; this.roleAssumed = true;
+          this.problems.set("role", t("No account is known for this device (Orbit Identity gave none, and Git's e-mail is not a GitHub noreply address). The team settings apply; your changes to the team's files stay on this device, uncommitted."));
+          this.teamSettingsChanged();
+        }
         await this.begin();
       });
     }, ROLE_POLL_MS);
@@ -355,7 +366,7 @@ class ConfigSync {
     if (!this.git) return;
     try {
       const email = (await this.git.text(["config", "user.email"], { ok: [0, 1] })).trim();
-      const match = /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i.exec(email);
+      const match = NOREPLY.exec(email);
       if (!match) return;
       this.login = match[1].toLowerCase();
       this.resolveRole();
@@ -382,8 +393,9 @@ class ConfigSync {
       return { rules: rulesFor(this.lastProtection || FALLBACK, this.login), hold: true, reason: "protection rules could not be read; held for safety" };
     }
     const rules = parsed ? rulesFor(parsed, this.login) : null;
-    if (this.role === "member") void this.syncHook(rules);
-    return rules ? { rules, hold: this.role !== "member" } : null;
+    if (this.role === "member" && !this.roleAssumed) void this.syncHook(rules);
+    // Held, never restored, while the role is unknown or only assumed.
+    return rules ? { rules, hold: this.role !== "member" || this.roleAssumed } : null;
   }
   // The vault's private top-level folder from protection.json (`privateFolder`), on every device and role, or "" without
   // a usable file: Orbit Sync moves the files that Git ignores into it (engine.js sortPrivate).
@@ -408,7 +420,7 @@ class ConfigSync {
       this.protectionFailures = (this.protectionFailures || 0) + 1;
       this.protectionRetryAt = Date.now() + PROTECTION_RETRY_MS[Math.min(this.protectionFailures, PROTECTION_RETRY_MS.length) - 1];
       // Only members' changes wait; a maintainer's device reads the file for the private folder alone.
-      if (this.role !== "maintainer") this.problems.set("protection", protectText(t, language, "The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.", { path }));
+      if (this.role !== "maintainer") this.problems.set("protection", t("The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.", { path }));
       this.plugin.render?.();
       return READ_FAILED;
     }
@@ -487,8 +499,8 @@ class ConfigSync {
     await this.noteTops(pathsOf(list));
     const read = await this.readCached(`${this.configDir}/community-plugins.json`);
     if (Array.isArray(read)) this.sharedList = read;
-    const base = { configDir: this.configDir, enabled: new Set(this.sharedList || []), untracked: options?.untracked || null, self: this.selfId, holdRevert: this.holdRevert };
-    if (this.role === "unknown") {
+    const base = { configDir: this.configDir, enabled: new Set(this.sharedList || []), untracked: options?.untracked || null, self: this.selfId, holdRevert: this.holdRevert, hold: this.rolledBack };
+    if (this.role === "unknown" || this.roleAssumed) {
       const result = policy.filterPaths(list, { ...base, maintainer: true });
       const shared = path => !!policy.classify(path, this.configDir);
       return { stage: result.stage.filter(path => !shared(path)), revert: [], held: [...result.held, ...result.stage.filter(shared)] };
@@ -550,7 +562,8 @@ class ConfigSync {
     if (this.running && this.role === "unknown") this.resolveRole();
     if (!this.running && this.stopped) { (globalThis[HANDOFF] ||= []).push({ paths, reverted: true }); return; }
     if (!this.ready) { this.buffered.push({ paths, reverted: true }); return; }
-    await this.serial(async () => { await this.flushBuffered(); await this.applyPaths(paths, { reverted: true }); });
+    // Applied on this object's own queue, not inside the commit step that called (see afterIntegrate).
+    void this.serial(async () => { await this.flushBuffered(); await this.applyPaths(paths, { reverted: true }); }).catch(error => { this.plugin.lastError = messageOf(error); this.plugin.render?.(); });
   }
 
   // Whether undoing a file discarded something the user did. app.json, appearance.json and hotkeys.json: any difference
@@ -565,18 +578,29 @@ class ConfigSync {
     return Object.keys(shared).some(key => !policy.same(mine[key], shared[key]));
   }
 
-  // changed: an array of paths, or the engine's { changed, … } record.
-  async afterIntegrate(changed) {
+  // changed: an array of paths, or the engine's { changed, … } record; before: the commit before the pull. The engine
+  // calls this inside its cycle, under the vault lock: only what the next commit needs happens here (the trust and rule
+  // caches are dropped). Applying the pulled settings waits on this object's own queue and is not awaited, so an apply
+  // that takes long (a plugin build reloading, 15 to 88 s were recorded) no longer holds the lock or delays the push.
+  async afterIntegrate(changed, before = "") {
     const paths = Array.isArray(changed) ? changed : Array.isArray(changed?.changed) ? changed.changed : [];
     if (!paths.length) return;
     this.trustCache.clear();
     await this.noteTops(paths);
     // A pulled protection.json (or sync.json, which names the maintainers) is read again at the next commit.
     if (paths.some(path => ["protection", "sync"].includes(policy.classify(path, this.configDir)?.file))) this.protectionCache = undefined;
+    // The commit that still had a plugin's previous build, should the new one not load (rollbackBuild).
+    for (const path of paths) {
+      const kind = policy.classify(path, this.configDir);
+      if (kind?.kind !== "build") continue;
+      if (before && !this.buildBefore.has(kind.id)) this.buildBefore.set(kind.id, before);
+      // The pull replaced a rolled-back build file with the new build.
+      this.rolledBack.delete(path);
+    }
     if (this.running && this.role === "unknown") this.resolveRole();
     if (!this.running && this.stopped) { (globalThis[HANDOFF] ||= []).push({ paths, reverted: false }); return; }
     if (!this.ready) { this.buffered.push({ paths, reverted: false }); return; }
-    await this.serial(async () => {
+    void this.serial(async () => {
       await this.flushBuffered();
       // A pulled team appearance (or one the engine put back for the pull) gets this device's overrides again.
       let list = paths;
@@ -585,7 +609,7 @@ class ConfigSync {
         if (await this.ensureAppearance() && !list.includes(this.appearancePath)) list = [...list, this.appearancePath];
       }
       await this.applyPaths(list, { reverted: false });
-    });
+    }).catch(error => { this.plugin.lastError = messageOf(error); this.plugin.render?.(); });
   }
 
   // ---- A member's own appearance (appearance overrides) ----
@@ -628,6 +652,8 @@ class ConfigSync {
   // again from the file first, so a change made since the commit step is kept; then the engine may put HEAD back
   // without a conflict copy, and afterIntegrate writes the effective file.
   async keepsLocal(path) {
+    // A build file a failed update was rolled back to is kept in Git's history: the pull simply replaces it.
+    if (this.rolledBack.has(path)) return true;
     if (path !== this.appearancePath || !this.keepsAppearance || !this.git) return false;
     if (!(await this.captureAppearance())) return false;
     this.appearanceRestored = true;
@@ -745,9 +771,11 @@ class ConfigSync {
       if (this.sync) await this.applyAll({ startup: false });
     }
     if (has(kind => kind.kind === "managed" && kind.file === "layout")) this.plugin.layoutSync?.teamChanged?.();
+    // Plugins this apply turned on already run their new build: their build paths do not queue a reload on top.
+    const fresh = new Set();
     if (this.sync) {
       const names = new Set(items.filter(item => item.kind.kind === "config").map(item => item.kind.name));
-      if (names.has("community-plugins.json")) await this.applyCommunity();
+      if (names.has("community-plugins.json")) for (const id of await this.applyCommunity()) fresh.add(id);
       if (names.has("core-plugins.json")) await this.applyCore();
       if (names.has("app.json") || names.has("appearance.json")) await this.applyApp();
       // Themes, snippet CSS, hotkeys, property types and core plugin settings: Obsidian reloads them itself when the
@@ -758,7 +786,7 @@ class ConfigSync {
       }
     }
     // Builds reload even when the description cannot be read: a newer format usually ships with a newer Orbit Sync.
-    for (const id of new Set(items.filter(item => item.kind.kind === "build").map(item => item.kind.id))) await this.onBuildChanged(id);
+    for (const id of new Set(items.filter(item => item.kind.kind === "build").map(item => item.kind.id))) if (!fresh.has(id)) for (const loaded of await this.onBuildChanged(id)) fresh.add(loaded);
     this.scheduleReloads();
     await this.saveState();
   }
@@ -793,9 +821,10 @@ class ConfigSync {
     }
   }
 
+  // Returns the IDs of the plugins it turned on.
   async applyCommunity() {
     const list = await readJson(this.adapter, `${this.configDir}/community-plugins.json`);
-    if (!Array.isArray(list)) return;
+    if (!Array.isArray(list)) return [];
     this.sharedList = list;
     const result = await applyCommunityPlugins(this.app, list, { apiVersion: this.apiVersion(), self: this.selfId, failed: this.failedPlugins });
     for (const id of result.enabled) loadedAt().set(id, Date.now());
@@ -812,6 +841,9 @@ class ConfigSync {
     else this.pending.delete("plugins-missing");
     if (result.failed.length) this.problems.set("plugins-failed", t("Could not turn on {plugins}.", { plugins: result.failed.map(item => item.id).join(", ") }));
     else this.problems.delete("plugins-failed");
+    // Obsidian Git loads with the settings in its data.json: its timers go off again while Orbit Sync syncs the device.
+    if (result.enabled.includes(GIT_PLUGIN)) await this.retakeObsidianGit();
+    return result.enabled;
   }
 
   async applyCore() {
@@ -855,8 +887,24 @@ class ConfigSync {
         sharedNext = { ...kept, ...agreed };
       }
     }
-    const merged = agreed || Object.keys(entry.defaults || {}).length ? policy.merge(local, agreed || {}, entry) : local;
+    const merged = this.guardObsidianGit(id, agreed || Object.keys(entry.defaults || {}).length ? policy.merge(local, agreed || {}, entry) : local);
     return { entry, sharedPath, localPath, local, localView, agreed, sharedNext, merged, removed };
+  }
+  // D2. While Orbit Sync syncs this device, Obsidian Git's own timers stay off whatever the shared settings or their
+  // defaults say: two syncers on one repository would commit, pull and merge beside each other, and Obsidian Git merges
+  // in the working tree, with conflict markers. The values the team would have set are remembered as Obsidian Git's own
+  // (device.json), for the day the device is handed back to it.
+  guardObsidianGit(id, merged) {
+    if (id !== GIT_PLUGIN || !merged || typeof merged !== "object" || !this.plugin.syncsDevice?.()) return merged;
+    const set = Object.keys(TAKEOVER).filter(key => merged[key] !== undefined);
+    if (set.every(key => merged[key] === TAKEOVER[key])) return merged;
+    void Promise.resolve(this.plugin.rememberObsidianGit?.(Object.fromEntries(set.map(key => [key, merged[key]])))).catch(() => {});
+    return { ...merged, ...TAKEOVER };
+  }
+  // After Obsidian Git's settings were written or the plugin was loaded: the takeover runs again (it does nothing when
+  // the timers are off already). Covers an apply that came before this session's takeover had finished.
+  async retakeObsidianGit() {
+    try { await this.plugin.retakeObsidianGit?.(); } catch (error) { this.warnOnce("takeover.failed", { error: scrubText(messageOf(error)).slice(0, 200) }); }
   }
 
   // Applies one plugin's shared settings. A running plugin without onExternalSettingsChange gets them at its next idle
@@ -888,6 +936,7 @@ class ConfigSync {
       await this.writeJson(result.localPath, result.merged);
       // Told directly: whether Obsidian reports a write made by this same app is not relied on. Plugins reload idempotently.
       if (plugin) { try { await plugin.onExternalSettingsChange(); } catch (error) { console.error(`Orbit Sync: ${id} settings`, error); } }
+      if (id === GIT_PLUGIN) await this.retakeObsidianGit();
     }
     if (drifted && !reverted && !this.told.has(`settings:${id}`)) {
       this.told.add(`settings:${id}`);
@@ -895,11 +944,13 @@ class ConfigSync {
     }
   }
 
+  // A plugin's build changed on disk: a running plugin reloads at the next idle moment; a shared plugin that waited for
+  // its files is turned on now. Returns the IDs of the plugins it turned on.
   async onBuildChanged(id) {
     const plugins = this.app.plugins;
     if (typeof plugins?.loadManifests === "function") await plugins.loadManifests();
-    if (plugins?.plugins?.[id]) this.reloads.set(id, { settings: this.reloads.get(id)?.settings || false });
-    else if (this.sync && Array.isArray(this.sharedList) && this.sharedList.includes(id)) await this.applyCommunity();
+    if (plugins?.plugins?.[id]) { this.reloads.set(id, { settings: this.reloads.get(id)?.settings || false }); return []; }
+    return this.sync && Array.isArray(this.sharedList) && this.sharedList.includes(id) ? this.applyCommunity() : [];
   }
 
   // ---- Raw file events: maintainer capture and member drift of plugin settings ----
@@ -948,10 +999,14 @@ class ConfigSync {
     return !(engine && (engine.state === "syncing" || engine.syncing === true || engine.busy === true || engine.running === true));
   }
 
-  scheduleReloads() {
+  // The idle check walks the document (hasDrafts), so it backs off: every RETRY_MS at first, every RELOAD_SLOW_MS once a
+  // reload has waited RELOAD_LATE_MS. `soon`: something changed that may free a waiting reload (another tab in front).
+  scheduleReloads(soon = false) {
     this.noteWaitingReloads();
-    if (!this.running || !this.reloads.size || this.reloadTimer) return;
-    this.reloadTimer = this.later(() => { this.reloadTimer = null; void this.runReloads(); }, RETRY_MS);
+    if (!this.running || !this.reloads.size) return;
+    if (this.reloadTimer) { if (!soon) return; window.clearTimeout(this.reloadTimer); this.timers.delete(this.reloadTimer); this.reloadTimer = null; }
+    const late = !soon && this.reloadsSince && Date.now() - this.reloadsSince >= RELOAD_LATE_MS;
+    this.reloadTimer = this.later(() => { this.reloadTimer = null; void this.runReloads(); }, late ? RELOAD_SLOW_MS : RETRY_MS);
   }
 
   // After RELOAD_LATE_MS the status panel names the waiting plugins; the line goes once they have loaded.
@@ -977,22 +1032,43 @@ class ConfigSync {
     const job = this.reloads.get(id);
     this.reloads.delete(id);
     await this.serial(async () => {
-      try {
-        const result = await reloadPlugin(this.app, id, job.settings ? () => this.writeMergedSettings(id) : null);
-        loadedAt().set(id, Date.now());
-        if (result.error) {
-          // One more plain attempt, so a reload never leaves a plugin off.
-          if (!this.app.plugins?.plugins?.[id]) await Promise.resolve(this.app.plugins.enablePlugin(id)).catch(() => false);
-          throw new Error(result.error);
-        }
-        this.problems.delete(`reload-${id}`);
-      } catch (error) {
-        const text = t("Could not reload {plugin}: {error}", { plugin: id, error: messageOf(error) });
-        this.problems.set(`reload-${id}`, text);
-        if (!this.told.has(`reload:${id}`)) { this.told.add(`reload:${id}`); new Notice(text, 10000); }
-      }
+      // The idle check above ran before this reload waited its turn in the queue: once more, right before it unloads.
+      if (!this.idle(id)) { this.reloads.set(id, job); return; }
+      const tell = text => { this.problems.set(`reload-${id}`, text); if (!this.told.has(`reload:${id}:${text}`)) { this.told.add(`reload:${id}:${text}`); new Notice(text, 10000); } };
+      let result;
+      try { result = await reloadPlugin(this.app, id, job.settings ? () => this.writeMergedSettings(id) : null, { rollback: () => this.rollbackBuild(id) }); }
+      catch (error) { result = { reloaded: Boolean(this.app.plugins?.plugins?.[id]), error: messageOf(error) }; }
+      loadedAt().set(id, Date.now());
+      try { this.log?.info?.("sync.plugin-reload", { plugin: id, reloaded: Boolean(result.reloaded), rolledBack: Boolean(result.rolledBack), error: result.error || undefined, between: result.betweenError ? true : undefined }, { keep: !result.reloaded || Boolean(result.rolledBack) }); } catch { /* Diagnostics only. */ }
+      if (id === GIT_PLUGIN && result.reloaded) await this.retakeObsidianGit();
+      if (result.reloaded && !result.rolledBack && !result.betweenError) { this.problems.delete(`reload-${id}`); this.buildBefore.delete(id); return; }
+      if (result.reloaded && result.rolledBack) { tell(t("{plugin} could not load its update; its previous build runs until the next update arrives.", { plugin: id })); return; }
+      // Loaded, but its merged settings could not be written; or not loaded at all. Either way it is tried again.
+      const tries = (job.tries || 0) + 1;
+      if (tries < RELOAD_TRIES) this.reloads.set(id, { settings: job.settings, tries });
+      tell(t("Could not reload {plugin}: {error}", { plugin: id, error: result.betweenError || result.error || "load" }));
     });
     this.scheduleReloads();
+  }
+  // Puts back the build files (main.js, manifest.json, styles.css) a plugin had before the pull that updated it, from
+  // Git's history. Returns whether main.js was put back. The files then differ from HEAD on purpose: `rolledBack` keeps
+  // them out of commits and undos (filterPaths hold) until a pull brings the next build.
+  async rollbackBuild(id) {
+    const before = this.buildBefore.get(id), git = this.git;
+    if (!before || !git) return false;
+    const dir = this.pluginDir(id);
+    let main = false;
+    for (const name of policy.PLUGIN_BUILD) {
+      const path = `${dir}/${name}`;
+      const result = await git.run(["show", `${before}:${path}`], { ok: [0, 128] });
+      if (result.code !== 0) continue;
+      const bytes = result.stdout, buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      if (typeof this.adapter.writeBinary === "function") await this.adapter.writeBinary(path, buffer); else await this.adapter.write(path, bytes.toString("utf8"));
+      this.rolledBack.add(path);
+      if (name === "main.js") main = true;
+    }
+    try { this.log?.warn?.("sync.build-rolled-back", { plugin: id, restored: main }); } catch { /* Diagnostics only. */ }
+    return main;
   }
   rank(id) {
     if (id === this.selfId) return 1000;
@@ -1023,8 +1099,18 @@ class ConfigSync {
           if (typeof app.plugins.loadManifests === "function") await app.plugins.loadManifests();
           ok = await app.plugins.enablePlugin(id);
         } catch (error) { console.error("Orbit Sync: reload", error); ok = false; }
+        // The new build did not load: the previous build files come back from Git's history and load instead.
+        if (!ok) {
+          try {
+            if (await this.rollbackBuild(id)) {
+              if (typeof app.plugins.loadManifests === "function") await app.plugins.loadManifests();
+              ok = Boolean(await app.plugins.enablePlugin(id));
+              if (ok) new Notice(t("{plugin} could not load its update; its previous build runs until the next update arrives.", { plugin: id }), 10000);
+            }
+          } catch (error) { console.error("Orbit Sync: rollback", error); ok = false; }
+        }
         // The marker covers only this reload: a later "turn off" by the user must hand the device back to Obsidian Git.
-        finally { delete globalThis[RELOADING]; }
+        delete globalThis[RELOADING];
         if (ok) return;
         try { await require("./takeover").restoreObsidianGit(app); } catch (error) { console.error("Orbit Sync: restoring Obsidian Git", error); }
         new Notice(failed, 0);
@@ -1056,9 +1142,10 @@ class ConfigSync {
 
   // ---- The managed .gitignore block (maintainer devices) ----
 
-  // Names the shared Obsidian files of this vault in .gitignore (config-policy.gitignoreBlock): the five shared config
-  // files, the enabled plugins' builds, the theme and the enabled snippets. Lines outside the block are never changed. Only on a maintainer's device with
-  // sync.json, at most every 30 s unless `now`; the block's change is an ordinary synced commit.
+  // Keeps the block of .gitignore that ignores the configuration folder and names its shared files
+  // (config-policy.gitignoreBlock): the five shared config files, the enabled plugins' builds, the theme and the enabled
+  // snippets. Lines outside the block are never changed. Only on a maintainer's device with sync.json, at most every
+  // 30 s unless `now`; the block's change is an ordinary synced commit.
   async updateGitignore(now = false) {
     if (!this.running || this.role !== "maintainer" || !this.sync) return false;
     if (!now && Date.now() - (this.gitignoreAt || 0) < GITIGNORE_EVERY_MS) return false;
@@ -1069,9 +1156,18 @@ class ConfigSync {
       const plugins = await this.readCached(`${dir}/community-plugins.json`), appearance = await this.readCached(`${dir}/appearance.json`);
       const block = policy.gitignoreBlock({ configDir: dir, plugins: [...(Array.isArray(plugins) ? plugins : []), this.selfId],
         theme: typeof appearance?.cssTheme === "string" ? appearance.cssTheme : "", snippets: Array.isArray(appearance?.enabledCssSnippets) ? appearance.enabledCssSnippets : [] });
-      const next = policy.withGitignoreBlock(text.replace(/\r\n/g, "\n"), block);
+      const current = text.replace(/\r\n/g, "\n"), next = policy.withGitignoreBlock(current, block, dir);
+      if (next === current) { this.problems.delete("gitignore"); return false; }
+      // Another maintainer device on an older build writes the block its own way and would trade commits with this one
+      // all day: a block that this device already replaced twice in this session is left as it is.
+      const old = policy.splitGitignore(current, dir).block, times = old ? (this.gitignoreSeen.get(old) || 0) + 1 : 0;
+      if (old) this.gitignoreSeen.set(old, times);
+      if (times > 2) {
+        this.problems.set("gitignore", t("Another device keeps rewriting Orbit Sync's block in .gitignore; update Orbit Sync on every maintainer device."));
+        this.warnOnce("gitignore.contested", { times });
+        return false;
+      }
       this.problems.delete("gitignore");
-      if (next === text.replace(/\r\n/g, "\n")) return false;
       await this.adapter.write(path, next);
       this.plugin.engine?.touch();
       return true;
@@ -1079,6 +1175,55 @@ class ConfigSync {
       this.problems.set("gitignore", t("Could not update {path}: {error}", { path: ".gitignore", error: messageOf(error) }));
       return false;
     }
+  }
+
+  // ---- Cleanup (the command and sync.cleanup; the Git folder's part is engine-local.js) ----
+
+  // What the settings sync left on this device and no longer needs: [{ kind, path, bytes }], removed unless dryRun.
+  // hook: the managed pre-commit hook where the rules no longer ask for one (a maintainer's device, gitHook off, Orbit
+  // Sync not syncing the device); nothing is judged while the role or the rules are unknown. copy: conflict copies under
+  // the configuration folder older than KEEP_DAYS (a held settings file that a pull replaced; nothing shows them).
+  // base: the agreed settings of plugins that left sync.json, in config-state.json.
+  async cleanup({ dryRun = true } = {}) {
+    const items = [], now = Date.now();
+    try {
+      const engine = this.plugin.engine;
+      if (typeof engine?.configFile === "function" && this.role !== "unknown" && !this.roleAssumed) {
+        const fs = require("node:fs").promises, nodePath = require("node:path");
+        await engine.locate();
+        const file = nodePath.join(nodePath.dirname(await engine.configFile()), "hooks", "pre-commit");
+        const current = await fs.readFile(file, "utf8").catch(() => null), parsed = await this.protectionFile();
+        const wanted = this.role === "member" && this.plugin.syncsDevice?.() && parsed && parsed !== READ_FAILED && parsed.gitHook;
+        if (current !== null && current.includes(HOOK_MARK) && parsed !== READ_FAILED && !wanted) {
+          items.push({ kind: "hook", path: ".git/hooks/pre-commit", bytes: Buffer.byteLength(current, "utf8") });
+          if (!dryRun) await this.removeHook();
+        }
+      }
+    } catch { /* The hook stays; syncHook keeps it current. */ }
+    const walk = async (folder, depth) => {
+      let listed;
+      try { listed = await this.adapter.list(folder); } catch { return; }
+      for (const path of listed.files || []) {
+        const match = CONFLICT_COPY.exec(path);
+        if (!match || now - Date.parse(`${match[1]}-${match[2]}-${match[3]}T00:00:00`) <= KEEP_DAYS * DAY) continue;
+        let bytes = 0;
+        try { bytes = (await this.adapter.stat(path))?.size || 0; } catch { bytes = 0; }
+        items.push({ kind: "copy", path, bytes });
+        if (!dryRun) { try { await this.adapter.remove(path); } catch (error) { items.at(-1).error = String(error?.code || "error"); } }
+      }
+      if (depth < 4) for (const next of listed.folders || []) if (!next.endsWith("/node_modules")) await walk(next, depth + 1);
+    };
+    await walk(this.configDir, 0);
+    if (this.sync) {
+      await this.ensureState();
+      const gone = Object.keys(this.state.base || {}).filter(id => !this.sync.plugins[id]);
+      for (const id of gone) {
+        items.push({ kind: "base", path: `${this.stateFile}#base.${id}`, bytes: Buffer.byteLength(JSON.stringify(this.state.base[id]) || "", "utf8") });
+        if (!dryRun) delete this.state.base[id];
+      }
+      if (!dryRun && gone.length) await this.saveState();
+    }
+    return items;
   }
 
   // ---- State and status ----
@@ -1156,4 +1301,4 @@ class ConfigSync {
   }
 }
 
-module.exports = { ConfigSync, loginOf };
+module.exports = { ConfigSync };

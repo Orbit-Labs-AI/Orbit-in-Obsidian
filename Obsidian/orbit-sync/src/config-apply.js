@@ -15,9 +15,17 @@ async function readJson(adapter, path) {
   try { return (await adapter.exists(path)) ? JSON.parse(await adapter.read(path)) : null; } catch { return undefined; }
 }
 
+// What identifies a plugin build on this device: the size and time of its main.js, with the manifest version. Development
+// builds of one release share a version, so the version alone cannot tell a fixed build from the one that failed.
+async function buildKey(app, manifest) {
+  let stamp = "";
+  try { const stat = await app.vault.adapter.stat(`${manifest.dir}/main.js`); if (stat) stamp = `${stat.size}:${stat.mtime}`; } catch { stamp = ""; }
+  return `${manifest.version || ""}:${stamp}`;
+}
+
 // Community plugins: enable and disable the difference to the shared list without saving the list (it is already on
 // disk), so Obsidian never rewrites the tracked file with another order. Returns what changed and what was skipped.
-// failed: Map of plugin ID → manifest version that already failed to load this session; not retried until it changes.
+// failed: Map of plugin ID → build (buildKey) that already failed to load this session; not retried until it changes.
 async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new Map() }) {
   const result = { enabled: [], disabled: [], skipped: [], failed: [] };
   const plugins = app.plugins;
@@ -36,10 +44,11 @@ async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new
     const manifest = plugins.manifests?.[id];
     if (!manifest) { result.skipped.push({ id, reason: "missing" }); continue; }
     if (manifest.minAppVersion && apiVersion && compareVersions(manifest.minAppVersion, apiVersion) > 0) { result.skipped.push({ id, reason: "version", version: manifest.minAppVersion, name: manifest.name || id }); continue; }
-    if (failed.get(id) === manifest.version) { result.failed.push({ id, error: "load" }); continue; }
+    const key = await buildKey(app, manifest);
+    if (failed.get(id) === key) { result.failed.push({ id, error: "load" }); continue; }
     let ok = false;
     try { ok = await plugins.enablePlugin(id); } catch { ok = false; }
-    if (ok) { result.enabled.push(id); failed.delete(id); } else { result.failed.push({ id, error: "load" }); failed.set(id, manifest.version); }
+    if (ok) { result.enabled.push(id); failed.delete(id); } else { result.failed.push({ id, error: "load" }); failed.set(id, key); }
   }
   // The intent list as Obsidian holds it after a start with this file: every listed ID, in file order.
   if (set) { set.clear(); for (const id of wanted) set.add(id); if (self && !set.has(self) && plugins.plugins?.[self]) set.add(self); }
@@ -109,20 +118,33 @@ const attached = (app, leaf) => allLeaves(app).includes(leaf);
 const registered = (app, type) => !!app.viewRegistry?.getViewCreatorByType?.(type) || !!app.viewRegistry?.viewByType?.[type];
 
 // Reloads a community plugin (new main.js and styles.css) and puts its open views back where they were. between()
-// runs while the plugin is unloaded.
-async function reloadPlugin(app, id, between = null) {
+// runs while the plugin is unloaded. Once the plugin is disabled it is always enabled again: a failure of between() (a
+// settings file that cannot be written) is reported in the result, not thrown past the enable. When the new build does not
+// load, rollback() (optional; it puts the previous build files back and returns whether it could) runs and the plugin is
+// enabled once more, so a broken update leaves the plugin running as it was. Result: { reloaded, restored?, rolledBack?,
+// error?: "load", betweenError? }.
+async function reloadPlugin(app, id, between = null, { rollback = null } = {}) {
   const plugins = app.plugins;
   if (!plugins?.plugins?.[id]) return { reloaded: false };
   const before = snapshotLeaves(app);
   await plugins.disablePlugin(id);
-  if (between) await between();
-  const lost = before.filter(item => item.state?.type && !registered(app, item.state.type)
-    && (!attached(app, item.leaf) || item.leaf.getViewState().type !== item.state.type));
-  if (has(plugins, "loadManifests")) await plugins.loadManifests();
-  const ok = await plugins.enablePlugin(id);
-  if (!ok) return { reloaded: false, error: "load" };
+  let betweenError = "", lost = [], ok = false, rolledBack = false;
+  const enable = async () => {
+    try { if (has(plugins, "loadManifests")) await plugins.loadManifests(); } catch { /* The manifests read before still name the plugin. */ }
+    try { return Boolean(await plugins.enablePlugin(id)); } catch { return false; }
+  };
+  try {
+    try { if (between) await between(); } catch (error) { betweenError = String(error?.message || error); }
+    lost = before.filter(item => item.state?.type && !registered(app, item.state.type)
+      && (!attached(app, item.leaf) || item.leaf.getViewState().type !== item.state.type));
+  } finally { ok = await enable(); }
+  if (!ok && rollback) {
+    try { rolledBack = Boolean(await rollback()); } catch { rolledBack = false; }
+    if (rolledBack) ok = await enable();
+  }
+  if (!ok) return { reloaded: false, error: "load", rolledBack, ...(betweenError ? { betweenError } : {}) };
   const restored = await restoreLeaves(app, lost);
-  return { reloaded: true, restored };
+  return { reloaded: true, restored, rolledBack, ...(betweenError ? { betweenError } : {}) };
 }
 // A plugin is busy while one of its views is the active leaf or reports unsaved work (Excalidraw keeps a drawing's
 // unsaved state until its autosave), so a reload never discards it.
@@ -139,10 +161,14 @@ function pluginBusy(app, id) {
   return false;
 }
 
-async function restoreLeaves(app, lost) {
+// Delays after which views whose type the plugin had not registered yet are tried again (a plugin that registers its
+// views after its own startup work); what is still unregistered after the last one stays closed.
+const LEAF_RETRY_MS = [300, 1000, 3000, 10000];
+async function restoreLeaves(app, lost, attempt = 0) {
   let restored = 0;
+  const waiting = [];
   for (const item of lost) {
-    if (!registered(app, item.state.type)) continue;
+    if (!registered(app, item.state.type)) { waiting.push(item); continue; }
     try {
       let leaf = item.leaf;
       if (!attached(app, leaf)) {
@@ -155,6 +181,7 @@ async function restoreLeaves(app, lost) {
       restored++;
     } catch (error) { console.error("Orbit Sync: restoring a view", error); }
   }
+  if (waiting.length && attempt < LEAF_RETRY_MS.length) window.setTimeout(() => { void restoreLeaves(app, waiting, attempt + 1).catch(() => {}); }, LEAF_RETRY_MS[attempt]);
   return restored;
 }
 
@@ -185,4 +212,4 @@ async function runStartup(app, steps) {
   return done;
 }
 
-module.exports = { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup, wait };
+module.exports = { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup, buildKey };

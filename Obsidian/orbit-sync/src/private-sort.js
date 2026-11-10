@@ -28,6 +28,10 @@ const KEYNOTE_MIN_BYTES = 65536;
 // Obsidian Git's list of conflicted files, at the vault root.
 const CONFLICT_LIST = "conflict-files-obsidian-git.md";
 const ARCHIVE = "archive";
+// TeamHub's private folder. The engine never commits a path inside a top-level folder of this name, or of the name that
+// protection.json gives, whatever the ignore rules say: one broken .gitignore line must not publish every member's
+// private files.
+const PRIVATE_FALLBACK = "私有";
 // The local record of every move and removal, inside the Git folder, so it never syncs.
 const MOVES_LOG = "orbit-sync/private-moves.jsonl";
 // Files open in a tab wait this long before the next try; runs that failed wait longer each time (RETRY_STEPS), so a
@@ -95,4 +99,4 @@ function topmost(folders) {
   return folders.filter(folder => !chosen.has(folder.slice(0, Math.max(0, folder.lastIndexOf("/"))))).sort();
 }
 
-module.exports = { SYSTEM_NAMES, SYSTEM_FOLDER, KEYNOTE_MIN_BYTES, MOVES_LOG, RETRY_MS, RETRY_STEPS, nfc, pathKey, kindOf, isZip, topLevelNames, destination, candidateFolders, topmost };
+module.exports = { SYSTEM_NAMES, SYSTEM_FOLDER, KEYNOTE_MIN_BYTES, MOVES_LOG, PRIVATE_FALLBACK, RETRY_MS, RETRY_STEPS, nfc, pathKey, kindOf, isZip, topLevelNames, destination, candidateFolders, topmost };

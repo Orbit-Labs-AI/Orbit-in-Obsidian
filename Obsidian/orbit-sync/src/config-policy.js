@@ -20,10 +20,12 @@ const PROTECTION_FILE = `${SHARED_ROOT}/protection.json`;
 // Whether two vault paths name the same file, with the first segment compared without regard to case.
 const samePath = (a, b) => typeof a === "string" && typeof b === "string" && a.length === b.length && inFolder(a, b);
 const DEFAULT_MAINTAINERS = Object.freeze(["yhyfhgs"]);
-// Files Obsidian reads at startup that hold team configuration. bookmarks.json (personal), graph.json and
-// workspace*.json (view state that changes with every click) stay on the device.
-const CONFIG_FILES = Object.freeze(["app.json", "appearance.json", "core-plugins.json", "community-plugins.json", "hotkeys.json", "types.json",
-  "daily-notes.json", "page-preview.json", "canvas.json", "backlink.json", "switcher.json", "note-composer.json"]);
+// The Obsidian files the team shares as they are (decision D-20261022-5), one list for every rule: classify() calls
+// only these team configuration, and the managed .gitignore block names only these. hotkeys.json, backlink.json,
+// switcher.json, page-preview.json, daily-notes.json, canvas.json, note-composer.json and bookmarks.json are personal,
+// graph.json and workspace*.json are view state: like every other file of the configuration folder they never leave
+// the device (filterPaths holds them), on a maintainer's device too.
+const CONFIG_FILES = Object.freeze(["app.json", "appearance.json", "community-plugins.json", "core-plugins.json", "types.json"]);
 const PLUGIN_BUILD = Object.freeze(["main.js", "manifest.json", "styles.css"]);
 const THEME_FILES = Object.freeze(["theme.css", "manifest.json"]);
 const POLICIES = Object.freeze(["shared", "keys", "local"]);
@@ -165,23 +167,11 @@ const same = (a, b) => stable(a) === stable(b);
 // folders end with one.
 const formatJson = (value, newline = true) => `${JSON.stringify(value, null, 2)}${newline ? "\n" : ""}`;
 
-// Values that must never reach the shared repository: device paths, secrets and tokens. Returns the offending leaf
-// paths. Numbers and booleans are never secrets.
+// Values that must never reach the shared repository: device paths, secrets and tokens. Numbers and booleans are never
+// secrets.
 const SECRET_KEY = /(?:api[-_]?key|token|secret|password|passphrase|credential|cookie|session)/i;
 const DEVICE_PATH = /^(?:\/(?:Users|home|private|var|tmp|opt|Volumes)\/|[A-Za-z]:[\\/]|\\\\|~\/)/;
 const secretValue = item => typeof item === "string" ? item !== "" && !/^\d+(?:\.\d+)?$/.test(item) : item !== null && typeof item === "object" ? JSON.stringify(item) !== "{}" && JSON.stringify(item) !== "[]" : false;
-function unsafePaths(value, prefix = "") {
-  const found = [];
-  if (Array.isArray(value)) value.forEach((item, index) => found.push(...unsafePaths(item, `${prefix}[${index}]`)));
-  else if (value && typeof value === "object") {
-    for (const [key, item] of Object.entries(value)) {
-      const path = prefix ? `${prefix}.${key}` : key;
-      if (SECRET_KEY.test(key) && secretValue(item)) found.push(path);
-      else found.push(...unsafePaths(item, path));
-    }
-  } else if (typeof value === "string" && DEVICE_PATH.test(value)) found.push(prefix);
-  return found;
-}
 // The projection without unsafe values: only the offending leaf (object key or array item) is left out.
 function scrub(projection) {
   const removed = [];
@@ -210,12 +200,15 @@ function scrub(projection) {
 // { path, status }. untracked: optional Set of untracked paths for plain strings; an unknown state counts as tracked.
 // Members may change types.json (property types are team content); every other shared file is the maintainers'. A
 // maintainer shares plugin builds only for plugins in the shared enabled list (and Orbit Sync itself).
-// holdRevert: paths that keep coming back; they are held instead of being undone again.
-function filterPaths(entries, { configDir = ".obsidian", maintainer, enabled = null, untracked = null, self = "orbit-sync", holdRevert = null } = {}) {
+// holdRevert: paths that keep coming back; they are held instead of being undone again. hold: paths that stay as they
+// are on this device whatever its role (the build files a failed plugin update was rolled back to): never staged, never
+// undone.
+function filterPaths(entries, { configDir = ".obsidian", maintainer, enabled = null, untracked = null, self = "orbit-sync", holdRevert = null, hold = null } = {}) {
   const stage = [], revert = [], held = [];
   for (const entry of entries || []) {
     const path = typeof entry === "string" ? entry : entry?.path;
     if (typeof path !== "string") continue;
+    if (hold?.has?.(path)) { held.push(path); continue; }
     const status = typeof entry === "object" && entry ? String(entry.status ?? `${entry.x ?? ""}${entry.y ?? ""}`) : "";
     const isUntracked = status === "??" || (typeof entry === "object" && entry?.untracked === true) || !!untracked?.has?.(path);
     const kind = classify(path, configDir);
@@ -241,22 +234,20 @@ function compareVersions(a, b) {
   return 0;
 }
 
-// The managed block of the vault's .gitignore: named exceptions for the shared Obsidian files, so a plugin, theme or
-// snippet the maintainers turn on is shared without wildcards (devices on Obsidian Git commit every file that is not
-// ignored). It assumes the usual `.obsidian/*` rules above it and re-ignores everything else inside a named folder.
-// Deterministic: sorted, built from the shared lists, so two maintainer devices write the same text.
+// The managed block of the vault's .gitignore: it ignores the whole configuration folder (`<dir>/*`, its first rule) and
+// then names the shared Obsidian files as exceptions, so a plugin, theme or snippet the maintainers turn on is shared
+// without wildcards (devices on Obsidian Git commit every file that is not ignored). The block is complete on its own:
+// it needs no hand-written rule above it, and everything else inside a folder it opens is ignored again. A hand-written
+// exception for the configuration folder must come after the block, since the block's first rule would undo an earlier
+// one. Deterministic: sorted, built from the shared lists, so two maintainer devices write the same text.
 const GITIGNORE_BEGIN = "# BEGIN Orbit Sync: shared Obsidian files (written by Orbit Sync on maintainer devices; edit outside this block)";
 const GITIGNORE_END = "# END Orbit Sync";
-// The Obsidian files the team shares as they are (decision D-20261022-5). hotkeys.json, backlink.json, switcher.json,
-// page-preview.json, daily-notes.json, canvas.json and note-composer.json stay personal: the block never names them.
-const GITIGNORE_CONFIG = Object.freeze(["app.json", "appearance.json", "community-plugins.json", "core-plugins.json", "types.json"]);
 const ignoreName = name => String(name).replace(/[\\*?[\]!#]/g, char => `\\${char}`).replace(/ +$/, match => match.replace(/ /g, "\\ "));
 function gitignoreBlock({ configDir = ".obsidian", plugins = [], theme = "", snippets = [] }) {
-  const dir = configDir, lines = [GITIGNORE_BEGIN];
-  for (const name of [...GITIGNORE_CONFIG].sort()) lines.push(`!${dir}/${name}`);
+  const dir = configDir, lines = [GITIGNORE_BEGIN, `${dir}/*`];
+  for (const name of [...CONFIG_FILES].sort()) lines.push(`!${dir}/${name}`);
   const ids = [...new Set(plugins)].filter(id => typeof id === "string" && PLUGIN_ID.test(id)).sort();
-  // Each folder line is followed by a re-ignore of its other contents, so the block stays safe in a vault without
-  // hand-written `.obsidian/*` rules.
+  // Each folder line is followed by a re-ignore of its other contents.
   if (ids.length) lines.push(`!${dir}/plugins/`, `${dir}/plugins/*`);
   for (const id of ids) lines.push(`!${dir}/plugins/${id}/`, `${dir}/plugins/${id}/*`, ...PLUGIN_BUILD.map(file => `!${dir}/plugins/${id}/${file}`));
   if (typeof theme === "string" && theme && !theme.startsWith(".") && !/[/\n]/.test(theme)) {
@@ -268,19 +259,38 @@ function gitignoreBlock({ configDir = ".obsidian", plugins = [], theme = "", sni
   lines.push(GITIGNORE_END);
   return lines.join("\n");
 }
-// { before, block, after } of a .gitignore text; block is "" when it has none.
-function splitGitignore(text) {
+// { before, block, after } of a .gitignore text; block is "" when it has none. A block whose END line is gone (a hand
+// edit, a bad merge) is repaired, never doubled: it then ends after the last of the rule lines that follow its BEGIN line
+// (lines for the configuration folder, as the block writes them), so hand-written lines below them stay.
+function splitGitignore(text, configDir = ".obsidian") {
   const value = String(text || ""), start = value.indexOf(GITIGNORE_BEGIN);
   if (start < 0) return { before: value, block: "", after: "" };
   const endAt = value.indexOf(GITIGNORE_END, start);
-  if (endAt < 0) return { before: value, block: "", after: "" };
-  const end = endAt + GITIGNORE_END.length;
+  // An END line that belongs to a later BEGIN line is not this block's.
+  const nextBegin = value.indexOf(GITIGNORE_BEGIN, start + GITIGNORE_BEGIN.length);
+  if (endAt >= 0 && (nextBegin < 0 || endAt < nextBegin)) {
+    const end = endAt + GITIGNORE_END.length;
+    return { before: value.slice(0, start), block: value.slice(start, end), after: value.slice(end) };
+  }
+  let end = value.indexOf("\n", start);
+  end = end < 0 ? value.length : end;
+  for (;;) {
+    const next = value.indexOf("\n", end + 1), line = value.slice(end + 1, next < 0 ? value.length : next);
+    if (end >= value.length || !(line.startsWith(`${configDir}/`) || line.startsWith(`!${configDir}/`))) break;
+    end = next < 0 ? value.length : next;
+  }
   return { before: value.slice(0, start), block: value.slice(start, end), after: value.slice(end) };
 }
-// The .gitignore text with the block replaced (or appended after one blank line).
-function withGitignoreBlock(text, block) {
-  const parts = splitGitignore(text);
-  if (parts.block) return `${parts.before}${block}${parts.after}`;
+// The .gitignore text with the block replaced (or appended after one blank line). The file holds one block: a second
+// one further down (an earlier build appended one below a block that had lost its END line) is taken out, since its
+// stale rules would win over the first block's.
+function withGitignoreBlock(text, block, configDir = ".obsidian") {
+  const parts = splitGitignore(text, configDir);
+  if (parts.block) {
+    let after = parts.after;
+    for (let more = splitGitignore(after, configDir); more.block; more = splitGitignore(after, configDir)) after = more.before.replace(/\n+$/, "\n") + more.after.replace(/^\n/, "");
+    return `${parts.before}${block}${after}`;
+  }
   const base = parts.before.replace(/\n*$/, "");
   return `${base}${base ? "\n\n" : ""}${block}\n`;
 }
@@ -334,7 +344,7 @@ function applyAppearance(team, overrides) {
 module.exports = {
   appearanceOverrides, normalizeAppearance, applyAppearance,
   SCHEMA, SHARED_ROOT, SYNC_FILE, SHARED_PLUGINS, LAYOUT_FILE, PROTECTION_FILE, samePath, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
-  gitignoreBlock, splitGitignore, withGitignoreBlock, GITIGNORE_BEGIN, GITIGNORE_END, GITIGNORE_CONFIG,
-  classify, parseSync, policyOf, project, merge, threeWay, stable, same, formatJson, unsafePaths, scrub, filterPaths,
+  gitignoreBlock, splitGitignore, withGitignoreBlock, GITIGNORE_BEGIN, GITIGNORE_END,
+  classify, parseSync, policyOf, project, merge, threeWay, stable, same, formatJson, scrub, filterPaths,
   compareVersions, resolveStartup, clone,
 };

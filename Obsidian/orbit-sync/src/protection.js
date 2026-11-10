@@ -128,34 +128,3 @@ const FALLBACK = Object.freeze({ schema: SCHEMA, paths: ["AGENTS.md", "README.md
   allow: ["memory/members/{login}.md", "memory/members/{login}/"], topLevel: false, gitHook: false });
 
 module.exports = { FALLBACK, SCHEMA, KEPT_DIR, HOOK_MARK, parseProtection, rulesFor, isProtected, topOf, keptFolder, hookScript, validEntry };
-
-// Texts of the guardrail and the private folder. They belong in orbit-collab-core/locales/sync.js; until they are there, the Simplified Chinese
-// versions below are used (t() returns a key it does not know unchanged).
-const TEXTS_ZH = Object.freeze({
-  "These files are managed by the maintainers; your changes were saved to {folder}. To change them, contact {maintainers}.": "这些文件由维护者管理，你的修改已另存到 {folder}；如需修改请联系 {maintainers}",
-  "New top-level files and folders are not synced ({paths}). Only the maintainers add them; contact {maintainers}.": "新的一级文件或文件夹不会同步（{paths}）。一级文件夹由维护者管理；如需添加请联系 {maintainers}",
-  "{count} changes kept aside": "{count} 处修改已另存",
-  "Kept aside (managed by the maintainers)": "已另存（由维护者管理）",
-  "Saved in {folder}": "保存在 {folder}",
-  "managed by the maintainers": "由维护者管理",
-  "new top-level entry; only the maintainers add these": "新的一级文件或文件夹，只有维护者可以添加",
-  "managed by the maintainers; could not be kept aside": "由维护者管理；无法另存，已留在原处",
-  "managed by the maintainers; it keeps changing on this device, so it stays uncommitted": "由维护者管理；它在这台设备上反复被修改，因此不会提交",
-  "managed by the maintainers; changed while it was kept aside": "由维护者管理；另存时又被修改，下次同步再处理",
-  "managed by the maintainers; could not be restored (locked or read-only)": "由维护者管理；无法还原（文件被锁定或只读），不会提交",
-  "could not be staged under the folder's spelling; tried again at the next sync": "无法按已有文件夹的大小写暂存，下次同步重试",
-  "protection rules could not be read; held for safety": "无法读取保护规则，为安全起见暂不提交",
-  "The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.": "无法读取保护规则（{path}）；对智能体文件夹的修改会等到能读取时再处理。",
-  "folder name differs from an existing folder only in letter case": "文件夹名与已有文件夹只差大小写",
-  // The private folder (privateFolder): ignored files moved there (private-sort.js).
-  "Moved {count} files that Git ignores into {folder}; they keep their paths there.": "已把 {count} 个被 Git 忽略的文件移到 {folder}，路径保持不变",
-  "Removed {count} folders that only system files kept.": "已删除 {count} 个只剩系统文件的旧文件夹",
-  "{count} credential files (.env, keys) that Git ignores stay where they are; move them out of the vault.": "{count} 个被 Git 忽略的凭证文件（.env、密钥）留在原处，请把它们移出这个库",
-});
-// t() with the texts above as the fallback for keys the core catalogs do not have yet.
-function protectText(t, language, key, values = {}) {
-  if (language() === "en" || t(key) !== key || !Object.prototype.hasOwnProperty.call(TEXTS_ZH, key)) return t(key, values);
-  return TEXTS_ZH[key].replace(/\{(\w+)\}/g, (match, name) => (Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : match));
-}
-module.exports.TEXTS_ZH = TEXTS_ZH;
-module.exports.protectText = protectText;

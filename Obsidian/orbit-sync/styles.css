@@ -20,9 +20,8 @@ body.orbit-sync-active .status-bar-item.plugin-obsidian-git { display: none !imp
 .orbit-sync-presence { display: inline-flex; align-items: center; align-self: center; gap: 5px; flex: 0 1000 auto; min-width: 0; max-width: 45%; box-sizing: border-box;
   height: 20px; margin-block: 0; margin-inline-end: 6px; padding: 0 8px; border-radius: 999px; background: hsla(var(--interactive-accent-hsl), .12);
   color: var(--text-accent); font-size: var(--font-ui-smaller); line-height: 20px; white-space: nowrap; }
-.orbit-sync-presence-dot { flex: 0 0 auto; }
 .orbit-sync-presence-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.orbit-sync-presence-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--interactive-accent); animation: orbit-sync-pulse 2s ease-in-out infinite; }
+.orbit-sync-presence-dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--interactive-accent); animation: orbit-sync-pulse 2s ease-in-out infinite; }
 @keyframes orbit-sync-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .orbit-sync-presence-dot { animation: none; } }
 
@@ -39,6 +38,9 @@ body.orbit-sync-active .status-bar-item.plugin-obsidian-git { display: none !imp
 .orbit-sync-panel-section { margin-top: 20px; }
 .orbit-sync-panel-notice { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding: 6px 10px; border-radius: var(--orbit-ui-radius-s, 6px); background: var(--orbit-ui-surface-alt, var(--background-secondary)); }
 .orbit-sync-panel-notice .orbit-ui-meta { flex: 1 1 auto; }
+.orbit-sync-panel-notice.mod-warning { background: rgba(var(--color-orange-rgb), .12); }
+.orbit-sync-panel-notice.mod-warning .orbit-ui-meta { color: var(--text-normal); }
+.orbit-sync-panel-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .orbit-sync-panel-section-title { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: var(--font-ui-small); font-weight: var(--font-semibold); color: var(--text-muted); }
 .orbit-sync-panel-cards { display: flex; flex-direction: column; gap: 10px; }
 .orbit-sync-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }

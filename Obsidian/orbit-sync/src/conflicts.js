@@ -6,7 +6,7 @@
 const { Modal } = require("obsidian");
 const { t } = require("../../orbit-collab-core/i18n");
 const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-anchor");
-const { formatJson, matches, tokens } = require("./merge");
+const { formatJson } = require("./merge");
 
 // text, frontmatter, json: a passage or value; binary: the other version is a copy file; deleted: one side deleted a file
 // the other changed or renamed (deletedBy names who deleted it); moved: a file was set aside as copyPath because the other
@@ -147,15 +147,6 @@ class ConflictStore {
   }
 }
 
-// Words that differ between the two versions (kept for scripts that used it; the card uses conflict-card.diffSegments).
-function changedRuns(a, b) {
-  const ta = tokens(a), tb = tokens(b), pairs = matches(ta, tb), runs = [[], []];
-  let i = 0, j = 0;
-  const flush = (side, from, to, list) => { const text = list.slice(from, to).join("").trim(); if (text) runs[side].push(text); };
-  for (const [x, y] of [...pairs, [ta.length, tb.length]]) { if (x > i) flush(0, i, x, ta); if (y > j) flush(1, j, y, tb); i = x + 1; j = y + 1; }
-  return runs;
-}
-
 // The resolver: the shared conflict card (conflict-card.js) at full size in a modal.
 class ConflictModal extends Modal {
   constructor(plugin, record) { super(plugin.app); this.plugin = plugin; this.record = record; }
@@ -166,4 +157,4 @@ class ConflictModal extends Modal {
   }
   onClose() { this.contentEl.replaceChildren(); }
 }
-module.exports = { ConflictStore, ConflictModal, validRecord, locatePassage, changedRuns };
+module.exports = { ConflictStore, ConflictModal, validRecord, locatePassage };

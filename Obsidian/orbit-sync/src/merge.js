@@ -6,7 +6,7 @@
 const MAX_D = 1500, CONTEXT = 64;
 const CODE = new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx", "css", "scss", "less", "py", "sh", "bash", "zsh", "ps1", "bat", "cmd", "rb", "go", "rs",
   "java", "kt", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "php", "pl", "lua", "r", "sql", "yml", "yaml", "toml", "ini", "cfg", "conf", "html", "htm", "xml", "svg",
-  "vue", "svelte", "lock", "gitignore", "gitattributes", "editorconfig", "env"]);
+  "vue", "svelte", "lock", "gitignore", "gitattributes", "editorconfig", "env", "base"]);
 const JSON_EXT = new Set(["json", "canvas"]);
 const LFS = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/;
 // Front matter keys merged as sets (contributor lists such as Author, tags) and keys merged to the later date (`updated`):
@@ -101,35 +101,77 @@ function settle(chunk) {
   if (same(chunk.theirs, chunk.base)) return chunk.ours;
   return null;
 }
-// Word-level merge of one conflicting passage. Places where the same tokens changed differently keep ours.
+// Whether the unchanged tokens between an edit of one side and an edit of the other keep the two apart: a sentence mark
+// (a line end, a CJK full stop, question mark, exclamation mark or semicolon, or the ASCII ones before a space) or at
+// least two tokens that are not spaces. Less than that (one character, one space, the dot of a number) and the two edits
+// read as one: "2026年11月10日" with the month changed here and the day there would become a date nobody wrote.
+const STOP = /^[。！？；\n]$/, STOP_ASCII = /^[.!?;]$/;
+function anchored(items) {
+  let solid = 0;
+  for (let index = 0; index < items.length; index++) {
+    const token = items[index];
+    if (STOP.test(token) || (STOP_ASCII.test(token) && index + 1 < items.length && /^\s/.test(items[index + 1]))) return true;
+    if (/\S/.test(token)) solid++;
+  }
+  return solid >= 2;
+}
+// Word-level merge of one conflicting passage. Places where the same tokens changed differently keep ours. An edit of one
+// side next to an edit of the other, without enough unchanged text between them (anchored), is a conflict too: the
+// passage then stays exactly as ours has it.
 function mergeTokens(base, ours, theirs) {
-  let text = "", clean = true;
+  let text = "", clean = true, last = "", between = [];
   for (const chunk of chunks(tokens(base), tokens(ours), tokens(theirs))) {
-    if (chunk.stable) { text += join(chunk.items); continue; }
+    if (chunk.stable) { text += join(chunk.items); between.push(...chunk.items); continue; }
     const settled = settle(chunk);
-    if (settled) text += join(settled); else { clean = false; text += join(chunk.ours); }
+    if (!settled) { clean = false; text += join(chunk.ours); last = ""; between = []; continue; }
+    const side = same(chunk.ours, chunk.theirs) ? "" : same(chunk.theirs, chunk.base) ? "ours" : "theirs";
+    if (side && last && side !== last && !anchored(between)) return { text: ours, clean: false };
+    if (side) { last = side; between = []; }
+    text += join(settled);
   }
   return { text, clean };
 }
+// Fenced code blocks in a note: the marker character of the fence that `text` leaves open after `open` ("" for none).
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+function fenceAfter(open, text) {
+  for (const line of lines(text)) {
+    const marker = FENCE.exec(line)?.[1];
+    if (marker) open = !open ? marker[0] : marker[0] === open ? "" : open;
+  }
+  return open;
+}
+const hasFence = text => lines(text).some(line => FENCE.test(line));
 // Line-level three-way merge with an optional word-level pass over conflicting hunks. Offsets refer to the merged text.
-function mergeText(base, ours, theirs, { words = true } = {}) {
-  let text = "";
+// Inside a fenced code block of a note (and for a hunk that holds a fence line) lines merge as lines only, like a code
+// file: a word merge of `timeout = 10 * 60` would write a value neither side chose. `nested`: the call merges two
+// insertions against their common lines and must not do so again.
+function mergeText(base, ours, theirs, { words = true, nested = false } = {}) {
+  let text = "", fence = "";
   const conflicts = [];
+  const add = part => { text += part; if (words) fence = fenceAfter(fence, part); };
   for (const chunk of chunks(lines(base), lines(ours), lines(theirs))) {
-    if (chunk.stable) { text += join(chunk.items); continue; }
+    if (chunk.stable) { add(join(chunk.items)); continue; }
     const settled = settle(chunk);
-    if (settled) { text += join(settled); continue; }
+    if (settled) { add(join(settled)); continue; }
     const hunk = { base: join(chunk.base), ours: join(chunk.ours), theirs: join(chunk.theirs) };
-    // Both sides added different lines at the same place (two people appending to a note): keep both, ours first.
-    if (words && !chunk.base.length && hunk.ours.endsWith("\n") && hunk.theirs.endsWith("\n")) { text += hunk.ours + hunk.theirs; continue; }
-    if (words) {
+    const prose = words && !fence && ![hunk.base, hunk.ours, hunk.theirs].some(hasFence);
+    // Both sides added lines at the same place (two people appending to a note): keep both, ours first. Lines that both
+    // added (part of the two insertions is the same) appear once: the insertions merge against their common lines.
+    if (prose && !chunk.base.length && hunk.ours.endsWith("\n") && hunk.theirs.endsWith("\n")) {
+      const common = nested ? "" : syntheticBase(hunk.ours, hunk.theirs);
+      if (!common) { add(hunk.ours + hunk.theirs); continue; }
+      const inner = mergeText(common, hunk.ours, hunk.theirs, { words, nested: true });
+      for (const item of inner.conflicts) conflicts.push({ ...item, from: text.length + item.from, to: text.length + item.to });
+      add(inner.text); continue;
+    }
+    if (prose) {
       const merged = mergeTokens(hunk.base, hunk.ours, hunk.theirs);
-      if (merged.clean) { text += merged.text; continue; }
+      if (merged.clean) { add(merged.text); continue; }
       conflicts.push({ from: text.length, to: text.length + merged.text.length, ...hunk });
-      text += merged.text; continue;
+      add(merged.text); continue;
     }
     conflicts.push({ from: text.length, to: text.length + hunk.ours.length, ...hunk });
-    text += hunk.ours;
+    add(hunk.ours);
   }
   return { text, conflicts };
 }
@@ -155,15 +197,50 @@ function yamlBlocks(yaml) {
   }
   return blocks;
 }
+// Whether a front matter block is plain YAML that merges key by key: every top-level key once, and under a key only
+// indented lines, list items, comments and blank lines. A note that opens with a horizontal rule, or one whose block
+// repeats a key, is not: per-key merging would keep one of the repeated blocks and drop the others without a record.
+function plainYaml(yaml) {
+  const seen = new Set();
+  for (const line of lines(yaml)) {
+    const match = KEY_LINE.exec(line);
+    if (match) { const key = (match[1] ?? match[2] ?? match[3]).trim(); if (seen.has(key)) return false; seen.add(key); continue; }
+    if (!line.trim() || /^[ \t]*#/.test(line)) continue;
+    if (!seen.size || !/^(?:[ \t]+\S|-(?:[ \t]|$))/.test(line.replace(/\r?\n$/, ""))) return false;
+  }
+  return true;
+}
 const unquote = value => value.trim().replace(/^(["'])([\s\S]*)\1$/, "$2");
+// The items of a YAML flow sequence (the text between its brackets), split at the commas outside quotes. null when an
+// item nests a sequence or a mapping or a quote stays open: such a list merges as one value.
+function flowItems(inner) {
+  const items = [];
+  let current = "", quote = "";
+  for (let index = 0; index < inner.length; index++) {
+    const char = inner[index];
+    if (quote) {
+      current += char;
+      if (quote === '"' && char === "\\") current += inner[++index] ?? "";
+      else if (char === quote) { if (quote === "'" && inner[index + 1] === "'") current += inner[++index]; else quote = ""; }
+    } else if ((char === '"' || char === "'") && !current.trim()) { quote = char; current += char; }
+    else if ("[]{}".includes(char)) return null;
+    else if (char === ",") { items.push(current.trim()); current = ""; }
+    else current += char;
+  }
+  if (quote) return null;
+  items.push(current.trim());
+  return items.filter(Boolean);
+}
 function listItems(block) {
   const value = lines(block)[0].slice(block.indexOf(":") + 1).trim();
   if (value.startsWith("[")) {
     if (!value.endsWith("]")) return null;
-    const inner = value.slice(1, -1).trim();
-    return { flow: true, items: inner ? inner.split(",").map(item => item.trim()).filter(Boolean) : [] };
+    const items = flowItems(value.slice(1, -1));
+    return items ? { flow: true, items } : null;
   }
-  if (value && !value.startsWith("#")) return { flow: false, items: [value], scalar: true };
+  // One value on the key's line is one item. With a comma it may be several (Obsidian reads `tags: a, b` as two tags):
+  // not merged as a set, so both sides' lines never join into items nobody wrote.
+  if (value && !value.startsWith("#")) return value.includes(",") ? null : { flow: false, items: [value], scalar: true };
   const items = [];
   let indent = "  ";
   for (const line of lines(block).slice(1)) {
@@ -385,8 +462,9 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
   const words = !CODE.has(ext) && !JSON_EXT.has(ext);
   const baseText = cb ?? syntheticBase(co, ct);
   const fo = words && splitFrontMatter(co), ft = words && splitFrontMatter(ct);
-  if (fo && ft) {
-    const fb = splitFrontMatter(baseText) ?? { yaml: "", body: baseText };
+  const fb = fo && ft ? splitFrontMatter(baseText) ?? { yaml: "", body: baseText } : null;
+  // Front matter that is not plain YAML on any side merges with the body, as text.
+  if (fb && [fb, fo, ft].every(part => plainYaml(part.yaml))) {
     const head = mergeFrontMatter(fb.yaml, fo.yaml, ft.yaml), body = mergeText(fb.body, fo.body, ft.body, { words });
     const prefix = `---\n${head.yaml}---\n`, text = trim(prefix + body.text);
     const conflicts = [
@@ -399,4 +477,4 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
   return finish(text, merged.conflicts.map(item => ({ kind: "text", ...locate(text, item.from, item.to), base: item.base, ours: item.ours, theirs: item.theirs })));
 }
 
-module.exports = { mergeFile, mergeText, mergeTokens, mergeJson, formatJson, mergeFrontMatter, copyPath, matches, tokens, extension };
+module.exports = { mergeFile, mergeText, mergeTokens, mergeJson, formatJson, mergeFrontMatter, copyPath, matches, tokens, extension, anchored, plainYaml, flowItems };
