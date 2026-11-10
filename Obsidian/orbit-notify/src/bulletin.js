@@ -78,7 +78,7 @@ class BulletinView extends ItemView {
     // How long the tab was the active one: only a visit that was looked at counts (a background tab never writes).
     this.registerEvent(this.app.workspace.on("active-leaf-change", leaf => this.track(leaf)));
     this.track(this.app.workspace.activeLeaf);
-    await this.load();
+    await this.read();
   }
   track(leaf) {
     const now = Date.now();
@@ -90,8 +90,9 @@ class BulletinView extends ItemView {
     // A plugin reload closes the view too; only the member's own close counts as a visit.
     if (this.plugin.active && this.activeMs >= VISIT_MS && this.shownHead && this.range === "visit") await this.plugin.markVisit(this.shownHead).catch(() => {});
   }
-  // One read for the chosen range; a newer choice supersedes a read still running.
-  async load() {
+  // One read for the chosen range; a newer choice supersedes a read still running. Not named `load`: Obsidian's View.open
+  // calls the view's Component load, which must stay Obsidian's, or the events registered in onOpen are never released.
+  async read() {
     const generation = ++this.generation, root = this.contentEl;
     root.replaceChildren(); this.end?.disconnect(); this.end = null;
     this.header(root);
@@ -136,24 +137,24 @@ class BulletinView extends ItemView {
     const bar = node(root, "div", undefined, "orbit-notify-bulletin-header"), top = node(bar, "div", undefined, "orbit-notify-titlebar");
     node(node(top, "h2", undefined, "orbit-notify-title"), "span", t("Team activity"));
     node(top, "span", undefined, "orbit-ui-spacer");
-    iconButton(top, "refresh-cw", "Refresh", () => { void this.load(); });
-    const seen = textButton(top, "Mark all as seen", () => this.act(seen, async () => { await this.plugin.markVisit(this.shownHead); this.range = "visit"; await this.load(); }), "mod-primary");
+    iconButton(top, "refresh-cw", "Refresh", () => { void this.read(); });
+    const seen = textButton(top, "Mark all as seen", () => this.act(seen, async () => { await this.plugin.markVisit(this.shownHead); this.range = "visit"; await this.read(); }), "mod-primary");
     seen.dataset.action = "seen";
     const controls = node(bar, "div", undefined, "orbit-notify-bulletin-controls");
     const chips = node(controls, "div", undefined, "orbit-ui-segmented"); chips.setAttribute("role", "tablist");
     for (const [id, label] of RANGES) {
       const chip = node(chips, "button", t(label)); chip.type = "button"; chip.dataset.range = id; chip.setAttribute("role", "tab");
       chip.classList.toggle("is-active", this.range === id); chip.setAttribute("aria-selected", String(this.range === id));
-      chip.addEventListener("click", () => { if (this.range !== id) { this.range = id; void this.load(); } });
+      chip.addEventListener("click", () => { if (this.range !== id) { this.range = id; void this.read(); } });
     }
     const groups = node(controls, "div", undefined, "orbit-ui-segmented");
     for (const [id, label] of GROUPINGS) {
       const chip = node(groups, "button", t(label)); chip.type = "button"; chip.dataset.grouping = id; chip.classList.toggle("is-active", this.grouping === id);
-      chip.addEventListener("click", () => { if (this.grouping !== id) { this.grouping = id; void this.load(); } });
+      chip.addEventListener("click", () => { if (this.grouping !== id) { this.grouping = id; void this.read(); } });
     }
     const own = node(controls, "label", undefined, "orbit-notify-bulletin-own"), box = node(own, "input"); box.type = "checkbox"; box.checked = this.own;
     node(own, "span", t("Include my own"));
-    box.addEventListener("change", () => { this.own = box.checked; void this.load(); });
+    box.addEventListener("change", () => { this.own = box.checked; void this.read(); });
     this.sinceEl = node(bar, "div", undefined, "orbit-notify-bulletin-meta");
   }
   act(control, task) {
@@ -285,11 +286,14 @@ class Bulletin {
     if (!this.app.vault.getAbstractFileByPath(item.path)) throw new Error("This page is no longer available.");
     return require("../../orbit-collab-core/changes").openChanges(this.app, item.path, Number.isSafeInteger(since) && since > 0 ? { since } : {});
   }
-  // Opens the board in the main area (an open one is shown; a background open keeps the note in front).
+  // Opens the board in the main area (a background open keeps the note in front). A board that is open already is shown
+  // and, when the member opens it (focus), read again: it may hold what it read on start, long before (0.1.0).
   async openBulletin({ focus = true } = {}) {
     if (!this.active) return null;
     const workspace = this.app.workspace;
     let leaf = workspace.getLeavesOfType(BULLETIN).find(item => item.getRoot?.() === workspace.rootSplit);
+    const open = leaf?.view instanceof BulletinView ? leaf.view : null;
+    if (open && focus) void open.read();
     if (!leaf) {
       const previous = workspace.getMostRecentLeaf?.(workspace.rootSplit) || null;
       leaf = workspace.getLeaf("tab");

@@ -1044,7 +1044,7 @@ class ReminderView extends ItemView {
     const previous = this.byRow.get(id);
     this.byRow.set(id, key);
     if (entry.box.parentNode !== slot || entry.more.parentNode !== slot) slot.replaceChildren(entry.box, entry.more);
-    if (previous && previous !== key) this.unload(previous);
+    if (previous && previous !== key) this.dropExcerpt(previous);
     this.measure(entry);
     return entry.ready;
   }
@@ -1075,7 +1075,9 @@ class ReminderView extends ItemView {
       entry.more.hidden = !overflow; entry.more.textContent = t(expanded ? "Show less" : "Show more"); entry.more.setAttribute("aria-expanded", String(expanded));
     }
   }
-  unload(key) {
+  // One excerpt leaves (its rendered component unloads). Not named `unload`: Obsidian's View.close calls the view's own
+  // Component unload, which releases the events registered in onOpen.
+  dropExcerpt(key) {
     const entry = this.excerpts.get(key);
     if (!entry) return;
     this.observer?.unobserve(entry.body); this.removeChild(entry.component); entry.box.remove(); entry.more.remove(); this.excerpts.delete(key); this.measuring.delete(entry);
@@ -1085,10 +1087,10 @@ class ReminderView extends ItemView {
   // its row replaced (before 0.1.0 this waited until no render was running, which a busy sync could postpone for long).
   sweep() {
     const drawn = new Set([...this.panes.values()].flatMap(pane => [...pane.drawn.keys()]));
-    for (const [key, entry] of [...this.excerpts]) if (!drawn.has(entry.id) || this.byRow.get(entry.id) !== key) this.unload(key);
+    for (const [key, entry] of [...this.excerpts]) if (!drawn.has(entry.id) || this.byRow.get(entry.id) !== key) this.dropExcerpt(key);
   }
   forget() {
-    for (const key of [...this.excerpts.keys()]) this.unload(key);
+    for (const key of [...this.excerpts.keys()]) this.dropExcerpt(key);
     this.resetPanes();
     this.excerpts.clear(); this.byRow.clear(); this.texts.clear(); this.expanded.clear(); this.viewError = ""; this.viewNote = ""; this.shown = null;
     this.shownApi = null; this.stalled = 0; this.menus = new Map(); this.data = null;

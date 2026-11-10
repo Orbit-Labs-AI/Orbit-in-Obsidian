@@ -72,6 +72,9 @@ export default {
     await syncNow(bob1); await syncNow(maint);
     const synced = await readNote(maint, OWNED);
     ctx.require(synced?.includes(PARAGRAPH), 'maint did not receive bob\'s paragraph');
+    // maint's change is dated older than STALE_MS, so it is finished on arrival. maint created the page seconds ago (the
+    // fixture's commit) and that change is still open; the earlier date keeps this commit out of it (activity.js
+    // groupChanges), so it is analyzed on its own, from bob's paragraph, instead of as part of maint's creation of the page.
     const editDate = await commitOld(maint, ctx.device('maint'), { [OWNED]: synced.replace(PARAGRAPH, 'bob 写的段落：返回值说明，maint 补充了错误码。') },
       'docs: maint edits bob\'s paragraph', STALE_MS + 5 * 60000);
     ctx.note(`edit commit dated ${editDate}`);
@@ -83,8 +86,11 @@ export default {
       edit = (list?.activity || []).find(row => row.kind === 'edit' && row.sender === 'maint' && (row.path === OWNED || row.change?.path === OWNED) && row.change);
       if (!edit) await sleep(2000);
     }
-    const near = (list?.activity || []).filter(row => row.path === OWNED || row.change?.path === OWNED).map(row => ({ kind: row.kind, reason: row.reason, sender: row.sender, change: Boolean(row.change) }));
-    ctx.require(edit, `bob1 has no edit row for maint's change of bob's paragraph (feed ${JSON.stringify(list?.feed || list?.error || null)}; rows of the page ${JSON.stringify(near.slice(0, 5))})`);
+    // The 80 synthetic rows above are maint's edit rows of the same page too (without a change): the evidence lists only
+    // the feed's own rows of the page.
+    const synthetic = new Set(ids);
+    const near = (list?.activity || []).filter(row => !synthetic.has(row.id) && (row.path === OWNED || row.change?.path === OWNED)).map(row => ({ kind: row.kind, reason: row.reason, sender: row.sender, change: Boolean(row.change) }));
+    ctx.require(edit, `bob1 has no edit row for maint's change of bob's paragraph (feed ${JSON.stringify(list?.feed || list?.error || null)}; the feed's rows of the page ${JSON.stringify(near.slice(0, 5))})`);
     const renamed = await maint.eval(async (from, to) => { const file = window.app.vault.getAbstractFileByPath(from); if (!file) return false; await window.app.fileManager.renameFile(file, to); return true; }, OWNED, RENAMED);
     ctx.require(renamed, 'maint could not rename the page');
     await syncNow(maint); await syncNow(bob1); await sleep(3000);

@@ -749,11 +749,12 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
 // Editing changes (editing.js): the commits of a batch (git.log with details, oldest first) grouped per note into the
 // changes that the feed analyzes one by one, so every device of a reader derives the same rows whatever its pull timing.
 // A change is one author's commits to one note: those that name the same editing session in an `Orbit-Editing` trailer,
-// else consecutive commits without a trailer less than GROUP_GAP_MS apart by commit time. A change has ended when the same
-// author's next commit to that note starts another change, when its last commit is older than STALE_MS (commit time), or
-// when that commit arrived HOLD_MS ago (GROUP_GAP_MS for changes without a trailer); arrived(sha) is when this device first
-// saw a commit. Commits that touch more than bulkFiles pages (bulk(commit) says so) are units of their own and end the
-// changes they touch. Returns { units, commits } where units are
+// else consecutive commits without a trailer less than GROUP_GAP_MS apart by commit time (from GROUP_GAP_MS before the
+// change's first commit to GROUP_GAP_MS after its newest one; a commit dated earlier starts a change of its own, 0.1.0).
+// A change has ended when the same author's next commit to that note starts another change, when its last commit is
+// older than STALE_MS (commit time), or when that commit arrived HOLD_MS ago (GROUP_GAP_MS for changes without a
+// trailer); arrived(sha) is when this device first saw a commit. Commits that touch more than bulkFiles pages
+// (bulk(commit) says so) are units of their own and end the changes they touch. Returns { units, commits } where units are
 //   { type: "change", key: "s:<session>" | "c:<first sha>", sender, path, paths, first, last, base, at, finished, shas }
 //   { type: "bulk", key: "b:<sha>", commit, base, at, finished: true }
 // in the order of their first commit, and commits maps each SHA to the keys of the units it belongs to. Grouping uses
@@ -802,10 +803,14 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
         continue;
       }
       let unit = open.get(key);
-      const continues = unit && (session ? unit.session === session : !unit.session && (commit.at || 0) - unit.at < GROUP_GAP_MS);
+      // Without a trailer, "apart" counts in both directions: a commit dated well before the change (a backdated or
+      // rebased commit, a device whose clock was behind, a commit of another branch) is not part of it. Before 0.1.0 any
+      // earlier date continued the change, so such an edit vanished into the change's net diff, for example into the
+      // author's creation of the page, and the merged change waited out a hold that its own date had already passed.
+      const at = commit.at || 0, continues = unit && (session ? unit.session === session : !unit.session && at - unit.at < GROUP_GAP_MS && unit.firstAt - at < GROUP_GAP_MS);
       if (!continues) {
         if (unit) close(sender, previous || path);
-        unit = { type: "change", key: session ? `s:${session}` : `c:${commit.sha}`, session, sender, path, paths: [path], first: commit.sha, last: commit.sha, base: parent, at: commit.at || 0, index, shas: [] };
+        unit = { type: "change", key: session ? `s:${session}` : `c:${commit.sha}`, session, sender, path, paths: [path], first: commit.sha, last: commit.sha, base: parent, at, firstAt: at, index, shas: [] };
         units.push(unit);
       }
       if (previous) { open.delete(key); if (!unit.paths.includes(previous)) unit.paths.push(previous); }
