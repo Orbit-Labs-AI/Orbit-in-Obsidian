@@ -7,8 +7,8 @@
 //       one row that unfolds to the files;
 //   (c) a generic title (answer, readme, index, untitled, 未命名, notes) or one that two pages of the feed share carries
 //       its parent folder;
-//   (d) a page shows where it lives now; a page that is archived or gone now is left out, and one person's deletions are
-//       one row;
+//   (d) a page shows where it lives now; an archived page is left out; a deleted page is listed once, as its deletion,
+//       never as an edit or a creation, and one person's deletions are one row;
 //   (e) attachments are one row per person and folder.
 // Record events (comments, decisions and votes, tasks, reviews) come from the records as they are now. Nothing here
 // touches the vault, Git or the DOM, and no text a function receives is kept.
@@ -69,8 +69,9 @@ function folderLabel(folder, max = 22) {
 
 // (a) One row per person and page from markdownLog's commits (oldest first), renames followed within the range: the
 // person's commits of the page, the time of the first and the newest, the parent of their first commit (`base`, where
-// their edits started, at the path `start`), their newest commit (`last`), and whether they created, renamed or deleted
-// the page. A page created and deleted within the range is left out.
+// their edits started, at the path `start`), their newest commit (`last`, at the path `lastPath` the page had in it: a
+// later rename by someone else moves the row's `path`, not that), and whether they created, renamed or deleted the page.
+// A page created and deleted within the range is left out.
 function pageRows(commits) {
   const rows = new Map(), key = (login, path) => `${login}\u0000${path}`;
   for (const commit of commits || []) {
@@ -83,10 +84,10 @@ function pageRows(commits) {
       let row = rows.get(id);
       if (!row) {
         row = { login, path: entry.path, start: renamed ? entry.oldPath : entry.path, created: entry.status === "A", deleted: false, renamed: false, count: 0,
-          first: commit.at || 0, at: 0, base: commit.parents?.[0] || "", last: "", commits: [] };
+          first: commit.at || 0, at: 0, base: commit.parents?.[0] || "", last: "", lastPath: "", commits: [] };
         rows.set(id, row);
       }
-      row.count++; row.at = Math.max(row.at, commit.at || 0); row.last = commit.sha; row.deleted = entry.status === "D"; row.commits.push(commit.sha);
+      row.count++; row.at = Math.max(row.at, commit.at || 0); row.last = commit.sha; row.lastPath = entry.path; row.deleted = entry.status === "D"; row.commits.push(commit.sha);
       if (renamed) row.renamed = true;
     }
   }
@@ -99,11 +100,11 @@ function pageRows(commits) {
 // scope, not archived, hidden or private). A row follows its page; an archived, gone or hidden page is left out. A
 // deletion stays one unless its page lives on elsewhere (a move that Git's rename detection did not pair: the row becomes
 // that person's move) or went into an archive. A creation that is only the arrival of such a move is left out, since its
-// deletion side tells the move. `gitPath` keeps the path of the row's newest commit for Git reads.
+// deletion side tells the move. `gitPath` keeps the path of the row's newest commit for Git reads (`lastPath`).
 function placeRows(rows, { exists, resolve, fate, arrived = () => false, shown = () => true }) {
   const out = [];
   for (const row of rows || []) {
-    const gitPath = row.path;
+    const gitPath = row.lastPath || row.path;
     if (row.action === "deleted") {
       if (exists(row.path)) continue;
       const state = fate(row.path) || {};
@@ -231,11 +232,13 @@ function recordEvents({ comments = [], decisions = [], ballots = [], tasks = [] 
   return events;
 }
 
-// Whether an event passes the view's filters: a person's own activity only with `own`, the chosen members (none: all),
-// the shown types (an edit by its renamer may still turn out to be a move) and the search text (`text(event)`).
+// Whether an event passes the view's filters: the reader's own activity (`actor`) only with `own` (包括我自己的); the
+// others' only when they are among the chosen members (none chosen: everyone's). The two hold together: the member filter
+// chooses whose activity among the others is listed, and `own` adds the reader's own to it, also while members are
+// chosen. Then the shown types (an edit by its renamer may still turn out to be a move) and the search text (`text(event)`).
 function passes(event, { actor = "", own = false, members = [], hidden = HIDDEN_TYPES, query = "", text = () => "" } = {}) {
-  if (!own && actor && event.login === actor) return false;
-  if (members.length && !members.includes(event.login)) return false;
+  if (actor && event.login === actor) { if (!own) return false; }
+  else if (members.length && !members.includes(event.login)) return false;
   const types = event.type === "edited" && event.renamed ? ["edited", "moved"] : [event.type];
   if (types.every(type => hidden.includes(type))) return false;
   const needle = String(query || "").trim().toLocaleLowerCase();

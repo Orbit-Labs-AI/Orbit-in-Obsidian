@@ -16,6 +16,10 @@
 // most two lines, no sideways overflow.
 // Part D: after a change of properties only, the start check (would the board show a row?) agrees with the view, which
 // shows its empty message when nothing is left.
+// Part E, fixes after the documentation pass: 包括我自己的 adds the reader's own rows while members are chosen; a reload of
+// Notify marks nothing as seen, and a real look still does; a deleted page is listed once, as its deletion; at a start
+// only a failure that passes by itself retries quietly; in the inbox at 280 px no wrapped meta line starts with its
+// separator dot, and a section ends where its rows end (no blank area below a vote's option buttons).
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -151,12 +155,23 @@ export default {
   async run(ctx) {
     const { maint, bob1, bob2 } = ctx.hosts;
     // ---------- Start: no notify.failed on a normal start ----------
+    // The start is what the harness kept for each device, from its launch until its Notify got through the first cycle
+    // (ctx.setup.<device>.start, complete while the ring held fewer than its 500 records). This scenario may run long
+    // after the start, after scenarios that log Notify's warning on purpose: split-view turns Identity off on bob1, and
+    // Notify then rightly reports that it cannot work without Identity.
     const started = await until(async () => {
       const states = await Promise.all([maint, bob1, bob2].map(host => host.eval(() => Boolean(window.app.plugins.plugins['orbit-notify']?.cycled))));
       return states.every(Boolean) ? { states } : null;
     }, { tries: 90, wait: 1000 });
-    const failures = await Promise.all([maint, bob1, bob2].map(host => host.eval(() => { try { return (window.app.orbitDiagnostics?.recent?.(500) || []).filter(record => record.plugin === 'orbit-notify' && record.event === 'notify.failed').map(record => record.data?.error || ''); } catch (error) { return [`unreadable: ${error?.message}`]; } })));
-    ctx.check('every device finished a Notify cycle and logged no notify.failed on start', Boolean(started) && failures.every(list => !list.length), { started, failures });
+    const start = ['maint', 'bob1', 'bob2'].map(name => ctx.setup?.[name]?.start || null);
+    const failures = start.map(entry => (entry?.records || []).filter(record => record.plugin === 'orbit-notify' && record.event === 'notify.failed').map(record => record.data?.error || ''));
+    ctx.check('every device finished a Notify cycle and logged no notify.failed on start', Boolean(started) && start.every(entry => entry?.notify === 'cycled' && entry.ring < 500) && failures.every(list => !list.length),
+      { started, start: start.map(entry => entry && { notify: entry.notify, ring: entry.ring, warnings: entry.records.length }), failures });
+    // For the record: the warnings logged after the start, with their times (none when this scenario runs first).
+    const since = Math.min(...start.map(entry => entry?.at || Date.now()));
+    const afterStart = await Promise.all([maint, bob1, bob2].map(host => host.eval(since => (window.app.orbitDiagnostics?.recent?.(500) || [])
+      .filter(record => record.plugin === 'orbit-notify' && record.event === 'notify.failed' && Date.parse(record.ts) > since).map(record => `${record.ts} ${record.data?.error || ''}`), since)));
+    if (afterStart.some(list => list.length)) ctx.note(`notify.failed after the start (maint, bob1, bob2): ${JSON.stringify(afterStart)}`);
 
     // ---------- Part A: 80 read rows; the Read pane pages them ----------
     const actor = await bob1.eval(() => window.app.plugins.plugins['orbit-identity']?.api?.getActor?.());
@@ -439,8 +454,8 @@ export default {
       await sleep(500);
     }
     // Each opens its place: the comment its page (Orbit Comments reveals the thread there); the vote the decision and
-    // the task the task dialog, through Notify's own openDecision and openTask (dialogs do not render in a background
-    // host, so the calls are recorded).
+    // the task the task dialog, through Notify's own openDecision and openTask, whose calls are recorded here instead of
+    // opening the two dialogs (the sweep scenario opens and measures both).
     const opened = await bob1.eval(async (decision, task, page) => {
       const plugin = window.app.plugins.plugins['orbit-notify'], view = window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view, calls = [];
       plugin.openDecision = async (...args) => { calls.push(['decision', ...args]); }; plugin.openTask = async (...args) => { calls.push(['task', ...args]); };
@@ -505,5 +520,186 @@ export default {
     ctx.check('after a change of properties only, the page has no row, and the start check agrees with the view (empty message when nothing is left)',
       quiet.touched && !last.rows?.some(row => row.path === touched) && quiet.shows === (last.rows?.length > 0) && (last.rows?.length > 0 || last.empty), { quiet, rows: last.rows?.map(row => [row.kind, row.login, row.path]), empty: last.empty });
     await bob1.eval(() => { window.app.workspace.rightSplit?.expand?.(); window.app.workspace.leftSplit?.expand?.(); return true; });
+
+    // ---------- Part E: fixes after the documentation pass ----------
+    // E1. With 包括我自己的 on, the last 7 days list bob's own rows (Part A's paragraph, Part B's edit). bob's paragraph is in
+    // the page maint renamed afterwards: its row still says what bob added (his commit is read at the path it had then).
+    // The switch also adds them while members are chosen: with alice chosen, alice's rows and bob's, no one else's.
+    await reopen(bob1, 'week');
+    const ownPick = await pick(bob1, 'members', 'own');
+    const mine = await board(bob1), paragraphRow = (mine.rows || []).find(row => row.login === 'bob' && row.path === RENAMED);
+    ctx.check('bob\'s row of the page renamed after his edit says what he added', ownPick.ok && paragraphRow?.kind === 'edited' && paragraphRow.detail.includes('返回值说明'),
+      { ownPick, row: paragraphRow || null, bob: (mine.rows || []).filter(row => row.login === 'bob').map(row => [row.kind, row.path, row.text, row.detail]) });
+    // Identity wrote each member folder's marker (orbit-member-folder.json) from its member's device: Orbit's own file,
+    // which is no one's attachment.
+    const markers = (mine.rows || []).filter(row => row.kind === 'attachment' && row.text.includes('orbit-member-folder.json'));
+    ctx.check('a member folder\'s marker file is no one\'s attachment', mine.rows?.length > 0 && !markers.length, markers.map(row => [row.login, row.text]));
+    const alicePick = await pick(bob1, 'members', 'alice');
+    const withOwn = await board(bob1), ownLogins = [...new Set((withOwn.rows || []).map(row => row.login))].sort();
+    ctx.check('with alice chosen, 包括我自己的 adds bob\'s own rows and no one else\'s', ownPick.ok && alicePick.ok && ownLogins.join() === 'alice,bob' && withOwn.chips?.includes('members'),
+      { alicePick, logins: ownLogins, chips: withOwn.chips, bob: (withOwn.rows || []).filter(row => row.login === 'bob').map(row => [row.kind, row.path]) });
+    await bob1.eval(() => { window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view.containerEl.querySelector('[data-action="clear"]')?.click(); return true; });
+    await sleep(800);
+    // E2. A reload of Notify marks nothing as seen, also after the board was the active tab on 自上次查看 for longer than a
+    // visit needs: the old view closes while the plugin unloads (unloading set) and asks for no visit, the visit marks stay,
+    // and the reloaded Notify gets through its first cycle without notify.failed.
+    const reload = await bob1.eval(async () => {
+      const plugins = window.app.plugins, old = plugins.plugins['orbit-notify'], wait = ms => new Promise(r => setTimeout(r, ms));
+      for (const leaf of window.app.workspace.getLeavesOfType('orbit-notify-bulletin')) leaf.detach();
+      const view = await old.openBulletin({ focus: true });
+      for (let i = 0; i < 40 && !view?.data; i++) await wait(250);
+      await wait(6000);
+      const store = old.store(), before = { head: store.get('visit:head'), at: store.get('visit:at') };
+      const seen = { range: view.range, shownHead: Boolean(view.shownHead), activeMs: view.activeMs + (view.activeSince ? Date.now() - view.activeSince : 0) };
+      const calls = [], closes = [], markVisit = old.markVisit, onClose = view.onClose, started = Date.now();
+      old.markVisit = async function (...args) {
+        const call = { active: this.active, unloading: this.unloading === true }; calls.push(call);
+        try { return await markVisit.apply(this, args); } catch (error) { call.error = `${error?.name}: ${error?.message}`; throw error; }
+      };
+      view.onClose = async function (...args) { closes.push({ active: old.active, unloading: old.unloading === true }); return onClose.apply(this, args); };
+      await plugins.disablePlugin('orbit-notify');
+      await wait(500);
+      await plugins.enablePlugin('orbit-notify');
+      const fresh = plugins.plugins['orbit-notify'];
+      for (let i = 0; i < 80 && !fresh?.cycled; i++) await wait(250);
+      await wait(1500);
+      const after = { head: fresh?.store?.().get('visit:head'), at: fresh?.store?.().get('visit:at') };
+      const failed = (window.app.orbitDiagnostics?.recent?.(500) || []).filter(record => record.plugin === 'orbit-notify' && record.event === 'notify.failed' && Date.parse(record.ts) >= started).map(record => record.data?.error || '');
+      return { seen, before, after, calls, closes, cycled: Boolean(fresh?.cycled), failed };
+    });
+    ctx.check('a reload of Notify asks for no visit and leaves the visit marks as they were', reload.seen.range === 'visit' && reload.seen.shownHead && reload.seen.activeMs >= 5000 && reload.closes.length > 0 && reload.closes.every(close => close.unloading)
+      && !reload.calls.length && reload.after.head === reload.before.head && reload.after.at === reload.before.at && reload.cycled && !reload.failed.length, reload);
+    // E3. The member's own close of the board after a real look still records the visit (the rule kept from 0.1.0-dev.5).
+    const looked = await bob1.eval(async () => {
+      const plugin = window.app.plugins.plugins['orbit-notify'], wait = ms => new Promise(r => setTimeout(r, ms));
+      for (const leaf of window.app.workspace.getLeavesOfType('orbit-notify-bulletin')) leaf.detach();
+      const view = await plugin.openBulletin({ focus: true });
+      for (let i = 0; i < 40 && !view?.data; i++) await wait(250);
+      await wait(6000);
+      const before = plugin.store().get('visit:at');
+      view.leaf.detach();
+      await wait(1500);
+      return { range: view.range, before, after: plugin.store().get('visit:at') };
+    });
+    ctx.check('closing the board after six seconds in front records the visit', looked.range === 'visit' && Number(looked.after) > Number(looked.before || 0), looked);
+    // E4. A deleted page is listed once, as its deletion, never as an edit: alice edits two pages and deletes one of them;
+    // maint deletes the other in Obsidian. bob1's board since the visit just recorded lists each page once, as deleted.
+    const P = EDIT('carol', 2, 1), Q = EDIT('alice', 2, 2);
+    const [pText, qText] = [await readNote(maint, P), await readNote(maint, Q)];
+    ctx.require(typeof pText === 'string' && typeof qText === 'string', 'maint cannot read the two pages to edit');
+    await pauseSync(maint);
+    await commitAs(device, 'alice', Date.now() - 120000, { [P]: `${pText.replace(/\n*$/, '\n')}\nalice 补充的一句。\n`, [Q]: `${qText.replace(/\n*$/, '\n')}\nalice 补充的另一句。\n` }, 'docs: alice edits two pages');
+    const removed = new Date(Date.now() - 60000).toISOString();
+    await git(device, ['rm', '-q', '--', Q]);
+    await git(device, ['commit', '-q', '-m', 'docs: alice deletes her page', '--', Q],
+      { GIT_AUTHOR_NAME: 'alice', GIT_AUTHOR_EMAIL: noreply('alice'), GIT_COMMITTER_NAME: 'alice', GIT_COMMITTER_EMAIL: noreply('alice'), GIT_AUTHOR_DATE: removed, GIT_COMMITTER_DATE: removed });
+    await resumeSync(maint);
+    await syncNow(maint);
+    const dropped = await maint.eval(async path => {
+      for (let i = 0; i < 20 && !window.app.vault.getAbstractFileByPath(path); i++) await new Promise(r => setTimeout(r, 250));
+      const file = window.app.vault.getAbstractFileByPath(path); if (!file) return false;
+      await window.app.vault.delete(file); return !window.app.vault.getAbstractFileByPath(path);
+    }, P);
+    ctx.require(dropped, 'maint could not delete the page alice edited');
+    await syncNow(maint); await syncNow(bob1); await sleep(2000);
+    await reopen(bob1);
+    const gone = await board(bob1);
+    const rowsOf = path => (gone.rows || []).filter(row => row.path === path).map(row => [row.kind, row.login]);
+    ctx.check('a deleted page is listed once, as its deletion: maint\'s of the page alice edited, alice\'s of the page she edited and deleted',
+      JSON.stringify(rowsOf(P)) === JSON.stringify([['deleted', 'maint']]) && JSON.stringify(rowsOf(Q)) === JSON.stringify([['deleted', 'alice']]), { P: rowsOf(P), Q: rowsOf(Q), rows: gone.rows?.map(row => [row.kind, row.login, row.path]) });
+    // E5. At a start, only a failure that passes by itself (Identity, its actor or its reminders not ready yet) retries
+    // quietly; any other failure is logged at once. Checked on bob1's running Notify with its start window opened again
+    // and its logger's warnings caught (nothing reaches the diagnostics); everything is put back afterwards.
+    const retry = await bob1.eval(async () => {
+      const plugin = window.app.plugins.plugins['orbit-notify'], logger = plugin.logger, warn = logger.warn, provider = plugin.provider, wait = ms => new Promise(r => setTimeout(r, ms));
+      for (let i = 0; i < 40 && plugin.refreshing; i++) await wait(250);
+      const saved = { cycled: plugin.cycled, readySince: plugin.readySince, lastError: plugin.lastError }, logged = [], out = {};
+      const timer = () => { const set = Boolean(plugin.startTimer); clearTimeout(plugin.startTimer); plugin.startTimer = null; return set; };
+      logger.warn = event => { logged.push(event); };
+      try {
+        plugin.cycled = false; plugin.readySince = Date.now(); timer();
+        await plugin.run(() => { throw new TypeError('e2e: a fault that does not pass'); }, false);
+        out.fault = { logged: logged.splice(0), retry: timer() };
+        await plugin.run(() => { throw Object.assign(new Error('Local reminders are not ready.'), { notReady: true }); }, false);
+        out.waiting = { logged: logged.splice(0), retry: timer() };
+        plugin.provider = () => null;
+        try { await plugin.refresh(); out.identity = { error: '' }; } catch (error) { out.identity = { error: error?.message || '', notReady: error?.notReady === true }; }
+      } finally { plugin.provider = provider; logger.warn = warn; timer(); Object.assign(plugin, saved); plugin.changed(); }
+      return out;
+    });
+    ctx.check('at a start, a failure that passes (Identity not ready yet) retries quietly and any other is logged at once', retry.fault?.logged.includes('notify.failed') && !retry.fault.retry
+      && !retry.waiting?.logged.length && retry.waiting.retry && retry.identity?.notReady === true, retry);
+    // E6. The inbox at a narrow sidebar width (280 px) in a 1,300 px tall window, with a vote waiting for bob (three
+    // options answered on the card, and a closing date): a meta line that wraps never starts a line with its separator
+    // dot, in Activity and in To-do (Orbit Sync's conflict card in its To-do row too); and an open section ends where its
+    // rows end, so the next section's header follows at the panes' spacing (the row's bottom padding, the pane's bottom
+    // padding and the 1 px divider) instead of after a blank area.
+    const day = offset => { const date = new Date(); date.setDate(date.getDate() + offset); return date.toISOString().slice(0, 10); };
+    const ballot = await request(maint, { operation: 'decision.create', values: { title: '1.4 什么时候提审？', options: ['周五照常提审', '等推送文案改完，下周二提审', '先提审，文案在 1.4.1 再改'], closesAt: day(2), allowOther: false }, start: true }, 'orbit-decisions');
+    const ballotId = ballot.value?.decision?.id || ballot.value?.decision || ballot.value?.id;
+    ctx.require(ballot.ok && ballotId, `maint could not start the vote: ${ballot.error || JSON.stringify(ballot.value)?.slice(0, 200)}`);
+    await syncNow(maint);
+    const voteTodo = await until(async () => {
+      await syncNow(bob1); await notifyRefresh(bob1);
+      return ((await notifyList(bob1))?.todo || []).find(row => row.kind === 'decision' && row.targetId === ballotId && !row.archived) || null;
+    }, { tries: 20, wait: 2000 });
+    ctx.require(voteTodo, 'bob1 has no to-do for maint\'s vote');
+    // Orbit Comments keeps the card of the thread opened in part C; Escape closes it. The window grows to 1,300 px.
+    await bob1.key('Escape', 'Escape', 27); await sleep(300);
+    const tall = await bob1.eval(() => window.innerWidth);
+    await bob1.cdp.send('Emulation.setDeviceMetricsOverride', { width: tall, height: 1300, deviceScaleFactor: 1, mobile: false });
+    await sleep(600);
+    const narrow = await bob1.eval(async () => {
+      const plugin = window.app.plugins.plugins['orbit-notify'], ws = window.app.workspace, wait = ms => new Promise(r => setTimeout(r, ms));
+      if (ws.rightSplit.collapsed) ws.rightSplit.expand();
+      const before = Math.round(ws.rightSplit.containerEl.getBoundingClientRect().width);
+      if (typeof ws.rightSplit.setSize === 'function') ws.rightSplit.setSize(280); else ws.rightSplit.containerEl.style.width = '280px';
+      await plugin.openInbox();
+      const root = () => document.querySelector('.workspace-leaf-content[data-type="orbit-notify-inbox"]');
+      const read = () => {
+        const box = root(), metas = [...box.querySelectorAll('.orbit-notify-row .orbit-ui-meta')].filter(meta => meta.getClientRects().length), starts = [];
+        let wrapped = 0;
+        for (const meta of metas) {
+          const items = [...meta.children].filter(child => child.getClientRects().length);
+          let bottom = -Infinity, lines = 0;
+          for (const item of items) {
+            const rect = item.getBoundingClientRect();
+            if ((rect.top + rect.bottom) / 2 > bottom) {
+              lines++; bottom = rect.bottom;
+              if (lines > 1 && /·/.test(getComputedStyle(item, '::before').content)) starts.push(`${meta.closest('.orbit-notify-row')?.dataset.kind}: ${item.textContent.slice(0, 24)}`);
+            } else bottom = Math.max(bottom, rect.bottom);
+          }
+          if (lines > 1) wrapped++;
+        }
+        // Each open section that shows all its rows, and the next section's header below it.
+        const gaps = [];
+        for (const pane of box.querySelectorAll('.orbit-notify-pane:not(.is-folded)')) {
+          const body = pane.querySelector('.orbit-ui-pane-body'), rows = [...pane.querySelectorAll('.orbit-notify-row')];
+          let next = pane.nextElementSibling; while (next && !next.classList.contains('orbit-ui-pane')) next = next.nextElementSibling;
+          if (!rows.length || !next || body.scrollHeight > body.clientHeight + 1) continue;
+          // The last row's last line: its buttons (the vote's options), else its excerpt or meta line.
+          const last = rows.at(-1), bottom = last.querySelector('.orbit-notify-main').getBoundingClientRect().bottom, divider = pane.nextElementSibling, style = getComputedStyle(divider);
+          const spacing = parseFloat(getComputedStyle(last).paddingBottom) + parseFloat(getComputedStyle(body).paddingBottom) + divider.getBoundingClientRect().height + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
+          gaps.push({ pane: pane.dataset.pane, rows: rows.length, gap: Math.round(next.querySelector('.orbit-ui-pane-header').getBoundingClientRect().top - bottom), spacing: Math.round(spacing) });
+        }
+        return { metas: metas.length, wrapped, starts, gaps };
+      };
+      const out = { before, width: Math.round(ws.rightSplit.containerEl.getBoundingClientRect().width) };
+      for (const tab of ['activity', 'todo']) {
+        plugin.setTab(tab); if (tab === 'todo') plugin.setPaneOpen('todo', 'decisions', true); plugin.changed();
+        await wait(1500);
+        out[tab] = read();
+      }
+      return out;
+    });
+    await ctx.shot(bob1, 'inbox-todo-narrow');
+    const metaStarts = [...(narrow.activity?.starts || []), ...(narrow.todo?.starts || [])], wraps = (narrow.activity?.wrapped || 0) + (narrow.todo?.wrapped || 0);
+    ctx.check('at 280 px no line of a row\'s meta line starts with its separator dot (Activity and To-do)', narrow.width <= 290 && wraps > 0 && !metaStarts.length, narrow);
+    const gapsAll = [...(narrow.activity?.gaps || []), ...(narrow.todo?.gaps || [])], votePane = (narrow.todo?.gaps || []).find(item => item.pane === 'decisions');
+    ctx.check('a section ends where its rows end: the next header follows the vote\'s last option button at the panes\' spacing', Boolean(votePane) && gapsAll.every(item => Math.abs(item.gap - item.spacing) <= 3), gapsAll);
+    await bob1.eval(async () => { const plugin = window.app.plugins.plugins['orbit-notify']; plugin.setTab('activity'); plugin.changed(); await new Promise(r => setTimeout(r, 1200)); return true; });
+    await ctx.shot(bob1, 'inbox-activity-narrow');
+    await bob1.cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
+    await bob1.eval(previous => { const ws = window.app.workspace; if (previous && typeof ws.rightSplit.setSize === 'function') ws.rightSplit.setSize(previous); return true; }, narrow.before);
   },
 };

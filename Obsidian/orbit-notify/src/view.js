@@ -145,8 +145,11 @@ class ReminderView extends ItemView {
     this.measureFrame = frameBatched(() => this.measureAll(), () => this.contentEl.ownerDocument?.defaultView);
     if (typeof ResizeObserver === "function") this.observer = new ResizeObserver(entries => { for (const entry of entries) this.measure(this.bodies.get(entry.target)); });
     for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-reviews:changed", "orbit-notify:changed", "orbit-sync:changed", "orbit-moves:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queue()));
-    // A panel that is not shown (a collapsed sidebar, another tab in front, a hidden window) redraws once it shows (0.1.0).
-    const shown = () => { if (this.dirty && this.visible()) this.queue(); };
+    // A panel that is not shown (a collapsed sidebar, another tab in front, a hidden window) redraws once it shows (0.1.0):
+    // `redrawWhenShown`. Never `dirty`, `isDirty()` or `semaphores.dirty`: Orbit Sync reads those as unsaved work and then
+    // does not reload the plugin after an update (config-apply.js pluginBusy), so a hidden inbox kept Orbit Notify, and
+    // Orbit Sync, which reloads itself last, on the previous build until Obsidian restarted (0.1.0-dev.5 and earlier).
+    const shown = () => { if (this.redrawWhenShown && this.visible()) this.queue(); };
     for (const name of ["layout-change", "active-leaf-change", "resize"]) this.registerEvent(this.app.workspace.on(name, shown));
     const doc = this.contentEl.ownerDocument;
     if (doc) this.registerDomEvent(doc, "visibilitychange", shown);
@@ -159,8 +162,8 @@ class ReminderView extends ItemView {
   }
   queue(delay = 60) {
     if (!this.alive) return;
-    if (!this.visible()) { this.dirty = true; clearTimeout(this.timer); this.sleep(); return; }
-    this.dirty = false;
+    if (!this.visible()) { this.redrawWhenShown = true; clearTimeout(this.timer); this.sleep(); return; }
+    this.redrawWhenShown = false;
     clearTimeout(this.timer); this.timer = setTimeout(() => { const wait = this.busy(); if (wait > 0) this.queue(wait); else void this.render(); }, delay);
   }
   // A hold whose release never arrived (the pointer left the window) stops counting after 10 seconds without movement.
@@ -555,7 +558,7 @@ class ReminderView extends ItemView {
   }
   tick() {
     if (this.clock) return;
-    this.clock = setInterval(() => { if (!this.alive || !this.visible()) { this.sleep(); this.dirty = true; return; } if (this.shell) this.times(this.shell.list); }, 60000);
+    this.clock = setInterval(() => { if (!this.alive || !this.visible()) { this.sleep(); this.redrawWhenShown = true; return; } if (this.shell) this.times(this.shell.list); }, 60000);
   }
   // Each scrolled pane's first visible row and its offset from the pane's top, with the raw scrollTop as the fallback.
   places(list) {

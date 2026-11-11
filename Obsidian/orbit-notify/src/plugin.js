@@ -27,9 +27,12 @@ const { BulletinView, Bulletin, BULLETIN, bulletinState } = require("./bulletin"
 // A reminder snapshot serves its epoch for at most this long (release records and plugin versions fire no event).
 const SNAPSHOT_MS = 30000;
 // A start (0.1.0-dev.6): until the first background cycle succeeds, and for at most START_QUIET_MS after the layout is
-// ready, a cycle that fails because Identity, its reminders or the account are not ready yet retries quietly every
-// START_RETRY_MS instead of logging notify.failed; a normal start then logs nothing.
+// ready, a cycle that fails because Identity, its actor or its reminders are not ready yet (an error marked `notReady`)
+// retries quietly every START_RETRY_MS instead of logging notify.failed; a normal start then logs nothing. Any other
+// failure is logged at once, also at a start.
 const START_QUIET_MS = 90000, START_RETRY_MS = 2000;
+// A failure that passes by itself once Identity is ready (its actor, its health, its reminders).
+const notReady = (message, extra = {}) => Object.assign(new Error(message), { notReady: true, ...extra });
 // Where a click on a notification opens a note (a device setting): its choices and their labels.
 const OPEN_IN = ["reuse", "current", "tab"];
 const OPEN_IN_LABELS = { reuse: "Go to the tab that shows it, else use the current tab", current: "Open in the current tab", tab: "Open in a new tab" };
@@ -266,10 +269,15 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return entry.promise;
   }
   async takeSnapshot(api, actor) {
-    if (!actor || !this.current(actor, api)) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
+    if (!actor || !this.current(actor, api)) throw notReady("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
     await this.ensureAccount(actor, api);
-    const rows = validRows(await api.request({ operation: "reminders.list", accept: ["decision-close"] })), conflicts = await this.syncRows(actor), releases = await this.releaseRows(actor);
-    if (!this.current(actor, api)) throw new Error("Identity changed while reading reminders.");
+    // Identity refuses with a plain Error while its reminders start or its diagnostics hold, which passes; a fault (a
+    // TypeError and the like) does not pass and is logged at once.
+    let listed;
+    try { listed = await api.request({ operation: "reminders.list", accept: ["decision-close"] }); }
+    catch (error) { if (error?.name === "Error") error.notReady = true; throw error; }
+    const rows = validRows(listed), conflicts = await this.syncRows(actor), releases = await this.releaseRows(actor);
+    if (!this.current(actor, api)) throw notReady("Identity changed while reading reminders.");
     // Mention and request records' reminders, for mentionTimes' fallback to when a reminder arrived.
     const reminders = rows.filter(row => CANDIDATES.has(row.category) && typeof row.targetId === "string" && row.targetId), key = `${actor}\u0000${reminders.map(row => `${row.targetId}:${row.id}`).join(",")}`;
     if (this.reminderIds?.key !== key) { this.reminderIds = { key, actor, map: new Map(reminders.map(row => [row.targetId, row.id])) }; this.timesMemo = null; }
@@ -323,16 +331,16 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   // Background cycles (showError false) never keep "Identity is not ready" as an error: Identity reports diagnostics for a
   // moment during every Git pull, and the next cycle tries again (0.1.0). A start's first cycle can run before Identity's
-  // reminders, its actor or the account are ready ("Local reminders are not ready.", "Enable Orbit Identity, …"): until a
-  // cycle succeeds, and for at most START_QUIET_MS, such a failure retries in START_RETRY_MS and logs nothing (0.1.0-dev.6;
-  // every start logged one notify.failed before).
+  // reminders or its actor are ready ("Local reminders are not ready.", "Enable Orbit Identity, …", marked `notReady`):
+  // until a cycle succeeds, and for at most START_QUIET_MS, only such a failure retries in START_RETRY_MS and logs nothing
+  // (0.1.0-dev.6; every start logged one notify.failed before). Any other failure is logged at once.
   async run(action, showError = true) {
     try { return await action(); }
     catch (error) {
       if (!this.active) return;
       const message = error?.message || "Orbit notifications are unavailable.";
       if (!showError && error?.transient) return;
-      if (!showError && !this.cycled && this.readySince && Date.now() - this.readySince < START_QUIET_MS) {
+      if (!showError && error?.notReady === true && !this.cycled && this.readySince && Date.now() - this.readySince < START_QUIET_MS) {
         clearTimeout(this.startTimer); this.startTimer = setTimeout(() => this.schedule(), START_RETRY_MS);
         return;
       }
@@ -393,7 +401,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     // A session that started without a device ID (Identity not ready) switches to the real store once there is one.
     let known = null;
     try { known = api?.deviceId?.() || null; } catch { known = null; }
-    if (this.account?.login === actor && !(this.account.store.memory && (known || deviceIdOf(this.app)))) { await this.account.ready; return this.account.store; }
+    // The entry that was awaited answers (an unload in between clears this.account; markVisit then refuses by itself).
+    if (this.account?.login === actor && !(this.account.store.memory && (known || deviceIdOf(this.app)))) { const entry = this.account; await entry.ready; return entry.store; }
     const previous = this.account; this.account = null;
     if (previous?.store?.dispose) void previous.store.dispose();
     let device = null;
@@ -509,7 +518,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       do {
         this.refreshPending = false;
         const api = this.provider(), actor = api?.getActor();
-        if (!actor || !this.current(actor, api)) throw Object.assign(new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first."), { transient: Boolean(actor && actor === this.account?.login) });
+        if (!actor || !this.current(actor, api)) throw notReady("Enable Orbit Identity, refresh identity and resolve diagnostics first.", { transient: Boolean(actor && actor === this.account?.login) });
         const forced = this.forceFeed, runFeed = this.feedPending; this.forceFeed = false; this.feedPending = false;
         await this.ensureAccount(actor, api);
         if (runFeed) {
@@ -1095,6 +1104,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return { actor, feed: { state: status.state || "idle", reason: status.reason || "", at: status.at || 0, cursor: this.delivery?.cursor(actor)?.head || "" },
       activity, todo: this.todos(rows).map(row => ({ ...strip(row), section: todoSection(row) || "tasks", delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: this.archivedAt(row) !== undefined })) };
   }
+  // Obsidian's Component.unload (a reload, an update, the plugin switched off) first closes this plugin's views, as it
+  // unregisters their view types, and calls onunload only after that, so a closing view still sees `active`. `unloading`
+  // is set before anything closes: the views know that the plugin is going, and a reload or an unload never marks team
+  // activity as seen (bulletin.js onClose and markVisit).
+  unload() { this.unloading = true; return super.unload(); }
   onunload() {
     void this.logger?.dispose().catch(() => {});
     this.active = false; clearTimeout(this.timer); clearTimeout(this.moreTimer); clearTimeout(this.countTimer); clearTimeout(this.startTimer); this.countEl = null; this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null; this.dropReader(); this.announce?.cancel();

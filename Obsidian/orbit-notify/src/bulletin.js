@@ -12,8 +12,9 @@
 // read in one cat-file batch with the rows around it, to tell a body change from a property or link change
 // (activity.js sameText) and to say in one line what changed. That text serves the row on screen only: it is never
 // stored, logged or sent. Nothing about the board is written anywhere except the account's last visit (account state,
-// namespace `notify`): `visit:head`, the HEAD commit the member saw, and `visit:at`, written by 全部标为已看 or when the tab
-// closes after it was the active tab for at least five seconds; one account's devices agree. The filters, the grouping
+// namespace `notify`): `visit:head`, the HEAD commit the member saw, and `visit:at`, written by 全部标为已看 or when the member
+// closes the tab after it was the active tab for at least five seconds (a reload or an unload of the plugin, which closes
+// the tab too, writes nothing); one account's devices agree. The filters, the grouping
 // and the folded groups are this device's (`orbit-notify-device`, field `bulletin`).
 const { ItemView, Notice, setIcon } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
@@ -37,6 +38,9 @@ const SECTIONS = [["pages", "Pages"], ["comments", "Comments"], ["decisions", "D
 // At most this many commits are read; a visit counts when the tab was active this long; the start waits at most this
 // long for Orbit Sync's first cycle before it looks anyway; at most this many folded groups are remembered.
 const MAX_COMMITS = 2000, VISIT_MS = 5000, START_WAIT_MS = 120000, FOLDS_MAX = 200;
+// Files that Orbit keeps by itself outside its store, by name, are no one's attachments: a member folder's marker
+// (member-folders.js MARKER, written by Identity when it sets up the folder).
+const ORBIT_FILES = new Set(["orbit-member-folder.json"]);
 // Orbit Sync states that end a cycle (with or without success): the session's first one lets the board open on start.
 const RUNNING = new Set(["idle", "syncing", "busy", "waiting"]);
 const ICONS = { ...Object.fromEntries(feed.TYPES.map(([id, , icon]) => [id, icon])), files: "files" };
@@ -80,8 +84,13 @@ class BulletinView extends ItemView {
   }
   async onClose() {
     this.track(null); this.generation++; this.drawing++; this.end?.disconnect(); this.resizer?.disconnect();
-    // A plugin reload closes the view too; only the member's own close counts as a visit.
-    if (this.plugin.active && this.activeMs >= VISIT_MS && this.shownHead && this.range === "visit") await this.plugin.markVisit(this.shownHead).catch(() => {});
+    // Only the member's own close of a tab they looked at is a visit: on 自上次查看, after it was the active tab for
+    // VISIT_MS. A reload or an unload of the plugin closes the view as well, before the plugin's onunload: the plugin's
+    // `unloading` says so (plugin.js unload), and then nothing is marked as seen.
+    if (this.plugin.unloading || !this.plugin.active || this.range !== "visit" || !this.shownHead || this.activeMs < VISIT_MS) return;
+    // A visit that cannot be written (Identity not ready, no Git) is not recorded: the diagnostics keep the error's name.
+    try { await this.plugin.markVisit(this.shownHead); }
+    catch (error) { this.plugin.logger?.warn?.("notify.visit-failed", { error: error?.name || "Error" }); }
   }
   // This device's filters, grouping and folds (plugin.device.bulletin), and a change to them.
   state() { return this.plugin.bulletinState(); }
@@ -603,7 +612,7 @@ class Bulletin {
     // scope's excluded folders (Attachments/ among them in TeamHub) are about indexing notes, not about seeing a file arrive.
     const shown = (path, gone = false) => plain(path) && (gone || (this.allowed(path, api) && !kept(path)));
     const pages = feed.placeRows(feed.pageRows(commits), { exists, resolve, fate, arrived, shown });
-    const attachments = feed.attachmentRows(files, { exists, resolve, shown: plain, since: base ? 0 : since });
+    const attachments = feed.attachmentRows(files, { exists, resolve, shown: path => plain(path) && !ORBIT_FILES.has(path.split("/").at(-1)), since: base ? 0 : since });
     const records = this.bulletinRecords(api, { since, until: now, exists, resolve, shown });
     const releases = (await this.releases().catch(() => [])).map(record => ({ type: "release", login: record.by, at: Date.parse(record.at), path: record.path, title: record.title, summary: record.summary }))
       .filter(item => Number.isFinite(item.at) && item.at >= since && item.at <= now);
@@ -691,11 +700,16 @@ class Bulletin {
     }
     return false;
   }
-  // The last visit: the HEAD the member saw (or HEAD now) and the time, for every device of the account.
+  // The last visit: the HEAD the member saw (or HEAD now) and the time, for every device of the account. Never while the
+  // plugin goes (a reload or an unload is no visit, whoever asks), also when that begins while the account is read.
   async markVisit(head = "") {
+    const going = () => !this.active || this.unloading === true;
+    if (going()) throw new Error("Orbit Notify is unloading.");
     const api = this.provider(), actor = api?.getActor?.();
     if (!actor || !this.sameIdentity(actor, api)) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
     const store = await this.ensureAccount(actor, api), at = head || await (await this.gitReader()).head();
+    if (going()) throw new Error("Orbit Notify is unloading.");
+    if (!store) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
     if (!at) throw new Error("Team activity needs a vault that is a Git repository with commits.");
     store.setMany({ "visit:head": at, "visit:at": Date.now() });
   }

@@ -129,7 +129,7 @@ test("team activity: generic and repeated titles carry their folder", () => {
   for (const name of ["answer", "README", "Untitled 2", "未命名", "notes", "index"]) assert.equal(feed.isGeneric(name), true, name);
   assert.equal(feed.isGeneric("产品规划"), false);
 });
-test("team activity: a moved page shows its present path, archived and gone pages are left out, deletions are one row", () => {
+test("team activity: a moved page shows its present path, archived pages and edits of deleted pages are left out, deletions are one row", () => {
   const commits = [commit(1, "alice", START, [["M", "项目/旧/方案.md"], ["M", "项目/旧/草稿.md"], ["M", "项目/旧/废弃.md"]]),
     commit(2, "maint", START + HOUR_MS, [["D", "项目/旧/方案.md"], ["D", "项目/旧/草稿.md"], ["D", "项目/旧/废弃.md"], ["D", "项目/旧/一.md"], ["A", "产品与研发/方案.md"]])];
   const existing = new Set(["产品与研发/方案.md", "Archive/项目/旧/草稿.md"]);
@@ -177,4 +177,26 @@ test("team activity: records say what happened, and an edit of properties only s
   const changed = feed.whatChanged("---\nupdated: 1\n---\n\n## 渠道\n\n- 社区\n", "---\nupdated: 2\n---\n\n## 渠道\n\n- 社区\n- 播客。还有\n");
   assert.deepEqual(changed, { added: 1, removed: 0, sentence: "播客。", removedSentence: "" });
   assert.equal(feed.whatChanged(null, "---\na: 1\n---\n\n## 新页面\n\n第一句话。第二句。\n").sentence, "第一句话。");
+});
+test("team activity: 包括我自己的 adds the reader's own rows, also while members are chosen", () => {
+  const events = ["bob", "alice", "carol"].map(login => ({ type: "edited", login }));
+  const shown = filters => events.filter(event => feed.passes(event, { actor: "bob", ...filters })).map(event => event.login);
+  assert.deepEqual(shown({}), ["alice", "carol"]);
+  assert.deepEqual(shown({ own: true }), ["bob", "alice", "carol"]);
+  assert.deepEqual(shown({ members: ["alice"] }), ["alice"]);
+  assert.deepEqual(shown({ members: ["alice"], own: true }), ["bob", "alice"]);
+});
+test("team activity: an edit of a page renamed later by someone else is read at the path of the editor's own commit", () => {
+  const before = "团队/接口.md", after = "团队/接口（第二版）.md";
+  const commits = [commit(1, "bob", START, [["M", before]]), commit(2, "maint", START + HOUR_MS, [["R", after, before]])];
+  const placed = feed.placeRows(feed.pageRows(commits), places(new Set([after])));
+  const bob = placed.find(item => item.login === "bob"), maint = placed.find(item => item.login === "maint");
+  assert.deepEqual([bob.type, bob.path, bob.start, bob.last, bob.gitPath], ["edited", after, before, sha(1), before]);
+  assert.deepEqual([maint.path, maint.start, maint.last, maint.gitPath, maint.renamed], [after, before, sha(2), after, true]);
+});
+test("team activity: a deleted page is listed once, as its deletion, never as an edit", () => {
+  const commits = [commit(1, "alice", START, [["M", "项目/甲.md"], ["M", "项目/乙.md"]]), commit(2, "alice", START + HOUR_MS, [["D", "项目/乙.md"]]),
+    commit(3, "maint", START + 2 * HOUR_MS, [["D", "项目/甲.md"]])];
+  const rows = feed.aggregate(feed.placeRows(feed.pageRows(commits), places(new Set())));
+  assert.deepEqual(rows.map(item => [item.type, item.login, item.path]), [["deleted", "maint", "项目/甲.md"], ["deleted", "alice", "项目/乙.md"]]);
 });

@@ -40,6 +40,10 @@ body .orbit-notify-banner button.orbit-notify-dismiss { margin: -3px -6px -3px 0
 /* The panes take the free height (a definite height, so each body can scroll); with every pane folded only their headers. */
 .orbit-notify-panes { flex: 1 1 0px; }
 .orbit-notify-panes.is-collapsed { flex: none; }
+/* An open pane ends where its rows end (0.1.0-dev.6): it takes its share of the height only while its rows need it, so
+   the sections follow each other at the panes' spacing and the free height stays below the last one, instead of a blank
+   area under a short section. The kit's 104 px minimum holds only for a pane whose rows are taller than that. */
+.orbit-notify-pane:not(.is-folded) { max-height: max-content; min-height: calc-size(max-content, min(size, 104px)); }
 .orbit-notify-list > .orbit-ui-empty:only-child { flex: 1 1 auto; }
 .orbit-notify-panes-empty { display: flex; flex: 1000 1 auto; flex-direction: column; justify-content: center; min-height: 120px; }
 .orbit-notify-pane-body { padding-bottom: 8px; }
@@ -123,6 +127,17 @@ body .orbit-notify-todo-actions button.orbit-ui-btn.is-current { border-color: v
   }
 }
 .orbit-notify-row.is-card .orbit-notify-meta { flex-wrap: wrap; row-gap: 4px; }
+/* A separator belongs to the item before it, so a meta line that wraps starts its next line with text (0.1.0-dev.6). The
+   kit draws "·" before an item; in the inbox's rows (Orbit Sync's conflict card in a To-do row too) it is drawn after the
+   item before, unless the next item takes none (a chip, a person, a plain item, as in the kit). After a chip it sits
+   outside the pill, in the chip's end margin. */
+.orbit-notify-row .orbit-ui-meta > * + *::before { content: none; }
+.orbit-notify-row .orbit-ui-meta > :has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain))::after { content: "·"; margin-inline-start: 8px; color: var(--text-faint); }
+.orbit-notify-row .orbit-ui-meta > :is(.orbit-notify-size, .orbit-notify-topic):has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain))::after { margin-inline-start: 4px; }
+.orbit-notify-row .orbit-ui-meta > .orbit-ui-chip:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain)) { position: relative; margin-inline-end: 12px; }
+.orbit-notify-row .orbit-ui-meta > .orbit-ui-chip:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain))::after {
+  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%); font: 400 var(--orbit-ui-meta-size, 12px) / 1 var(--font-interface);
+}
 /* Cards (To-do and Activity): the kind chip and the title on line 1 (the overflow button at its end), one meta line, one
    action. Read activity cards step back like read to-dos. */
 .orbit-notify-lead.is-slim { flex-basis: 0; }
