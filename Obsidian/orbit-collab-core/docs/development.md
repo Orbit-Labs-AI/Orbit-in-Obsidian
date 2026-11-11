@@ -65,7 +65,9 @@ are the authority for where a TeamHub page lives and what shape it has.
    review (this creates the round's review decision). Create the release decision for the maintainer, and update this
    repository's changelogs and TeamHub's project memory page for Orbit Tools (`Memory/Projects/orbit-tools.md`). A
    development build needs no iteration record: its changelog entry and the update guide of the
-   [distribution notice](#distribution-notice) are enough. Keep the record current: when a task changes status, a
+   [distribution notice](#distribution-notice) are enough. When `yhyfhgs` asks for it, a development build is also
+   published on GitHub as a pre-release, tagged on the installed commit
+   ([docs/releases.md](../../../docs/releases.md#development-builds-as-pre-releases)). Keep the record current: when a task changes status, a
    decision ends, the release merges or a later round finds a regression, update the record without being asked.
 9. **Release.** Set the versions by [the suite's version rules](../../../docs/releases.md#orbit-collab-versions): one
    suite version in `suite.json`, a patch for each plugin whose shipped files changed. Open a version-release pull request

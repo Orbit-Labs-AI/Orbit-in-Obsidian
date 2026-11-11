@@ -96,7 +96,7 @@ Do not merge a release whose local checks fail. Distinguish an environment probl
 
 ## Publishing a release by hand
 
-Once the release PR is merged, the agent that merged it creates the tag and the GitHub Release by hand; npm or Obsidian registry publication still needs its own explicit approval. Never tag unfinished development commits or publish a version before its PR merges.
+Once the release PR is merged, the agent that merged it creates the tag and the GitHub Release by hand; npm or Obsidian registry publication still needs its own explicit approval. Never tag unfinished development commits or publish a version before its PR merges; the one exception is a [development build published as a pre-release](#development-builds-as-pre-releases).
 
 1. Merge the release PR with a merge commit, not squash or rebase.
 2. Confirm that `main` received exactly that merge, then validate it against its first parent. The validator prints the tag:
@@ -125,6 +125,17 @@ Once the release PR is merged, the agent that merged it creates the tag and the 
 5. Merge released `origin/main` back into the tool branch.
 
 Existing tags are never moved, deleted or recreated. To correct a published release, edit its title or notes on GitHub; the tag stays.
+
+### Development builds as pre-releases
+
+A tool that builds toward a milestone publishes its development builds to its users without a release (Orbit Collab toward 0.1.0: the builds `0.1.0-dev.N` that TeamHub installs). When `yhyfhgs` asks for it, such a build is also published on GitHub as a **pre-release**. It is not a version release:
+
+- **No version changes and no PR to `main`.** `main` holds only version releases. The release policy validator is not run for a development build: it validates version releases to `main`, and it rejects prerelease versions and unchanged versions on purpose.
+- **Tag** the exact commit of the tool branch whose build was installed, not a later one: `<tool>-v<milestone>-dev.<N>`, for example `orbit-collab-v0.1.0-dev.6`, annotated, with the title as its message. Push only that tag. Like every tag, it is never moved, deleted or recreated.
+- **Publish** with `gh release create <tag> --verify-tag --prerelease --latest=false`, title `<Tool> <milestone>-dev.<N>`. The newest version release stays the repository's latest release.
+- **Files.** For Orbit Collab, attach one archive per plugin, built from the tagged commit: `<plugin ID>-<milestone>-dev.<N>.zip` with a folder named after the plugin ID that holds `main.js`, `manifest.json` and `styles.css`. The plugin versions inside stay those of the last release, so the build's label is in the file name; Identity's `BUILD` names the build.
+- **Notes** follow [Release notes](#release-notes). Say in the first lines that it is a development build and which version is the last release. Under Verification, name the branch and the commit instead of a release PR, and say that the validator was not run.
+- The milestone itself still needs [its approval](#explicit-milestone-approval) and a version-release PR. A development pre-release authorizes nothing of that.
 
 ### Release notes
 
