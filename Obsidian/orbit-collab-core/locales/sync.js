@@ -254,6 +254,7 @@ module.exports = {
   "Merge now": "立即合并",
   "A note you are typing in was changed again by the team; it merges and syncs as soon as you pause typing.": "你正在输入的笔记又被团队修改了；停止输入片刻就会合并并同步。",
   "This note does not wait for a merge.": "这篇笔记没有在等待合并。",
+  "The team changed a note you are typing in: it syncs as soon as the input method has finished.": "团队修改了你正在输入的笔记：输入法完成当前输入后即同步。",
   "A change marked “held whole” also holds a part that could sync on its own (a vote, a review step, a link update): a change goes out whole or not at all.":
     "标有「整份保留」的修改里也有可以单独同步的部分（投票、审阅步骤、链接更新），但一处修改要么整份同步，要么整份保留。",
   "Commits that crossed the edit rules": "越过编辑规则的提交",

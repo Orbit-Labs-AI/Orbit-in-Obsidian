@@ -17,7 +17,7 @@ const { pathKey, PRIVATE_FALLBACK } = require("./private-sort");
 const { ProtectPart } = require("./engine-protect");
 const { PrivatePart } = require("./engine-private");
 const { LocalPart } = require("./engine-local");
-const { AccessPart, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = require("./engine-access");
+const { AccessPart, SyncWait, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = require("./engine-access");
 const markerPath = () => (typeof layoutModule.markerPath === "function" ? layoutModule.markerPath() : layoutModule.MARKER);
 // The store root is collaboration/ in store layout 2 and becomes Collaboration/ in TeamHub (a case-only rename after every
 // device runs Orbit Collab 0.1.0); a device may keep either spelling on disk while Git has the other. Store rules compare
@@ -50,9 +50,10 @@ const IDLE_FETCH_MS = 60000, FULL_CHECK_MS = 120000, PAUSE_POLL_MS = 60000;
 // The fetch interval grows while nothing happens (no pulled commit, no commit of this device, no vault event, the person
 // not coming back): [quiet for less than, factor]. Any activity brings it back to fetchMs at once.
 const QUIET_STEPS = [[2 * 60000, 1], [10 * 60000, 2], [30 * 60000, 3], [Infinity, 6]], MAX_ACTIVE_FETCH_MS = 60000, MAX_IDLE_FETCH_MS = 300000;
+// A pull that waits (for a pause in typing, or for an input method to finish) is tried again this much later; for an input
+// method it waits at most COMPOSE_WAIT_MS in a row (composeWait).
+const WAIT_RETRY = 3000, COMPOSE_WAIT_MS = 10000;
 // Phases slower than this are recorded on their own in the diagnostics; faster ones only count in the summary.
-// A pull that waits for a pause in typing is tried again this much later.
-const WAIT_RETRY = 3000;
 const SLOW = { fetch: 5000, push: 5000, merge: 2000, commit: 2000, integrate: 3000, protect: 1000, access: 1000, private: 2000, cycle: 15000 };
 const SUMMARY_MS = 30 * 60000;
 // Reasons that always run a full status; MANUAL ones also commit waiting store-state changes at once.
@@ -216,6 +217,8 @@ class SyncEngine {
     // for the person and the ones the person confirmed.
     this.lastActivity = this.clock.now(); this.privateNames = new Set([pathKey(PRIVATE_FALLBACK)]);
     this.heldDeletions = new Set(); this.deleteGrant = new Set(); this.deleteCheck = null;
+    // Since when pulls have waited for an input method without a break (composeWait; 0: they do not wait).
+    this.composeSince = 0;
     // Diagnostics (orbit-collab-core/diagnostics.js logger, optional) and the counters of the periodic summary.
     this.log = this.settings.log || null; this.phase = ""; this.lastFailure = "";
     this.resetStats();
@@ -1138,6 +1141,13 @@ class SyncEngine {
     // Open editors of the notes this fast-forward rewrites are saved and remembered first (D1), and merged afterwards;
     // with them the new file of a held move whose source the pull changes, which takes that change (engine-access.js).
     const session = await this.openEditors(before, target, async () => { const paths = await list(); return [...paths, ...this.heldMoveTargets(new Set(paths))]; });
+    // An input method composing in an open note that this fast-forward rewrites: Git's write would land in the middle of
+    // a character being built. This cycle then does not pull, and nothing is written (composeWait).
+    const composing = this.composeWait(session);
+    if (composing) {
+      try { session.close?.(); } catch { /* The session only listened. */ }
+      throw new SyncWait("The team changed a note you are typing in: it syncs as soon as the input method has finished.", composing.join("\n"));
+    }
     // A note whose editor merge waits for a pause in typing and that this pull changes again is merged and committed
     // first (engine-access.js settleDeferredForPull: it throws to have cycleLocked commit, or to wait), never put aside.
     // Held changes (the edit rules) that the pull changes too: the pulled version goes into the index so that the
@@ -1179,10 +1189,11 @@ class SyncEngine {
   // Git's write of a pulled note and that report puts the old text back, and the next commit would undo the other
   // member's edit; a save that lands just before Git's write loses the typing instead. So the engine asks the plugin for
   // the open editors of the paths the fast-forward will change (hooks.editors(list) → null, or a session { paths,
-  // read(path) → { text, seen }, write(path, text), close() }; the hook waits a bounded time for an input composition to
-  // end and from then on records every text it sees saved; text is null for a note closed meanwhile), and settleEditors
-  // merges afterwards. `list` is called only when an editor is open, so a pull into a vault without open notes costs
-  // nothing. The editors are not saved first: unsaved typing stays in the editor and is merged afterwards.
+  // composing() → the paths an input method is composing in now, read(path) → { text, seen, base }, write(path, text,
+  // from), close() }; the hook waits for nothing and from then on records every text it sees saved; text is null for a
+  // note closed meanwhile), and settleEditors merges afterwards. `list` is called only when an editor is open, so a pull
+  // into a vault without open notes costs nothing. The editors are not saved first: unsaved typing stays in the editor
+  // and is merged afterwards.
   async openEditors(before, target, list = () => this.git.fields(["diff", "--name-only", "--no-renames", "-z", before, target])) {
     if (!this.hooks.editors) return null;
     try {
@@ -1190,6 +1201,24 @@ class SyncEngine {
       if (session?.paths?.length) return session;
       session?.close?.();
     } catch { /* Without a session the pull proceeds as it did before. */ }
+    return null;
+  }
+  // The notes of `session` that an input method is composing in, when the pull waits for them; null when it goes ahead.
+  // Git's write of such a note would land in the middle of a character being built (Obsidian reloads the note into the
+  // editor), which dev.5 prevented by waiting under the vault lock. Now nothing waits: the cycle ends in state "waiting"
+  // (SyncWait) after its commit step and tries again WAIT_RETRY later. A composition in a note this pull does not change
+  // holds nothing. The pull waits so for at most COMPOSE_WAIT_MS in a row and then goes ahead, as it did before: a
+  // composition that never ends (a flag left set, a candidate window left open) delays each pull by that much, never
+  // stops pulls. The next pull starts counting again.
+  composeWait(session) {
+    let paths = [];
+    try { paths = session?.composing?.() || []; } catch { paths = []; }
+    if (!paths.length) { this.composeSince = 0; return null; }
+    const now = this.clock.now();
+    if (!this.composeSince) this.composeSince = now;
+    if (now - this.composeSince < COMPOSE_WAIT_MS) return paths;
+    try { this.log?.info?.("sync.compose-wait-over", { waited: now - this.composeSince, notes: paths.length }); } catch { /* Diagnostics only. */ }
+    this.composeSince = 0;
     return null;
   }
   // After the fast-forward, per open note: base = the version Git replaced, theirs = the pulled version. The session's
@@ -1212,7 +1241,7 @@ class SyncEngine {
         if (held?.paths?.includes(path)) continue;
         try {
           // Git first: from reading the editor to writing it nothing waits for a process or the disk, so no keystroke
-          // comes in between unless an input method holds the write back.
+          // comes in between (a composition makes the write give up its try).
           const base = await this.blobAt(`${before}:${path}`), theirs = await this.blobAt("HEAD:" + path);
           // Deleted or moved by the pull: Obsidian closes or follows the editor.
           if (theirs === null) continue;

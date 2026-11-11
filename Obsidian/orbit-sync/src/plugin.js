@@ -31,9 +31,12 @@ const ACTIVE_MS = 2 * 60000;
 const quietRaw = (path, configDir) => path === ".git" || path.startsWith(".git/") || path.startsWith(`${configDir}/workspace`)
   || (path.startsWith(`${configDir}/plugins/`) && !/\/(?:main\.js|manifest\.json|styles\.css)$/.test(path));
 const DEFAULTS = { enabled: true, gitBinary: "", fetchSeconds: 10, letObsidianGit: false, obsidianGit: null, branch: "", upstream: "" };
-// A composition (an input method building a character) in an editor is waited for this long before a pull rewrites the
-// note or merged text is written into it; the section under the cursor is read again at most this often per note.
+// The section under the cursor is read again at most this often per note while the person types.
 const SECTION_MS = 500;
+// Whether an input method is composing in an editor view (CodeMirror's `composing`: a composition that has changed the
+// text at least once). Read without waiting: a pull waits for its next try instead (engine.js composeWait), and a merged
+// text is not written then (writeThroughEditor).
+const composingIn = view => { try { return view?.editor?.cm?.composing === true; } catch { return false; } };
 const bytesText = bytes => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`);
 const STATE = {
   idle: ["refresh-cw", "Sync starting"], syncing: ["refresh-cw", "Syncing…"], synced: ["check", "Synced {time}"], offline: ["wifi-off", "Offline"],
@@ -625,7 +628,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   // Git's check and Git's write is the only copy of what was typed once the editor reloads Git's version. The editors are
   // not saved here: text typed since the commit stays in the editor and is merged after the pull, while a save would make
   // Git refuse the fast-forward for every keystroke and turn steady typing into failed retries. Returns null without such
-  // an editor, else { paths, read, write, close } for settleEditors.
+  // an editor, else { paths, composing, read, write, close } for the engine's integrate and settleEditors.
   //
   // What the merge needs to know about each editor (Obsidian 1.14 and 1.15, TextFileView): a save sets lastSavedData to
   // the editor's text before it writes; taking in text from outside (loadFileInternal, after the file watcher reports a
@@ -639,8 +642,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const changing = new Set(await list()), open = new Map();
     for (const view of views) if (changing.has(view.file.path)) open.set(view.file.path, [...(open.get(view.file.path) || []), view]);
     if (!open.size) return null;
-    // No wait for an input method here: this runs under the vault lock. A write never lands in a composition
-    // (writeThroughEditor answers "changed", and the merge waits for the next commit step).
+    // No wait for an input method here: this runs under the vault lock. `composing()` names the notes an input method is
+    // composing in, and the engine then does not pull in this cycle (engine.js composeWait); a write never lands in a
+    // composition either (writeThroughEditor answers "changed", and the merge waits for the next commit step).
     // saves: per note, the texts Obsidian saved during the pull, in order. state: per view, the disk text it held when
     // the pull began (`start`), the last lastSavedData this session accounted for (`seen`) and its last reload from
     // outside (`reload`: how many saves came before it, and the disk text it took in).
@@ -673,6 +677,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const live = path => (open.get(path) || []).find(view => view.file?.path === path && view.editor && view.containerEl?.isConnected);
     return {
       paths: [...open.keys()],
+      // The notes of this session in an open view of which an input method is composing at this moment.
+      composing: () => [...open].filter(([path, items]) => items.some(view => view.file?.path === path && view.containerEl?.isConnected && composingIn(view))).map(([path]) => path),
       // { text, seen, base }: the editor's text (null for a note closed meanwhile: closing saved it, so every save counts),
       // the saves a reload from outside may have taken out of the editor (those before its last reload), and the
       // editor's baseline (the disk text it took in at that reload, else when the pull began): engine-access.js mergeOpen
@@ -721,9 +727,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   async writeThroughEditor(view, text, from = null, views = [view]) {
     // Compared as the engine reads the editor (engine-access.js lf): LF line breaks, no byte-order mark.
     const lf = value => String(value).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-    const composing = item => { try { return item.editor?.cm?.composing === true; } catch { return false; } };
     // From here to the change nothing awaits: no keystroke can come in between.
-    if (views.some(composing)) return "changed";
+    if (views.some(composingIn)) return "changed";
     const editing = typeof view.getMode !== "function" || view.getMode() === "source", editor = view.editor;
     const current = editing ? editor.getValue() : view.getViewData();
     if (from !== null && (lf(current) !== from || views.some(item => item !== view && lf(item.getViewData()) !== from))) return "changed";

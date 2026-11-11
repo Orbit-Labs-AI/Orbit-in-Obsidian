@@ -1465,6 +1465,63 @@ test("engine: a rule hold is never hidden behind a merge that waits for typing (
   } finally { s.cleanup(); }
 });
 
+test("engine: a pull that would rewrite a note while an input method composes in it waits a few seconds, at most about ten in a row; commits go on", async () => {
+  const s = scratch();
+  try {
+    const host = await typingCase(s), pane = host.open(TYPING, SAID), other = host.open("公开/随手记.md", "公开的笔记。\n");
+    pane.type("bob 打字。");
+    pane.editor.cm.composing = true;
+    s.write(s.bob, "公开/可移动.md", "要移动的笔记。bob 改。\n");
+    let now = Date.now();
+    const bob = engine(s.env, s.bob, { editors: host.editors() });
+    bob.clock.now = () => now;
+    // An input method composes in a note the pull rewrites: no pull in this cycle, nothing written into the note or its
+    // file, the editor session closed; the commit of another note goes on.
+    await bob.cycle("manual");
+    assert.equal(bob.status().state, "waiting");
+    assert.equal(bob.status().detail, TYPING);
+    assert.equal(s.read(s.bob, TYPING), SAID);
+    assert.equal(s.git(s.bob, "show", `HEAD:${TYPING}`), SAID, "not pulled");
+    assert.equal(pane.text, `${SAID}bob 打字。`);
+    assert.deepEqual(pane.log, []);
+    assert.equal(host.listeners(), 0);
+    assert.equal(Object.hasOwn(pane, "setViewData"), false);
+    assert.equal(s.git(s.bob, "status", "--porcelain", "--", "公开/可移动.md"), "", "the other note is committed");
+    // Three seconds later the composition goes on: still no pull.
+    now += 3000;
+    await bob.cycle("timer");
+    assert.equal(bob.status().state, "waiting");
+    assert.equal(s.read(s.bob, TYPING), SAID);
+    // The composition ends (one starts in a note the pull does not change, which holds nothing back): the next try pulls,
+    // merges the typing through the editor and pushes the other note's commit.
+    pane.editor.cm.composing = false; other.editor.cm.composing = true;
+    now += 3000;
+    await bob.cycle("timer");
+    assert.equal(bob.status().state, "synced");
+    assert.equal(pane.text, `${TYPED_T}bob 打字。`);
+    assert.equal(s.read(s.bob, TYPING), pane.text);
+    assert.equal(s.remoteText("公开/可移动.md"), "要移动的笔记。bob 改。\n");
+    // A composition that never ends: the pull waits about ten seconds, then goes ahead as before.
+    s.git(s.maint, "pull", "-q", "--ff-only", "origin", "collab");
+    s.write(s.maint, "公开/随手记.md", "公开的笔记。maint 改。\n");
+    s.git(s.maint, "commit", "-q", "-am", "maint again"); s.git(s.maint, "push", "-q", "origin", "collab");
+    now += 60000;
+    await bob.cycle("manual");
+    assert.equal(bob.status().state, "waiting");
+    assert.equal(s.read(s.bob, "公开/随手记.md"), "公开的笔记。\n");
+    now += 9000;
+    await bob.cycle("timer");
+    assert.equal(bob.status().state, "waiting", "within ten seconds");
+    assert.equal(s.read(s.bob, "公开/随手记.md"), "公开的笔记。\n");
+    now += 1000;
+    await bob.cycle("timer");
+    assert.equal(bob.status().state, "synced", "pulled after ten seconds");
+    assert.equal(s.read(s.bob, "公开/随手记.md"), "公开的笔记。maint 改。\n");
+    assert.equal(s.git(s.bob, "rev-parse", "HEAD").trim(), s.git(s.remote, "rev-parse", "collab").trim());
+    assert.equal(s.remoteText(TYPING), `${TYPED_T}bob 打字。`, "the merged typing went out too");
+  } finally { s.cleanup(); }
+});
+
 test("engine: a fetch or push that fails because the network is down is recorded at info, other failures at error", () => {
   const calls = [];
   const log = { info: (event, data, options) => calls.push(["info", event, data, options]), error: (event, error, data) => calls.push(["error", event, error, data]), warn() {} };
