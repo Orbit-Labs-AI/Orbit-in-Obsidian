@@ -34,6 +34,27 @@ function reviewState(frontmatter) {
   const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
   return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
 }
+// The member whose agent asked for a page's review: the owner of its review decision (`decision`, a clean journal
+// record, with the owner's own `ballot` when there is one). A reviewer who owns the decision asked for the review only
+// when the decision existed before their first verdict: a verdict on a page without a decision creates it together with
+// that ballot (review.js decisionFor), owned by the reviewer.
+function reviewRequester(info, decision, ballot) {
+  if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
+  const owner = decision.values.owner;
+  if (typeof owner !== "string" || !owner) return "";
+  if (!info.reviewers.includes(owner)) return owner;
+  const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
+  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
+}
+// Whom a page under review waits for, the suite's one rule (Board's 审阅 tab, Split View's 待审阅 list and Notify's review
+// to-dos all use it, so their counts agree): its reviewers while it is pending or revised; after a request for changes
+// its authors, or, when it names no member author (an agent page keeps `Author: []`), the member who asked for the
+// review, so that a request for changes is never nobody's. Nobody once it is approved.
+function waitsFor(info, actor, requester = "") {
+  if (!info || !actor) return false;
+  if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
+  return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
+}
 function bannerLine(state, reviewers, actor = "") {
   const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("、") : actor;
   return `${MARKER} · ${BANNERS[state](who)}`;
@@ -48,4 +69,4 @@ function withBanner(raw, line) {
   return `${raw.slice(0, start)}${lead || eol}${line}${eol}${eol}${rest}`;
 }
 
-module.exports = { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
+module.exports = { reviewState, reviewRequester, waitsFor, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };

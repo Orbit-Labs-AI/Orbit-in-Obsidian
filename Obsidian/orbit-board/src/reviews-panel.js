@@ -7,7 +7,7 @@
 // and its result appears on the card itself.
 const { setIcon } = require("obsidian");
 const { t } = require("../../orbit-collab-core/i18n");
-const { MOVES, VERDICTS } = require("../../orbit-collab-core/review-state");
+const { MOVES, VERDICTS, waitsFor } = require("../../orbit-collab-core/review-state");
 const { openTrajectory, reviewsApi, reviewSteps, performStep, stateChip, roundChip, doneText, stepLabel, REVIEW_STATES } = require("../../orbit-collab-core/trajectory");
 const { element, button, friendly, errorText, relativeTime, openMenu, selectionWithin, commentsApi, collator } = require("./ui");
 
@@ -26,8 +26,7 @@ const INTERACTIVE = "a, button, input, select, textarea, .orbit-person";
 
 // Waiting for the reader, like their reminders: pending or revised pages they review, requested changes on pages they wrote.
 function waitingFor(row, actor) {
-  if (!actor) return false;
-  return ["pending", "revised"].includes(row.state) ? row.reviewers.includes(actor) : row.state === "changes-requested" && row.authors.includes(actor);
+  return waitsFor(row, actor, row.requester || "");
 }
 // Why a card cannot move into a lane: the step does not exist from its state, or the reader may not take it.
 function refusal(row, to) {

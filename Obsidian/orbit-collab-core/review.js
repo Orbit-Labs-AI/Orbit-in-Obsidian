@@ -10,7 +10,7 @@ const { documentPolicy } = require("./document-metadata");
 const props = require("./properties");
 const { GitHistory, gitBinary } = require("./git-history");
 const { t } = require("./i18n");
-const { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS, OPTIONS, MARKER } = require("./review-state");
+const { reviewState, reviewRequester, waitsFor, bannerLine, withBanner, STATES, MOVES, VERDICTS, OPTIONS, MARKER } = require("./review-state");
 
 function titleOf(path) { return String(path).split("/").at(-1).replace(/\.md$/i, ""); }
 
@@ -32,7 +32,14 @@ class ReviewService {
     const actor = this.plugin.getActor();
     // A revision may be reported by the page's authors or by anyone the page lets edit (team-editable by default).
     const canReview = Boolean(actor) && info.reviewers.includes(actor), canRevise = Boolean(actor) && (info.authors.includes(actor) || canEdit(documentPolicy(frontmatter || {}, "team"), actor));
-    return { path: file.path, title: titleOf(file.path), ...info, updated: file.stat?.mtime || 0, canReview, canRevise,
+    // `requester` (who asked for the review) and `waiting` (it waits for the current member, review-state.js waitsFor):
+    // rows carry the answer, so every reader of api.reviews counts the same pages (0.1.0-dev.6).
+    let requester = "";
+    try {
+      const api = this.plugin.api, decision = info.decisionId ? api?.get("decision", info.decisionId) : null;
+      requester = reviewRequester(info, decision, decision ? api.get("ballot", `${decision.id}--${decision.values?.owner}`) : null);
+    } catch { requester = ""; /* A journal that is not ready names no requester. */ }
+    return { path: file.path, title: titleOf(file.path), ...info, updated: file.stat?.mtime || 0, canReview, canRevise, requester, waiting: waitsFor(info, actor, requester),
       next: MOVES[info.state].filter(to => VERDICTS.includes(to) ? canReview : canRevise) };
   }
   // Every agent page under review (or approved) in the scanned scope, newest change first.

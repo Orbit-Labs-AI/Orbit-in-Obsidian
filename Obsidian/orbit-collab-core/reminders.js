@@ -6,7 +6,7 @@ const { t } = require("./i18n");
 const clean = record => record && !Object.keys(record.conflicts || {}).length;
 const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const DAY = 86400000;
-const { reviewState, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = require("./review-state");
+const { reviewState, reviewRequester, waitsFor, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = require("./review-state");
 const { revealInNote, lineKey, blockKey } = require("./reveal");
 const { decisionState } = require("./core");
 const { dateText, ACCEPTANCE, documentLifecycle, boundDecision, deletedThread } = require("./notifications");
@@ -141,11 +141,7 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   // verdict on a page without one creates it together with that ballot (review.js decisionFor), owned by the reviewer.
   const requester = info => {
     const record = info.decisionId ? decisions.find(r => r.id === info.decisionId) : null;
-    if (!clean(record) || record.archived) return "";
-    const owner = record.values.owner;
-    if (!info.reviewers.includes(owner)) return owner;
-    const created = Date.parse(record.history?.[0]?.at || ""), voted = Date.parse(ballots.find(r => r.id === `${record.id}--${owner}`)?.history?.[0]?.at || "");
-    return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
+    return clean(record) ? reviewRequester(info, record, ballots.find(r => r.id === `${record.id}--${record.values.owner}`)) : "";
   };
   for (const { page, info } of reviews) {
     const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round };
@@ -154,7 +150,7 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     // changes is the reviewer's own step and does not.
     if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base, agent: true });
     else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base, agent: true });
-    else if (info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester(info) === actor))) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
+    else if (info.state === "changes-requested" && waitsFor(info, actor, requester(info))) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
   }
   return rows;
 }

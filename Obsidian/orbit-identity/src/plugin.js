@@ -1785,6 +1785,8 @@ class OrbitIdentityPlugin extends Plugin {
       identity = true;
     }
     if (old.remindersEnabled !== next.remindersEnabled) identity = true;
+    // The excluded folders decide which pages are under review: listeners of the review list ask again.
+    if (JSON.stringify(old.excludedFolders || []) !== JSON.stringify(next.excludedFolders || [])) this.app.workspace.trigger("orbit-reviews:changed");
     if (this.extension?.ready) this.workspaceService.schedule();
     // Text width team settings apply at once, after a save here or from Orbit Sync (onExternalSettingsChange).
     this.textWidth?.settingsChanged();

@@ -444,7 +444,10 @@ class WorkspaceService {
       if (!exists && this.scopeConfigured) throw new Error("Settings disappeared. Restore the reviewed scope.");
       const next = exists ? validateScope(JSON.parse(await this.app.vault.adapter.read(path))) : clone(DEFAULT_SCOPE);
       if (generation !== this.scopeLoad) return;
+      const moved = JSON.stringify(this.scope) !== JSON.stringify(next);
       this.scope = next; this.scopeConfigured = exists; this.scopeError = "";
+      // Which pages are under review follows the scope: listeners of the review list ask again (no path: all of it).
+      if (moved) this.app.workspace.trigger("orbit-reviews:changed");
     } catch (error) {
       if (generation !== this.scopeLoad) return;
       this.scopeError = `Shared scope is invalid: ${error.message}`; this.fail(new Error(this.scopeError)); throw new Error(this.scopeError);
