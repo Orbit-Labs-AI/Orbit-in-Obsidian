@@ -5,7 +5,9 @@ import { waitFor, layout } from '../ui.mjs';
 // data-action).
 const INBOX = '.workspace-leaf-content[data-type="orbit-notify-inbox"]';
 const S = {
-  inbox: $ => $.viewEl('orbit-notify-inbox'),
+  // The picture's region: the view from its header to a little below its last section (sections are as tall as their
+  // rows, so the rest of the sidebar is empty). The same in mentions.mjs and tasks.mjs.
+  inbox: { fn: `$ => { const view = $.viewEl('orbit-notify-inbox'), r = view.getBoundingClientRect(), last = $.all('section.orbit-ui-pane', view).filter(el => el.getBoundingClientRect().height > 0).pop(); return { x: r.x, y: r.y, width: r.width, height: Math.min(r.height - 34, last ? last.getBoundingClientRect().bottom - r.y + 14 : r.height) }; }`, describe: 'Orbit 通知 from its header to its last section' },
   todoTab: `${INBOX} button[data-tab="todo"]`,
   options: { fn: `$ => $.rect($.all('${INBOX} [data-pane="decisions"] .orbit-notify-row [data-action^="vote:"]'))`, describe: 'the option buttons of the vote to-do' },
   vote: { fn: `$ => $.q('${INBOX} [data-pane="decisions"] .orbit-notify-row')`, describe: 'the vote to-do' },
@@ -38,7 +40,7 @@ export default [
       { target: S.options, text: '投票直接点选项按钮，一下就投了。' },
       { target: S.review, text: 'Agent 写的页面等你审阅时，读完点“通过”或“需修改”。' },
     ],
-    // The sidebar's view from its left edge (the 6 pixels of padding would show a sliver of the note beside it).
-    clip: { target: S.inbox, extend: { left: -5, bottom: -34 } },
+    // From the sidebar's left edge: the margin would show a sliver of the note beside it.
+    clip: { target: S.inbox, extend: { left: -5 } },
   },
 ];

@@ -30,7 +30,8 @@ const S = {
   todoTask: { fn: `$ => $.q('.workspace-leaf-content[data-type="orbit-notify-inbox"] [data-pane="tasks"] .orbit-notify-row')`, describe: 'a task to-do' },
   complete: '.workspace-leaf-content[data-type="orbit-notify-inbox"] [data-pane="tasks"] .orbit-notify-row [data-action="complete"]',
   submit: '.workspace-leaf-content[data-type="orbit-notify-inbox"] [data-pane="tasks"] .orbit-notify-row [data-action="submit"]',
-  inbox: $ => $.viewEl('orbit-notify-inbox'),
+  // The picture's region: Orbit 通知 from its header to a little below its last section (as in notify.mjs).
+  inbox: { fn: `$ => { const view = $.viewEl('orbit-notify-inbox'), r = view.getBoundingClientRect(), last = $.all('section.orbit-ui-pane', view).filter(el => el.getBoundingClientRect().height > 0).pop(); return { x: r.x, y: r.y, width: r.width, height: Math.min(r.height - 34, last ? last.getBoundingClientRect().bottom - r.y + 14 : r.height) }; }`, describe: 'Orbit 通知 from its header to its last section' },
 };
 const PARENT = '1.4 版本提交审核', CHILD = '整理 1.4 的已知问题';
 
@@ -123,8 +124,8 @@ export default [
       { target: S.complete, text: '做完点“完成”。' },
       { target: S.submit, text: '需要别人验收时点“提交验收”，任务进入“待验收”。' },
     ],
-    // The sidebar's view from its left edge (the 6 pixels of padding would show a sliver of the note beside it).
-    clip: { target: S.inbox, extend: { left: -5, bottom: -34 } },
+    // From the sidebar's left edge: the margin would show a sliver of the note beside it.
+    clip: { target: S.inbox, extend: { left: -5 } },
   },
   {
     id: 'whiteboard-link', title: '在白板上拖出关系', device: 'bob1',
