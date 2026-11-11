@@ -5,7 +5,7 @@
 // Approve and Request changes. Each post asks once, "Post to GitHub as @login?". There is no merge button.
 // The small DOM helpers at the top are shared with the list (workspace-view.js).
 const { Notice } = require("obsidian");
-const { t, language } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-collab-core/i18n");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { renderBody } = require("./safe-html");
 
@@ -54,12 +54,20 @@ function person(plugin, parent, login) {
   try { const api = plugin.identity(); if (id && typeof api?.renderPerson === "function") return api.renderPerson(parent, id); } catch { /* Plain text below. */ }
   return node(parent, "span", "orbit-projects-login", `@${login}`);
 }
+// A time as the whole suite writes it (the kit's relativeTime): 刚刚, 5 分钟前, 2 小时前, 昨天 14:20, 11月9日; in English
+// Just now, 5m ago, 2h ago, Yesterday 14:20, Nov 9. (Intl's own words wrote 5分钟前, without the space.)
 function relativeTime(at, now = Date.now()) {
   const time = Date.parse(at || "");
-  if (!Number.isFinite(time)) return "";
-  const seconds = Math.round((time - now) / 1000), size = Math.abs(seconds);
-  const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]].find(([, value]) => size >= value) || ["second", 1];
-  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); } catch { return new Date(time).toLocaleString(); }
+  return Number.isFinite(time) ? kit.relativeTime(time, now) : "";
+}
+// A disclosure in the kit's look (details.orbit-ui-section: its chevron, the title, an optional muted note), not the
+// browser's plain ▶ and text.
+function disclosure(parent, className, title, note = "") {
+  const box = node(parent, "details", `orbit-ui-section ${className}`);
+  const head = node(box, "summary", "orbit-ui-section-header");
+  node(head, "span", "orbit-ui-section-title", title);
+  if (note) node(head, "span", "orbit-ui-meta", note);
+  return box;
 }
 // Row and header actions: Create a task, Copy link.
 function itemActions(parent, plugin, project, item) {
@@ -119,7 +127,7 @@ async function renderDetail(view, parent, project, number) {
   }
   if (pull) {
     if (checks.length) {
-      const section = node(body, "details", "orbit-projects-section"); node(section, "summary", "", t("Checks ({count})", { count: checks.length }));
+      const section = disclosure(body, "orbit-projects-section", t("Checks ({count})", { count: checks.length }));
       for (const run of checks) {
         const row = node(section, "div", "orbit-ui-meta");
         const done = run.status === "completed", good = ["success", "neutral", "skipped"].includes(run.conclusion);
@@ -128,10 +136,9 @@ async function renderDetail(view, parent, project, number) {
       }
     }
     if (files.length) {
-      const section = node(body, "details", "orbit-projects-section"); node(section, "summary", "", t("Files ({count})", { count: files.length }));
+      const section = disclosure(body, "orbit-projects-section", t("Files ({count})", { count: files.length }));
       for (const file of files) {
-        const entry = node(section, "details", "orbit-projects-file");
-        node(entry, "summary", "", `${file.filename} +${file.additions || 0} −${file.deletions || 0}`);
+        const entry = disclosure(section, "orbit-projects-file", file.filename, `+${file.additions || 0} −${file.deletions || 0}`);
         const lines = String(file.patch || "").split("\n");
         node(entry, "pre", "orbit-projects-diff", lines.slice(0, MAX_DIFF_LINES).join("\n"));
         if (lines.length > MAX_DIFF_LINES) node(entry, "p", "orbit-ui-meta", t("{count} more lines on GitHub.", { count: lines.length - MAX_DIFF_LINES }));

@@ -23,7 +23,7 @@
 .orbit-projects-html pre { white-space: pre; overflow-x: auto; }
 .orbit-projects-html input[type="checkbox"] { margin-inline-end: 6px; vertical-align: middle; }
 .orbit-projects-plain { white-space: pre-wrap; }
-.orbit-projects-section > summary, .orbit-projects-file > summary { cursor: pointer; color: var(--text-muted); font-size: var(--font-ui-small); }
+/* Checks, Files and each file are the kit's disclosures (details.orbit-ui-section); these rules only lay them out. */
 .orbit-projects-section { display: flex; flex-direction: column; gap: 6px; }
 .orbit-projects-file { margin-inline-start: 12px; }
 .orbit-projects-diff { max-height: 480px; margin: 6px 0; padding: 8px; overflow: auto; border-radius: var(--radius-s); background: var(--background-secondary); font-family: var(--font-monospace); font-size: var(--font-ui-smaller); white-space: pre; }

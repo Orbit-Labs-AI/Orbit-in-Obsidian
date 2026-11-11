@@ -260,11 +260,14 @@ class MemberCardModal extends IdentityModal {
   }
 
   // Earlier aliases keep resolving to this member, so old @-mentions still work; they are shown, not removable.
+  // The aliases' element is the section itself, so it keeps the section's spacing and divider below the alias field (as
+  // the first child of a wrapper it lost both: the kit draws a first section without them).
   renderAliases(member) {
     this.aliasesEl.empty();
     const aliases = [...new Set(member?.values.aliases || [])].filter(alias => alias !== member?.values.label);
+    this.aliasesEl.classList?.toggle("orbit-ui-modal-section", aliases.length > 0);
     if (!aliases.length) return;
-    const section = this.aliasesEl.createDiv({ cls: "orbit-ui-modal-section" });
+    const section = this.aliasesEl;
     section.createEl("h3", { cls: "orbit-ui-modal-section-title", text: t("Historical aliases") });
     const chips = section.createDiv({ cls: "orbit-identity-chips" });
     for (const alias of aliases) chip(chips, alias, "gray");

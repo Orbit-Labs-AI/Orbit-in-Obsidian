@@ -436,9 +436,17 @@ export default {
         await zoom(ctx, host, 'projects-controls', `${VIEW} .orbit-projects-header, ${VIEW} .orbit-projects-controls`);
         await zoom(ctx, host, 'projects-header', `${VIEW} .orbit-projects-header`);
         await sweep('projects view', VIEW);
+        // The relative times the view prints (its 更新 line and each row's), later also the item's.
+        const times = view => [...document.querySelectorAll(`${view} *`)].filter(node => !node.children.length && /前|更新|创建|刚刚|昨天/.test(node.textContent)).map(node => node.textContent.trim());
+        hooks.times = await host.eval(times, VIEW);
         await size(host, 600); await shots(ctx, host, 'projects-600'); await size(host, 1200);
         if (await click(host, `${VIEW} .orbit-projects-row .orbit-ui-list-title`)) {
           await waitFor(host, `${VIEW} .orbit-projects-detail-header`); await sleep(600);
+          hooks.times.push(...await host.eval(times, VIEW));
+          hooks.disclosures = await host.eval(view => [...document.querySelectorAll(`${view} .orbit-projects-detail details`)]
+            .map(node => node.classList.contains('orbit-ui-section') && Boolean(node.querySelector(':scope > summary.orbit-ui-section-header > .orbit-ui-section-title'))), VIEW);
+          await host.eval(view => { for (const node of document.querySelectorAll(`${view} .orbit-projects-detail details.orbit-projects-section`)) node.open = true; return true; }, VIEW);
+          await sleep(200);
           await shots(ctx, host, 'projects-item'); await sweep('projects item', VIEW);
           await click(host, `${VIEW} [data-action="back"]`); await sleep(300);
         }
@@ -605,14 +613,35 @@ export default {
       };
       const identity = 'orbit-identity';
       await dialog('identity-overview', id => window.app.plugins.plugins[id].openOverview(), identity);
-      await dialog('member-card', id => window.app.plugins.plugins[id].openMemberCard(), identity);
+      if (await dialog('member-card', id => window.app.plugins.plugins[id].openMemberCard(), identity)) {
+        // maint has no earlier alias, so the section 历史别名 is drawn once with a stand-in one (nothing is written); its
+        // heading must keep the section's spacing and divider below the alias field's hint.
+        hooks.aliases = await host.eval(() => {
+          const modal = [...(window.app.plugins.plugins['orbit-identity'].dialogs || [])].find(item => typeof item.renderAliases === 'function');
+          if (!modal) return null;
+          modal.renderAliases({ values: { label: 'maint', aliases: ['maint', '旧名字'] } });
+          const help = [...modal.contentEl.querySelectorAll('.orbit-identity-field .orbit-ui-field-help')].at(-1), title = modal.aliasesEl.querySelector('.orbit-ui-modal-section-title');
+          if (!help || !title) return { help: Boolean(help), title: Boolean(title) };
+          const style = getComputedStyle(title.closest('.orbit-ui-modal-section'));
+          return { gap: Math.round(title.getBoundingClientRect().top - help.getBoundingClientRect().bottom), divider: style.borderTopStyle !== 'none' && parseFloat(style.borderTopWidth) > 0 };
+        });
+        await sleep(200); await shots(ctx, host, 'member-card-aliases');
+      }
       if (await dialog('new-note', id => window.app.plugins.plugins[id].openNewNote(), identity)) hooks.newNote = await host.eval(() => [...document.querySelectorAll('.modal-container [data-field]')].map(node => node.dataset.field));
       await dialog('member-profile', id => window.app.plugins.plugins[id].openMemberProfile('maint'), identity);
       if (await dialog('document-policy', path => window.app.plugins.plugins['orbit-identity'].openDocumentPolicy(window.app.vault.getAbstractFileByPath(path)), THREAD_NOTE, '.modal-container .orbit-identity-priority')) {
         hooks.policy = await host.eval(() => [...document.querySelectorAll('.modal-container [data-field]')].map(node => node.dataset.field));
       }
       if (await dialog('owners-dialog', path => window.app.plugins.plugins['orbit-identity'].access.openDialog(path), `${FOLDER}/`, '.modal-container .orbit-access-dialog [data-tab]')) {
-        hooks.owners = await host.eval(() => ({ tabs: [...document.querySelectorAll('.modal-container [data-tab]')].map(node => node.dataset.tab), fields: [...document.querySelectorAll('.modal-container [data-field]')].map(node => node.dataset.field) }));
+        hooks.owners = await host.eval(() => {
+          const modal = document.querySelector('.modal-container .orbit-access-dialog'), tabs = modal.querySelector('.orbit-ui-segmented[data-group="tab"]'), page = tabs?.nextElementSibling;
+          return { tabs: [...document.querySelectorAll('.modal-container [data-tab]')].map(node => node.dataset.tab), fields: [...document.querySelectorAll('.modal-container [data-field]')].map(node => node.dataset.field),
+            // The tabs sit on the divider of the page below with the kit's section gap, and the page has one notice.
+            gap: tabs && page ? Math.round(page.getBoundingClientRect().top - tabs.getBoundingClientRect().bottom) : null, sectionGap: page ? parseFloat(getComputedStyle(page).marginTop) : null,
+            notices: page ? [...page.querySelectorAll(':scope > div.orbit-ui-meta')].map(node => node.textContent.trim()) : [],
+            enforce: Boolean(window.app.plugins.plugins['orbit-identity'].access?.state?.enforce),
+            honest: Boolean(modal.querySelector('.orbit-access-honest')), choose: Boolean(modal.querySelector('button[data-action="choose-owners"] svg')) };
+        });
         await click(host, '.modal-container [data-tab="history"]');
         await sleep(1200);
         await shots(ctx, host, 'owners-history'); await sweep('owners history', '.modal-container .modal');
@@ -721,6 +750,18 @@ export default {
       ctx.check('New note and the document dialog name their fields with data-field', ['title', 'folder', 'authors'].every(name => hooks.newNote?.includes(name)) && ['priority', 'permission', 'editors'].every(name => hooks.policy?.includes(name)), { newNote: hooks.newNote, policy: hooks.policy });
       ctx.check('the owners dialog has data-tab on its two tabs, which switch, and data-field on its lines',
         hooks.owners?.tabs?.join() === 'rules,history' && hooks.owners.history === 'true' && ['owners', 'editors', 'duty'].every(name => hooks.owners.fields.includes(name)), hooks.owners);
+      // Fixes after the guide shots.
+      ctx.check('the owners dialog\'s tabs sit on the divider of the page below with the kit\'s section gap (no extra 30 px)',
+        typeof hooks.owners?.gap === 'number' && Math.abs(hooks.owners.gap - hooks.owners.sectionGap) <= 1, { gap: hooks.owners?.gap, sectionGap: hooks.owners?.sectionGap });
+      const notice = hooks.owners?.notices?.[0] || '';
+      ctx.check('the owners dialog shows one notice (shown only, and what would hold once enforced; or what holds) and keeps its confidentiality line',
+        hooks.owners?.notices?.length === 1 && (hooks.owners.enforce ? /已启用/.test(notice) && !/只显示/.test(notice) : /只显示/.test(notice) && /团队启用后/.test(notice)) && hooks.owners.honest === true,
+        { notices: hooks.owners?.notices, enforce: hooks.owners?.enforce, honest: hooks.owners?.honest });
+      ctx.check('the rule editor\'s 选择 is a button with its icon, not a word beside 无', hooks.owners?.choose === true, hooks.owners?.choose);
+      ctx.check('the member card\'s 历史别名 keeps the section spacing and divider below the alias field', hooks.aliases?.divider === true && hooks.aliases.gap >= 24, hooks.aliases);
+      ctx.check('Orbit Projects writes its relative times as the suite does (2 分钟前, not 2分钟前)',
+        (hooks.times || []).length >= 2 && hooks.times.every(text => !/\d(秒|分钟|小时|天|周|个月|年)/.test(text)), hooks.times);
+      ctx.check('an item\'s Checks, Files and each file are the kit\'s disclosures, not the browser\'s plain ▶', (hooks.disclosures || []).length >= 2 && hooks.disclosures.every(Boolean), hooks.disclosures);
       ctx.check('the owners bar\'s 申请编辑 and 负责人与权限 carry data-action', hooks.bar?.ask === true && hooks.bar.permissions === true, hooks.bar);
       ctx.check('the getting started guide has data-step on its steps and data-action on its buttons, and its closing button reads 关闭指南',
         (hooks.guide?.steps || []).includes('identity') && (hooks.guide.actions || []).includes('close') && hooks.guide.actions.includes('identity') && hooks.guide.close === '关闭指南', hooks.guide);

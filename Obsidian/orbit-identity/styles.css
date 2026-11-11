@@ -1365,7 +1365,9 @@ body button.orbit-ui-sentinel-more:focus-visible { outline: none; box-shadow: va
 .orbit-access-bar-icon svg { width: 14px; height: 14px; }
 .orbit-access-bar-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .orbit-access-bar-note { color: var(--text-faint); }
-.orbit-access-dialog .orbit-ui-segmented[data-group="tab"] { margin: 8px 0 12px; }
+/* The dialog's tabs are a block of their own (an inline control would add the line's descent below it), so only the
+   kit's section gap separates them from the divider of the page below. */
+.orbit-access-dialog .orbit-ui-segmented[data-group="tab"] { display: flex; width: fit-content; margin: 8px 0 0; }
 .orbit-access-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 30px; }
 .orbit-access-line > .orbit-ui-field-label { flex: 0 0 5em; }
 .orbit-access-value { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }

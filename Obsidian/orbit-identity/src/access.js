@@ -2,8 +2,9 @@
 // Identity's side of folder owners and edit permissions (orbit-collab-core/access.js holds the rules): it loads
 // <Tools>/obsidian/access.json and protection.json, serves `api.access` and the access.* requests, shows the bar on notes
 // the member may not edit (read-only while the team enforces the rules), the dialog 负责人与权限 with its history, the
-// live block ```orbit-access``` and, on a maintainer's device, follows renames of ruled paths. Nothing here changes what
-// Orbit Sync commits, and nothing is hidden: a guard in the interface, not confidentiality.
+// live block ```orbit-access``` and, on a maintainer's device, follows renames of ruled paths. This is the guard in the
+// interface; from 0.1.0-dev.6 Orbit Sync applies the same rules when it commits (orbit-sync/src/access-guard.js).
+// Nothing is hidden: the rules are not confidentiality.
 const { Modal, Notice, TFile, TFolder, setIcon } = require("obsidian");
 const access = require("../../orbit-collab-core/access");
 const vaultPaths = require("../../orbit-collab-core/vault-paths");
@@ -399,9 +400,12 @@ class AccessModal extends Modal {
     line(t("Owners"), found.owners, found.sources.owners.filter(key => lower(key) !== lower(this.key)).join("、"), "owners");
     line(t("Editors"), found.editors === null ? t("Every member") : found.editors.includes("*") ? t("Every member") : found.editors.length ? found.editors : t("Owners only"), found.sources.editors && lower(found.sources.editors) !== lower(this.key) ? found.sources.editors : "", "editors");
     line(t("Duty"), found.duty || "—", found.sources.duty && lower(found.sources.duty) !== lower(this.key) ? found.sources.duty : "", "duty");
+    // One notice. While the team does not enforce the rules they are only shown, and it says what would hold for this
+    // member here once the team does; while the team does, what holds.
     const verdict = host.can("edit", this.folder ? `${this.key}x.md` : this.key);
-    section.createDiv({ cls: "orbit-ui-meta", text: verdict.ok ? t("You may edit here.") : verdict.enforced ? t("You cannot edit here.") : t("You could not edit here once the team enforces the rules; for now it is a notice.") });
-    section.createDiv({ cls: "orbit-ui-meta", text: host.state.enforce ? t("The team enforces these rules.") : t("The rules are shown, not enforced.") });
+    section.createDiv({ cls: "orbit-ui-meta orbit-access-verdict", attr: { "data-field": "verdict" }, text: host.state.enforce
+      ? t(verdict.ok ? "The team enforces these rules: you may edit here." : "The team enforces these rules: you cannot edit here.")
+      : t(verdict.ok ? "These rules are only shown for now; once the team enforces them, you may still edit here." : "These rules are only shown for now; once the team enforces them, you cannot edit here.") });
     // A note's own policy: the existing people controls edit it.
     if (!this.folder) {
       const doc = host.docOf(this.key);
@@ -426,7 +430,8 @@ class AccessModal extends Modal {
     const people = (parent, list) => { parent.empty(); if (!list.length) parent.createSpan({ cls: "orbit-ui-meta", text: t("Nobody") }); for (const login of list) { const tag = parent.createSpan({ cls: "orbit-identity-person" }); renderPerson(tag, login, { label: label(login), members }); tag.createSpan({ text: label(login) }); } };
     const ownersRow = box.createDiv({ cls: "orbit-access-line", attr: { "data-field": "rule-owners" } }); ownersRow.createSpan({ cls: "orbit-ui-field-label", text: t("Owners") });
     const ownersEl = ownersRow.createSpan({ cls: "orbit-access-value" }); people(ownersEl, draft.owners);
-    button(ownersRow, t("Choose"), () => pickMembers(this.app, draft.owners, selected => { draft.owners = [...selected]; people(ownersEl, draft.owners); }), { quiet: true, hook: "choose-owners" });
+    // With its icon, as Choose members in a document's dialog: a quiet label alone beside 无 read as plain text.
+    button(ownersRow, t("Choose"), () => pickMembers(this.app, draft.owners, selected => { draft.owners = [...selected]; people(ownersEl, draft.owners); }), { quiet: true, small: true, icon: "user-plus", hook: "choose-owners" });
     const editorsRow = box.createDiv({ cls: "orbit-access-line", attr: { "data-field": "rule-editors" } }); editorsRow.createSpan({ cls: "orbit-ui-field-label", text: t("Editors") });
     const editorsEl = box.createDiv({ cls: "orbit-access-value" });
     const mode = () => draft.editors === undefined ? "inherit" : draft.editors.includes("*") ? "all" : draft.editors.length ? "people" : "owners";
@@ -471,7 +476,8 @@ class AccessModal extends Modal {
         const item = title.createSpan({ cls: "orbit-ui-list-meta orbit-access-note" });
         item.createSpan({ text: `${note.path.split("/").at(-1).replace(/\.md$/i, "")} +${note.added} −${note.removed} ` });
         const look = item.createEl("a", { text: t("View changes"), attr: { href: "#" } });
-        look.addEventListener("click", event => { event.preventDefault(); void openChanges(this.app, note.path, { change: { path: note.path, base: note.base, head: note.head, editor: session.login, at: new Date(session.end).toISOString() } }).catch(error => this.plugin.notifyError(error)); });
+        // The changes open in a tab (0.1.0-dev.6), which a dialog would cover: the dialog closes first.
+        look.addEventListener("click", event => { event.preventDefault(); this.close(); void openChanges(this.app, note.path, { change: { path: note.path, base: note.base, head: note.head, editor: session.login, at: new Date(session.end).toISOString() } }).catch(error => this.plugin.notifyError(error)); });
       }
     };
     const end = sentinel(list, { root: this.modalEl, label: () => t("Show more"), more: async () => {
