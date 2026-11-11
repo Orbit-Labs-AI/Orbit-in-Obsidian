@@ -64,12 +64,21 @@ function attempt(call) {
   try { return call(); } catch (_) { return null; }
 }
 
-// Orbit Projects' shape { repo, number, kind, title, state, draft, updated } as this provider's data.
+// Orbit Projects' cards: { repo, number, kind: issue | pull, title, state, draft, updated } for an issue or a pull request
+// (also a pull request's sub-page), { repo, kind: 'repo', title, text, stars, language } for a repository and
+// { repo, kind: 'commit', sha, title, author, updated } for a commit: the fields fromApi() gives each kind.
 function fromProjects(hit, t) {
+  const repo = cleanText(hit.repo || `${t.owner}/${t.repo}`, 140);
+  if (hit.kind === 'repo') {
+    return { v: DATA, kind: 'repo', repo, title: cleanText(hit.title || repo, 200), text: cleanText(hit.text, 400), stars: Number(hit.stars) || 0, language: cleanText(hit.language, 40) };
+  }
+  if (hit.kind === 'commit') {
+    return { v: DATA, kind: 'commit', repo, sha: String(hit.sha || t.sha).slice(0, 40), title: cleanText(hit.title, 200), author: cleanText(hit.author, 60), updated: String(hit.updated || '') };
+  }
   const kind = /pull|pr/i.test(String(hit.kind)) ? 'pr' : t.kind;
   const state = hit.draft && hit.state === 'open' ? 'draft' : String(hit.state || '').toLowerCase();
   return {
-    v: DATA, kind, repo: cleanText(hit.repo || `${t.owner}/${t.repo}`, 140), number: Number(hit.number) || t.number || null,
+    v: DATA, kind, repo, number: Number(hit.number) || t.number || null,
     title: cleanText(hit.title, 200), state, updated: String(hit.updated || ''),
   };
 }
