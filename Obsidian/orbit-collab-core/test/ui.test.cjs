@@ -16,17 +16,33 @@ class Node {
     this.classList = {
       contains: name => this.className.split(/\s+/).includes(name),
       add: (...names) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...names])].join(" "); },
-      remove: name => { this.className = this.className.split(/\s+/).filter(value => value !== name).join(" "); },
+      remove: (...names) => { this.className = this.className.split(/\s+/).filter(value => !names.includes(value)).join(" "); },
       toggle: (name, enabled) => (enabled ?? !this.classList.contains(name)) ? this.classList.add(name) : this.classList.remove(name),
+      replace: (from, to) => { if (this.classList.contains(from)) { this.classList.remove(from); this.classList.add(to); } },
     };
   }
   appendChild(node) { node.remove(); node.parentNode = this; this.children.push(node); return node; }
+  // What the Orbit UI kit (ui-kit.js) needs from an element beyond the basics.
+  insertBefore(node, before) { if (!before) return this.appendChild(node); node.remove(); node.parentNode = this; this.children.splice(this.children.indexOf(before), 0, node); return node; }
+  prepend(node) { return this.insertBefore(node, this.children[0] || null); }
+  before(node) { return this.parentNode.insertBefore(node, this); }
+  get nextSibling() { const siblings = this.parentNode?.children || []; return siblings[siblings.indexOf(this) + 1] || null; }
+  get firstChild() { return this.children[0] || null; }
+  get lastElementChild() { return this.children.at(-1) || null; }
+  get childElementCount() { return this.children.length; }
+  get isConnected() { let node = this; while (node.parentNode) node = node.parentNode; return node === this.ownerDocument.body; }
+  getClientRects() { return this.hidden ? [] : [{}]; }
+  getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
+  closest(selector) { let node = this; while (node && node.tagName) { if (node.matches(selector)) return node; node = node.parentNode; } return null; }
+  matches(selector) { return selector.split(",").some(raw => { const [tag, ...classes] = raw.trim().split("."); return (!tag || this.tagName === tag.toUpperCase()) && classes.every(name => this.classList.contains(name)); }); }
+  removeEventListener() {}
   remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this); this.parentNode = null; }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
   getAttribute(key) { return this.attributes[key] ?? null; }
-  replaceChildren() {
+  replaceChildren(...nodes) {
     if (this.ownerDocument.activeElement !== this && this.contains(this.ownerDocument.activeElement)) this.ownerDocument.activeElement = this.ownerDocument.body;
     for (const child of this.children) child.parentNode = null; this.children = []; this._text = "";
+    for (const node of nodes) this.appendChild(node);
   }
   set disabled(value) { this._disabled = value; if (value && this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body; }
   get disabled() { return this._disabled; }
@@ -44,19 +60,15 @@ class Node {
   focus() { this.ownerDocument.activeElement = this; }
   contains(node) { return node === this || this.children.some(child => child.contains(node)); }
   querySelectorAll(selector) {
-    const matches = node => selector.split(",").some(raw => {
-      const part = raw.trim();
-      if (part.startsWith(".")) return node.classList.contains(part.slice(1));
-      if (part === "[data-focus-key]") return node.dataset.focusKey !== undefined;
-      return node.tagName === part.toUpperCase();
-    });
+    const matches = node => selector === "[data-focus-key]" ? node.dataset.focusKey !== undefined : node.matches(selector);
     return this.children.flatMap(child => [...(matches(child) ? [child] : []), ...child.querySelectorAll(selector)]);
   }
 }
 function documentFixture() {
-  const document = { activeElement: null, addEventListener() {} };
-  document.createElement = tag => new Node(tag, document);
+  const document = { activeElement: null, addEventListener() {}, removeEventListener() {} };
+  document.createElement = tag => new Node(tag, document); document.createElementNS = (namespace, tag) => new Node(tag, document);
   document.body = document.createElement("body"); document.activeElement = document.body;
+  document.defaultView = { innerWidth: 1200, innerHeight: 800, addEventListener() {}, removeEventListener() {}, setTimeout, clearTimeout, requestAnimationFrame: callback => setImmediate(callback) };
   return document;
 }
 class Component {
@@ -113,15 +125,12 @@ async function boardFixture() {
   return { view, snapshot };
 }
 
-test("Board combines tabs/search and member/progress/filters without inferring members from task text", async () => {
+test("Board header: tabs, search and display in row 1, members, filters and progress in row 2, without inferring members from task text", async () => {
   const { view, snapshot } = await boardFixture();
-  const section = view.contentEl.querySelectorAll(".orbit-board-sectionbar")[0];
-  const quickbar = view.contentEl.querySelectorAll(".orbit-board-quickbar")[0];
-  assert.equal(view.search.parentNode.parentNode, section);
-  assert.equal(view.tabs.get("tasks").parentNode.parentNode, section);
-  assert.equal(view.memberBar.parentNode, quickbar);
-  assert.equal(view.progress.parentNode, quickbar);
-  assert.equal(view.viewPanel.hidden, true);
+  const bar = view.contentEl.querySelectorAll(".orbit-board-bar")[0], sub = view.contentEl.querySelectorAll(".orbit-board-sub")[0];
+  assert.ok(bar.contains(view.search)); assert.ok(bar.contains(view.tabs.get("tasks")));
+  assert.ok(sub.contains(view.memberBar)); assert.ok(sub.contains(view.progress));
+  assert.equal(view.contentEl.ownerDocument.body.querySelectorAll(".orbit-ui-popover").length, 0);
   assert.deepEqual(Board.test.memberEntries(snapshot).map(([id]) => id), ["alice", "bob"]);
   assert.deepEqual(view.memberBar.querySelectorAll(".orbit-person").map(node => node.dataset.login), ["alice", "bob"]);
   assert.equal(view.board.querySelectorAll(".orbit-person").some(node => ["package-name", "2026"].includes(node.dataset.login)), false);
@@ -135,25 +144,26 @@ test("Unregistered references remain visible in assignee grouping without becomi
   const { view, snapshot } = await boardFixture(); const before = JSON.stringify(snapshot.tasks);
   // All members: the Tasks tab starts on "Related to me".
   view.state.groupBy = "assignee"; view.state.filters.assignee = ""; view.renderData();
-  assert.deepEqual([...new Set(view.board.querySelectorAll(".orbit-board-card").map(node => node.dataset.taskId))].sort(), snapshot.tasks.map(record => record.id).sort());
+  assert.deepEqual([...new Set(view.board.querySelectorAll(".orbit-board-task-row").map(node => node.dataset.taskId))].sort(), snapshot.tasks.map(record => record.id).sort());
   assert.equal(view.groupEntries(snapshot, true).some(([id]) => id === "@unregistered"), true);
   assert.equal(view.groupEntries(snapshot).some(([id]) => id === "@unregistered"), false);
-  const other = view.board.querySelectorAll(".orbit-board-group").find(node => node.dataset.group === "@unregistered");
-  assert.equal(other.children[0].querySelectorAll("button")[0].hidden, true);
+  // The Other assignments group takes no new task (no + in its header).
+  const other = view.board.querySelectorAll(".orbit-ui-group").find(node => node.dataset.group === "@unregistered");
+  assert.equal(other.querySelectorAll(".orbit-ui-group-actions").length, 0);
   await assert.rejects(view.move("source-only", "@unregistered", null, ["revision"]), /display group/);
   assert.equal(JSON.stringify(snapshot.tasks), before);
 });
 
-test("Task completion restores keyboard focus after the busy checkbox blurs and is replaced", async () => {
-  const { view } = await boardFixture();
-  const check = view.board.querySelectorAll("input").find(node => node.dataset.focusKey === "registered-toggle");
-  check.focus(); check.checked = true; check.emit("change");
-  assert.equal(view.contentEl.ownerDocument.activeElement, view.contentEl.ownerDocument.body);
-  await new Promise(resolve => setImmediate(resolve));
+test("A status changed in place keeps keyboard focus on the task's status control after the list is drawn again", async () => {
+  const { view, snapshot } = await boardFixture();
+  const control = view.board.querySelectorAll("button").find(node => node.dataset.focusKey === "registered-status");
+  control.focus();
+  view.editTask(snapshot.tasks.find(task => task.id === "registered"), { status: "done" }, control, "Change status");
+  await view.editQueue;
   const focused = view.contentEl.ownerDocument.activeElement;
-  assert.notEqual(focused, check);
-  assert.equal(focused.dataset.focusKey, "registered-toggle");
-  assert.equal(focused.checked, true);
+  assert.equal(focused.dataset.focusKey, "registered-status");
+  assert.equal(snapshot.tasks.find(task => task.id === "registered").values.status, "done");
+  assert.equal(focused.closest(".orbit-ui-group").dataset.key, "done");
 });
 
 test("Duplicate task titles get human-readable context and stable disambiguation, never UUID labels", () => {

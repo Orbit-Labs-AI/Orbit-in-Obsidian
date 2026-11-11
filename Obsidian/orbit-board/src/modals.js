@@ -1,38 +1,32 @@
 "use strict";
 
 // BoardModal base class (the shared kit dialog skeleton) and the small Board dialogs: saved view and scan scope.
-const { Modal, Component, setIcon } = require("obsidian");
+const { Modal, Component } = require("obsidian");
+const kit = require("../../orbit-collab-core/ui-kit");
 const { t } = require("../../orbit-collab-core/i18n");
 const { newId } = require("./core");
 const { place } = require("../../orbit-collab-core/store-layout");
 const { element, input, conflicted, copy, changedFields, assertUnchanged, errorText } = require("./ui");
 
-// Kit text button with an optional lucide icon; mods: primary, quiet, danger, small.
+// The kit's button (orbit-collab-core/ui-kit.js) with a translated label; `mods` are its variants (primary, soft, quiet,
+// danger, link) and size (small, large), and flush hangs a quiet button's padding at the start of a line.
+const VARIANTS = ["primary", "soft", "quiet", "danger", "link"];
 function kitButton(parent, label, onClick, { icon = "", mods = [], title = "" } = {}) {
-  const node = element(parent, "button", ["orbit-ui-btn", ...mods.map(mod => `mod-${mod}`)].join(" "));
-  node.type = "button";
-  if (icon) setIcon?.(element(node, "span", "orbit-board-glyph"), icon);
-  if (label) element(node, "span", "orbit-board-button-label", label);
-  if (title) node.title = t(title);
-  if (onClick) node.addEventListener("click", onClick);
+  const node = kit.button(parent, { label: label ? t(label) : "", icon: icon || undefined, variant: mods.filter(mod => VARIANTS.includes(mod)).join(" "),
+    size: mods.includes("small") ? "small" : mods.includes("large") ? "large" : undefined, onClick: onClick || undefined, tooltip: title ? t(title) : undefined });
+  if (mods.includes("flush")) node.classList.add("mod-flush");
   return node;
 }
 
 // Kit form field: a muted label above the control that `build` appends, then optional help.
-function kitField(parent, label, build, { wide = false, help = "", className = "" } = {}) {
+function kitField(parent, label, build, { wide = false, help = "", className = "", field = "" } = {}) {
   const wrap = element(parent, "label", `orbit-ui-field${wide ? " is-wide" : ""}${className ? ` ${className}` : ""}`);
+  // `field` names the field for scripts and the members' guide (data-field), whatever the interface language.
+  if (field) wrap.dataset.field = field;
   element(wrap, "span", "orbit-ui-field-label", label);
   const control = build(wrap);
   if (help) element(wrap, "span", "orbit-ui-field-help", help);
   return control;
-}
-
-// Highlighter pill; text is a translation key unless `raw` is set (user content is never translated).
-function chip(parent, text, tone = "gray", raw = false) {
-  const node = element(parent, "span", "orbit-ui-chip");
-  node.textContent = raw ? String(text) : t(text);
-  node.dataset.tone = tone;
-  return node;
 }
 
 let dialogSerial = 0;
@@ -140,7 +134,7 @@ class SaveViewModal extends BoardModal {
     this.mount("Save a shared view", "narrow");
     element(this.hero, "p", "orbit-board-dialog-lead", "Saves the current filters, grouping and sort for the whole team; @me means each reader.");
     const form = element(this.contentEl, "form", "orbit-board-dialog-form");
-    this.name = kitField(form, "View name", wrap => input(wrap, "text", this.previous?.values.name || ""));
+    this.name = kitField(form, "View name", wrap => input(wrap, "text", this.previous?.values.name || ""), { field: "name" });
     this.name.required = true;
     this.name.placeholder = t("For example: Open tasks this week");
     const own = this.previous && this.previous.values.owner === this.plugin.snapshot().actor && !conflicted(this.previous);
@@ -205,17 +199,17 @@ class ScopeModal extends BoardModal {
     this.banner = this.statusLine();
     if (!service) { this.setStatus(this.banner, "Update and enable Orbit Identity first.", "error"); return; }
     const form = element(this.contentEl, "form", "orbit-board-dialog-form");
-    const area = (label, help, value, rows, placeholder) => kitField(form, label, wrap => {
+    const area = (label, help, value, rows, placeholder, field) => kitField(form, label, wrap => {
       const node = element(wrap, "textarea", "orbit-board-folder-list");
       node.rows = rows; node.value = value.join("\n"); node.spellcheck = false;
       node.placeholder = t(placeholder);
       return node;
-    }, { help });
+    }, { help, field });
     // The empty folder ("") is the whole vault; it shows as an empty list, and an empty list saves as the whole vault.
     const whole = service.scope.watchedFolders.includes("");
     const watched = area("Include folders", "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.",
-      whole ? [] : service.scope.watchedFolders, 6, "Whole vault. Or one folder per line, for example Projects/Launch");
-    const excluded = area("Exclude folders", "Subfolders to skip inside the included folders.", service.scope.excludedFolders, 3, "One folder per line, for example Projects/Launch");
+      whole ? [] : service.scope.watchedFolders, 6, "Whole vault. Or one folder per line, for example Projects/Launch", "include");
+    const excluded = area("Exclude folders", "Subfolders to skip inside the included folders.", service.scope.excludedFolders, 3, "One folder per line, for example Projects/Launch", "exclude");
     this.showError = message => this.setStatus(this.banner, message, "error");
     const { end } = this.footer(form);
     kitButton(end, "Cancel", () => this.close(), { mods: ["quiet"] });
@@ -234,4 +228,4 @@ class ScopeModal extends BoardModal {
   }
 }
 
-module.exports = { BoardModal, SaveViewModal, ScopeModal, kitButton, kitField, chip };
+module.exports = { BoardModal, SaveViewModal, ScopeModal, kitButton, kitField };

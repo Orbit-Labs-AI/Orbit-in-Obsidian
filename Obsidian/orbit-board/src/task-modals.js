@@ -2,7 +2,8 @@
 
 // Task editor and detail dialogs on the kit skeleton: a compact create/edit form (also the "Convert to task" dialog for
 // mentions and requests) and a Linear-style two-column details view.
-const { Component, Notice, setIcon } = require("obsidian");
+const { Component, Notice } = require("obsidian");
+const kit = require("../../orbit-collab-core/ui-kit");
 const { canEdit, PERMISSIONS } = require("../../orbit-collab-core/permissions");
 const { t } = require("../../orbit-collab-core/i18n");
 const { dateField } = require("../../orbit-collab-core/date-picker");
@@ -13,14 +14,14 @@ const {
 } = require("../../orbit-collab-core/pickers");
 const { STATUSES, newId, safeNotePath } = require("./core");
 const {
-  VIEW_TYPE, TASK_FIELDS, PERMISSION_LABELS, DEFAULT_TASK, element, button, input, select, titleCase, conflicted, same, copy,
+  VIEW_TYPE, TASK_FIELDS, PERMISSION_LABELS, DEFAULT_TASK, element, input, select, titleCase, conflicted, same, copy,
   short, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, firstRank,
   changedFields, assertUnchanged, renderConflicts, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
-  pickAssignees, commentsApi, commentsPlaceholder, localDay, options, collator, followTasks,
+  pickAssignees, commentsApi, commentsPlaceholder, localDay, options, collator, followTasks, chip,
   sortableList, compareTasks, between, rank, adminState, MENTION_KINDS, documentLinks, noteName, relatedTasks,
   holdsRelated, draftTasks, relationRefusal, editRelation, addRelation, removeRelation, plainTitleOf,
 } = require("./ui");
-const { BoardModal, kitButton, kitField, chip } = require("./modals");
+const { BoardModal, kitButton, kitField } = require("./modals");
 const { breadcrumb, fileName } = require("./mentions-panel");
 const { deletedDocument } = require("../../orbit-collab-core/notifications");
 const { coldRecord, retryCold, linkedDecisions, decisionState } = require("./decisions-panel");
@@ -62,8 +63,9 @@ function usedProjects(plugin, snapshot) {
   return [...new Set([...snapshot.tasks.filter(task => !conflicted(task)).map(task => task.values.project), ...folders].filter(Boolean))].sort(collator().compare);
 }
 // A field whose control is not one form element (chips, pickers): a muted label above it, named for assistive technology.
-function kitBlock(parent, label, build, { wide = false, className = "" } = {}) {
+function kitBlock(parent, label, build, { wide = false, className = "", field = "" } = {}) {
   const wrap = element(parent, "div", `orbit-ui-field${wide ? " is-wide" : ""}${className ? ` ${className}` : ""}`);
+  if (field) wrap.dataset.field = field;
   const name = element(wrap, "span", "orbit-ui-field-label", label);
   name.id = `orbit-board-field-${++panelSerial}`;
   wrap.setAttribute("role", "group"); wrap.setAttribute("aria-labelledby", name.id);
@@ -88,12 +90,22 @@ function taskListRow(record, id, open) {
     unavailable: !record, onOpen: open, hint: open ? t("Open details") : "" };
 }
 
+// A related document as a list row: file icon, name, its folder as the meta line; the name opens it. A deleted page
+// (Identity's document lifecycle) keeps its row, muted with a Deleted chip and nothing to open, so the link is not broken.
+function documentRow(path, open, gone = null) {
+  const folder = String(path).split("/").slice(0, -1).join("/");
+  if (gone) return { id: path, icon: "file-x", title: noteName(path), meta: folder ? friendly(folder) : "", chip: { text: t("Deleted"), tone: "gray" }, unavailable: true,
+    hint: t("{path} was deleted", { path: friendly(String(path).replace(/\.md$/i, "")) }) };
+  return { id: path, icon: "file-text", title: noteName(path), meta: folder ? friendly(folder) : "", hint: friendly(String(path).replace(/\.md$/i, "")), onOpen: open, openLabel: "Open linked note" };
+}
+
 // Long Markdown clamps with a soft fade; the toggle appears only when the rendered height overflows. `state.expanded`
 // keeps the reader's choice across re-renders.
 function clampMarkdown(app, parent, text, sourcePath, owner, state, className) {
   const clamp = element(parent, "div", `orbit-ui-markdown orbit-ui-clamp ${className}`);
   const body = renderMarkdown(app, clamp, text, sourcePath, owner);
-  const more = button(parent, "Show more", null, "orbit-ui-more");
+  const more = kit.el(parent, "button", "orbit-ui-more", t("Show more"));
+  more.type = "button";
   more.hidden = true;
   // Compare with the clamp height itself: nested Markdown margins overflow a few pixels even in short text.
   const measure = () => {
@@ -114,12 +126,14 @@ function clampMarkdown(app, parent, text, sourcePath, owner, state, className) {
   return clamp;
 }
 
-// Avatar plus display name as one control (a button when it opens a picker).
+// Avatar plus display name: the kit's quiet button when it opens a picker, else plain text.
 function personChip(plugin, parent, login, onClick) {
-  const node = onClick ? button(parent, "", onClick, "orbit-board-person-chip") : element(parent, "span", "orbit-board-person-chip");
-  plugin.provider()?.renderPerson?.(node, login);
-  const name = element(node, "span", "orbit-board-person-name");
-  name.textContent = login ? plugin.snapshot().members.find(member => member.id === login)?.values.label || login : t("Unassigned");
+  const name = login ? plugin.snapshot().members.find(member => member.id === login)?.values.label || login : t("Unassigned");
+  const node = onClick ? kit.button(parent, { label: name, variant: "quiet", onClick }) : kit.el(parent, "span", "orbit-board-person-chip");
+  node.classList.add("orbit-board-person");
+  const avatar = plugin.provider()?.renderPerson?.(node, login);
+  if (avatar) node.prepend(avatar);
+  if (!onClick) kit.el(node, "span", "orbit-board-person-name", name);
   return node;
 }
 
@@ -214,13 +228,15 @@ class TaskEditorModal extends BoardModal {
     // Title and description read like the top of a document; the property grid follows.
     const main = element(form, "div", "orbit-board-editor-main");
     const titleWrap = element(main, "label", "orbit-board-editor-title");
+    titleWrap.dataset.field = "title";
     element(titleWrap, "span", "orbit-board-sr-only", "Title");
     const title = input(titleWrap, "text", initial.title);
-    title.required = true; title.placeholder = t("Task title");
+    title.required = true; title.placeholder = t("Task title"); title.setAttribute("aria-label", t("Task title"));
     title.addEventListener("input", () => this.touch("title"));
     this.field("title", () => title.value, value => { title.value = value ?? ""; }, title);
     if (this.supports("description")) {
       const wrap = this.wraps.description = element(main, "div", "orbit-board-editor-description");
+      wrap.dataset.field = "description";
       element(wrap, "span", "orbit-board-sr-only", "Description");
       // Live Preview while typing (Markdown, LaTeX and embeds render in place); Mod+Enter saves, Escape closes.
       const editor = createLiveEditor(this.app, wrap, { owner: this.editorOwner, value: initial.description || "", placeholder: t("Add a description… Markdown and LaTeX are supported."),
@@ -231,7 +247,7 @@ class TaskEditorModal extends BoardModal {
     } else this.field("description", () => initial.description || "", () => {});
     // Core properties: status, assignees, priority, due date and related documents.
     let grid = element(form, "div", "orbit-ui-form-grid orbit-board-editor-grid");
-    const status = this.statusControl = kitField(grid, "Status", wrap => select(wrap, statusChoices({ inline: this.inline, archivable: !convert && !this.inline }), this.archivedValue ? "archived" : this.statusValue));
+    const status = this.statusControl = kitField(grid, "Status", wrap => select(wrap, statusChoices({ inline: this.inline, archivable: !convert && !this.inline }), this.archivedValue ? "archived" : this.statusValue), { field: "status" });
     status.classList.add("dropdown");
     status.addEventListener("change", () => {
       if (status.value === "archived") { this.archivedValue = true; this.touch("archived"); }
@@ -258,10 +274,10 @@ class TaskEditorModal extends BoardModal {
       };
       renderPeople();
       this.renderAssignees = renderPeople;
-    });
+    }, { field: "assignee" });
     this.field("assignee", () => this.selectedAssignees[0] || "", value => { this.selectedAssignees = value ? [value] : []; this.renderAssignees?.(); this.updateDestination(); });
     if (this.supports("priority")) {
-      const priority = kitField(grid, "Priority", wrap => select(wrap, PRIORITY_ORDER.map(id => [id, titleCase(id)]), initial.priority || "none"));
+      const priority = kitField(grid, "Priority", wrap => select(wrap, PRIORITY_ORDER.map(id => [id, titleCase(id)]), initial.priority || "none"), { field: "priority" });
       priority.classList.add("dropdown");
       priority.addEventListener("change", () => this.touch("priority"));
       this.field("priority", () => priority.value, value => options(priority, PRIORITY_ORDER.map(id => [id, titleCase(id)]), value || "none"), priority);
@@ -271,7 +287,7 @@ class TaskEditorModal extends BoardModal {
         // Commits only on an explicit choice in the picker; its `value` reads like the other controls.
         this.dueField = dateField(wrap, { value: initial.due, label: t("Due date"), placeholder: t("Set due date"), onChange: () => { this.confirmDue(); this.touch("due"); },
           overdue: date => date < localDay() && !["done", "canceled"].includes(this.statusValue) });
-      });
+      }, { field: "due" });
       const due = this.dueField;
       this.field("due", () => due.value, value => { due.value = value ?? ""; }, due);
       if (this.dueSuggested) {
@@ -287,31 +303,33 @@ class TaskEditorModal extends BoardModal {
     // adds several at once. A journal task holds one document.
     this.singleDoc = Boolean(record && !record.source?.personal);
     if (this.supports("links")) {
-      this.wraps.links = kitBlock(grid, "Related documents", wrap => { this.docsBox = element(wrap, "div", "orbit-board-editor-docs"); }, { wide: true });
+      this.wraps.links = kitBlock(grid, "Related documents", wrap => { this.docsBox = element(wrap, "div", "orbit-board-editor-docs"); }, { wide: true, field: "links" });
       this.renderDocs();
     }
     this.field("note", () => this.singleDoc && this.supports("links") ? this.links[0] || "" : initial.note || "", value => { if (this.singleDoc) { this.links = value ? [value] : []; this.renderDocs(); } });
     this.destination = element(form, "p", "orbit-board-destination");
     // Relations: parent, subtasks, related tasks and prerequisites, in their own section (关系).
     const relations = element(form, "section", "orbit-ui-section orbit-board-relations");
+    relations.dataset.field = "relations";
     element(element(relations, "div", "orbit-ui-section-header"), "span", "orbit-ui-section-title", "Relations");
     const relationGrid = element(relations, "div", "orbit-ui-form-grid orbit-board-editor-relations");
     if (this.supports("parentId")) {
       this.parentValue = initial.parentId || "";
-      this.wraps.parentId = kitBlock(relationGrid, "Parent task", wrap => { this.parentBox = wrap; });
+      this.wraps.parentId = kitBlock(relationGrid, "Parent task", wrap => { this.parentBox = wrap; }, { field: "parentId" });
       this.renderParent();
     }
     this.field("parentId", () => this.supports("parentId") ? this.parentValue : initial.parentId || "", value => { this.parentValue = value || ""; this.renderParent(); });
-    if (this.supports("children")) { kitBlock(relationGrid, "Subtasks", wrap => { this.childrenBox = wrap; }, { wide: true }); this.renderChildren(); }
-    if (this.supports("related")) { kitBlock(relationGrid, "Related tasks", wrap => { this.relatedBox = wrap; }, { wide: true }); this.renderRelated(); }
+    if (this.supports("children")) { kitBlock(relationGrid, "Subtasks", wrap => { this.childrenBox = wrap; }, { wide: true, field: "children" }); this.renderChildren(); }
+    if (this.supports("related")) { kitBlock(relationGrid, "Related tasks", wrap => { this.relatedBox = wrap; }, { wide: true, field: "related" }); this.renderRelated(); }
     if (this.supports("blockedBy")) {
-      this.wraps.blockedBy = kitBlock(relationGrid, "Blocked by", wrap => { this.blockedBox = wrap; }, { wide: true });
+      this.wraps.blockedBy = kitBlock(relationGrid, "Blocked by", wrap => { this.blockedBox = wrap; }, { wide: true, field: "blockedBy" });
       this.renderBlocked();
     }
     this.field("blockedBy", () => [...this.blockedBy], value => { this.blockedBy = [...(value || [])]; this.renderBlocked(); });
     relations.hidden = !relationGrid.children.length;
     // Rarely used fields stay behind one disclosure; its summary names the ones already filled.
     const more = element(form, "details", "orbit-ui-section orbit-board-more");
+    more.dataset.field = "more";
     const moreSummary = element(more, "summary", "orbit-ui-section-header");
     element(moreSummary, "span", "orbit-ui-section-title", "More fields");
     const moreHint = element(moreSummary, "span", "orbit-board-more-hint");
@@ -321,31 +339,31 @@ class TaskEditorModal extends BoardModal {
         const labels = tokenField(wrap, { value: initial.labels || [], suggestions: () => usedLabels(this.plugin.snapshot()), placeholder: t("Add a label…"), label: t("Labels"),
           onChange: () => this.touch("labels") });
         this.field("labels", () => labels.value, value => { labels.value = value || []; }, labels);
-      }, { wide: true });
+      }, { wide: true, field: "labels" });
     } else this.field("labels", () => initial.labels || [], () => {});
     if (this.supports("project")) {
       kitBlock(grid, "Project", wrap => {
         const project = comboField(wrap, { value: initial.project || "", options: () => usedProjects(this.plugin, this.plugin.snapshot()), placeholder: t("Choose a project"), label: t("Project"),
           createLabel: "New project “{name}”", onChange: () => this.touch("project") });
         this.field("project", () => project.value, value => { project.value = value ?? ""; }, project);
-      });
+      }, { field: "project" });
     } else this.field("project", () => initial.project || "", () => {});
     if (this.supports("cycle")) {
       kitBlock(grid, "Cycle", wrap => {
         const cycle = frequencyField(wrap, { value: initial.cycle || "", label: t("Cycle"), onChange: () => this.touch("cycle") });
         this.field("cycle", () => cycle.value, value => { cycle.value = value ?? ""; }, cycle);
-      });
+      }, { field: "cycle" });
     } else this.field("cycle", () => initial.cycle || "", () => {});
     if (this.supports("decisionId")) {
       this.decisionValue = initial.decisionId || "";
-      this.wraps.decisionId = kitBlock(grid, "Linked decision", wrap => { this.decisionBox = wrap; });
+      this.wraps.decisionId = kitBlock(grid, "Linked decision", wrap => { this.decisionBox = wrap; }, { field: "decisionId" });
       this.renderDecision();
     }
     this.field("decisionId", () => this.supports("decisionId") ? this.decisionValue : initial.decisionId || "", value => { this.decisionValue = value || ""; this.renderDecision(); });
     // Permissions are the owner's choice (and the team's admins'); other members never see a disabled control.
     const admin = adminState(this.app || this.plugin.app), owner = !record || record.values.owner === snapshot.actor;
     if (this.supports("permission") && (owner || admin.admin)) {
-      const permission = kitField(grid, "Permissions", wrap => select(wrap, PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), initial.permission || "team"));
+      const permission = kitField(grid, "Permissions", wrap => select(wrap, PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), initial.permission || "team"), { field: "permission" });
       permission.classList.add("dropdown");
       permission.title = t("Local collaboration rules, not a repository access control.");
       permission.addEventListener("change", () => this.touch("permission"));
@@ -374,7 +392,7 @@ class TaskEditorModal extends BoardModal {
           ["", "Choose a resolution…"],
           ...candidates.map((candidate, index) => [String(index), `@${candidate.actor} · ${short(fieldValue(field, candidate.value, snapshot), 80)}`]),
           ["edited", "Use my edited value above"],
-        ], ""));
+        ], ""), { field: `resolve-${field}` });
         pick.required = true;
         pick.addEventListener("change", () => {
           if (pick.value !== "" && pick.value !== "edited") { this.resolving = true; try { this.setField(field, candidates[Number(pick.value)].value); } finally { this.resolving = false; } }
@@ -563,14 +581,13 @@ class TaskEditorModal extends BoardModal {
     const record = this.candidate, path = record.source?.path || record.values.note || "";
     const from = element(this.hero, "p", "orbit-ui-meta orbit-board-convert-from");
     element(from, "span", "", "Source:");
-    const link = button(from, "", () => { void this.attempt("Open source", async () => {
+    const link = kit.button(from, { label: [friendly(fileName(path)), ...breadcrumb(record)].filter(Boolean).join(" › "), variant: "link", onClick: () => { void this.attempt("Open source", async () => {
       const api = this.plugin.provider();
       if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
       await api.workspace.openSource(record.id);
       this.close();
-    }); }, "orbit-board-path-link orbit-ui-meta-plain");
-    link.textContent = [friendly(fileName(path)), ...breadcrumb(record)].filter(Boolean).join(" › ");
-    link.title = t("Open source");
+    }); } });
+    link.classList.add("orbit-ui-meta-plain");
   }
 
   // The source block, read-only and rendered, as a quote above the form; long blocks clamp. It follows source edits.
@@ -929,11 +946,9 @@ class TaskDetailModal extends BoardModal {
     const sourceGone = value.note && value.note !== record.source?.path ? deletedDocument(this.app, value.note) : null;
     if (sourceGone) chip(this.chips, value.sourceId ? "Source deleted" : "Document deleted", "gray");
     if (path && !(sourceGone && path === value.note)) {
-      const link = button(this.meta, "", () => { void this.attempt("Open source", async () => { await openTaskLocation(this.plugin, record); this.close(); }); }, "orbit-board-path-link");
-      link.textContent = friendly(path.replace(/\.md$/i, ""));
-      link.title = t("Open source");
+      kit.button(this.meta, { label: friendly(path.replace(/\.md$/i, "")), variant: "link", onClick: () => { void this.attempt("Open source", async () => { await openTaskLocation(this.plugin, record); this.close(); }); } });
     } else if (path) {
-      const gone = element(this.meta, "del", "orbit-board-path-link is-deleted");
+      const gone = element(this.meta, "del", "orbit-board-deleted-path");
       gone.textContent = friendly(path.replace(/\.md$/i, ""));
       gone.title = t("{path} was deleted", { path: friendly(path.replace(/\.md$/i, "")) });
     }
@@ -1177,8 +1192,9 @@ class TaskDetailModal extends BoardModal {
     const editable = writable && !native && !inline;
     const list = element(this.side, "dl", "orbit-ui-props orbit-board-props");
     const row = (field, label, fill) => {
-      element(list, "dt", "", label);
+      element(list, "dt", "", label).dataset.field = field;
       const cell = element(list, "dd");
+      cell.dataset.field = field;
       if (record.conflicts?.[field]) chip(cell, "Unresolved", "red"); else fill(cell);
       return cell;
     };
@@ -1234,16 +1250,16 @@ class TaskDetailModal extends BoardModal {
     const find = id => snapshot.tasks.find(task => task.id === id) || { id };
     const links = (cell, records) => {
       for (const item of records) {
-        const link = button(cell, "", () => { void this.attempt("Task details", async () => { await this.plugin.openTask(item.id); this.close(); }); }, "orbit-board-relation");
-        link.textContent = item.values ? taskTitle(item) : t("Unavailable task");
+        const link = kit.button(cell, { label: item.values ? plainTitle(item) : t("Unavailable task"), variant: "quiet", disabled: !item.values,
+          onClick: () => { void this.attempt("Task details", async () => { await this.plugin.openTask(item.id); this.close(); }); } });
+        link.classList.add("orbit-board-relation");
         if (item.values) { const status = statusChip(item); chip(link, status.text, status.tone, true); }
-        link.disabled = !item.values;
       }
     };
     // Removing a single relation and choosing one: a quiet × and a quiet button after the value.
     const removeButton = (cell, label, action, key) => {
-      const remove = button(cell, "", action, "orbit-ui-icon-btn mod-small orbit-board-prop-remove");
-      setIcon(remove, "x"); remove.setAttribute("aria-label", t("Remove {name}", { name: label })); remove.dataset.focusKey = key;
+      const remove = kit.iconButton(cell, { icon: "x", label: t("Remove {name}", { name: label }), size: "small", onClick: action });
+      remove.classList.add("orbit-board-prop-remove"); remove.dataset.focusKey = key;
     };
     if (value.parentId || editable) row("parentId", "Parent task", cell => {
       if (value.parentId) {
@@ -1269,8 +1285,8 @@ class TaskDetailModal extends BoardModal {
       let team = null;
       try { team = api?.team?.() || null; } catch { team = null; }
       const open = (parent, id, decision) => {
-        const link = button(parent, "", () => { void this.attempt("Open decision", () => this.plugin.openDecision(id)); }, "orbit-board-relation");
-        link.textContent = fieldValue("decisionId", id, snapshot);
+        const link = kit.button(parent, { label: fieldValue("decisionId", id, snapshot), variant: "quiet", onClick: () => { void this.attempt("Open decision", () => this.plugin.openDecision(id)); } });
+        link.classList.add("orbit-board-relation");
         link.dataset.focusKey = `prop-decision-${id}`;
         if (decision) { const state = decisionState(decision, ballots, { team }); chip(link, state.label, state.tone); }
         return link;
@@ -1353,7 +1369,7 @@ class TaskDetailModal extends BoardModal {
       : `[[${path.replace(/\.md$/i, "")}${subpath}|${alias}]]`;
     if (!globalThis.navigator?.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
     await globalThis.navigator.clipboard.writeText(link);
-    const label = control.querySelector?.(".orbit-board-button-label");
+    const label = control.querySelector?.(".orbit-ui-btn-label");
     if (label) { label.textContent = t("Copied"); setTimeout(() => { label.textContent = t("Copy link"); }, 1600); }
   }
 

@@ -8,11 +8,12 @@
 // (Identity's `board.layout.get` returns the team's fold, `board.layout.set` writes this device's moves), saved five
 // seconds after the last move and when the view closes; a task without a position takes an automatic layered place
 // (task-graph.js), which is saved only when a member moves the task or chooses Tidy layout.
-const { Menu, setIcon } = require("obsidian");
+const { Menu } = require("obsidian");
+const kit = require("../../orbit-collab-core/ui-kit");
 const { t } = require("../../orbit-collab-core/i18n");
 const graph = require("../../orbit-collab-core/task-graph");
 const { statusChip } = require("../../orbit-collab-core/pickers");
-const { element, button, assigneesOf, dueLabel, isOverdue, MENTION_KINDS, addRelation, removeRelation, errorText, plainTitleOf } = require("./ui");
+const { element, assigneesOf, dueLabel, isOverdue, MENTION_KINDS, addRelation, removeRelation, errorText, plainTitleOf } = require("./ui");
 
 const CARD = { width: 240, height: 96 }, GRID = 8, MARGIN = 240, MIN_ZOOM = 0.25, MAX_ZOOM = 2, SAVE_DELAY = 5000;
 const SVG = "http://www.w3.org/2000/svg";
@@ -36,23 +37,26 @@ const whiteboardPanel = {
     const nodes = tasks.filter(task => !MENTION_KINDS.includes(task.nativeKind));
     Object.assign(wb, { nodes, byId: new Map(nodes.map(task => [task.id, task])), snapshot, auto: graph.layered(snapshot.tasks, nodes.map(task => task.id), CARD),
       edges: graph.edgesOf(nodes), cycles: graph.cycleKeys(snapshot.tasks), cards: new Map() });
-    const bar = element(this.board, "div", "orbit-board-wb-bar");
+    // The whiteboard's controls live in the header's second row (view-options.js), where the progress is otherwise.
+    const bar = this.wbBar || element(this.board, "div", "orbit-board-wb-bar");
+    bar.replaceChildren();
     const icon = (name, label, action, key) => {
-      const control = button(bar, "", action, "orbit-ui-icon-btn mod-small");
-      setIcon(control, name); control.title = t(label); control.setAttribute("aria-label", t(label)); control.dataset.focusKey = `wb-${key}`;
+      const control = kit.iconButton(bar, { icon: name, label: t(label), size: "small", onClick: action });
+      control.dataset.focusKey = `wb-${key}`;
       return control;
     };
+    wb.notice = element(bar, "span", "orbit-board-wb-notice");
     icon("zoom-out", "Zoom out", () => this.wbZoom(wb.zoom / 1.25), "zoom-out");
     wb.zoomLabel = element(bar, "span", "orbit-board-wb-zoom");
     icon("zoom-in", "Zoom in", () => this.wbZoom(wb.zoom * 1.25), "zoom-in");
-    button(bar, "Fit to window", () => this.wbFit(), "orbit-ui-btn mod-small mod-quiet").dataset.focusKey = "wb-fit";
+    kit.button(bar, { label: t("Fit to window"), icon: "scan", variant: "quiet", size: "small", onClick: () => this.wbFit() }).dataset.focusKey = "wb-fit";
     // Tidy layout asks once: the first press arms it, a second within a few seconds writes the automatic positions.
-    const tidy = button(bar, "Tidy layout", () => {
-      if (!wb.armed) { wb.armed = true; tidy.textContent = t("Press again to arrange every task shown"); setTimeout(() => { wb.armed = false; if (tidy.isConnected) tidy.textContent = t("Tidy layout"); }, 4000); return; }
+    const tidy = kit.button(bar, { label: t("Tidy layout"), icon: "layout-grid", variant: "quiet", size: "small", onClick: () => {
+      const label = tidy.querySelector(".orbit-ui-btn-label");
+      if (!wb.armed) { wb.armed = true; if (label) label.textContent = t("Press again to arrange every task shown"); setTimeout(() => { wb.armed = false; if (tidy.isConnected && label) label.textContent = t("Tidy layout"); }, 4000); return; }
       wb.armed = false; void this.wbTidy();
-    }, "orbit-ui-btn mod-small mod-quiet");
+    } });
     tidy.dataset.focusKey = "wb-tidy";
-    wb.notice = element(bar, "span", "orbit-board-wb-notice");
     const viewport = wb.viewport = element(this.board, "div", "orbit-board-wb-viewport");
     viewport.tabIndex = 0; viewport.setAttribute("role", "application"); viewport.setAttribute("aria-label", t("Whiteboard"));
     const layer = wb.layer = element(viewport, "div", "orbit-board-wb-layer");
@@ -188,11 +192,11 @@ const whiteboardPanel = {
     const meta = element(card, "div", "orbit-board-wb-meta");
     const status = statusChip(task), state = element(meta, "span", "orbit-ui-chip"); state.textContent = status.text; state.dataset.tone = status.tone;
     if (value.due) { const due = element(meta, "span", "orbit-ui-chip orbit-board-due"); due.textContent = dueLabel(value.due); due.dataset.tone = isOverdue(value) ? "red" : "gray"; }
-    this.renderPeople(meta, assigneesOf(task), snapshot, null, { limit: 3, placeholder: false });
+    if (assigneesOf(task).length) this.renderPeople(meta, assigneesOf(task), snapshot, { max: 3 });
     const error = wb.errors.get(task.id);
     if (error) { const line = element(card, "p", "orbit-board-wb-error"); line.textContent = error; line.setAttribute("role", "alert"); }
     const handle = element(card, "span", "orbit-board-wb-handle");
-    handle.title = t("Drag to another card to connect them");
+    handle.setAttribute("aria-label", t("Drag to another card to connect them"));
     card.addEventListener("dblclick", () => { void this.plugin.run("Open details", () => this.plugin.openTask(task.id), null, this); });
     card.addEventListener("keydown", event => { if (event.key === 'Enter' && event.target === card) { event.preventDefault(); void this.plugin.run("Open details", () => this.plugin.openTask(task.id), null, this); } });
     card.addEventListener("pointerdown", event => {
@@ -293,8 +297,8 @@ const whiteboardPanel = {
       path.addEventListener("pointerdown", event => { event.stopPropagation(); wb.selected = wb.selected === edge.key ? "" : edge.key; this.wbEdges(); wb.viewport.focus?.({ preventScroll: true }); });
       svg.appendChild(path);
       if (wb.selected === edge.key) {
-        const remove = wb.remove = button(wb.layer, "", () => { void this.wbRemoveEdge(edge); }, "orbit-ui-icon-btn mod-small orbit-board-wb-remove");
-        setIcon(remove, "x"); remove.setAttribute("aria-label", t("Remove relation")); remove.title = t("Remove relation");
+        const remove = wb.remove = kit.iconButton(wb.layer, { icon: "x", label: t("Remove relation"), size: "small", onClick: () => { void this.wbRemoveEdge(edge); } });
+        remove.classList.add("orbit-board-wb-remove");
         remove.style.left = `${(x1 + x2) / 2 - 12}px`; remove.style.top = `${(y1 + y2) / 2 - 12}px`;
       }
     }

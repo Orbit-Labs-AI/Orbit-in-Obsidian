@@ -4,14 +4,16 @@
 // A review decision (linked from a page's orbit_review_decision) carries a review chip, the page and its trajectory;
 // archived decisions leave the lanes for one collapsed group at the end of Closed, and older (packed) ones load on request.
 // Also the Board's helpers for settled history: by-ID loading of a packed record and the row that shows older items.
-const { Component, TFile, setIcon } = require("obsidian");
+const { Component, TFile } = require("obsidian");
 const { t, language } = require("../../orbit-collab-core/i18n");
 const { place } = require("../../orbit-collab-core/store-layout");
-const { openTrajectory, reviewsByDecision, stateChip } = require("../../orbit-collab-core/trajectory");
+const { openTrajectory, reviewsByDecision, stateChip, REVIEW_STATES } = require("../../orbit-collab-core/trajectory");
 // computedState: a vote as every device computes it from its records (phase, effective deadline, counts, result).
 const { PRIORITIES, tallyDecision, decisionState: computedState } = require("./core");
-const { element, button, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, relativeTime, openMenu, errorText, adminState } = require("./ui");
-const { BoardModal, kitButton, chip } = require("./modals");
+const kit = require("../../orbit-collab-core/ui-kit");
+const { element, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, openMenu, errorText, adminState, chip } = require("./ui");
+const { rowList, itemRow, kindIcon, threadLast } = require("./rows");
+const { BoardModal, kitButton } = require("./modals");
 const { PRIORITY_TONES } = require("../../orbit-collab-core/pickers");
 
 // Settled decisions and threads wait in packs (Identity's storage tiers) until something needs them; lists show only
@@ -50,13 +52,13 @@ async function thawTopics(plugin, specs) {
   for (const spec of specs) await api.thaw(spec);
 }
 // One quiet full-width row at the end of a list loads its packed items for this session. It names how many only while
-// no filter narrows the list (cold topics carry no content to filter), stays busy across re-renders until the thaw
-// settles, and the list re-renders from orbit-collab:changed. Keyboard focus then moves to the first item that appeared,
-// in the row's own lane (`near`) when one did; errors go to the view's status line, and an info line says so when the
+// no filter narrows the list (cold topics carry no content to filter), stays busy across redraws until the thaw
+// settles, and the list redraws from orbit-collab:changed. Keyboard focus then moves to the first item that appeared,
+// in the row's own group (`near`) when one did; errors go to the view's status line, and an info line says so when the
 // filters hide everything that was loaded.
 function olderRow(view, parent, { key, label, countLabel, count, items, near = "", narrowed, thaw }) {
   const loading = view.olderLoading ||= new Set();
-  const row = button(parent, "", () => {
+  const row = kit.button(parent, { label: count ? t(countLabel, { count }) : t(label), icon: "history", variant: "quiet", onClick: () => {
     if (loading.has(key)) return;
     const doc = row.ownerDocument, focused = doc.activeElement === row, before = new Set([...view.board.querySelectorAll(items)].map(node => node.dataset.focusKey));
     loading.add(key); paint(true);
@@ -72,13 +74,14 @@ function olderRow(view, parent, { key, label, countLabel, count, items, near = "
       const first = (near && added.find(node => node.closest?.(near) && shown(node))) || added.find(shown) || listed.filter(shown).at(-1);
       if (focused && (!doc.activeElement || doc.activeElement === doc.body)) first?.focus?.();
     }, null, view);
-  }, "orbit-ui-btn mod-quiet orbit-board-older");
+  } });
+  row.classList.add("orbit-board-older");
   row.dataset.focusKey = `older:${key}`;
-  // Busy: a turning loader and a loading label; aria-disabled rather than disabled, so keyboard focus stays on the row.
+  // Busy: the kit's spinner and a loading label; aria-disabled rather than disabled, so keyboard focus stays on the row.
   const paint = busy => {
-    row.replaceChildren();
-    setIcon(element(row, "span", "orbit-board-glyph"), busy ? "loader" : "history");
-    element(row, "span", "orbit-board-older-label").textContent = busy ? t("Loading…") : count ? t(countLabel, { count }) : t(label);
+    const text = row.querySelector(".orbit-ui-btn-label");
+    if (text) text.textContent = busy ? t("Loading…") : count ? t(countLabel, { count }) : t(label);
+    row.classList.toggle("is-loading", busy);
     row.setAttribute("aria-busy", String(busy));
     if (busy) row.setAttribute("aria-disabled", "true"); else row.removeAttribute("aria-disabled");
   };
@@ -186,165 +189,140 @@ function linkedDecisions(snapshot, task) {
   return found;
 }
 
+// A decision's state as one icon (drafts dashed, votes half full, closed ones checked), in the status icons' tones.
+const STATE_ICONS = { draft: "backlog", open: "in-progress", closed: "done" };
+
 const decisionsPanel = {
-  // Two lanes: active decisions (drafts and open votes) and closed ones, each with its own scroll. No status sub-sections.
+  // One list: Active (drafts and running votes), Closed (with older decisions on request) and Archived, which starts
+  // folded. A row: state, title (priority, a tie and a page review as marks), what it waits for or its result, votes,
+  // voters; Vote, details, trajectory and the menu on hover.
   renderDecisions(snapshot) {
     const query = this.state.filters.query.trim().toLocaleLowerCase(), context = this.decisionContext(snapshot), ballots = context.ballots;
     const records = snapshot.decisions.filter(record => this.decisionMatches(record, snapshot, context, this.state.filters.assignee, query));
     const sort = ORDER[this.sortFor?.("decisions")] ? this.sortFor("decisions") : "priority";
-    this.board.classList.remove("is-list", "is-scroll");
-    this.board.classList.add("is-lanes");
-    const app = this.app || this.plugin.app, decisions = app?.plugins?.plugins?.["orbit-decisions"]?.api;
+    const app = this.app || this.plugin.app;
     // Review decisions by id, from the pages that link them.
     this.reviewIndex = reviewsByDecision(app);
     const filtered = records.length < snapshot.decisions.length, live = records.filter(record => !record.archived), archived = records.filter(record => record.archived);
-    // Settled decisions not loaded yet; drafts among them join Active decisions once loaded. Their state is computed only
-    // once they are loaded (a pack's index keeps the stored status).
-    const older = coldTopics(this.plugin, { kind: "decision" }).length, narrowed = Boolean(this.state.filters.assignee || this.state.filters.priority || query);
+    // Settled decisions not loaded yet; drafts among them join Active once loaded. Their state is computed only once
+    // they are loaded (a pack's index keeps the stored status).
+    const older = coldTopics(this.plugin, { kind: "decision" }).length, narrowed = Boolean(this.state.filters.assignee || (this.filtersOf("decisions").priority || []).length || query);
     // Every vote's state as computed for this snapshot: a vote past its effective deadline is in Closed like one its
     // owner ended.
     const now = context.now;
     this.decisionStates = context.states;
     const done = record => this.decisionStates.get(record.id)?.key === "closed";
-    const lanes = [
-      ["active", "Active decisions", live.filter(record => !done(record)), "No active decisions. Type /decision in a note to start one."],
-      ["closed", "Closed", live.filter(done), "No closed decisions yet."],
-    ];
     // At the next effective deadline a vote moves to Closed: compute the states and draw again then.
     clearTimeout(this.decisionTimer);
     const next = Math.min(...[...this.decisionStates.values()].filter(state => state.key === "open" && state.vote?.deadline).map(state => Date.parse(state.vote.deadline)).filter(time => time > now));
     if (Number.isFinite(next)) this.decisionTimer = setTimeout(() => { this.decisionCache = null; this.countsKey = null; this.refreshSafely?.(true); }, Math.min(next - now + 50, 2147483647));
-    for (const [id, label, items, empty] of lanes) {
-      const lane = element(this.board, "section", "orbit-board-lane orbit-board-decision-lane");
-      lane.dataset.lane = id;
-      const header = element(lane, "div", "orbit-board-lane-header");
-      const title = element(header, "h3", "orbit-board-lane-title", label);
-      title.id = `${this.uid || "orbit-board"}-decisions-${id}`;
-      lane.setAttribute("aria-labelledby", title.id);
-      element(header, "span", "orbit-ui-count", String(items.length));
-      if (id === "active" && typeof decisions?.create === "function") {
-        element(header, "span", "orbit-ui-spacer");
-        const add = button(header, "", () => { void this.plugin.run("New decision", () => decisions.create(), add); }, "orbit-ui-icon-btn mod-small");
-        setIcon(add, "plus"); add.setAttribute("aria-label", t("New decision")); add.dataset.focusKey = "decision-new";
-      }
-      const body = element(lane, "div", "orbit-board-lane-body");
-      const order = id === "closed" && sort === "priority" ? ORDER.updated : ORDER[sort];
+    const groups = [
+      ["active", "Active decisions", live.filter(record => !done(record)), "vote"],
+      ["closed", "Closed", live.filter(done), "circle-check"],
+      ["archived", "Archived", archived, "archive"],
+    ];
+    if (!records.length && !older) {
+      kit.empty(this.board, { icon: "vote", text: t(filtered ? "No decisions match the current filters." : "No active decisions. Type /decision in a note to start one.") });
+      return;
+    }
+    const list = rowList(this.board, { cols: "20px minmax(0, 1fr) 188px 52px 64px", compact: this.opt("density", "decisions") === "compact", className: "is-decisions" });
+    for (const [id, label, items, icon] of groups) {
+      const showOlder = id === "closed" && older;
+      if (!items.length && !showOlder) continue;
+      const order = id === "archived" ? (a, b) => String(b.archived?.at || "").localeCompare(String(a.archived?.at || "")) || byTitle(a, b)
+        : id === "closed" && sort === "priority" ? ORDER.updated : ORDER[sort];
       items.sort((a, b) => Number(conflicted(b)) - Number(conflicted(a)) || order(a, b));
-      this.pageRows(body, `decisions:${id}`, items, record => this.renderDecisionRow(body, record, snapshot, ballots));
-      // An empty Closed lane is not empty while older decisions wait to load.
-      if (!items.length && !(id === "closed" && older && !filtered)) element(body, "p", "orbit-board-lane-empty", filtered ? "No decisions match the current filters." : empty);
-      if (id === "closed" && archived.length) this.renderArchivedDecisions(body, archived, snapshot, ballots);
-      if (id === "closed" && older) olderRow(this, body, { key: "decisions", label: "Show older decisions", countLabel: "Show {count} older decisions",
-        count: narrowed ? 0 : older, items: ".orbit-board-decision-row", near: '[data-lane="closed"]', narrowed, thaw: () => thawTopics(this.plugin, [{ kind: "decision" }]) });
+      const group = this.tabGroup(list, { key: `decisions:${id}`, title: t(label), icon, count: items.length, folded: id === "archived", build: body => {
+        this.pageRows(body, `decisions:${id}`, items, record => this.renderDecisionRow(body, record, snapshot, ballots));
+        if (showOlder) olderRow(this, body, { key: "decisions", label: "Show older decisions", countLabel: "Show {count} older decisions",
+          count: narrowed ? 0 : older, items: ".orbit-board-decision", near: '[data-group="closed"]', narrowed, thaw: () => thawTopics(this.plugin, [{ kind: "decision" }]) });
+      } });
+      group.el.dataset.group = id;
     }
   },
 
-  // Archived decisions: one group at the end of Closed, collapsed by default; its open state is kept per device.
-  renderArchivedDecisions(parent, records, snapshot, ballots) {
-    const group = element(parent, "details", "orbit-board-archived");
-    group.open = this.archivedOpen === true;
-    const summary = element(group, "summary", "orbit-board-archived-header");
-    summary.dataset.focusKey = "decisions-archived";
-    element(summary, "span", "orbit-board-archived-title").textContent = t("Archived · {count}", { count: records.length });
-    group.addEventListener("toggle", () => {
-      if (this.archivedOpen === group.open) return;
-      this.archivedOpen = group.open; this.savePrefs?.();
-    });
-    const list = element(group, "div", "orbit-board-archived-list");
-    records.sort((a, b) => String(b.archived?.at || "").localeCompare(String(a.archived?.at || "")) || byTitle(a, b));
-    this.pageRows(list, "decisions:archived", records, record => this.renderDecisionRow(list, record, snapshot, ballots));
-  },
-
-  // Card: status chip | title | hover actions, then one meta line. Body click opens the decision's document; a review
-  // decision's document is the reviewed page. Archived cards are compact and carry no thread.
   renderDecisionRow(parent, record, snapshot, ballots = []) {
-    const value = record.values, archived = Boolean(record.archived);
+    const value = record.values, archived = Boolean(record.archived), app = this.app || this.plugin.app;
     const state = this.decisionStates?.get(record.id) || decisionState(record, ballots, { team: teamOf(this.plugin), name: login => this.memberLabel?.(login) || `@${login}` });
-    const closed = state.key === "closed";
-    const app = this.app || this.plugin.app, review = this.reviewIndex?.get(record.id) || null;
-    const card = element(parent, "article", `orbit-ui-card orbit-board-decision-row${archived ? " is-compact" : ""}`);
-    card.dataset.status = archived ? "archived" : state.key;
-    card.dataset.priority = closed || archived || state.key === "conflict" ? "none" : value.priority || "none";
-    card.classList.toggle("is-muted", closed || archived);
-    card.tabIndex = 0;
-    card.dataset.focusKey = `${record.id}-card`;
-    const head = element(card, "div", "orbit-board-decision-head");
-    // A decision archived by derivation (its page was deleted) names that reason instead of Archived.
+    const closed = state.key === "closed", review = this.reviewIndex?.get(record.id) || null, doc = parent.ownerDocument;
+    const open = () => { void this.plugin.run("Open decision", () => this.openDecisionDocument(record), null, this); };
+    const row = itemRow(parent, { focusKey: `${record.id}-card`, className: "orbit-board-decision", onOpen: open });
+    row.dataset.status = archived ? "archived" : state.key;
+    row.dataset.priority = closed || archived || state.key === "conflict" ? "none" : value.priority || "none";
+    row.classList.toggle("is-closed", closed || archived);
+    // A decision archived because its page was deleted names that reason instead of Archived.
     const pageGone = archived && record.archived?.derived === "document-deleted";
-    if (archived) chip(head, pageGone ? "Document deleted" : "Archived", "gray").classList.add("orbit-board-decision-status");
-    else chip(head, state.label, state.tone).classList.add("orbit-board-decision-status");
-    const title = element(head, "div", "orbit-board-row-title");
-    renderMarkdown(this.app, title, friendly(value.title) || t("Unresolved decision"), record.source?.path || value.note, this.cardsOwner);
-    const actions = element(head, "div", "orbit-ui-card-actions orbit-board-decision-actions");
-    const icon = (name, label, key, action) => {
-      const control = button(actions, "", event => { event.stopPropagation(); void this.plugin.run(label, () => action(event, control), control, this); }, "orbit-ui-icon-btn mod-small");
-      setIcon(control, name); control.setAttribute("aria-label", t(label)); control.dataset.focusKey = `${record.id}-${key}`;
+    const label = archived ? (pageGone ? "Document deleted" : "Archived") : state.label;
+    const iconCell = kit.cell(row, "mod-icon orbit-board-cell is-kind");
+    if (archived) kindIcon(iconCell, "archive", t(label));
+    else if (state.key === "conflict") kindIcon(iconCell, "triangle-alert", t(label), "red");
+    else kindIcon(iconCell, kit.statusIcon(doc.createElement("span"), STATE_ICONS[state.key]), t(label));
+    const title = kit.cell(row, "mod-title orbit-board-cell is-title");
+    kit.el(title, "span", "orbit-board-title", friendly(value.title) || t("Unresolved decision")).title = friendly(value.title);
+    const marks = kit.el(title, "span", "orbit-board-marks");
+    if (!closed && !archived && state.key !== "conflict" && PRIORITY_TONES[value.priority]) kit.priorityIcon(marks, value.priority).setAttribute("aria-label", t("Priority: {priority}", { priority: t(titleCase(value.priority)) }));
+    // The counts up to the effective deadline.
+    const result = state.key === "draft" || archived ? null : state.vote?.tally || null;
+    if (!closed && result?.result?.tied?.length) kit.el(marks, "span", "orbit-board-mark is-warning", t("Tied"));
+    // The reviewed page of a review decision: its review state; the row opens the page.
+    if (review && !archived) {
+      const page = kit.el(marks, "button", "orbit-board-mark");
+      page.type = "button"; page.dataset.focusKey = `${record.id}-page`;
+      kindIcon(page, "file-check-2"); kit.el(page, "span", "", t(REVIEW_STATES[review.state]?.label || "Page review"));
+      page.setAttribute("aria-label", t("{field}: {value}", { field: t("Page review"), value: friendly(review.title) }));
+      page.addEventListener("click", event => { event.stopPropagation(); void this.plugin.run("Open document", () => this.plugin.openNote(review.path), page, this); });
+    }
+    if (!archived) this.discussion(row, record, "decision", "", marks);
+    kit.cell(row, "mod-meta orbit-board-cell is-state", this.decisionText(record, state, result, { archived, pageGone })).title = state.note?.text || "";
+    const total = value.eligible?.length || (snapshot.members || []).length;
+    kit.cell(row, "mod-num orbit-board-cell is-votes", result ? total ? `${result.voters}/${total}` : String(result.voters) : "")
+      .setAttribute("aria-label", result ? total ? t("{count}/{total} voted", { count: result.voters, total }) : t("{count} voted", { count: result.voters }) : "");
+    const people = value.eligible?.length ? value.eligible : value.owner ? [value.owner] : [];
+    this.renderPeople(kit.cell(row, "mod-icon orbit-board-cell is-people"), archived ? [] : people, snapshot, { max: 3 });
+    const actions = kit.cell(row, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
+    // Voting stays where it was: the decision's dialog, opened at its ballot.
+    if (state.key === "open" && snapshot.actor && (!value.eligible?.length || value.eligible.includes(snapshot.actor)) && !review) {
+      kit.button(actions, { label: t("Vote"), icon: "vote", variant: "soft", size: "small", onClick: () => { void this.plugin.run("Vote", () => this.plugin.openDecision(record.id, { ballot: true }), null, this); } }).dataset.focusKey = `${record.id}-vote`;
+    }
+    const icon = (name, text, key, action) => {
+      const control = kit.iconButton(actions, { icon: name, label: t(text), size: "small", onClick: event => { void this.plugin.run(text, () => action(event, control), control, this); } });
+      control.dataset.focusKey = `${record.id}-${key}`;
       return control;
     };
     if (review) icon("git-graph", "Review trajectory", "trajectory", () => openTrajectory(app, review.path));
     icon("panel-right-open", "Open details", "open", () => this.plugin.openDecision(record.id));
-    const own = Boolean(snapshot.actor) && (value.owner === snapshot.actor || adminState(this.app || this.plugin.app).admin) && typeof this.plugin.provider()?.archive === "function";
-    // Menus open straight from the click: a run's closing refresh would re-render the card and close the menu.
+    const own = Boolean(snapshot.actor) && (value.owner === snapshot.actor || adminState(app).admin) && typeof this.plugin.provider()?.archive === "function";
+    // Menus open straight from the click: a run's closing refresh would redraw the row and close the menu.
     if (own) {
-      const more = button(actions, "", event => { event.stopPropagation(); openMenu(this.plugin, this.decisionMenu(record, review, snapshot), event, more, this); }, "orbit-ui-icon-btn mod-small");
-      setIcon(more, "more-horizontal"); more.setAttribute("aria-label", t("More actions")); more.setAttribute("aria-haspopup", "menu"); more.dataset.focusKey = `${record.id}-more`;
+      const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(this.plugin, this.decisionMenu(record, review, snapshot), event, more, this) });
+      more.setAttribute("aria-haspopup", "menu"); more.dataset.focusKey = `${record.id}-more`;
     }
-    // The reviewed page on its own quiet line: a review chip, the page's review state and a link that opens it.
-    if (review && !archived) {
-      const line = element(card, "div", "orbit-ui-meta orbit-board-decision-review");
-      chip(line, "Page review", "cyan");
-      stateChip(line, review.state);
-      const page = button(line, "", event => { event.stopPropagation(); void this.plugin.run("Open document", () => this.plugin.openNote(review.path), page, this); }, "orbit-board-decision-page");
-      setIcon(element(page, "span", "orbit-board-glyph"), "file-text");
-      element(page, "span", "").textContent = friendly(review.title);
-      page.title = review.path; page.dataset.focusKey = `${record.id}-page`;
+    row.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.decisionMenu(record, review, snapshot), event, row, this); });
+    threadLast(row);
+    return row;
+  },
+
+  // What a decision waits for or what it ended with, in one short text.
+  decisionText(record, state, result, { archived, pageGone }) {
+    const value = record.values;
+    if (archived) {
+      const at = record.archived.at || "", name = record.archived.actor ? this.memberLabel?.(record.archived.actor) || `@${record.archived.actor}` : "";
+      return pageGone ? (name ? t("{name} deleted its page {time}", { name, time: kit.relativeTime(at) }) : t("Its page was deleted {time}", { time: kit.relativeTime(at) }))
+        : t("{name} archived {time}", { name: name || "", time: kit.relativeTime(at) });
     }
-    const meta = element(card, "div", "orbit-ui-meta orbit-board-decision-meta");
-    // When voting ends (the effective deadline; a moved one is named by the note instead).
-    const deadline = state.vote?.deadline || value.closesAt;
-    if (deadline && !closed && !archived && state.key !== "conflict" && !state.note) {
-      element(meta, "span", "orbit-board-decision-deadline").textContent = t("Closes {date}", { date: shortDateTime(deadline) });
-    }
-    // The counts up to the effective deadline.
-    const result = state.key === "draft" || archived ? null : state.vote?.tally || null;
-    if (result) {
-      const total = value.eligible?.length || (snapshot.members || []).length;
-      element(meta, "span", "orbit-board-decision-votes").textContent = total ? t("{count}/{total} voted", { count: result.voters, total }) : t("{count} voted", { count: result.voters });
-    }
-    if (closed) {
+    if (state.key === "conflict") return t("Decision needs resolution");
+    if (state.key === "closed") {
       // The result its owner recorded, or the one the votes (or a tie-break) gave at the deadline.
       const label = outcomeLabel(record, state.vote ? state.vote.outcome : value.outcome);
-      if (label) chip(meta, t("Outcome: {label}", { label }), "green", true);
-      // A multiple-choice vote's result is its final counts.
-      else if (value.mode === "multiple" && result && !archived) chip(meta, t("Result: {counts}", { counts: countsLine(value, result) }), "green", true);
-      else if (state.note && !archived) chip(meta, state.note.text, state.note.tone, true);
-      else if (!archived) element(meta, "span", "", "No recorded outcome");
-    } else if (state.key !== "conflict" && !archived) {
-      // A deadline that moved because nobody or too few voted (decision format 2); a single-choice tie so far.
-      if (state.note) chip(meta, state.note.text, state.note.tone, true);
-      if (result?.result?.tied?.length) chip(meta, "Tied", "orange");
-      if (PRIORITY_TONES[value.priority]) chip(meta, titleCase(value.priority), PRIORITY_TONES[value.priority]);
+      if (label) return t("Outcome: {label}", { label });
+      if (value.mode === "multiple" && result) return t("Result: {counts}", { counts: countsLine(value, result) });
+      return state.note?.text || t("No recorded outcome");
     }
-    if (archived) {
-      // Who archived it and when; the exact time is in the tooltip.
-      const when = element(meta, "span", "orbit-board-decision-archived"), at = record.archived.at || "";
-      const name = record.archived.actor ? this.memberLabel?.(record.archived.actor) || `@${record.archived.actor}` : "";
-      when.textContent = pageGone ? (name ? t("{name} deleted its page {time}", { name, time: relativeTime(at) }) : t("Its page was deleted {time}", { time: relativeTime(at) }))
-        : t("{name} archived {time}", { name: this.memberLabel?.(record.archived.actor) || `@${record.archived.actor || ""}`, time: relativeTime(at) });
-      if (pageGone && record.archived.path) when.dataset.path = record.archived.path;
-      if (Number.isFinite(Date.parse(at))) when.title = new Date(at).toLocaleString();
-    } else {
-      const people = value.eligible?.length ? value.eligible : value.owner ? [value.owner] : [];
-      if (people.length) this.renderPeople(meta, people, snapshot, null, { limit: 4, placeholder: false })?.classList?.add("orbit-ui-meta-plain");
-      this.discussion(card, record, "decision", "", actions);
-    }
-    const open = event => {
-      if (event.target?.closest?.("button, a, input, select, textarea, .orbit-board-discussion-slot")) return;
-      void this.plugin.run("Open decision", () => this.openDecisionDocument(record), null, this);
-    };
-    card.addEventListener("click", open);
-    card.addEventListener("keydown", event => { if (event.key === 'Enter' && event.target === card) { event.preventDefault(); open(event); } });
-    card.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.decisionMenu(record, review, snapshot), event, card, this); });
+    if (state.note) return state.note.text;
+    if (state.key === "draft") return t("Draft");
+    // When voting ends (the effective deadline; a moved one is named by the note instead).
+    const deadline = state.vote?.deadline || value.closesAt;
+    return deadline ? t("Closes {date}", { date: shortDateTime(deadline) }) : t("No deadline");
   },
 
   // Card menu: details, the reviewed page and its trajectory, and archiving for the decision's owner and the team's

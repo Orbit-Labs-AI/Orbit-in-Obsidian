@@ -1,6 +1,7 @@
 "use strict";
 
-const { Plugin, ItemView, Notice, TFile, Component, setIcon } = require("obsidian");
+const { Plugin, ItemView, Notice, TFile, Component } = require("obsidian");
+const kit = require("../../orbit-collab-core/ui-kit");
 const { registerBoardBase } = require("../../orbit-collab-core/bases-view");
 const { mentions } = require("../../orbit-collab-core/markdown");
 const permissions = require("../../orbit-collab-core/permissions");
@@ -9,15 +10,13 @@ const { t, configureI18n, language } = require("../../orbit-collab-core/i18n");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { frameBatched } = require("../../orbit-collab-core/schedule");
 const { PAGE, nextCount, sentinel } = require("../../orbit-collab-core/windowed-list");
-const { STATUSES, PRIORITIES, safeNotePath, validLogin } = require("./core");
+const { PRIORITIES, safeNotePath, validLogin } = require("./core");
 // Some of these names are used only by the test suffixes appended to this file; keep them in scope.
 const {
-  VIEW_TYPE, PERMISSION_LABELS, FILTER_FIELDS, element, button, asyncButton, iconButton, input, options, select, property, titleCase,
-  conflicted, same, copy, display, taskTitle, friendly, fieldLabel, fieldValue, recordEntries, hierarchy, emptyFilters, memberEntries, assigneesOf,
-  hasOnlyUnregisteredAssignees, matches, compareTasks, between, COMMENTS_MISSING, commentsApi, retireComments, openMenu, followPath, followTasks,
-  SECONDARY_STATUSES, MENTION_KINDS, relations, memberIndex,
+  VIEW_TYPE, PERMISSION_LABELS, element, select, property, titleCase, conflicted, same, taskTitle, friendly, fieldLabel, fieldValue,
+  recordEntries, hierarchy, emptyFilters, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, matches, compareTasks, between, COMMENTS_MISSING,
+  commentsApi, retireComments, followPath, followTasks, MENTION_KINDS, relations, memberIndex,
 } = require("./ui");
-const { SaveViewModal, ScopeModal } = require("./modals");
 const { TaskEditorModal, TaskDetailModal, openConvertTask } = require("./task-modals");
 const { tasksPanel } = require("./tasks-panel");
 const { mentionsPanel, mentionText } = require("./mentions-panel");
@@ -25,70 +24,31 @@ const { decisionsPanel, DecisionSummaryModal, decisionState, decisionRelated, de
 const { postsPanel, withoutDeletedPages, postRelated } = require("./posts-panel");
 const { reviewsPanel, INVOLVED } = require("./reviews-panel");
 const { whiteboardPanel } = require("./whiteboard-panel");
+const { viewOptions, TABS, teamPrefsFrom } = require("./view-options");
 const { reviewState } = require("../../orbit-collab-core/review-state");
-const { formatFrequency, pickTasks, taskItem } = require("../../orbit-collab-core/pickers");
-const { place, followLayout } = require("../../orbit-collab-core/store-layout");
+const { pickTasks, taskItem } = require("../../orbit-collab-core/pickers");
+const { followLayout } = require("../../orbit-collab-core/store-layout");
 // Deleted pages (0.1.0): content tied to a deleted page leaves the active tabs while the page stays deleted.
 const { boundDecision, documentArchived, documentLifecycle } = require("../../orbit-collab-core/notifications");
 
-const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Posts"]];
 // Every tab starts on "Related to me": the symbolic @me, resolved to Identity's actor at each render, so an actor that
 // arrives late or changes applies at once (orbit-identity:changed re-renders) and no tab is left on All.
 const DEFAULT_MEMBER = "@me";
 const defaultFilters = () => ({ ...emptyFilters(), assignee: DEFAULT_MEMBER });
-// One sort key per tab, kept per device. Panels read view.sortFor(tab); saved shared views carry only rank|priority|due.
-const SORTS = {
-  // "created" (0.1.0) is first, so it is the default; builds before 0.1.0 read it as an unknown key and use their first, rank.
-  tasks: [["created", "Newest first"], ["rank", "Manual order"], ["priority", "Priority"], ["due", "Due date"], ["updated", "Recently updated"], ["title", "Title"]],
-  // The stored key stays `activity`: groups and entries by the newest mention notification (Notify), else activity.
-  mentions: [["activity", "Latest mention"], ["title", "Title"]],
-  reviews: [["updated", "Latest change"], ["title", "Title"]],
-  decisions: [["priority", "Priority"], ["deadline", "Deadline"], ["updated", "Recently updated"]],
-  posts: [["activity", "Latest activity"]],
-};
-const SHARED_SORTS = ["rank", "priority", "due"];
-// The data each tab draws (Board's redraw key): a change elsewhere updates the tab counts but not the list.
+// The data each tab draws (Board's redraw key): a change elsewhere updates the tab counts but not the list. Folder rules
+// (`access`) decide which rows the member may edit in place.
 const TAB_DATA = {
-  tasks: ["provider", "workspace", "journal", "moves", "lifecycle", "identity", "layout", "boardLayout"],
+  tasks: ["provider", "workspace", "journal", "moves", "lifecycle", "identity", "layout", "boardLayout", "access"],
   mentions: ["provider", "workspace", "journal", "moves", "lifecycle", "identity", "layout"],
   reviews: ["provider", "reviews", "comments", "identity", "layout"],
   decisions: ["provider", "journal", "lifecycle", "reviews", "identity", "layout"],
   posts: ["provider", "comments", "journal", "workspace", "moves", "lifecycle", "identity", "layout"],
 };
-// Typing in the search box redraws once the typing pauses, never per keystroke or during an IME composition.
-const SEARCH_DELAY = 150;
-const FILTER_LABELS = { assignee: "Member", status: "Status", priority: "Priority", label: "Label", project: "Project", cycle: "Cycle" };
 let viewSerial = 0;
 // Orbit Sync's view of a plugin's team settings ({managed, editable, maintainers, local}), or null without Orbit Sync.
 function teamSettings(app, id) {
   try { const value = app?.plugins?.plugins?.["orbit-sync"]?.api?.teamSettings?.(id); return value && typeof value === "object" ? value : null; }
   catch { return null; }
-}
-
-// View options in plugin data, never the shared journal. Orbit Sync can share them as team settings, so none of them may
-// name a member: the member filter is not stored (every tab starts on the symbolic @me, resolved per reader), and
-// every value is a layout, sort, group or display choice that means the same for everyone. An empty layout lets the
-// leaf width choose.
-function prefsFrom(data) {
-  const value = data && typeof data === "object" ? data : {};
-  const sorts = Object.fromEntries(Object.entries(SORTS).map(([tab, entries]) => [tab, entries.some(([id]) => id === value.sorts?.[tab]) ? value.sorts[tab] : entries[0][0]]));
-  // "whiteboard" (0.1.0-dev.5) is unknown to older builds, which then let the leaf width choose.
-  return { layout: ["list", "board", "whiteboard"].includes(value.layout) ? value.layout : "", groupBy: value.groupBy === "assignee" ? "assignee" : "status", sorts,
-    showSecondary: value.showSecondary === true, compactMentions: value.compactMentions !== false,
-    // Mentions' "Include @all" (0.1.0-dev.5): broadcast mentions count as related; off unless chosen.
-    includeBroadcast: value.includeBroadcast === true,
-    // The Decisions tab's archived group starts collapsed.
-    archivedOpen: value.archivedOpen === true,
-    // The Discussions kind filter; the Posts panel validates the value against its own kinds.
-    postsKind: typeof value.postsKind === "string" && /^[a-z-]{1,24}$/.test(value.postsKind) ? value.postsKind : "all",
-    // The Discussions state filter (unresolved, resolved, all); unresolved first, like the former comments sidebar.
-    postsStatus: ["unresolved", "resolved", "all"].includes(value.postsStatus) ? value.postsStatus : "unresolved",
-    // The folder whose subfolders the project picker suggests (0.1.0, a team setting in data.json); "项目" by default.
-    projectRoot: projectRootOf(value.projectRoot) };
-}
-function projectRootOf(value) {
-  const path = typeof value === "string" ? value.trim().replace(/^\/+|\/+$/g, "") : "";
-  return path && path.length <= 512 && !/[\\:*?"<>|\u0000-\u001f]/.test(path) && path.split("/").every(part => part && part !== "." && part !== ".." && !part.startsWith(".")) ? path : "项目";
 }
 
 class OrbitBoardView extends ItemView {
@@ -97,20 +57,27 @@ class OrbitBoardView extends ItemView {
     this.plugin = plugin;
     this.app = plugin.app || this.app;
     this.plugin.drafts ||= new Map();
-    const prefs = prefsFrom(plugin.prefs);
-    // state.sortBy is the Tasks sort; the other tabs keep theirs in this.sorts.
-    this.state = { filters: defaultFilters(), groupBy: prefs.groupBy, sortBy: prefs.sorts.tasks };
-    this.sorts = { ...prefs.sorts }; this.showSecondary = prefs.showSecondary; this.compactMentions = prefs.compactMentions; this.includeBroadcast = prefs.includeBroadcast;
-    this.postsKind = prefs.postsKind; this.postsStatus = prefs.postsStatus; this.postsHere = false; this.archivedOpen = prefs.archivedOpen;
+    // Grouping and the Tasks sort are view options (view-options.js): this device's choice, else the team's default.
+    const view = this;
+    this.state = { filters: defaultFilters(),
+      get groupBy() { return view.opt("groupBy", "tasks"); }, set groupBy(value) { view.setOpt("groupBy", value, "tasks"); },
+      get sortBy() { return view.opt("sort", "tasks"); }, set sortBy(value) { view.setOpt("sort", value, "tasks"); } };
     this.selectedViewId = "";
-    this.layout = prefs.layout || "list"; this.mode = "tasks"; this.folded = new Map();
-    // A saved layout is an explicit choice; without one the leaf width picks board or list (see syncTaskLayout).
-    if (prefs.layout) this.taskLayout = { auto: false, applied: prefs.layout, wide: prefs.layout === "board" };
+    this.mode = "tasks";
+    // Session-only folds: subtasks under their parent and expanded mention blocks. Group folds are view options.
+    this.folded = new Map();
     this.discussions = new Map(); this.openedPosts = new Set();
     this.memberByTab = new Map(); this.uid = `orbit-board-${++viewSerial}`;
     // Rows drawn per list (windowed-list.js) and the end markers of the lists on screen.
     this.pages = new Map(); this.sentinels = [];
+    // In-place edits not written yet: the row shows them until the task's revision changes (tasks-panel.js).
+    this.optimistic = new Map();
   }
+
+  get layout() { return this.opt("layout", "tasks"); }
+  set layout(value) { this.setOpt("layout", value, "tasks"); }
+  get includeBroadcast() { return this.opt("broadcast", "mentions") === true; }
+  set includeBroadcast(value) { this.setOpt("broadcast", Boolean(value), "mentions"); }
 
   getViewType() { return VIEW_TYPE; }
   getDisplayText() { return t("Orbit Board"); }
@@ -120,65 +87,12 @@ class OrbitBoardView extends ItemView {
     const root = this.contentEl;
     root.replaceChildren();
     root.classList.add("orbit-board");
-    root.classList.toggle("is-compact-mentions", this.compactMentions);
-    // Row 1: list tabs with counts, search, view options and the one primary action.
-    const sectionBar = element(root, "div", "orbit-board-sectionbar");
-    const listsLabel = element(sectionBar, "span", "orbit-board-sr-only", "Workspace lists"); listsLabel.id = `${this.uid}-lists`;
-    const tabs = element(sectionBar, "nav", "orbit-board-tabs orbit-ui-segmented"); tabs.setAttribute("aria-labelledby", listsLabel.id);
-    this.tabs = new Map(); this.tabCounts = new Map();
-    for (const [id, label] of TABS) {
-      const tab = button(tabs, "", () => this.selectTab(id)); tab.id = `${this.uid}-tab-${id}`;
-      element(tab, "span", "orbit-board-tab-label", label);
-      this.tabCounts.set(id, element(tab, "span", "orbit-ui-count orbit-board-tab-count"));
-      this.tabs.set(id, tab);
-    }
-    element(sectionBar, "span", "orbit-board-spacer");
-    // Search, View options and New task wrap as one group, so a narrow leaf never strands the two buttons on a row.
-    const actions = element(sectionBar, "div", "orbit-board-actions");
-    this.search = input(actions, "search");
-    this.search.className = "orbit-board-search";
-    this.search.setAttribute("aria-label", t("Search workspace items"));
-    const searchSoon = () => { clearTimeout(this.searchTimer); this.searchTimer = setTimeout(() => this.applySearch(), SEARCH_DELAY); };
-    this.search.addEventListener("input", event => { if (!event.isComposing) searchSoon(); });
-    this.search.addEventListener("compositionend", searchSoon);
-    this.search.addEventListener("keydown", event => {
-      if (event.key !== "Escape" || !this.search.value) return;
-      event.preventDefault(); event.stopPropagation(); this.search.value = ""; this.applySearch();
-    });
-    this.viewButton = this.kitIcon(actions, "sliders-horizontal", "View options", () => this.toggleViewOptions(), "orbit-board-view-button");
-    this.viewButton.setAttribute("aria-haspopup", "dialog"); this.viewButton.setAttribute("aria-expanded", "false");
-    this.newTask = button(actions, "", () => new TaskEditorModal(this.plugin).open(), "orbit-ui-btn mod-primary orbit-board-new-task");
-    setIcon(element(this.newTask, "span", "orbit-board-glyph"), "plus");
-    element(this.newTask, "span", "orbit-board-new-task-label", "New task");
-    this.newTask.setAttribute("aria-label", t("New task"));
-    this.viewPanel = this.buildViewOptions(sectionBar);
-    // Row 2: people, the mine/related toggle, removable filter chips, progress, @ circles and the overflow menu.
-    const quickbar = element(root, "div", "orbit-board-quickbar");
-    const membersLabel = element(quickbar, "span", "orbit-board-sr-only", "Filter by member"); membersLabel.id = `${this.uid}-members`;
-    this.memberBar = element(quickbar, "div", "orbit-board-memberbar");
-    this.memberBar.setAttribute("role", "group"); this.memberBar.setAttribute("aria-labelledby", membersLabel.id);
-    this.myTasks = button(quickbar, "Related to me", () => {
-      this.state.filters.assignee = this.state.filters.assignee === "@me" ? "" : "@me";
-      this.renderData();
-    }, "orbit-board-pill orbit-board-mine");
-    // Mentions only: mentions of @all, @所有人 or @everyone count as related too (per device, off by default).
-    this.broadcastPill = button(quickbar, "Include @all", () => {
-      this.includeBroadcast = !this.includeBroadcast; this.savePrefs(); this.renderData();
-    }, "orbit-board-pill orbit-board-broadcast");
-    this.filterChips = element(quickbar, "div", "orbit-board-active-filters");
-    element(quickbar, "span", "orbit-board-spacer");
-    this.progress = element(quickbar, "div", "orbit-board-progress");
-    this.progressText = element(this.progress, "span", "orbit-board-progress-text"); this.progressText.id = `${this.uid}-progress`;
-    this.progressBar = element(this.progress, "progress");
-    this.progressBar.setAttribute("aria-labelledby", this.progressText.id);
-    this.circlesButton = this.kitIcon(quickbar, "at-sign", "Mentions as circles", () => this.setCompactMentions(!this.compactMentions), "orbit-board-circles");
-    this.moreButton = this.kitIcon(quickbar, "more-horizontal", "More actions", event => this.openBoardMenu(event), "orbit-board-more");
-    this.moreButton.setAttribute("aria-haspopup", "menu");
+    this.buildHeader(root);
     // Errors from explicit Board actions appear here instead of a corner toast; confirmations fade on their own.
     this.statusLine = element(root, "div", "orbit-board-status orbit-ui-banner");
     this.statusLine.dataset.tone = "error"; this.statusLine.setAttribute("role", "alert"); this.statusLine.hidden = true;
     this.statusText = element(this.statusLine, "span", "orbit-board-status-text");
-    this.kitIcon(this.statusLine, "x", "Dismiss", () => this.showStatus(""), "mod-small");
+    kit.iconButton(this.statusLine, { icon: "x", label: t("Dismiss"), size: "small", onClick: () => this.showStatus("") });
     // A status held by the pointer or focus fades once both have left it.
     this.statusLine.addEventListener("pointerleave", () => this.releaseStatus());
     this.statusLine.addEventListener("focusout", event => { if (!this.statusLine.contains(event.relatedTarget)) this.releaseStatus(); });
@@ -191,7 +105,7 @@ class OrbitBoardView extends ItemView {
     element(this.diagnostics, "summary", "", "Diagnostics · originals are never changed by the board");
     this.diagnosticBody = element(this.diagnostics, "pre", "orbit-board-plain");
     this.conflicts = element(root, "section", "orbit-board-conflict-list orbit-ui-banner");
-    this.conflicts.dataset.tone = "warning";
+    this.conflicts.dataset.tone = "warning"; this.conflicts.hidden = true;
     // The content region: the only part that scrolls. Panels mark it is-scroll (one list) or is-lanes (side by side).
     this.board = element(root, "div", "orbit-board-columns is-scroll");
     this.board.setAttribute("role", "region");
@@ -203,10 +117,14 @@ class OrbitBoardView extends ItemView {
     if (this.plugin.provider()) await this.plugin.run("Refresh board", async () => { await this.plugin.readyProvider(); this.plugin.notify(); }, null, this);
   }
 
+  // Typing redraws once the typing pauses (the search control's delay), never per keystroke or mid-composition.
   applySearch() {
-    clearTimeout(this.searchTimer);
     if (!this.search || this.state.filters.query === this.search.value) return;
     this.state.filters.query = this.search.value; this.renderData();
+  }
+  setSearch(text) {
+    this.state.filters.query = String(text ?? "");
+    this.searchControl?.set(this.state.filters.query);
   }
 
   // Draws `items` into `parent` a page at a time (windowed-list.js): 30 rows, then 30 more whenever the end of the list
@@ -235,208 +153,16 @@ class OrbitBoardView extends ItemView {
   }
 
   // The next notify redraws everything (a Comments instance came or left, so every thread must mount again).
-  invalidate() { this.headerKey = this.bodyKey = null; }
+  invalidate() { this.headerKey = this.bodyKey = this.frame = null; }
 
-  // A quiet kit icon button; its label is the tooltip and the accessible name.
-  kitIcon(parent, icon, label, onClick, className = "") {
-    const control = button(parent, "", onClick, `orbit-ui-icon-btn${className ? ` ${className}` : ""}`);
-    setIcon(control, icon); control.title = t(label); control.setAttribute("aria-label", t(label));
-    return control;
-  }
-
-  // "显示": one panel of view options. Every choice applies at once and is kept per device.
-  buildViewOptions(parent) {
-    const panel = element(parent, "div", "orbit-board-popover");
-    panel.id = `${this.uid}-view-options`; panel.hidden = true;
-    // Named by its button: Obsidian shows aria-label as a hover tooltip, which the whole panel must not have.
-    this.viewButton.id = `${this.uid}-view-button`;
-    panel.setAttribute("role", "dialog"); panel.setAttribute("aria-labelledby", this.viewButton.id);
-    this.viewButton.setAttribute("aria-controls", panel.id);
-    const section = title => {
-      const node = element(panel, "section", "orbit-board-popover-section");
-      if (title) element(node, "h4", "orbit-board-popover-title", title);
-      return node;
-    };
-    const row = (parentNode, label) => {
-      const line = element(parentNode, "div", "orbit-board-option");
-      element(line, "span", "orbit-board-option-label", label);
-      return line;
-    };
-    const segmented = (line, entries, choose) => {
-      const group = element(line, "div", "orbit-ui-segmented");
-      return new Map(entries.map(([id, label]) => [id, button(group, label, () => choose(id))]));
-    };
-    const toggle = (parentNode, label, change) => {
-      const line = element(parentNode, "label", "orbit-board-option is-toggle");
-      element(line, "span", "orbit-board-option-label", label);
-      const box = input(line, "checkbox", false);
-      box.addEventListener("change", () => change(box.checked));
-      return box;
-    };
-    const display = section("");
-    this.layoutRow = row(display, "Layout");
-    this.layoutButtons = segmented(this.layoutRow, [["list", "List"], ["board", "Board"], ["whiteboard", "Whiteboard"]], id => this.setLayout(id));
-    setIcon(element(this.layoutButtons.get("whiteboard"), "span", "orbit-board-glyph"), "waypoints");
-    this.groupRow = row(display, "Group by");
-    this.groupButtons = segmented(this.groupRow, [["status", "Status"], ["assignee", "Assignee"]], id => this.setGroup(id));
-    const sortRow = row(display, "Sort");
-    this.sort = element(sortRow, "select", "dropdown orbit-board-sort");
-    this.sort.setAttribute("aria-label", t("Sort"));
-    this.sort.addEventListener("change", () => this.setSort(this.mode, this.sort.value));
-    this.sort.addEventListener("blur", () => this.staleControls());
-    this.secondaryInput = toggle(display, "Show backlog and canceled", value => { this.showSecondary = value; this.savePrefs(); this.renderData(); });
-    this.secondaryRow = this.secondaryInput.parentNode;
-    this.circlesInput = toggle(display, "Mentions as circles", value => this.setCompactMentions(value));
-    // On a member device under a team view: adjustments last for this session only (Board does not save them).
-    this.teamHint = element(display, "p", "orbit-board-help orbit-board-team-hint", "Team view · changes this session are not saved");
-    this.renderTeamHint();
-    const filterSection = section("Filter");
-    const filterGrid = element(filterSection, "div", "orbit-board-filters");
-    this.filters = {};
-    for (const field of FILTER_FIELDS.filter((key) => key !== "query")) {
-      const control = select(property(filterGrid, FILTER_LABELS[field] || titleCase(field)), [["", "All"]], "");
-      control.classList.add("dropdown");
-      control.addEventListener("change", () => { this.state.filters[field] = control.value; this.renderData(); });
-      // A list that a refresh left as it was while the control had focus catches up when focus leaves.
-      control.addEventListener("blur", () => this.staleControls());
-      this.filters[field] = control;
-    }
-    const viewSection = section("Shared view");
-    this.saved = select(viewSection, [["", "Unsaved view"]], "");
-    this.saved.classList.add("dropdown", "orbit-board-saved-view");
-    this.saved.setAttribute("aria-label", t("Shared view"));
-    this.saved.addEventListener("change", () => this.applySavedView(this.saved.value));
-    this.saved.addEventListener("blur", () => this.staleControls());
-    const actions = element(viewSection, "div", "orbit-board-popover-actions");
-    this.saveView = button(actions, "Save view…", () => this.openSaveView(), "orbit-ui-btn mod-small");
-    button(actions, "Reset filters", () => this.resetFilters(), "orbit-ui-btn mod-small mod-quiet");
-    this.viewState = element(viewSection, "p", "orbit-board-help");
-    panel.addEventListener("keydown", event => {
-      if (event.key !== "Escape") return;
-      event.preventDefault(); event.stopPropagation(); this.toggleViewOptions(false, true);
-    });
-    this.registerDomEvent(this.contentEl.ownerDocument, "pointerdown", event => {
-      if (!panel.hidden && !panel.contains(event.target) && !this.viewButton.contains(event.target)) this.toggleViewOptions(false);
-    });
-    return panel;
-  }
-
-  toggleViewOptions(open = this.viewPanel.hidden, restoreFocus = false) {
-    this.viewPanel.hidden = !open;
-    this.viewButton.setAttribute("aria-expanded", String(open));
-    this.viewButton.classList.toggle("is-active", open);
-    if (open) this.viewPanel.querySelector("button, select, input")?.focus({ preventScroll: true });
-    else if (restoreFocus) this.viewButton.focus();
-  }
-
-  sortFor(tab) {
-    return tab === "tasks" ? this.state.sortBy : this.sorts?.[tab] || SORTS[tab]?.[0]?.[0] || "";
-  }
-
-  setSort(tab, key) {
-    if (!SORTS[tab]?.some(([id]) => id === key)) return;
-    if (tab === "tasks") this.state.sortBy = key; else this.sorts[tab] = key;
-    this.savePrefs(); this.renderData();
-  }
-
-  setLayout(layout) {
-    this.layout = layout;
-    this.taskLayout = { auto: false, applied: layout, wide: layout === "board" };
-    this.savePrefs(); this.renderData();
-  }
-
-  setGroup(groupBy) {
-    this.state.groupBy = groupBy;
-    this.savePrefs(); this.renderData();
-  }
-
-  // CSS only: inside .is-compact-mentions every rendered @mention pill draws as an identity circle.
-  setCompactMentions(value) {
-    this.compactMentions = Boolean(value);
-    this.contentEl.classList.toggle("is-compact-mentions", this.compactMentions);
-    this.circlesButton?.setAttribute("aria-pressed", String(this.compactMentions));
-    if (this.circlesInput) this.circlesInput.checked = this.compactMentions;
-    this.savePrefs();
-  }
-
-  renderTeamHint() { if (this.teamHint) this.teamHint.hidden = !this.plugin.teamLocked?.(); }
-
-  // New view options from outside (team settings that Orbit Sync wrote): applied in place, without saving them back.
-  applyPrefs(prefs) {
-    this.state.groupBy = prefs.groupBy; this.state.sortBy = prefs.sorts.tasks; this.sorts = { ...prefs.sorts };
-    this.showSecondary = prefs.showSecondary; this.postsKind = prefs.postsKind; this.postsStatus = prefs.postsStatus; this.archivedOpen = prefs.archivedOpen;
-    this.includeBroadcast = prefs.includeBroadcast;
-    if (prefs.layout) { this.layout = prefs.layout; this.taskLayout = { auto: false, applied: prefs.layout, wide: prefs.layout === "board" }; }
-    else if (this.taskLayout && !this.taskLayout.auto) this.taskLayout = { auto: true, applied: this.layout, wide: this.layout === "board" };
-    this.compactMentions = prefs.compactMentions;
-    this.contentEl?.classList?.toggle("is-compact-mentions", this.compactMentions);
-    this.circlesButton?.setAttribute("aria-pressed", String(this.compactMentions));
-    if (this.circlesInput) this.circlesInput.checked = this.compactMentions;
-    if (this.secondaryInput) this.secondaryInput.checked = this.showSecondary;
-    this.renderData?.();
-  }
-
-  savePrefs() {
-    this.plugin.savePrefs?.({ layout: this.taskLayout && !this.taskLayout.auto ? this.layout : "", groupBy: this.state.groupBy,
-      sorts: { ...this.sorts, tasks: this.state.sortBy }, showSecondary: this.showSecondary, compactMentions: this.compactMentions, includeBroadcast: this.includeBroadcast === true,
-      postsKind: this.postsKind, postsStatus: this.postsStatus,
-      archivedOpen: this.archivedOpen === true, projectRoot: this.plugin.prefs?.projectRoot });
-  }
-
-  applySavedView(id) {
-    this.selectedViewId = id;
-    const record = this.plugin.snapshot().views.find((view) => view.id === id);
-    if (record && !conflicted(record)) {
-      this.state.filters = { ...emptyFilters(), ...record.values.filters };
-      this.state.groupBy = record.values.groupBy;
-      this.state.sortBy = record.values.sortBy;
-      this.search.value = this.state.filters.query;
-      this.savePrefs();
-    }
-    this.renderData();
-  }
-
-  // Shared views store only rank|priority|due; a device-only sort saves as Manual order.
-  openSaveView() {
-    const view = this, state = { ...copy(this.state), sortBy: SHARED_SORTS.includes(this.state.sortBy) ? this.state.sortBy : "rank" };
-    new SaveViewModal(this.plugin, { state, get selectedViewId() { return view.selectedViewId; }, set selectedViewId(id) { view.selectedViewId = id; } }).open();
-  }
-
-  // Back to the default view: "Related to me" and no other filter.
-  resetFilters() {
-    this.state.filters = defaultFilters(); this.memberByTab.set(this.mode, DEFAULT_MEMBER);
-    this.selectedViewId = "";
-    this.search.value = "";
-    this.renderData();
-  }
-
-  clearFilter(field) {
-    this.state.filters[field] = "";
-    this.renderData();
-    (this.filterChips.querySelector("button") || this.viewButton).focus();
-  }
-
-  openBoardMenu(event) {
-    const snapshot = this.plugin.snapshot(), exportable = ["tasks", "mentions"].includes(this.mode);
-    openMenu(this.plugin, [
-      { title: "Refresh", icon: "refresh-cw", action: async () => { const api = await this.plugin.readyProvider(); await api.workspace?.scan(); this.renderData(); } },
-      { title: "Open task Bases", icon: "table-2", action: async () => { const api = this.plugin.provider(); await api.workspace.ensureStore(); await this.app.workspace.openLinkText(place("tasksBase"), "", false); } },
-      { title: "Export visible items to Canvas", icon: "layout-dashboard", disabled: !exportable, action: () => this.exportCanvas() },
-      { title: "Scan scope…", icon: "folder-search", action: () => new ScopeModal(this.plugin).open() },
-      "separator",
-      ...snapshot.views.map(view => ({ title: "Apply shared view", label: friendly(view.values.name) || t("Unnamed view"), icon: "bookmark",
-        checked: view.id === this.selectedViewId, disabled: conflicted(view), action: () => this.applySavedView(view.id) })),
-      { title: "Save current view…", icon: "bookmark-plus", disabled: !snapshot.canWrite, action: () => this.openSaveView() },
-    ], event, this.moreButton, this);
-  }
-
-  async exportCanvas() {
+  exportCanvas() {
     if (!["tasks", "mentions"].includes(this.mode)) throw new Error("Use Tasks or Mentions & requests for Canvas export; open decisions through their Markdown references.");
     const ids = this.visibleTasks(this.plugin.snapshot()).map(record => record.id);
-    const api = await this.plugin.readyProvider(true);
-    const result = await api.workspace.exportCanvas(ids, { title: t(this.mode === "mentions" ? "Orbit mentions & requests" : "Orbit tasks") });
-    const file = this.app.vault.getAbstractFileByPath(result.path);
-    if (file) await this.app.workspace.getLeaf("tab").openFile(file);
+    return this.plugin.readyProvider(true).then(async api => {
+      const result = await api.workspace.exportCanvas(ids, { title: t(this.mode === "mentions" ? "Orbit mentions & requests" : "Orbit tasks") });
+      const file = this.app.vault.getAbstractFileByPath(result.path);
+      if (file) await this.app.workspace.getLeaf("tab").openFile(file);
+    });
   }
 
   // Background refreshes never raise toasts; a render failure stays visible in the status line. Without `force` only
@@ -453,7 +179,7 @@ class OrbitBoardView extends ItemView {
   }
 
   // tone: error (stays until dismissed or replaced), info or success (fade after a few seconds). action { label, run }
-  // adds one quiet button after the text (label shown as given; run's errors go to this line); such a status stays about
+  // adds one button after the text (label shown as given; run's errors go to this line); such a status stays about
   // 8 s, and longer while the pointer or keyboard focus is on the line.
   showStatus(message, tone = "error", action = null) {
     if (!this.statusLine) return;
@@ -461,8 +187,7 @@ class OrbitBoardView extends ItemView {
     this.statusText.textContent = message || "";
     this.statusAction?.remove(); this.statusAction = null; this.statusHeld = "";
     if (message && action?.label && typeof action.run === "function") {
-      const control = button(this.statusLine, "", () => { void this.plugin.run(action.label, () => action.run(), null, this); }, "orbit-board-status-action");
-      control.textContent = String(action.label);
+      const control = kit.button(this.statusLine, { label: String(action.label), variant: "soft", size: "small", onClick: () => { void this.plugin.run(action.label, () => action.run(), null, this); } });
       this.statusText.after(control); this.statusAction = control;
     }
     this.statusLine.hidden = !message;
@@ -487,22 +212,27 @@ class OrbitBoardView extends ItemView {
     if (message && this.statusText.textContent === message) this.fadeStatus(message, 1500);
   }
 
-  // Each tab keeps its own member filter; the active one lives in state.filters.assignee for every panel.
+  // Each tab keeps its own member filter; the active one lives in state.filters.assignee for every panel. `reset` (a
+  // personal board link) also clears the search and the tab's filters.
   selectTab(mode, member, reset = false) {
     if (!TABS.some(([id]) => id === mode)) return;
     if (mode !== this.mode) this.memberByTab.set(this.mode, this.state.filters.assignee);
     this.mode = mode;
-    if (reset) { this.state.filters = defaultFilters(); if (this.search) this.search.value = ""; }
+    if (reset) {
+      this.state.filters = defaultFilters(); this.setSearch("");
+      if (Object.keys(this.filtersOf(mode)).length) this.setOpt("filters", {}, mode);
+    }
     this.state.filters.assignee = member ?? (this.memberByTab.has(mode) ? this.memberByTab.get(mode) : DEFAULT_MEMBER);
     this.memberByTab.set(mode, this.state.filters.assignee);
     this.renderData();
   }
 
   onClose() {
-    clearTimeout(this.statusTimer); clearTimeout(this.searchTimer); clearTimeout(this.decisionTimer);
+    clearTimeout(this.statusTimer); clearTimeout(this.decisionTimer);
     // Whiteboard moves not saved yet are written when the view closes.
     if (this.wb?.pending.size) void this.wbSave();
     this.dropSentinels();
+    this.taskList?.dispose(); this.taskList = null;
     this.unsubscribe?.();
     this.disposeDiscussions();
     if (this.cardsOwner) this.removeChild(this.cardsOwner);
@@ -517,7 +247,7 @@ class OrbitBoardView extends ItemView {
 
   discussion(parent, record, topicKind, slot = "", actions) {
     parent.dataset.orbitTopicId = record.id; parent.dataset.orbitTopicKind = topicKind;
-    // Orbit Comments renders the thread. Without it cards and rows have no comment control; an unused entry is disposed.
+    // Orbit Comments renders the thread. Without it rows have no comment control; an unused entry is disposed.
     const comments = commentsApi(this.app || this.plugin.app);
     if (!comments) return;
     const key = `${topicKind}:${record.id}:${slot}`, sourcePath = record.source?.path || record.values.note || "";
@@ -538,29 +268,34 @@ class OrbitBoardView extends ItemView {
     entry.used = true;
   }
 
-  // Tasks or mentions as listed for a member filter (default: the active one). Hidden lifecycle states stay out of Tasks.
-  visibleTasks(snapshot, mode = this.mode, member = this.state.filters.assignee) {
-    const mentionMode = mode === "mentions", query = this.state.filters.query.trim().toLocaleLowerCase();
-    // Mentions search their complete source block and document/heading context, not only the first line. Task-only
-    // filters (status, label, project, cycle) never apply to them, even when set on the Tasks tab.
-    const filters = { ...this.state.filters, assignee: member, ...(mentionMode ? { status: "", label: "", project: "", cycle: "" } : {}), ...(mentionMode && query ? { query: "" } : {}) };
-    const state = { ...this.state, filters }, hideSecondary = mode === "tasks" && !this.showSecondary;
+  // Tasks or mentions as listed for a member filter (default: the active one). The filters are the tab's (view options);
+  // `display` false ignores Show done and Show canceled (the progress counts every task the filters keep).
+  visibleTasks(snapshot, mode = this.mode, member = this.state.filters.assignee, { display = true } = {}) {
+    const mentionMode = mode === "mentions", query = this.state.filters.query.trim().toLocaleLowerCase(), own = this.filtersOf(mode);
+    // Mentions search their complete source block and document/heading context, not only the first line; only the
+    // priority filter applies to them.
+    const filters = mentionMode ? { assignee: member, priority: own.priority || [], query: "" }
+      : { assignee: member, status: own.status || [], priority: own.priority || [], label: own.labels || [], project: own.project || [], assignees: own.assignees || [],
+        due: own.due || [], cycle: this.state.filters.cycle || "", query: this.state.filters.query };
+    const statuses = filters.status || [], tasksMode = mode === "tasks" && display;
+    const hidden = new Set([...(tasksMode && !this.opt("showDone", "tasks") && !statuses.includes("done") ? ["done"] : []),
+      ...(tasksMode && !this.opt("showCanceled", "tasks") && !statuses.includes("canceled") ? ["canceled"] : [])]);
     // A converted or linked mention lives in Tasks: Mentions neither lists nor counts it, under any member filter.
     const context = { ...relations(snapshot), broadcast: this.includeBroadcast === true };
     return snapshot.tasks.filter(task => (mentionMode ? MENTION_KINDS.includes(task.nativeKind) && !context.converted.has(task.id) : !MENTION_KINDS.includes(task.nativeKind))
-      && matches(task, state, snapshot.actor, context) && (!mentionMode || !query || mentionText(task).includes(query))
-      && (!hideSecondary || !SECONDARY_STATUSES.includes(task.values.status) || this.state.filters.status === task.values.status))
+      && matches(task, { filters }, snapshot.actor, context) && (!mentionMode || !query || mentionText(task).includes(query))
+      && (task.values.archived || !hidden.has(task.values.status)))
       .sort(this.taskOrder(mode));
   }
 
-  // Mentions keep document order inside their groups; Tasks follow the Tasks sort.
+  // Mentions keep document order inside their groups; Tasks follow the Tasks sort and its direction.
   taskOrder(mode) {
     if (mode !== "tasks") return compareTasks("rank");
     const times = new Map(), updatedAt = record => {
       if (!times.has(record.id)) times.set(record.id, this.updatedAt(record));
       return times.get(record.id);
     };
-    return compareTasks(this.state.sortBy, updatedAt);
+    return compareTasks(this.state.sortBy, updatedAt, this.direction());
   }
 
   // The task's own `updatedAt` (member task notes, from 0.1.0); else the latest journal change or, for a task scanned
@@ -583,12 +318,12 @@ class OrbitBoardView extends ItemView {
   // the opener switches to All when that filter would hide the item.
   targetMember(tab) { return this.tabMember(tab) === "" ? "" : DEFAULT_MEMBER; }
 
-  // Tab counts, each for its tab's member filter and the search, by the rules its list uses: open tasks, listed
-  // mentions, reviews waiting for the reader, drafts and running votes (and, under "Related to me", votes that wait for
-  // the reader) and discussion topics. Computed again only when the data or those inputs changed.
+  // Tab counts, each for its tab's member filter, filters and the search, by the rules its list uses: open tasks,
+  // listed mentions, reviews waiting for the reader, drafts and running votes (and, under "Related to me", votes that
+  // wait for the reader) and discussion topics. Computed again only when the data or those inputs changed.
   renderCounts(snapshot, revisions) {
     const query = this.state.filters.query.trim().toLocaleLowerCase();
-    const key = JSON.stringify([revisions, this.state.filters, TABS.map(([tab]) => this.tabMember(tab)), this.showSecondary, this.includeBroadcast, snapshot.actor, snapshot.available]);
+    const key = JSON.stringify([revisions, this.state.filters, TABS.map(([tab]) => this.tabMember(tab)), this.device().tabs, this.plugin.teamPrefs, snapshot.actor, snapshot.available]);
     if (key === this.countsKey) return;
     this.countsKey = key;
     const counts = {
@@ -607,10 +342,10 @@ class OrbitBoardView extends ItemView {
       },
       posts: () => this.postTopics(snapshot, this.tabMember("posts"), this.state.filters.query).filter(topic => topic.comments?.some(comment => !comment.values.deleted)).length,
     };
-    for (const [tab, node] of this.tabCounts) {
+    for (const [tab] of TABS) {
       let count = 0;
       try { count = snapshot.available ? counts[tab]() : 0; } catch { count = 0; }
-      node.textContent = count ? String(count) : ""; node.hidden = !count;
+      this.tabsControl.setCount(tab, count ? String(count) : "");
     }
   }
 
@@ -627,11 +362,12 @@ class OrbitBoardView extends ItemView {
     return this.decisionCache;
   }
 
-  // The Decisions member filter and search: "Related to me" by relevance.md's decision rule, a member avatar by the
-  // decision's people (owner, eligible voters, editors). Comments are not a relation.
+  // The Decisions member filter, priority filter and search: "Related to me" by relevance.md's decision rule, a member
+  // avatar by the decision's people (owner, eligible voters, editors). Comments are not a relation.
   decisionMatches(record, snapshot, context, member = this.state.filters.assignee, query = this.state.filters.query.trim().toLocaleLowerCase()) {
     if (member === "@me" ? !decisionRelated(record, snapshot.actor, { ...context, state: context.states.get(record.id) }) : !this.memberMatches(record, "decision", snapshot, [], member)) return false;
-    if (this.state.filters.priority && record.values.priority !== this.state.filters.priority) return false;
+    const priorities = this.filtersOf("decisions").priority || [];
+    if (priorities.length && !priorities.includes(record.values.priority || "none")) return false;
     return !query || [record.values.title, ...(record.values.options || []).map(option => option.label)].some(text => String(text || "").toLocaleLowerCase().includes(query));
   }
 
@@ -657,42 +393,37 @@ class OrbitBoardView extends ItemView {
     return this.mentionCache.get(text);
   }
 
-  // Active filters other than the member avatars, each removable in place.
-  renderFilterChips(hiddenFilter) {
-    this.filterChips.replaceChildren();
-    const entries = [];
-    if (this.state.filters.assignee === "@unassigned") entries.push(["assignee", t("Member"), t("Unassigned")]);
-    if (this.state.filters.assignee === INVOLVED) entries.push(["assignee", t("Member"), t("All I am involved in")]);
-    for (const field of ["status", "priority", "label", "project", "cycle"]) {
-      const value = this.state.filters[field];
-      if (!value || hiddenFilter(field)) continue;
-      entries.push([field, t(FILTER_LABELS[field]), ["status", "priority"].includes(field) ? t(titleCase(value)) : field === "cycle" ? formatFrequency(value) : friendly(value)]);
+  // Conflicted tasks: one line naming them, outside the lists and counts.
+  renderConflictList(snapshot) {
+    const conflicts = snapshot.tasks.filter(conflicted), key = JSON.stringify(conflicts.map(task => [task.id, task.values?.title]));
+    if (key === this.conflictsKey) return;
+    this.conflictsKey = key;
+    this.conflicts.replaceChildren();
+    this.conflicts.hidden = conflicts.length === 0;
+    if (!conflicts.length) return;
+    const text = element(this.conflicts, "div", "orbit-board-conflict-text");
+    element(text, "strong", "", "Needs resolution");
+    element(text, "span", "orbit-board-help", "Outside board counts and filters. Resolve concurrent fields before moving or editing these tasks.");
+    const list = element(this.conflicts, "div", "orbit-board-conflict-actions");
+    for (const task of conflicts) {
+      const control = kit.button(list, { label: taskTitle(task), size: "small", onClick: () => { void this.plugin.run(taskTitle(task), () => this.plugin.openTask(task.id), control, this); } });
     }
-    for (const [field, name, value] of entries) {
-      const chip = element(this.filterChips, "span", "orbit-ui-chip orbit-board-active-filter"); chip.dataset.tone = "accent";
-      element(chip, "span", "orbit-board-active-filter-text").textContent = value ? t("{field}: {value}", { field: name, value }) : name;
-      const remove = button(chip, "", () => this.clearFilter(field), "orbit-board-chip-remove");
-      setIcon(remove, "x"); remove.title = t("Remove filter: {field}", { field: name }); remove.setAttribute("aria-label", remove.title);
-    }
-    this.filterChips.hidden = !entries.length;
   }
 
   // What the view shows, apart from the data: a redraw is needed when this or the data's revisions change.
   viewKey(snapshot) {
-    return [this.mode, this.state, this.selectedViewId, this.sorts, this.layout, this.showSecondary, this.includeBroadcast, this.postsKind, this.postsStatus,
-      this.postsHere ? this.plugin.lastNote || "" : "", snapshot.actor, snapshot.canWrite, snapshot.available, language()];
+    return [this.mode, this.state, this.selectedViewId, this.device().tabs[this.mode], this.plugin.teamPrefs?.tabs?.[this.mode], this.includeBroadcast,
+      this.mode === "posts" && this.filtersOf("posts").here?.length ? this.plugin.lastNote || "" : "", [...this.optimistic], snapshot.actor, snapshot.canWrite, snapshot.available, language()];
   }
 
-  // A select a refresh skipped (it had focus) catches up when focus leaves it.
-  staleControls() {
-    if (!this.controlsStale) return;
-    this.controlsStale = false; this.headerKey = null;
-    this.renderData(false);
+  // What a full redraw depends on; within one frame a Tasks list or table updates its rows in place.
+  frameKey(snapshot) {
+    return JSON.stringify([this.mode, this.layout, this.state.groupBy, this.opt("fields", "tasks"), this.opt("density"), snapshot.canWrite, snapshot.actor, snapshot.available, language()]);
   }
 
-  // Draws the view. `force` (every explicit change of the view) draws everything; a background refresh (force false)
-  // draws the header only when the data or the view changed, and the list only when the data its tab shows changed
-  // (TAB_DATA), so scans, syncs and actions that change nothing shown cost nothing.
+  // Draws the view. `force` (every explicit change of the view) draws everything that changed; a background refresh
+  // (force false) draws the header only when the data or the view changed, and the list only when the data its tab
+  // shows changed (TAB_DATA), so scans, syncs and actions that change nothing shown cost nothing.
   renderData(force = true) {
     // A host without revisions (no Board plugin around the view) redraws on every refresh.
     const snapshot = this.plugin.snapshot(), revisions = typeof this.plugin.revisions === "function" ? this.plugin.revisions() : null, view = this.viewKey(snapshot);
@@ -711,94 +442,11 @@ class OrbitBoardView extends ItemView {
     for (const entry of this.discussions.values()) entry.cleanup.refresh?.();
   }
 
-  renderHeader(snapshot, tasks, revisions) {
-    this.renderTeamHint();
-    const mode = this.mode, tasksMode = mode === "tasks";
-    this.search.placeholder = t(mode === "decisions" ? "Search decisions…" : mode === "mentions" ? "Search mentions…" : mode === "posts" ? "Search discussions…"
-      : mode === "reviews" ? "Search reviews…" : "Search tasks…");
-    for (const [id, tab] of this.tabs) tab.setAttribute("aria-current", String(mode === id));
-    this.renderCounts(snapshot, revisions);
-    this.board.setAttribute("aria-labelledby", this.tabs.get(mode)?.id || "");
-    const memberFocus = this.memberBar.contains(this.contentEl.ownerDocument.activeElement) ? this.contentEl.ownerDocument.activeElement.dataset.member : null;
-    this.memberBar.replaceChildren();
-    const all = button(this.memberBar, "All", () => { this.state.filters.assignee = ""; this.renderData(); }, "orbit-board-pill");
-    all.dataset.member = "@all";
-    all.classList.toggle("is-selected", !this.state.filters.assignee);
-    all.setAttribute("aria-pressed", String(!this.state.filters.assignee));
-    if (memberFocus === "@all") all.focus({ preventScroll: true });
-    for (const [id] of memberEntries(snapshot)) {
-      const avatar = this.plugin.provider()?.renderPerson?.(this.memberBar, id, { onClick: () => { this.state.filters.assignee = this.state.filters.assignee === id ? "" : id; this.renderData(); } });
-      if (avatar) {
-        avatar.dataset.member = id;
-        avatar.classList.toggle("is-selected", this.state.filters.assignee === id);
-        avatar.setAttribute("aria-pressed", String(this.state.filters.assignee === id));
-        if (memberFocus === id) avatar.focus({ preventScroll: true });
-      }
-    }
-    const workload = tasks.filter(task => !MENTION_KINDS.includes(task.nativeKind) && !SECONDARY_STATUSES.includes(task.values.status));
-    const done = workload.filter(task => task.values.status === "done").length;
-    this.progressBar.max = workload.length || 1; this.progressBar.value = done;
-    this.progressText.textContent = t("{done} / {count} complete", { done, count: workload.length });
-    this.progress.hidden = !tasksMode || !workload.length;
-    this.newTask.hidden = !tasksMode;
-    this.newTask.disabled = !snapshot.canWrite;
-    this.saveView.disabled = !snapshot.canWrite;
-    this.myTasks.textContent = t("Related to me");
-    this.myTasks.setAttribute("aria-pressed", String(this.state.filters.assignee === "@me"));
-    // Include @all matters only where a member filter narrows the Mentions tab.
-    this.broadcastPill.hidden = mode !== "mentions" || !this.state.filters.assignee || this.state.filters.assignee === "@unassigned";
-    this.broadcastPill.setAttribute("aria-pressed", String(this.includeBroadcast === true));
-    this.broadcastPill.classList.toggle("is-selected", this.includeBroadcast === true);
-    this.circlesButton.setAttribute("aria-pressed", String(this.compactMentions));
-    // View options follow the active tab: layout, grouping and lifecycle lanes exist only for Tasks.
-    this.layoutRow.hidden = this.groupRow.hidden = this.secondaryRow.hidden = !tasksMode;
-    for (const [id, control] of this.groupButtons) control.setAttribute("aria-pressed", String(this.state.groupBy === id));
-    const active = this.contentEl.ownerDocument.activeElement;
-    if ([this.sort, this.saved, ...Object.values(this.filters)].includes(active)) this.controlsStale = true;
-    options(this.sort, SORTS[mode], this.sortFor(mode), true);
-    this.sort.disabled = SORTS[mode].length < 2;
-    this.secondaryInput.checked = this.showSecondary; this.circlesInput.checked = this.compactMentions;
-    const hiddenFilter = field => field !== "assignee" && (["posts", "reviews"].includes(mode) || ["decisions", "mentions"].includes(mode) && field !== "priority");
-    for (const [field, control] of Object.entries(this.filters)) control.parentNode.hidden = hiddenFilter(field);
-    this.renderFilterChips(hiddenFilter);
-    this.banner.hidden = snapshot.canWrite;
-    this.banner.textContent = t(snapshot.reason);
-    const quarantined = snapshot.quarantined || [];
-    this.quarantineLine.hidden = !quarantined.length;
-    this.quarantineLine.textContent = quarantined.length ? t("These notes cannot be read and are skipped until they are fixed: {names}", {
-      names: quarantined.map(path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""))).join(language() === "en" ? ", " : "、") }) : "";
-    if (quarantined.length) this.quarantineLine.title = quarantined.join("\n");
-    this.diagnostics.hidden = snapshot.errors.length === 0;
-    this.diagnosticBody.textContent = friendly(display(snapshot.errors));
-    const filterOptions = {
-      assignee: [["", "All members"], ["@me", "Me"], ...(mode === "reviews" ? [[INVOLVED, "All I am involved in"]] : []), ["@unassigned", "Unassigned"], ...memberEntries(snapshot)],
-      status: [["", "All statuses"], ...STATUSES.map((id) => [id, titleCase(id)]), ["archived", "Archived"]],
-      priority: [["", "All priorities"], ...PRIORITIES.map((id) => [id, titleCase(id)])],
-    };
-    for (const field of ["label", "project", "cycle"]) {
-      const values = [...new Set(snapshot.tasks.filter((task) => !conflicted(task)).flatMap((task) => field === "label" ? task.values.labels || [] : [task.values[field]]).filter(Boolean))].sort();
-      filterOptions[field] = [["", t({ label: "All labels", project: "All projects", cycle: "All cycles" }[field])], ...values.map((value) => [value, field === "cycle" ? formatFrequency(value) : friendly(value)])];
-    }
-    for (const [field, control] of Object.entries(this.filters)) options(control, filterOptions[field], this.state.filters[field], true);
-    options(this.saved, [["", "Unsaved view"], ...snapshot.views.map((view) => [view.id, `${friendly(view.values.name) || t("Unnamed view")}${conflicted(view) ? ` · ${t("Conflict")}` : ""} · ${view.values.owner ? `@${view.values.owner}` : t("Unknown")}`, conflicted(view)])], this.selectedViewId, true);
-    const selected = snapshot.views.find((view) => view.id === this.selectedViewId);
-    this.viewState.textContent = t(selected ? conflicted(selected) ? "Saved view has conflicts; current filters kept." : same(selected.values.filters, this.state.filters) && selected.values.groupBy === this.state.groupBy && selected.values.sortBy === this.state.sortBy ? "Shared" : "Modified locally" : "Filters stay local until saved");
-    this.conflicts.replaceChildren();
-    const conflicts = snapshot.tasks.filter(conflicted);
-    this.conflicts.hidden = conflicts.length === 0;
-    if (conflicts.length) {
-      const text = element(this.conflicts, "div", "orbit-board-conflict-text");
-      element(text, "strong", "", "Needs resolution");
-      element(text, "span", "orbit-board-help", "Outside board counts and filters. Resolve concurrent fields before moving or editing these tasks.");
-      const list = element(this.conflicts, "div", "orbit-board-conflict-actions");
-      for (const task of conflicts) asyncButton(this.plugin, list, taskTitle(task), () => this.plugin.openTask(task.id), "orbit-ui-btn mod-small");
-    }
-  }
-
   // The list of the active tab. Returns false when the draw waits (a drag in progress, an IME composition in a thread),
-  // so the next refresh draws it.
+  // so the next refresh draws it. A Tasks list or table within the same frame keeps its rows and updates only the rows
+  // whose data changed (tasks-panel.js); everything else is drawn again.
   renderBody(snapshot, tasks) {
-    const mode = this.mode, tasksMode = mode === "tasks";
+    const mode = this.mode;
     // Keep the native drag source mounted until drop/dragend; actions still revalidate the live provider.
     if (this.plugin.dragged) return false;
     // Moving a discussion editor cancels an IME composition; compositionend renders the deferred refresh.
@@ -810,31 +458,41 @@ class OrbitBoardView extends ItemView {
     this.pendingFocusKey = null;
     // Lists draw far enough to include the focused control and the item an opener asked for.
     this.focusTargets = [focusedKey, this.focusPost && `${this.focusPost.kind}:${this.focusPost.id}`, this.focusReview && `review:${this.focusReview}`].filter(Boolean);
+    const frame = this.frameKey(snapshot);
+    const keep = mode === "tasks" && ["list", "table"].includes(this.layout) && frame === this.frame && Boolean(this.taskList?.root?.isConnected);
     const retainedFocus = [...this.discussions.values()].some(entry => entry.host.contains(active)) ? active : null;
     const selection = retainedFocus?.tagName === "TEXTAREA" ? [retainedFocus.selectionStart, retainedFocus.selectionEnd, retainedFocus.selectionDirection] : null;
     // Lanes scroll on their own; remember each lane body's offset by its group (or position) so a refresh does not jump.
     const scrollLeft = this.board.scrollLeft, scrollTop = this.board.scrollTop;
     const laneBodies = () => [...this.board.querySelectorAll(".orbit-board-lane")].map((lane, index) => [lane.dataset.group ?? String(index),
       [...lane.children].find(node => node.classList?.contains("orbit-board-lane-body"))]);
-    const laneScroll = new Map(laneBodies().map(([key, body]) => [key, body?.scrollTop || 0]));
-    for (const entry of this.discussions.values()) { entry.used = false; entry.host.remove(); }
-    this.dropSentinels();
-    if (this.cardsOwner) this.removeChild(this.cardsOwner);
-    this.cardsOwner = new Component(); this.addChild(this.cardsOwner);
-    this.board.replaceChildren();
-    // Single lists by default: one scroll region (is-scroll). The Tasks board layout switches to is-lanes.
-    this.board.className = `orbit-board-columns is-scroll${tasksMode && this.layout === "board" ? "" : " is-list"}`;
+    const laneScroll = keep ? new Map() : new Map(laneBodies().map(([key, body]) => [key, body?.scrollTop || 0]));
+    if (!keep) {
+      for (const entry of this.discussions.values()) entry.host.remove();
+      this.dropSentinels();
+      this.taskList?.dispose(); this.taskList = null;
+      if (this.cardsOwner) this.removeChild(this.cardsOwner);
+      this.cardsOwner = new Component(); this.addChild(this.cardsOwner);
+      this.board.replaceChildren();
+      this.board.className = "orbit-board-columns is-scroll";
+    }
+    this.frame = frame;
     this.board.dataset.mode = mode;
+    this.board.classList.toggle("is-compact", this.opt("density") === "compact");
     const finish = () => {
-      for (const [key, entry] of this.discussions) if (!entry.used) { entry.cleanup(); this.discussions.delete(key); }
-      this.board.scrollLeft = scrollLeft; this.board.scrollTop = scrollTop;
-      for (const [key, body] of laneBodies()) if (body && laneScroll.get(key)) body.scrollTop = laneScroll.get(key);
-      if (retainedFocus && this.board.contains(retainedFocus)) { retainedFocus.focus({ preventScroll: true }); if (selection) retainedFocus.setSelectionRange(...selection); }
-      for (const [id, control] of this.layoutButtons) control.setAttribute("aria-pressed", String(this.layout === id));
+      // A thread whose row left the list is disposed; its draft stays in the plugin.
+      for (const [key, entry] of this.discussions) if (!this.board.contains(entry.host)) { entry.cleanup(); this.discussions.delete(key); }
+      if (!keep) {
+        this.board.scrollLeft = scrollLeft; this.board.scrollTop = scrollTop;
+        for (const [key, body] of laneBodies()) if (body && laneScroll.get(key)) body.scrollTop = laneScroll.get(key);
+      }
+      if (retainedFocus && this.board.contains(retainedFocus) && document.activeElement !== retainedFocus) { retainedFocus.focus({ preventScroll: true }); if (selection) retainedFocus.setSelectionRange(...selection); }
+      // Rows kept from the last draw keep their threads, which check for their own changes.
+      if (keep) this.refreshThreads();
       this.focusTargets = [];
     };
     if (!snapshot.available) {
-      element(this.board, "p", "orbit-ui-empty orbit-board-empty", "Enable Orbit Identity and refresh your Git identity to join the workspace.");
+      kit.empty(this.board, { icon: "plug-zap", text: t("Enable Orbit Identity and refresh your Git identity to join the workspace.") });
       finish(); return true;
     }
     if (mode === "decisions") this.renderDecisions(snapshot);
@@ -843,10 +501,8 @@ class OrbitBoardView extends ItemView {
     else if (mode === "posts") this.renderPosts(snapshot);
     else this.renderTasks(tasks, snapshot);
     finish();
-    // The Posts panel switches its kind filter itself; keep the choice per device like the View options.
-    if (this.plugin.prefs && ((this.postsKind && this.postsKind !== this.plugin.prefs.postsKind) || (this.postsStatus && this.postsStatus !== this.plugin.prefs.postsStatus))) this.savePrefs();
-    // Every panel marks its controls with data-focus-key so keyboard focus survives a refresh.
-    if (focusedKey && !retainedFocus) {
+    // Every panel marks its controls with data-focus-key so keyboard focus survives a redraw.
+    if (focusedKey && !retainedFocus && !this.board.contains(document.activeElement)) {
       const controls = [...this.board.querySelectorAll("[data-focus-key]")];
       const target = controls.find(node => node.dataset.focusKey === focusedKey) ||
         (focusedKey.endsWith("-toggle") ? controls.find(node => node.dataset.focusKey.endsWith("-toggle")) || this.search : null);
@@ -868,25 +524,21 @@ class OrbitBoardView extends ItemView {
       comment.values.owner === member || mentions(comment.values.text || "", members).includes(member));
   }
 
-  // limit keeps compact rows on one line (the rest become +N); placeholder: false omits the empty-assignee "+" bubble.
-  renderPeople(parent, assigned, snapshot, choose, { limit = Infinity, placeholder = true } = {}) {
-    const people = element(parent, "span", "orbit-board-people"), api = this.plugin.provider();
-    const entries = memberIndex(snapshot), members = entries;
-    const known = assigned.filter(id => members.has(id)), unregistered = assigned.filter(id => id && !members.has(id));
-    for (const id of known.slice(0, limit)) api?.renderPerson?.(people, id, choose ? { onClick: choose } : {});
-    if (known.length > limit) element(people, "span", "orbit-board-more-people", `+${known.length - limit}`).title = known.slice(limit).map(id => entries.get(id)).join(", ");
-    if (!assigned.length && placeholder) api?.renderPerson?.(people, "", choose ? { onClick: choose } : {})?.classList?.add("orbit-board-assign");
-    if (unregistered.length) {
-      const text = t("{count} unregistered", { count: unregistered.length });
-      const other = choose ? button(people, text, choose, "orbit-board-unregistered") : element(people, "span", "orbit-board-help", text);
-      other.title = t("Source references, not members: {members}", { members: unregistered.map(id => `@${friendly(id)}`).join(", ") });
+  // Up to `max` avatars (+n) of the members among `logins`; references that are no member show as one quiet count.
+  renderPeople(parent, logins, snapshot, { max = 3 } = {}) {
+    const members = memberIndex(snapshot), known = logins.filter(id => members.has(id)), others = logins.filter(id => id && !members.has(id));
+    const api = this.plugin.provider();
+    const stack = kit.avatarStack(parent, known, { max, renderPerson: (to, login) => api?.renderPerson?.(to, login) });
+    if (others.length) {
+      const note = kit.el(stack, "span", "orbit-ui-avatars-more", t("{count} unregistered", { count: others.length }));
+      note.title = t("Source references, not members: {members}", { members: others.map(id => `@${friendly(id)}`).join(", ") });
     }
-    return people;
+    return stack;
   }
 }
 
 // Panel modules contribute tab-specific rendering methods.
-Object.assign(OrbitBoardView.prototype, tasksPanel, mentionsPanel, reviewsPanel, decisionsPanel, postsPanel, whiteboardPanel);
+Object.assign(OrbitBoardView.prototype, viewOptions, tasksPanel, mentionsPanel, reviewsPanel, decisionsPanel, postsPanel, whiteboardPanel);
 
 // The Board view that owns a control, or the active Board view for control-less actions such as drops.
 function statusView(plugin, control) {
@@ -896,6 +548,7 @@ function statusView(plugin, control) {
   const active = workspace?.getActiveViewOfType?.(OrbitBoardView);
   return views.includes(active) ? active : null;
 }
+
 
 // Notes the workspace quarantined (Identity 0.1.0-dev.5: unreadable notes keep their last records and refuse writes to
 // themselves only), as paths, or null from an older workspace, which stops every write while it reports any diagnostic.
@@ -924,17 +577,16 @@ class OrbitBoardPlugin extends Plugin {
     this.modals = new Set();
     this.dragged = null;
     // Counts of the change events whose source has no revision of its own (revisions()).
-    this.serials = { workspace: 0, journal: 0, identity: 0, comments: 0, moves: 0, lifecycle: 0, reviews: 0, layout: 0, boardLayout: 0 };
-    // View options are per device; read them before any Board view is created.
-    this.prefs = prefsFrom(null);
-    try { if (typeof this.loadData === "function") this.prefs = prefsFrom(await this.loadData()); } catch { /* Unreadable local data keeps the defaults. */ }
-    this.teamPrefs = this.prefs;
+    this.serials = { workspace: 0, journal: 0, identity: 0, comments: 0, moves: 0, lifecycle: 0, reviews: 0, layout: 0, boardLayout: 0, access: 0 };
+    // data.json holds the team's default view (view-options.js), read before any Board view is created; each member's own
+    // choices live on their device.
+    this.data = null; this.teamPrefs = teamPrefsFrom(null);
+    try { if (typeof this.loadData === "function") { this.data = await this.loadData(); this.teamPrefs = teamPrefsFrom(this.data); } } catch { /* Unreadable local data keeps the defaults. */ }
+    this.prefs = { projectRoot: this.teamPrefs.projectRoot };
     // Store paths (the task Bases file, decision notes) follow the vault's store layout; a switch redraws the views.
     await followLayout(this, () => this.changed("layout"));
-    // The role or the policy changed: the View options hint follows.
-    this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => {
-      for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) leaf.view?.renderTeamHint?.();
-    }));
+    // Folder owners and edit permissions changed (Identity's api.access): rows show which tasks the member may edit.
+    this.registerEvent(this.app.workspace.on("orbit-access:changed", () => this.changed("access")));
     this.registerView(VIEW_TYPE, (leaf) => new OrbitBoardView(leaf, this));
     this.registerEvent(this.app.workspace.on("orbit-collab:changed", () => this.changed("journal")));
     this.registerEvent(this.app.workspace.on("orbit-identity:changed", () => this.changed("identity")));
@@ -968,7 +620,7 @@ class OrbitBoardPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("file-open", file => {
       if (!file || file.extension?.toLowerCase?.() !== "md" || file.path === this.lastNote) return;
       this.lastNote = file.path;
-      for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) if (leaf.view?.mode === "posts" && leaf.view.postsHere) leaf.view.refreshSafely?.();
+      for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) if (leaf.view?.mode === "posts" && leaf.view.filtersOf?.("posts").here?.length) leaf.view.refreshSafely?.();
     }));
     // obsidian://orbit-board?member=<login>&panel=tasks, &task=<id> for one task's details, or &review=<path> for a review
     // card; a link without vault opens in the current vault.
@@ -995,7 +647,7 @@ class OrbitBoardPlugin extends Plugin {
       // Without a member: a search (Comments' "all comments" of a note) shows everyone's threads, else the tab's default.
       openPosts: async ({ member, text = "" } = {}) => {
         const view = await this.openBoard();
-        if (view) { view.state.filters.query = text; if (view.search) view.search.value = text; view.selectTab("posts", member ?? (text ? "" : undefined)); }
+        if (view) { view.setSearch(text); view.selectTab("posts", member ?? (text ? "" : undefined)); }
       },
       // The Reviews tab; with a page path, scrolled to and highlighting that page's card.
       openReviews: path => this.openReviews(path),
@@ -1008,32 +660,33 @@ class OrbitBoardPlugin extends Plugin {
     };
   }
 
-  // Obsidian calls this when data.json changed on disk (Orbit Sync applying the team settings): open boards follow at
-  // once. Each member still sees their own panels, since no stored option names a member. Unreadable data is ignored.
+  // Obsidian calls this when data.json changed on disk (Orbit Sync applying the team settings): open boards take the
+  // team's new defaults at once, where the member has chosen nothing. Unreadable data is ignored.
   async onExternalSettingsChange() {
     if (!this.active || typeof this.loadData !== "function") return;
-    let prefs;
-    try { prefs = prefsFrom(await this.loadData()); } catch { return; }
-    // Compared with the last team values read, so session-only adjustments are reset when the team view changes.
-    if (!this.active || (JSON.stringify(prefs) === JSON.stringify(this.prefs) && JSON.stringify(prefs) === JSON.stringify(this.teamPrefs))) return;
-    this.prefs = prefs; this.teamPrefs = prefs;
+    let data;
+    try { data = await this.loadData(); } catch { return; }
+    if (!this.active || JSON.stringify(data) === JSON.stringify(this.data)) return;
+    this.applyTeamData(data);
+  }
+
+  applyTeamData(data) {
+    this.data = data; this.teamPrefs = teamPrefsFrom(data); this.prefs = { projectRoot: this.teamPrefs.projectRoot };
     for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) {
-      try { leaf.view?.applyPrefs?.(prefs); } catch (error) { console.error("orbit-board: could not apply view options", error); }
+      try { leaf.view?.invalidate?.(); leaf.view?.refreshSafely?.(true); } catch (error) { console.error("orbit-board: could not apply view options", error); }
     }
   }
 
-  // Saves are serialized so a quick series of toggles lands in order.
-  savePrefs(prefs) {
-    this.prefs = prefsFrom(prefs);
-    // A member under a team view (Orbit Sync manages Board's settings and this device may not change them): the change
-    // lasts for this session only. No data.json write, so Orbit Sync has nothing to undo and shows no notice.
-    if (typeof this.saveData !== "function" || this.teamLocked()) return;
-    this.saving = (this.saving || Promise.resolve()).then(() => this.active ? this.saveData(this.prefs) : undefined)
-      .catch(error => console.error("orbit-board: could not save view options", error));
+  // The team's default view: written only where Orbit Sync lets this device change Board's team settings (a maintainer).
+  async saveTeamPrefs(values) {
+    if (!this.teamEditable()) throw new Error("Only a maintainer can change the team's default view.");
+    const data = { ...(this.data && typeof this.data === "object" ? this.data : {}), ...values };
+    await this.saveData(data);
+    this.applyTeamData(data);
   }
 
-  // True when Orbit Sync manages Board's settings as team settings and this device (a member's) may not change them.
-  teamLocked() { const team = teamSettings(this.app, "orbit-board"); return Boolean(team?.managed && !team.editable); }
+  // True when Orbit Sync shares Board's settings as team settings and this device may change them.
+  teamEditable() { const team = teamSettings(this.app, "orbit-board"); return Boolean(team?.managed && team.editable); }
 
   provider() {
     const api = this.app.plugins?.plugins?.["orbit-identity"]?.api;
@@ -1231,7 +884,7 @@ class OrbitBoardPlugin extends Plugin {
     let member;
     if (path) {
       view.focusReview = path;
-      view.state.filters.query = ""; if (view.search) view.search.value = "";
+      view.setSearch("");
       member = view.targetMember("reviews");
       if (member && !view.reviewListed?.(path, member)) member = view.reviewListed?.(path, INVOLVED) ? INVOLVED : "";
     }
@@ -1302,7 +955,7 @@ class OrbitBoardPlugin extends Plugin {
     if (!anchor) {
       const find = () => {
         for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
-          const card = [...leaf.view.contentEl.querySelectorAll(".orbit-board-card, .orbit-board-mention-row, .orbit-board-compact-row, .orbit-board-thread")].find(card => card.dataset.orbitTopicId === id && card.dataset.orbitTopicKind === "task");
+          const card = [...leaf.view.contentEl.querySelectorAll(".orbit-board-row, .orbit-board-card")].find(card => card.dataset.orbitTopicId === id && card.dataset.orbitTopicKind === "task");
           if (card) return card;
         }
         return null;
@@ -1333,8 +986,10 @@ class OrbitBoardPlugin extends Plugin {
     if (!["task", "decision", "document"].includes(kind) || typeof topicId !== "string" || !topicId) throw new Error("This discussion is unavailable.");
     const view = await this.openBoard();
     if (view) {
-      view.postsKind = "all"; view.postsStatus = "all"; view.postsHere = false;
-      view.state.filters.query = ""; if (view.search) view.search.value = "";
+      // The Discussions filters and state open up for this topic (this device's view options stay otherwise).
+      if (Object.keys(view.filtersOf("posts")).length) view.setOpt("filters", {}, "posts");
+      if (view.opt("state", "posts") !== "all") view.setOpt("state", "all", "posts");
+      view.setSearch("");
       view.focusPost = { kind, id: topicId };
       const member = view.targetMember("posts");
       view.selectTab("posts", member);

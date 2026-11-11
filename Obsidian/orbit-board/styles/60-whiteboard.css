@@ -1,9 +1,7 @@
-/* Whiteboard layout of the Tasks tab (0.1.0-dev.5): a toolbar, then a plane that pans and zooms. Cards sit in one
-   transformed layer; the edges are one SVG overlay in the same layer, so both move together. */
+/* Whiteboard layout of the Tasks tab (0.1.0-dev.5): a plane that pans and zooms; its controls sit in the header's second
+   row (10-board.css). Cards sit in one transformed layer; the edges are one SVG overlay in the same layer, so both move
+   together. */
 .orbit-board-columns.is-whiteboard { display: flex; flex-direction: column; gap: 6px; overflow: hidden; padding-bottom: 8px; }
-.orbit-board-wb-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.orbit-board-wb-zoom { min-width: 3.5em; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: center; }
-.orbit-board-wb-notice { color: var(--text-warning); font-size: 12px; }
 .orbit-board-wb-viewport { position: relative; flex: 1 1 auto; min-height: 320px; overflow: hidden; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-m, 10px);
   background-color: var(--background-secondary); background-image: radial-gradient(var(--background-modifier-border) 1px, transparent 1px); background-size: 16px 16px; cursor: grab; touch-action: none; outline: none; }
 .orbit-board-wb-viewport.is-panning { cursor: grabbing; }

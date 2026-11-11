@@ -3,10 +3,11 @@
    shown after a conversion. The hero inside the content replaces Obsidian's title bar; the close button keeps its corner. */
 .modal.orbit-board-dialog > :is(.modal-header, .modal-title) { display: none; }
 .modal.orbit-board-dialog > :is(.modal-close-button, .modal-header-button) { position: absolute; top: 14px; inset-inline-end: 14px; z-index: 2; }
-.modal.orbit-board-dialog > .modal-content { padding-top: 20px; }
+/* The body scrolls under the sticky footer; a field scrolled or focused into view stops above the footer, so every
+   field of a tall dialog (the new task's Relations at a window 800 px high) can be reached. */
+.modal.orbit-board-dialog > .modal-content { padding-top: 20px; scroll-padding-block: 16px 84px; }
 .orbit-board-modal [hidden] { display: none !important; }
 .orbit-board-modal .orbit-board-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-.orbit-board-modal .orbit-ui-btn .orbit-board-glyph { display: inline-flex; }
 
 /* Hero: title, one line of chips, one meta line. */
 .orbit-board-modal > .orbit-ui-modal-hero { padding-inline-end: 36px; }
@@ -20,13 +21,10 @@
 .orbit-board-dialog-empty { margin: 0; color: var(--text-muted); font-size: 13px; }
 .orbit-board-modal .orbit-ui-meta .orbit-board-people { gap: 2px; }
 .orbit-board-modal .orbit-ui-meta .orbit-person { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }
-/* Quiet text links: paths and notes. */
-.orbit-board-modal button.orbit-board-path-link {
-  display: inline; height: auto; min-width: 0; padding: 0; margin: 0; border: 0; background: none; box-shadow: none;
-  color: var(--text-muted); font: inherit; text-align: start; text-decoration: underline transparent; overflow-wrap: anywhere; cursor: pointer;
-}
-.orbit-board-modal button.orbit-board-path-link:hover { color: var(--text-accent); text-decoration-color: currentColor; }
-.orbit-board-modal button.orbit-board-path-link:focus-visible { outline: none; border-radius: 4px; box-shadow: var(--orbit-ui-focus); }
+/* Paths open as the kit's link buttons (the kit draws them; they stay inside the line); a deleted one stays readable,
+   struck through. */
+.orbit-board-modal .orbit-ui-meta button.orbit-ui-btn.mod-link { max-width: 100%; }
+.orbit-board-deleted-path { color: var(--text-faint); }
 
 /* Task details: main column and a properties panel; one column on narrow dialogs. */
 .orbit-board-task-detail { container-type: inline-size; }
@@ -58,7 +56,7 @@
    Values that are quiet controls hang their padding, so every value starts on the value column's edge. */
 .orbit-board-props > dd > .orbit-ui-chip { display: inline-block; max-width: 100%; margin-block: 4px; overflow: hidden; line-height: 20px; text-overflow: ellipsis; }
 .orbit-board-prop-text { padding-block: 4px; line-height: 20px; overflow-wrap: anywhere; }
-.orbit-board-props > dd > .orbit-board-person-chip:first-child { margin-inline-start: -2px; }
+.orbit-board-props > dd > .orbit-board-person:first-child { margin-inline-start: -8px; }
 .orbit-board-modal select.orbit-board-prop-select {
   width: auto; max-width: 100%; height: 28px; min-height: 0; padding: 0 26px 0 8px; margin: 0 0 0 -9px;
   border: 1px solid transparent; border-radius: var(--orbit-ui-radius-s); background-color: transparent; box-shadow: none;
@@ -76,23 +74,15 @@
 .orbit-board-modal .orbit-board-document-controls { width: 100%; margin-top: 12px; font-size: 13px; }
 .orbit-board-modal .orbit-board-document-controls > summary { cursor: pointer; }
 
-/* A person as avatar and name; a button when it opens the member picker. */
-.orbit-board-modal .orbit-board-person-chip {
-  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: auto; min-height: 28px; padding: 2px 8px 2px 2px; margin: 0;
-  border: 0; border-radius: 999px; background: transparent; box-shadow: none; color: var(--text-normal); font: 500 13px / 1.2 var(--font-interface);
-}
-.orbit-board-modal button.orbit-board-person-chip { cursor: pointer; }
-.orbit-board-modal button.orbit-board-person-chip:hover { background: var(--orbit-ui-hover); }
-.orbit-board-modal button.orbit-board-person-chip:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
-.orbit-board-person-chip .orbit-person { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }
+/* A person as avatar and name: the kit's quiet button when it opens the member picker, else plain text. */
+.orbit-board-modal .orbit-board-person { gap: 6px; max-width: 100%; color: var(--text-normal); }
+.orbit-board-modal button.orbit-board-person { padding-inline: 4px 8px; }
+.orbit-board-modal span.orbit-board-person { display: inline-flex; align-items: center; min-height: 28px; font: 500 13px / 1.2 var(--font-interface); }
+.orbit-board-person .orbit-person { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }
 .orbit-board-person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-board-modal button.orbit-board-relation {
-  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: auto; min-height: 26px; padding: 3px 6px; margin: 0 0 0 -6px;
-  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;
-  color: var(--text-normal); font: 500 13px / 1.35 var(--font-interface); text-align: start; white-space: normal; overflow-wrap: anywhere; cursor: pointer;
-}
-.orbit-board-modal button.orbit-board-relation:hover:not(:disabled) { background: var(--orbit-ui-hover); }
-.orbit-board-modal button.orbit-board-relation:disabled { color: var(--text-faint); cursor: default; }
+/* A related task or decision: the kit's quiet button with its title and state; it hangs its padding on the value edge. */
+.orbit-board-modal button.orbit-board-relation { max-width: 100%; margin-inline-start: -12px; color: var(--text-normal); }
+.orbit-board-modal button.orbit-board-relation > .orbit-ui-chip { flex: none; height: 18px; padding: 0 6px; font-size: 11px; }
 /* Several linked decisions: one per line, each with its own remove button where the task holds the link. */
 .orbit-board-prop-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
 .orbit-board-prop-line { display: flex; align-items: center; gap: 2px; max-width: 100%; min-width: 0; }
@@ -168,33 +158,6 @@
 .orbit-board-convert-quote-body { width: 100%; --orbit-ui-clamp-height: 8.5em; font-size: 13.5px; }
 .orbit-board-convert-quote > .orbit-ui-more { margin-top: 2px; }
 .orbit-board-convert-note { margin: -4px 0 0; color: var(--text-muted); font-size: 12.5px; line-height: 1.5; }
-
-/* After a conversion, the Board status line carries one quiet link to the new task. */
-.orbit-board-status button.orbit-board-status-action {
-  flex: 0 0 auto; height: 24px; padding: 0 8px; margin: 0; border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;
-  color: var(--text-accent); font: 500 12.5px / 1 var(--font-interface); cursor: pointer;
-}
-.orbit-board-status button.orbit-board-status-action:hover { background: hsla(var(--interactive-accent-hsl), .1); }
-.orbit-board-status button.orbit-board-status-action:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
-
-/* Linked documents in task details: file chips (the name opens the note, × unlinks it). Card chips live in 10-board.css. */
-.orbit-board-doc-chip { display: inline-flex; align-items: center; max-width: 100%; height: 26px; border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-hover); color: var(--text-normal); }
-.orbit-board-modal button.orbit-board-doc-open {
-  display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 26px; padding: 0 8px; margin: 0;
-  border: 0; border-radius: inherit; background: transparent; box-shadow: none; color: inherit; font: 500 12.5px / 1 var(--font-interface); cursor: pointer;
-}
-.orbit-board-modal button.orbit-board-doc-open:hover { color: var(--text-accent); }
-.orbit-board-modal .orbit-board-doc-chip:has(.orbit-board-doc-remove) button.orbit-board-doc-open { padding-inline-end: 2px; }
-.orbit-board-modal button.orbit-board-doc-remove {
-  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; margin: 0 2px 0 0;
-  border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--text-faint); cursor: pointer;
-}
-.orbit-board-modal button.orbit-board-doc-remove:hover { color: var(--text-error); background: rgba(var(--color-red-rgb), .1); }
-.orbit-board-modal :is(button.orbit-board-doc-open, button.orbit-board-doc-remove):focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
-.orbit-board-doc-chip .orbit-board-glyph { display: inline-flex; color: var(--text-faint); }
-.orbit-board-doc-chip svg, .orbit-board-doc-remove svg { width: 13px; height: 13px; }
-.orbit-board-doc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-board-doc-reason { font-size: 12.5px; }
 
 /* Small forms: saved view, scan scope. */
 .orbit-board-dialog-form { display: flex; flex-direction: column; gap: 16px; }

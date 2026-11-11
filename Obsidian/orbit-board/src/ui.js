@@ -2,6 +2,7 @@
 
 // Shared Board constants and DOM/format helpers used by several panels and modals.
 const { MarkdownRenderer, Menu, setIcon } = require("obsidian");
+const kit = require("../../orbit-collab-core/ui-kit");
 const { normalize, blocks, displayLines } = require("../../orbit-collab-core/excerpt");
 const { canEdit } = require("../../orbit-collab-core/permissions");
 const { t, language } = require("../../orbit-collab-core/i18n");
@@ -15,9 +16,6 @@ const TASK_FIELDS = [
   "title", "description", "status", "assignee", "priority", "labels", "project",
   "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission",
 ];
-const CORE_STATUSES = ["todo", "in-progress", "in-review", "done"];
-// Lifecycle lanes Tasks shows only on request (View options, or the status filter).
-const SECONDARY_STATUSES = ["backlog", "canceled"];
 // Scanned records that are not tasks: mentions and decision requests (Mentions & requests).
 const MENTION_KINDS = ["mention", "request"];
 const PERMISSION_LABELS = { team: "Team", participants: "Participants", owner: "Owner only" };
@@ -38,24 +36,6 @@ function element(parent, tag, className, text) {
   if (text !== undefined) node.textContent = t(String(text));
   parent.appendChild(node);
   return node;
-}
-
-function button(parent, text, onClick, className = "") {
-  const node = element(parent, "button", className, text);
-  node.type = "button";
-  if (onClick) node.addEventListener("click", onClick);
-  return node;
-}
-
-function asyncButton(plugin, parent, text, action, className = "") {
-  const node = button(parent, text, () => { void plugin.run(text, action, node); }, className);
-  return node;
-}
-
-function iconButton(plugin, parent, icon, label, action, className = "") {
-  // The label names the action in inline errors (label, colon, message); the button itself shows only the icon.
-  const control = button(parent, "", () => { void plugin.run(label, action, control); }, `orbit-board-icon-button clickable-icon${className ? ` ${className}` : ""}`);
-  setIcon(control, icon); control.title = t(label); control.setAttribute("aria-label", t(label)); return control;
 }
 
 function input(parent, type = "text", value = "") {
@@ -307,19 +287,37 @@ function memberMatch(task, member, actor, context) {
   return member === "@me" ? relevance.taskRelated(task, login) : assigneesOf(task).includes(login);
 }
 
+// A filter's values: a list (the Board's filters, 0.1.0-dev.6), or one text in which a saved view joins several values
+// with line breaks (journal views hold one text per field).
+const filterList = value => Array.isArray(value) ? value : value ? String(value).split("\n").filter(Boolean) : [];
+// Due date filters: overdue (open tasks only), due today, due within the next 7 days, no due date.
+function dueMatch(value, kinds) {
+  const today = localDay(), soon = new Date(); soon.setDate(soon.getDate() + 7);
+  const due = value.due || "", week = localDay(soon);
+  return kinds.some(kind => kind === "none" ? !due : kind === "overdue" ? isOverdue(value) : kind === "today" ? due === today : kind === "week" ? Boolean(due) && due >= today && due <= week : false);
+}
+
 function matches(task, state, actor, context = {}) {
   const value = task.values;
   const f = state.filters;
-  // Archived is a status: the status filter's Archived lists only archived tasks, and every other view hides them. Under
-  // Archived, "Related to me" asks whether the task was related before it was archived.
+  // Archived is a status: the status filter's Archived lists archived tasks, and every view without it hides them.
+  // Under Archived, "Related to me" asks whether the task was related before it was archived.
   if (conflicted(task)) return false;
-  if (f.status === "archived" ? !value.archived : value.archived) return false;
-  if (!memberMatch(f.status === "archived" ? { ...task, values: { ...value, archived: false } } : task, f.assignee, actor, context)) return false;
-  for (const key of ["status", "priority", "project", "cycle"]) {
-    if (f[key] && !(key === "status" && f.status === "archived") && value[key] !== f[key]) return false;
+  const statuses = filterList(f.status), archived = statuses.includes("archived");
+  if (value.archived ? !archived : statuses.length && !statuses.includes(value.status)) return false;
+  if (!memberMatch(value.archived ? { ...task, values: { ...value, archived: false } } : task, f.assignee, actor, context)) return false;
+  for (const key of ["priority", "project", "cycle"]) {
+    const list = filterList(f[key]);
+    if (list.length && !list.includes(key === "priority" ? value.priority || "none" : value[key] || "")) return false;
   }
-  if (f.label && !(value.labels || []).includes(f.label)) return false;
-  const query = f.query.trim().toLocaleLowerCase();
+  const labels = filterList(f.label);
+  if (labels.length && !(value.labels || []).some(label => labels.includes(label))) return false;
+  // The Filter popover's assignees (several members, or @unassigned): any of them.
+  const people = filterList(f.assignees);
+  if (people.length && !people.some(login => login === "@unassigned" ? !assigneesOf(task).length : assigneesOf(task).includes(login))) return false;
+  const due = filterList(f.due);
+  if (due.length && !dueMatch(value, due)) return false;
+  const query = String(f.query || "").trim().toLocaleLowerCase();
   // The source path is searchable too, so a document's name or path finds the tasks written in it.
   return !query || [task.id, value.title, value.description, value.assignee, value.project, value.cycle, task.source?.path, value.note, ...(value.labels || [])]
     .some((part) => String(part || "").toLocaleLowerCase().includes(query));
@@ -366,16 +364,23 @@ function newerFirst(a, b) {
 }
 
 // rank|priority|due are the shareable keys; "updated" needs the caller's clock (journal or file time) and "title" the UI
-// language. Ties go newest first, then by rank.
-function compareTasks(sortBy, updatedAt) {
-  const titles = sortBy === "title" ? collator() : null;
+// language. Each key has its own direction (most urgent, earliest due, newest and A to Z first); `direction` "asc" or
+// "desc" may reverse it (Manual order has none), and tasks without a priority or a due date stay last either way.
+// Ties go newest first, then by rank.
+const NATURAL_ORDER = { priority: "desc", due: "asc", updated: "desc", title: "asc", created: "desc" };
+function compareTasks(sortBy, updatedAt, direction) {
+  const titles = sortBy === "title" ? collator() : null, sign = direction && NATURAL_ORDER[sortBy] && direction !== NATURAL_ORDER[sortBy] ? -1 : 1;
   return (a, b) => {
     let order = 0;
-    if (sortBy === "priority") order = PRIORITIES.indexOf(b.values.priority) - PRIORITIES.indexOf(a.values.priority);
-    if (sortBy === "due") order = (a.values.due || "9999-99-99").localeCompare(b.values.due || "9999-99-99");
-    if (sortBy === "updated" && updatedAt) order = updatedAt(b) - updatedAt(a);
+    if (sortBy === "priority") {
+      const pa = PRIORITIES.indexOf(a.values.priority), pb = PRIORITIES.indexOf(b.values.priority);
+      order = Number(pa <= 0) - Number(pb <= 0) || sign * (pb - pa);
+    }
+    if (sortBy === "due") order = Number(!a.values.due) - Number(!b.values.due) || sign * String(a.values.due || "").localeCompare(String(b.values.due || ""));
+    if (sortBy === "updated" && updatedAt) order = sign * (updatedAt(b) - updatedAt(a));
     if (sortBy === "rank") order = rank(a) - rank(b);
-    if (titles) order = titles.compare(friendly(a.values.title), friendly(b.values.title));
+    if (titles) order = sign * titles.compare(friendly(a.values.title), friendly(b.values.title));
+    if (sortBy === "created") order = sign * newerFirst(a, b);
     return order || newerFirst(a, b) || rank(a) - rank(b) || a.id.localeCompare(b.id);
   };
 }
@@ -429,9 +434,9 @@ function renderConflicts(parent, record, snapshot) {
 }
 
 module.exports = {
-  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, CORE_STATUSES, SECONDARY_STATUSES, MENTION_KINDS, relations, memberMatch, memberIndex,
+  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, MENTION_KINDS, relations, memberMatch, memberIndex,
   reachable, descendantsOf, documentLinks, noteName, PERMISSION_LABELS, FILTER_FIELDS, STATUS_LABELS, DEFAULT_TASK,
-  element, button, asyncButton, iconButton, input, options, select, property, titleCase, conflicted, same, copy, display, short, dateTime,
+  element, input, options, select, property, titleCase, conflicted, same, copy, display, short, dateTime,
   taskTitle, friendly, sourceLabel, richText, sourceMarkdown, renderMarkdown, recordEntries, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters,
   memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, matches, rank, compareTasks, between, nextRank, firstRank, changedFields, assertUnchanged,
   renderConflicts,
@@ -492,14 +497,7 @@ function pickAssignees(plugin, task, run) {
   if (task.source) api?.pickMembers(assigneesOf(task), save);
   else api?.pickMember(selected => save(selected ? [selected] : []), true);
 }
-// Small non-interactive icon whose text is visually hidden, instead of an aria-label tooltip.
-function iconLabel(parent, className, glyph, text, hidden = true) {
-  const node = element(parent, "span", className);
-  setIcon(element(node, "span", "orbit-board-glyph"), glyph);
-  element(node, "span", hidden ? "orbit-board-sr-only" : "", text);
-  return node;
-}
-Object.assign(module.exports, { errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation, pickAssignees, iconLabel });
+Object.assign(module.exports, { errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation, pickAssignees });
 
 // Orbit Comments renders every discussion. Reacquire its API for each render: null while it is disabled, outdated or unloading.
 const COMMENTS_MISSING = "Enable Orbit Comments to read and write comments.";
@@ -517,20 +515,13 @@ function retireComments(app) {
 function commentsPlaceholder(parent) {
   return element(parent, "p", "orbit-board-comments-missing", COMMENTS_MISSING);
 }
-function relativeTime(at, now = Date.now()) {
-  const time = Date.parse(at || "");
-  if (!Number.isFinite(time)) return "";
-  const seconds = Math.round((time - now) / 1000), size = Math.abs(seconds);
-  if (size < 45) return t("Just now");
-  const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, length]) => size >= length) || ["minute", 60];
-  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); }
-  catch { return new Date(time).toLocaleString(); }
-}
-Object.assign(module.exports, { COMMENTS_MISSING, commentsApi, retireComments, commentsPlaceholder, relativeTime });
+Object.assign(module.exports, { COMMENTS_MISSING, commentsApi, retireComments, commentsPlaceholder });
 
 // Board UI kit helpers: tinted chips, overflow menus and click-versus-selection checks.
-// A highlighter pill; text is translated unless raw (user content such as member names or values).
-function chip(parent, text, tone = "gray", { raw = false, className = "" } = {}) {
+// The kit's tinted pill (orbit-ui-chip) for a kind, state or priority; text is translated unless raw (user content such
+// as member names or values). `options` is { raw, className }, or `true` for raw.
+function chip(parent, text, tone = "gray", options = {}) {
+  const { raw = false, className = "" } = typeof options === "boolean" ? { raw: options } : options || {};
   const node = element(parent, "span", `orbit-ui-chip${className ? ` ${className}` : ""}`);
   if (raw) node.textContent = String(text ?? ""); else node.textContent = t(String(text ?? ""));
   node.dataset.tone = tone; return node;
@@ -644,7 +635,8 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
       check.dataset.focusKey = `${focusKey}-${row.id}-check`;
       check.addEventListener("change", () => act("Toggle task", () => row.check.onChange(check.checked), check));
     } else if (row.icon) setIcon(element(item, "span", "orbit-ui-list-icon"), row.icon);
-    const title = row.onOpen ? button(item, "", () => act(row.openLabel || "Open details", () => row.onOpen(row.id)), "orbit-ui-list-title") : element(item, "span", "orbit-ui-list-title");
+    const title = element(item, row.onOpen ? "button" : "span", "orbit-ui-list-title");
+    if (row.onOpen) { title.type = "button"; title.addEventListener("click", () => act(row.openLabel || "Open details", () => row.onOpen(row.id))); }
     title.dataset.focusKey = `${focusKey}-${row.id}-open`;
     if (row.hint) title.title = row.hint;
     const text = element(title, "span", "orbit-ui-list-text");
@@ -666,8 +658,8 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
       onRemove && row.removable !== false && { title: removeLabel, icon: "x", action: () => act(removeLabel, () => onRemove(row.id)) },
     ].filter(Boolean);
     if (movable) {
-      const more = button(actions, "", event => openMenu(plugin, entries, event, more), "orbit-ui-icon-btn mod-small orbit-ui-list-more-btn");
-      setIcon(more, "more-horizontal"); more.title = t("More actions"); more.setAttribute("aria-label", more.title); more.setAttribute("aria-haspopup", "menu");
+      const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(plugin, entries, event, more) });
+      more.classList.add("orbit-ui-list-more-btn"); more.setAttribute("aria-haspopup", "menu");
       more.dataset.focusKey = `${focusKey}-${row.id}-more`;
       item.addEventListener("contextmenu", event => { if (event.target.closest?.("a, input")) return; event.preventDefault(); openMenu(plugin, entries, event, more); });
       item.addEventListener("keydown", event => {
@@ -678,8 +670,8 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
     }
     if (onRemove && row.removable !== false) {
       const label = t("Remove {name}", { name: row.title || "" });
-      const remove = button(actions, "", () => act(removeLabel, () => onRemove(row.id), remove), "orbit-ui-icon-btn mod-small orbit-ui-list-remove");
-      setIcon(remove, "x"); remove.title = t(removeLabel); remove.setAttribute("aria-label", label);
+      const remove = kit.iconButton(actions, { icon: "x", label, size: "small", onClick: () => act(removeLabel, () => onRemove(row.id), remove) });
+      remove.classList.add("orbit-ui-list-remove");
       remove.dataset.focusKey = `${focusKey}-${row.id}-remove`;
     }
   }
@@ -713,7 +705,6 @@ Object.assign(module.exports, { sortableList });
 
 // Task relations (0.1.0-dev.5): parent, subtasks, related tasks and prerequisites, in the dialogs and on the whiteboard.
 const graph = require("../../orbit-collab-core/task-graph");
-const RELATION_FIELDS = { parent: "parentId", blocks: "blockedBy", related: "related" };
 // Whether a task stores `related`: member task blocks and front-matter tasks do; inline to-dos and journal tasks do not.
 const holdsRelated = record => Boolean(record?.source && (record.source.managed || record.source.documentTask));
 // Plain text of a title for messages.
@@ -791,4 +782,4 @@ function relatedTasks(snapshot, record) {
   const stored = Array.isArray(record?.relatedIds) ? [] : snapshot.tasks.filter(task => task.id !== record.id && (task.values?.related || []).includes(record.id)).map(task => task.id);
   return [...new Set([...own, ...stored])];
 }
-Object.assign(module.exports, { relatedTasks, RELATION_FIELDS, holdsRelated, draftTasks, relationRefusal, editRelation, addRelation, removeRelation, plainTitleOf });
+Object.assign(module.exports, { relatedTasks, holdsRelated, draftTasks, relationRefusal, editRelation, addRelation, removeRelation, plainTitleOf });

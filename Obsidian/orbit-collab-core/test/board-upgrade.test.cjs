@@ -8,25 +8,48 @@ const fs = require("node:fs");
 const { loadLocal } = require("./load.cjs");
 const { newId } = require("../core");
 
+// Selectors this stand-in understands: .class (several joined: .a.b), tag, tag.class, [data-focus-key] and lists of them.
+function matchesSelector(node, selector) {
+  return selector.split(",").some(raw => {
+    const part = raw.trim();
+    if (part === "[data-focus-key]") return node.dataset.focusKey !== undefined;
+    const [tag, ...classes] = part.split(".");
+    return (!tag || node.tagName === tag.toUpperCase()) && classes.every(name => node.classList.contains(name));
+  });
+}
 class Node {
   constructor(tag, document) {
     this.tagName = tag.toUpperCase(); this.ownerDocument = document; this.children = []; this.dataset = {}; this.attributes = {}; this.events = new Map();
     this.className = ""; this.hidden = false; this.open = false; this._text = ""; this._value = ""; this.scrollTop = this.scrollLeft = 0;
-    this.style = { values: {}, setProperty(name, value) { this.values[name] = value; } };
+    this.style = { values: {}, setProperty(name, value) { this.values[name] = value; }, getPropertyValue(name) { return this.values[name] || ""; } };
     this.classList = {
       contains: name => this.className.split(/\s+/).includes(name),
       add: (...names) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...names])].join(" "); },
-      remove: name => { this.className = this.className.split(/\s+/).filter(value => value !== name).join(" "); },
+      remove: (...names) => { this.className = this.className.split(/\s+/).filter(value => !names.includes(value)).join(" "); },
       toggle: (name, enabled) => (enabled ?? !this.classList.contains(name)) ? this.classList.add(name) : this.classList.remove(name),
+      replace: (from, to) => { if (this.classList.contains(from)) { this.classList.remove(from); this.classList.add(to); } },
     };
   }
   appendChild(node) { node.remove(); node.parentNode = this; this.children.push(node); return node; }
+  insertBefore(node, before) {
+    if (!before) return this.appendChild(node);
+    node.remove(); node.parentNode = this; this.children.splice(this.children.indexOf(before), 0, node); return node;
+  }
+  prepend(node) { return this.insertBefore(node, this.children[0] || null); }
+  after(node) { const parent = this.parentNode, next = this.nextSibling; return next ? parent.insertBefore(node, next) : parent.appendChild(node); }
+  before(node) { return this.parentNode.insertBefore(node, this); }
+  get nextSibling() { const siblings = this.parentNode?.children || []; return siblings[siblings.indexOf(this) + 1] || null; }
+  get firstChild() { return this.children[0] || null; }
+  get firstElementChild() { return this.children[0] || null; }
+  get lastElementChild() { return this.children.at(-1) || null; }
+  get childElementCount() { return this.children.length; }
+  get isConnected() { let node = this; while (node.parentNode) node = node.parentNode; return node === this.ownerDocument.body; }
   remove() {
     if (!this.parentNode) return;
     if (this.contains(this.ownerDocument.activeElement)) this.ownerDocument.activeElement = this.ownerDocument.body;
     this.parentNode.children = this.parentNode.children.filter(node => node !== this); this.parentNode = null;
   }
-  replaceChildren() { for (const child of [...this.children]) child.remove(); this._text = ""; }
+  replaceChildren(...nodes) { for (const child of [...this.children]) child.remove(); this._text = ""; for (const node of nodes) this.appendChild(node); }
   set textContent(text) { this.replaceChildren(); this._text = String(text); }
   get textContent() { return this._text + this.children.map(child => child.textContent).join(""); }
   set value(value) { this._value = String(value); }
@@ -36,25 +59,30 @@ class Node {
   get options() { return this.children; }
   get selectedOptions() { return this.children.filter(child => child.selected); }
   setAttribute(key, value) { this.attributes[key] = String(value); }
+  getAttribute(key) { return Object.hasOwn(this.attributes, key) ? this.attributes[key] : null; }
   removeAttribute(key) { delete this.attributes[key]; }
   addEventListener(name, callback) { this.events.set(name, [...(this.events.get(name) || []), callback]); }
+  removeEventListener(name, callback) { this.events.set(name, (this.events.get(name) || []).filter(item => item !== callback)); }
   emit(name) { for (const callback of this.events.get(name) || []) callback({ target: this, preventDefault() {}, stopPropagation() {} }); }
   focus() { this.ownerDocument.activeElement = this; }
+  blur() { if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body; }
+  getClientRects() { return this.isConnected && !this.hidden ? [{}] : []; }
+  getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
   setSelectionRange(start, end, direction) { this.selectionStart = start; this.selectionEnd = end; this.selectionDirection = direction; }
   contains(node) { return this === node || this.children.some(child => child.contains(node)); }
+  closest(selector) { let node = this; while (node && node.tagName) { if (matchesSelector(node, selector)) return node; node = node.parentNode; } return null; }
+  matches(selector) { return matchesSelector(this, selector); }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
   querySelectorAll(selector) {
-    const matches = node => selector.split(",").some(raw => {
-      const part = raw.trim();
-      if (part.startsWith(".")) return node.classList.contains(part.slice(1));
-      if (part === "[data-focus-key]") return node.dataset.focusKey !== undefined;
-      return node.tagName === part.toUpperCase();
-    });
-    return this.children.flatMap(child => [...(matches(child) ? [child] : []), ...child.querySelectorAll(selector)]);
+    return this.children.flatMap(child => [...(matchesSelector(child, selector) ? [child] : []), ...child.querySelectorAll(selector)]);
   }
 }
 function documentFixture() {
-  const document = { activeElement: null, addEventListener() {} };
-  document.createElement = tag => new Node(tag, document); document.body = document.createElement("body"); document.activeElement = document.body;
+  const document = { activeElement: null, addEventListener() {}, removeEventListener() {} };
+  document.createElement = tag => new Node(tag, document); document.createElementNS = (namespace, tag) => new Node(tag, document);
+  document.body = document.createElement("body"); document.activeElement = document.body;
+  document.defaultView = { innerWidth: 1200, innerHeight: 800, addEventListener() {}, removeEventListener() {}, setTimeout, clearTimeout,
+    requestAnimationFrame: callback => setImmediate(callback), getComputedStyle: () => ({ getPropertyValue: () => "", rowGap: "0" }) };
   return document;
 }
 class Component {
@@ -88,7 +116,8 @@ const host = {
     addSeparator() { return this; } showAtPosition() {} showAtMouseEvent() {}
   },
   TFile: class {}, MarkdownView: class {},
-  setIcon(node, icon) { node.dataset.icon = icon; },
+  // Like Obsidian's: the element's content becomes the icon (an svg element that names it).
+  setIcon(node, icon) { node.replaceChildren(); const svg = node.ownerDocument.createElement("svg"); svg.dataset.icon = icon; node.appendChild(svg); node.dataset.icon = icon; },
   MarkdownRenderer: { render(app, text, target, sourcePath, owner) { assert.ok(owner instanceof Component); assert.ok(owner.loaded); markdown.push({ text, sourcePath, owner }); target.textContent = text; return Promise.resolve(); } },
 };
 const Board = loadLocal(path.join(__dirname, "../../orbit-board/src/plugin.js"), host, {
@@ -144,28 +173,43 @@ async function fixture({ tasks = [task("**Plan** $x^2$")], decisions = [], comme
     getLeavesOfType: () => [], revealLeaf: async () => {}, detachLeavesOfType() {},
   } };
   const plugin = new Board(); plugin.app = app; plugin.load(); await plugin.onload();
-  const view = new Board.test.OrbitBoardView({}, plugin); view.contentEl = app.document.createElement("div"); view.load(); await view.onOpen();
+  const view = new Board.test.OrbitBoardView({}, plugin); view.contentEl = app.document.body.appendChild(app.document.createElement("div")); view.load(); await view.onOpen();
   app.workspace.getLeavesOfType = () => [{ view }];
   plugin.notifySoon?.flush(); // Redraws are batched per frame (0.1.0): the fixture starts from the settled view.
   const cleanup = () => { view.onClose(); view.unload(); plugin.unload(); };
   return { app, plugin, view, data, api, writes, events, cleanup, as: value => { actor = value; }, errors: value => { errors = value; } };
 }
-function icon(root, name) { return root.querySelectorAll("button").find(node => node.dataset.icon === name); }
+// A button by its icon: one setIcon drew into, or one whose icon the kit moved into it.
+function icon(root, name) { return root.querySelectorAll("button").find(node => node.dataset.icon === name || node.children.some(child => child.tagName === "SVG" && child.dataset.icon === name)); }
 function allText(root) { return [root.textContent, ...root.querySelectorAll("button,select,option").map(node => `${node.title || ""} ${node.attributes["aria-label"] || ""}`)].join(" "); }
+// Folding groups (the kit's) build their rows when first opened; opens every folded one.
+function openGroups(view) { for (const group of view.board.querySelectorAll(".orbit-ui-group")) if (!group.classList.contains("is-open")) group.querySelectorAll(".orbit-ui-group-toggle")[0].emit("click"); }
 
 // Every test uses synthetic records. None writes notes, bundles, or installed files.
-test("four core status lanes; backlog and canceled lanes only when shown; cards have no move buttons", async () => {
-  const f = await fixture();
-  f.view.layout = "board"; f.view.renderData();
-  const lanes = () => f.view.board.querySelectorAll(".orbit-board-lane");
-  assert.deepEqual(lanes().map(lane => lane.children[0].querySelectorAll("h3")[0].textContent), ["Todo", "In progress", "In review", "Done"]);
-  f.view.showSecondary = true; f.view.renderData();
-  assert.deepEqual(lanes().map(lane => lane.dataset.group), ["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
+test("the task list groups by status as Display says, rows edit in place and the board layout keeps its columns", async () => {
+  const f = await fixture({ tasks: [task("**Plan** $x^2$"), task("Shipped", "done"), task("Dropped", "canceled"), task("Someday", "backlog")] });
+  const groups = () => f.view.board.querySelectorAll(".orbit-ui-group").map(group => group.dataset.key);
+  // Done shows and canceled hides until Display says otherwise (this device's choice).
+  assert.deepEqual(groups(), ["backlog", "todo", "done"]);
+  f.view.setOpt("showCanceled", true, "tasks"); f.view.setOpt("showDone", false, "tasks"); f.view.renderData();
+  assert.deepEqual(groups(), ["backlog", "todo", "canceled"]);
   assert.deepEqual([...f.view.tabs.keys()], ["tasks", "mentions", "reviews", "decisions", "posts"]);
-  const card = f.view.board.querySelectorAll(".orbit-board-card")[0];
-  for (const name of ["panel-right-open", "more-horizontal", "message-square"]) assert.ok(icon(card, name), name);
-  for (const name of ["arrow-up-right", "move", "pencil"]) assert.equal(icon(card, name), undefined, name);
-  assert.ok(markdown.some(call => call.text === "**Plan** $x^2$"));
+  const row = f.view.board.querySelectorAll(".orbit-board-task-row").find(node => node.dataset.taskId === f.data.task[0].id);
+  // Titles are plain text in rows; the thread toggle and the menu are there, no move buttons.
+  assert.equal(row.querySelectorAll(".orbit-board-title")[0].textContent, "Plan $x^2$");
+  for (const name of ["more-horizontal", "message-square"]) assert.ok(icon(row, name), name);
+  for (const name of ["arrow-up-right", "move", "pencil"]) assert.equal(icon(row, name), undefined, name);
+  // Priority in place: a popover of choices; choosing one writes the task and the row shows it without a full redraw.
+  const priority = row.querySelectorAll(".orbit-board-cell-edit").find(node => node.dataset.focusKey === `${f.data.task[0].id}-priority`);
+  priority.emit("click");
+  const high = f.app.document.body.querySelectorAll(".orbit-ui-pop-row").find(node => node.textContent === "High"); high.emit("click"); await tick(); await tick();
+  assert.deepEqual(f.writes.map(write => write.patch), [{ priority: "high" }]);
+  assert.equal(f.view.board.querySelectorAll(".orbit-board-task-row").find(node => node.dataset.taskId === f.data.task[0].id), row);
+  assert.equal(row.dataset.priority, "high");
+  // The board layout: one column per group (empty ones too, so a card can be dropped there), compact cards.
+  f.view.setLayout("board");
+  assert.deepEqual(f.view.board.querySelectorAll(".orbit-board-lane").map(lane => lane.querySelectorAll("h3")[0].textContent), ["Backlog", "Todo", "In progress", "In review", "Canceled"]);
+  assert.equal(f.view.board.querySelectorAll(".orbit-board-card").length, 3);
   assert.equal(allText(f.view.contentEl).includes(f.data.task[0].id), false); f.cleanup();
 });
 
@@ -178,16 +222,17 @@ test("hierarchy orders parents before children without dropping orphans, other-s
   assert.equal(Board.test.hierarchy([child])[0].depth, 0);
 });
 
-test("mentions use full Markdown blocks and source paths, not task columns; promotion uses the provider", async () => {
+test("mentions list a plain row per block under its document, nested by depth; converting uses the provider", async () => {
   const mention = task("First line"); mention.nativeKind = "mention";
   mention.source = { path: "Notes/Design.md", line: 4, depth: 2, text: "## @alice Proposal\n\nFull paragraph with $x$.\n\n- Parent\n  - Nested **detail**", documentHash: "a".repeat(64) };
-  const f = await fixture({ tasks: [mention] }); f.view.mode = "mentions"; f.view.layout = "board"; f.view.renderData();
-  assert.equal(f.view.board.querySelectorAll(".orbit-board-column").length, 0);
+  const f = await fixture({ tasks: [mention] }); f.view.mode = "mentions"; f.view.renderData();
+  assert.equal(f.view.board.querySelectorAll(".orbit-board-lane").length, 0);
   // A folded group builds its rows when it first opens.
-  const group = f.view.board.querySelectorAll(".orbit-board-mention-group")[0]; assert.equal(f.view.board.querySelectorAll(".orbit-board-mention-row").length, 0);
-  group.open = true; group.emit("toggle");
-  const row = f.view.board.querySelectorAll(".orbit-board-mention-row")[0]; assert.equal(row.style.values["--orbit-depth"], 2);
-  assert.ok(markdown.some(call => call.text === mention.source.text && call.sourcePath === mention.source.path));
+  assert.equal(f.view.board.querySelectorAll(".orbit-board-mention").length, 0);
+  openGroups(f.view);
+  const row = f.view.board.querySelectorAll(".orbit-board-mention")[0]; assert.equal(row.style.values["--orbit-board-depth"], "2");
+  assert.equal(row.querySelectorAll(".orbit-board-title")[0].textContent, "@alice Proposal");
+  assert.ok(row.textContent.includes("Full paragraph with $x$. Parent Nested detail"));
   // Converting opens the "Convert to task" dialog; creating from it promotes through the provider.
   icon(row, "list-plus").emit("click"); await tick(); assert.deepEqual(f.writes, []);
   [...f.plugin.modals].at(-1).form.emit("submit"); await tick(); await tick(); assert.deepEqual(f.writes, [{ promote: mention.id }]);
@@ -195,19 +240,19 @@ test("mentions use full Markdown blocks and source paths, not task columns; prom
   f.cleanup();
 });
 
-test("decisions render active and closed lanes without status sub-sections, separate title/people and record priority", async () => {
+test("decisions list Active and Closed groups of rows with their state, title, voters and the priority of running votes", async () => {
   const records = [decision("Draft", "draft"), decision("Open", "open", "urgent"), decision("Closed", "closed", "high")];
   // All members: "Related to me" leaves out the open vote, which only bob may answer.
   const f = await fixture({ decisions: records }); f.view.mode = "decisions"; f.view.state.filters.assignee = ""; f.view.renderData();
-  const lanes = f.view.board.querySelectorAll(".orbit-board-lane");
-  assert.equal(lanes.length, 2); assert.ok(f.view.board.classList.contains("is-lanes"));
-  assert.equal(f.view.board.querySelectorAll(".orbit-board-column").length, 0);
-  assert.deepEqual(lanes.map(lane => lane.querySelectorAll(".orbit-board-decision-row").length), [2, 1]);
-  const rows = f.view.board.querySelectorAll(".orbit-board-decision-row"); assert.deepEqual(rows.map(row => row.dataset.priority), ["urgent", "none", "none"]);
-  assert.deepEqual(rows.map(row => row.querySelectorAll(".orbit-ui-chip")[0].textContent), ["Voting", "Draft", "Closed"]);
+  const groups = f.view.board.querySelectorAll(".orbit-ui-group");
+  assert.deepEqual(groups.map(group => group.dataset.group), ["active", "closed"]);
+  assert.equal(f.view.board.querySelectorAll(".orbit-board-lane").length, 0);
+  assert.deepEqual(groups.map(group => group.querySelectorAll(".orbit-board-decision").length), [2, 1]);
+  const rows = f.view.board.querySelectorAll(".orbit-board-decision"); assert.deepEqual(rows.map(row => row.dataset.priority), ["urgent", "none", "none"]);
+  assert.deepEqual(rows.map(row => row.querySelectorAll(".orbit-board-kind")[0].attributes["aria-label"]), ["Voting", "Draft", "Closed"]);
   for (const row of rows) {
-    assert.ok(row.children[0].children[1].classList.contains("orbit-board-row-title"));
-    assert.equal(row.querySelectorAll(".orbit-board-people").length, 1);
+    assert.equal(row.querySelectorAll(".orbit-board-title").length, 1);
+    assert.equal(row.querySelectorAll(".orbit-ui-avatars").length, 1);
   }
   f.cleanup();
 });
@@ -216,14 +261,15 @@ test("inline drafts, reply parent, selection, focus and renderer lifecycle survi
   const item = task("Commented task"), root = comment(item.id, "Existing comment");
   item.source = { managed: true, path: "Notes/Personal.md", text: "Full task" };
   const f = await fixture({ tasks: [item], comments: [root] });
-  const card = f.view.board.querySelectorAll(".orbit-board-card")[0]; icon(card, "message-square").emit("click");
+  const card = f.view.board.querySelectorAll(".orbit-board-task-row")[0]; icon(card, "message-square").emit("click");
   icon(card, "reply").emit("click");
   const editor = card.querySelectorAll(".orbit-discussion-input")[0]; editor.value = "**draft** $\\alpha$"; editor.emit("input"); editor.focus(); editor.setSelectionRange(2, 7, "forward");
   const oldOwner = f.view.cardsOwner, count = f.view.children.size;
-  // notify() batches per frame (0.1.0); notifyNow() is the refresh it runs, which redraws only after a data change.
+  // notify() batches per frame (0.1.0); notifyNow() is the refresh it runs. Data changes that leave the list as it
+  // was keep its rows: no full redraw, so the renderer owner and the row stay.
   for (let i = 0; i < 5; i++) { f.app.workspace.trigger("orbit-workspace:changed"); f.plugin.notifyNow(); }
   assert.equal(f.app.document.activeElement, editor); assert.deepEqual([editor.selectionStart, editor.selectionEnd], [2, 7]);
-  assert.equal(f.view.children.size, count); assert.equal(oldOwner.loaded, false);
+  assert.equal(f.view.children.size, count); assert.equal(oldOwner.loaded, true); assert.equal(f.view.board.querySelectorAll(".orbit-board-task-row")[0], card);
   assert.deepEqual(f.plugin.drafts.get(`task:${item.id}`).parentId, root.id);
   assert.ok(markdown.some(call => call.text === editor.value && call.sourcePath === "Notes/Personal.md"));
   const post = f.view.board.querySelectorAll("button").find(node => node.textContent === "Send"); post.emit("click"); await tick();
@@ -250,12 +296,12 @@ test("shared discussion keeps a deleted comment with live replies as a placehold
 test("discussion rejects missing/conflicted topics, stale own edits, actor switches and provider replacement", async () => {
   const item = task("Topic"), own = comment(item.id, "Saved text");
   const f = await fixture({ tasks: [item], comments: [own] });
-  let card = f.view.board.querySelectorAll(".orbit-board-card")[0]; icon(card, "message-square").emit("click");
+  let card = f.view.board.querySelectorAll(".orbit-board-task-row")[0]; icon(card, "message-square").emit("click");
   icon(card.querySelectorAll(".orbit-discussion-comment")[0], "pencil").emit("click");
   const edit = card.querySelectorAll(".orbit-discussion-edit")[0], input = edit.querySelectorAll("textarea")[0]; input.value = "My edit"; input.emit("input");
   own.heads = [newId()]; edit.querySelectorAll("button").find(node => node.textContent === "Save comment").emit("click"); await tick(); assert.equal(f.writes.length, 0);
   const draft = f.plugin.drafts.get(`task:${item.id}`); assert.equal(draft.editText, "My edit");
-  draft.editId = ""; f.plugin.notifyNow(); card = f.view.board.querySelectorAll(".orbit-board-card")[0];
+  draft.editId = ""; f.plugin.notifyNow(); card = f.view.board.querySelectorAll(".orbit-board-task-row")[0];
   // The composer is built on first use: the thread's start control opens it.
   card.querySelectorAll(".orbit-discussion-start")[0].emit("click");
   const composer = card.querySelectorAll(".orbit-discussion-editor")[0].querySelectorAll("textarea")[0]; composer.value = "Keep this draft"; composer.emit("input");
@@ -292,7 +338,7 @@ test("late async Markdown previews cannot append into a newer draft preview", as
   const f = await fixture(); const renderer = host.MarkdownRenderer.render, pending = [];
   try {
     host.MarkdownRenderer.render = (app, text, target, sourcePath, owner) => new Promise(resolve => pending.push({ text, target, owner, resolve }));
-    const card = f.view.board.querySelectorAll(".orbit-board-card")[0];
+    const card = f.view.board.querySelectorAll(".orbit-board-task-row")[0];
     [...f.view.discussions.values()][0].cleanup.compose(); // The composer is built on first use.
     const input = card.querySelectorAll("textarea")[0];
     input.value = "Older draft"; input.emit("input"); input.value = "Newer draft"; input.emit("input");
@@ -320,10 +366,10 @@ test("decision discussions write decisionId and posts group by actual topic, inc
   const first = task("Same title"), second = task("Same title"), chosen = decision("Decision", "open");
   first.assignees = ["alice"]; second.assignees = ["bob"];
   const f = await fixture({ tasks: [first, second], decisions: [chosen], comments: [comment(first.id, "Bob contributes", { owner: "bob" }), comment(second.id, "Second topic"), comment("", "Decision thread", { decisionId: chosen.id })] });
-  f.view.mode = "posts"; f.view.state.filters.assignee = "bob"; f.view.renderData();
+  f.view.mode = "posts"; f.view.state.filters.assignee = "bob"; f.view.renderData(); openGroups(f.view);
   assert.equal(f.view.board.querySelectorAll(".orbit-board-thread").length, 3);
   const decisionThread = f.view.board.querySelectorAll(".orbit-board-thread")[2];
-  // The card's write button builds the composer on first use.
+  // The row's write button builds the composer on first use.
   icon(decisionThread, "message-square-plus").emit("click"); await tick();
   const input = decisionThread.querySelectorAll("textarea")[0]; input.value = "Decision reply"; input.emit("input");
   decisionThread.querySelectorAll("button").find(node => node.textContent === "Send").emit("click"); await tick();
@@ -344,10 +390,13 @@ test("Post member filters include alias mentions in replies without requiring au
 test("permissions disable individual writes; task relations keep real IDs behind friendly labels", async () => {
   const parent = task("Parent"), locked = task("Locked", "todo", { owner: "bob", permission: "owner", parentId: parent.id });
   const f = await fixture({ tasks: [parent, locked] });
-  const card = f.view.board.querySelectorAll(".orbit-board-card").find(card => card.dataset.taskId === locked.id);
+  const card = f.view.board.querySelectorAll(".orbit-board-task-row").find(card => card.dataset.taskId === locked.id);
   const menu = f.view.taskMenu(locked, f.plugin.snapshot()), entry = name => menu.find(item => item.icon === name);
   assert.equal(entry("pencil").disabled, true); assert.equal(entry("list-plus").disabled, true); assert.equal(card.draggable, false);
-  assert.equal(card.querySelectorAll("input")[0].disabled, true);
+  // In-place controls stay visible, disabled, and say why.
+  const status = card.querySelectorAll(".orbit-board-cell-edit")[0];
+  assert.equal(status.attributes["aria-disabled"], "true"); assert.match(status.attributes["aria-label"], /permission/);
+  status.emit("click"); assert.equal(f.app.document.body.querySelectorAll(".orbit-ui-popover").length, 0);
   const editor = new Board.test.TaskEditorModal(f.plugin, null, { parentId: parent.id }); editor.onOpen();
   assert.equal(editor.rawField("parentId"), parent.id); assert.equal(editor.fields.priority.el.parentNode.parentNode.parentNode.tagName, "FORM");
   assert.deepEqual(editor.fields.permission.el.options.map(option => option.value), ["team", "participants", "owner"]);
@@ -379,7 +428,9 @@ test("personal links validate exact vault and canonical member and always select
 test("document property controls call the optional guarded API with the full source hash", async () => {
   const item = task("Mention"); item.nativeKind = "mention"; item.source = { path: "Notes/Source.md", documentHash: "e".repeat(64), text: "@alice mention" };
   const f = await fixture({ tasks: [item] }); f.view.mode = "mentions"; f.view.renderData();
-  const control = f.view.board.querySelectorAll("select")[0]; control.value = "urgent"; control.emit("change"); await tick();
+  // The document's properties open from its group header, in a popover.
+  icon(f.view.board, "sliders-horizontal").emit("click");
+  const control = f.app.document.body.querySelectorAll(".orbit-ui-popover")[0].querySelectorAll("select")[0]; control.value = "urgent"; control.emit("change"); await tick();
   assert.deepEqual(f.writes[0], { path: "Notes/Source.md", patch: { priority: "urgent" }, hash: "e".repeat(64) }); f.cleanup();
 });
 
@@ -395,8 +446,9 @@ test("default Chinese and English option translate Board/discussion templates, n
     assert.notEqual(source, translated); assert.ok(translated.trim());
     assert.deepEqual([...source.matchAll(/\{\w+\}/g)].map(match => match[0]).sort(), [...translated.matchAll(/\{\w+\}/g)].map(match => match[0]).sort());
   }
-  const css = fs.readFileSync(path.join(__dirname, "../../orbit-board/styles.css"), "utf8");
-  assert.ok(css.includes("grid-template-columns: auto minmax(0, 1fr)"));
+  // The stylesheet's parts (build.mjs joins them into styles.css): rows hang their padding on the column edge.
+  const parts = path.join(__dirname, "../../orbit-board/styles"), css = fs.readdirSync(parts).sort().map(name => fs.readFileSync(path.join(parts, name), "utf8")).join("\n");
+  assert.ok(css.includes(".orbit-board-rows { margin-inline: -8px; }"));
   // Shared discussion CSS is consolidated in Comments, which renders every discussion.
   assert.ok(fs.readFileSync(path.join(__dirname, "../../orbit-comments/styles.css"), "utf8").includes("--discussion-depth")); assert.equal(css.includes("button:not(:first-child) { display: none"), false); f.cleanup();
 });
@@ -409,11 +461,11 @@ test("Posts includes document and orphan topics, source/comment navigation, and 
   f.api.comments = { location: () => ({ status: "attached", path: anchor.path }), revision: () => ({ expectedTopicHeads: root.heads, expectedSourceHash: "a".repeat(64) }), canWrite: () => true };
   // A card and its title go to the thread's passage through Orbit Comments (no sidebar, no details page).
   f.app.plugins.plugins["orbit-comments"].api.reveal = async (...args) => opened.push(args);
-  f.view.mode = "posts"; f.view.renderData(); assert.equal(f.view.board.querySelectorAll(".orbit-board-thread").length, 2);
-  f.view.state.filters.assignee = "bob"; f.view.renderData();
-  const row = f.view.board.querySelectorAll(".orbit-board-thread")[0]; assert.ok(row.textContent.includes("Document")); assert.ok(row.textContent.includes("Selected prose"));
-  row.querySelectorAll(".orbit-board-post-open")[0].emit("click"); await tick(); row.emit("click"); await tick();
-  assert.deepEqual(opened, [[id], [id]]);
+  f.view.mode = "posts"; f.view.renderData(); openGroups(f.view); assert.equal(f.view.board.querySelectorAll(".orbit-board-thread").length, 2);
+  f.view.state.filters.assignee = "bob"; f.view.renderData(); openGroups(f.view);
+  const row = f.view.board.querySelectorAll(".orbit-board-thread")[0]; assert.equal(row.dataset.kind, "document"); assert.ok(row.textContent.includes("Selected prose"));
+  row.emit("click"); await tick();
+  assert.deepEqual(opened, [[id]]);
   f.view.state.filters.query = "not present"; f.view.renderData(); assert.equal(f.view.board.querySelectorAll(".orbit-board-thread").length, 0); f.cleanup();
 });
 

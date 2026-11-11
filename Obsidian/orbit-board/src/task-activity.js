@@ -6,7 +6,8 @@ const { setIcon } = require("obsidian");
 const { t } = require("../../orbit-collab-core/i18n");
 const { observedItem, stable, changedPair } = require("../../orbit-collab-core/history-store");
 const { documentEvents, documentLifecycle } = require("../../orbit-collab-core/notifications");
-const { TASK_FIELDS, element, errorText, relativeTime, dateTime, fieldLabel, followTasks, documentLinks, noteName } = require("./ui");
+const { relativeTime } = require("../../orbit-collab-core/ui-kit");
+const { TASK_FIELDS, element, errorText, dateTime, fieldLabel, followTasks, documentLinks, noteName } = require("./ui");
 
 // Audit actions worth showing in a task's history; intents and internal bookkeeping stay hidden. A reconcile is listed
 // because the device that wrote it leaves the task out of its next observation.
