@@ -64,10 +64,27 @@ try {
   }));
   // Settle: every device pushes its startup records (member cards, device records) and pulls the others'.
   for (let round = 0; round < 2; round++) for (const host of Object.values(hosts)) await syncNow(host);
+  // The start, for scenarios that check a claim about it (ctx.setup.<device>.start), read once Notify, when the build has
+  // it, got through its first background cycle (`cycled` since 0.1.0-dev.6, the reminders' signature before) and
+  // Identity's first-run guide decided: what the device logged at warn and error level since its launch, and the guide's
+  // state (opened by itself in this session, and whether its dialog shows). A later scenario cannot read these any more:
+  // the diagnostics ring holds 500 records, and earlier scenarios may log warnings or reload Identity on purpose.
+  for (const host of Object.values(hosts)) {
+    const notify = await host.waitFor(() => { const plugin = window.app.plugins.plugins['orbit-notify']; return !plugin ? 'absent' : plugin.cycled === true || typeof plugin.lastSignature === 'string' ? 'cycled' : null; },
+      [], { timeout: 90000, label: 'Notify\'s first cycle' }).catch(() => 'not cycled');
+    await host.waitFor(() => { const guide = window.app.plugins.plugins['orbit-identity']?.guide; return !guide || guide.status().value !== null; }, [], { timeout: 30000, label: 'the guide decided' }).catch(() => null);
+    report.setup[host.name].start = await host.eval(notify => {
+      const ring = window.app.orbitDiagnostics?.recent?.(500) || [], guide = window.app.plugins.plugins['orbit-identity']?.guide?.status?.() || null;
+      const dialog = [...document.querySelectorAll('.modal.orbit-guide')].some(node => node.getClientRects().length > 0);
+      return { at: Date.now(), notify, guide: guide && { ...guide, dialog }, ring: ring.length, records: ring.filter(record => record.level === 'warn' || record.level === 'error') };
+    }, notify);
+    const start = report.setup[host.name].start;
+    say(`${host.name}: start — Notify ${start.notify}; guide ${JSON.stringify(start.guide)}; ${start.records.length} warnings or errors in ${start.ring} records`);
+  }
   for (const scenario of chosen) {
     const started = Date.now(), checks = [], notes = [], shots = [];
     const ctx = {
-      env, hosts, results, say,
+      env, hosts, results, say, setup: report.setup,
       device: name => env.devices.find(d => d.name === name),
       check(label, ok, evidence = '') { checks.push({ label, ok: Boolean(ok), evidence: typeof evidence === 'string' ? evidence : JSON.stringify(evidence) }); say(`  ${ok ? 'ok  ' : 'FAIL'} ${label}${evidence !== '' ? ` — ${(typeof evidence === 'string' ? evidence : JSON.stringify(evidence)).slice(0, 400)}` : ''}`); return Boolean(ok); },
       require(ok, reason) { if (!ok) throw new Blocked(reason); },

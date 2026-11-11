@@ -464,13 +464,19 @@ async function resizing(ctx, maint) {
   await maint.waitFor((rel, id) => (window.__e2eCards.host(rel, id) ? true : null), [DRAG, ISSUE], { timeout: 15000, label: 'card in Reading view' });
   await maint.eval((rel, id) => window.__e2eCards.reveal(rel, id), DRAG, ISSUE);
   await sleep(300);
-  const startAt = await maint.eval((rel, id) => window.__e2eCards.handle(rel, id, 'start'), DRAG, ISSUE);
-  await mouse('mouseMoved', startAt.x + 120, startAt.y);
-  await sleep(400);
-  const centred = await maint.eval((rel, id, other) => {
-    const handles = Object.fromEntries([...window.__e2eCards.host(rel, id).querySelectorAll('.tweet-card-resize')].map(el => [el.classList.contains('mod-end') ? 'end' : 'start', `${getComputedStyle(el).display} ${getComputedStyle(el).opacity}`]));
-    return { ...handles, x: window.__e2eCards.handle(rel, other) };
-  }, DRAG, ISSUE, X_TEXT_ID);
+  // The pointer comes to rest over the card. The restyle draws the cards again, and the hover follows the element under
+  // a resting pointer only with the next move, so the pointer moves a pixel each try until the card under it shows hover.
+  let startAt = null, centred = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    startAt = await maint.eval((rel, id) => window.__e2eCards.handle(rel, id, 'start'), DRAG, ISSUE);
+    await mouse('mouseMoved', startAt.x + 120 + (attempt % 2), startAt.y);
+    await sleep(400);
+    centred = await maint.eval((rel, id, other) => {
+      const handles = Object.fromEntries([...window.__e2eCards.host(rel, id).querySelectorAll('.tweet-card-resize')].map(el => [el.classList.contains('mod-end') ? 'end' : 'start', `${getComputedStyle(el).display} ${getComputedStyle(el).opacity}`]));
+      return { ...handles, x: window.__e2eCards.handle(rel, other) };
+    }, DRAG, ISSUE, X_TEXT_ID);
+    if (centred.start === 'flex 1' && centred.end === 'flex 1') break;
+  }
   ctx.check('a centred card shows a handle on both edges and sits in the middle of the column', centred.start === 'flex 1' && centred.end === 'flex 1' && Math.abs(startAt.left - startAt.right) <= 2, { centred, at: startAt });
   ctx.check('the X card above it, at the default width, is centred too', near(centred.x?.width, xAt.width) && Math.abs(centred.x.left - centred.x.right) <= 2, centred.x);
   await ctx.shot(maint, 'rv-centred-hover');

@@ -35,7 +35,7 @@ export default {
     const activityText = await openInbox(bob) || '';
     await ctx.shot(bob, 'activity-release');
     ctx.check('the Activity tab says "maint 发布了 Orbit 协作套件 0.0.3"', /maint\s*发布了\s*Orbit 协作套件 0\.0\.3/.test(activityText), activityText.slice(0, 300));
-    // The to-do lives in the To-do tab: two buttons on the card; 重启 Obsidian is an overflow action (api.actions; menus do not render in background hosts).
+    // The to-do lives in the To-do tab: two buttons on the card; 重启 Obsidian is an overflow action, read from api.actions.
     const card = await bob.eval(async version => {
       const root = document.querySelector('.workspace-leaf-content[data-type="orbit-notify-inbox"]'); if (!root) return { error: 'no inbox' };
       const wait = ms => new Promise(r => setTimeout(r, ms));

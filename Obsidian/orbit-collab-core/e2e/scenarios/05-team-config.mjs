@@ -54,7 +54,7 @@ export default {
     ctx.check('bob1 no longer shows .agents', !(await hiddenShown(bob)));
     // The team layout applies at the next start (applying resets editors' undo history); the status reports it.
     ctx.check('bob1 does not change its sidebars while running', !(await rightTypes(bob)).includes('localgraph'), await rightTypes(bob));
-    // Modals do not render in background hosts, so read the status the panel shows ("团队布局已更新 · 下次启动时生效").
+    // The status that the panel shows ("团队布局已更新 · 下次启动时生效"), read from Orbit Sync's API.
     ctx.check('bob1 reports teamLayoutPending before applying', (await pending(bob)) === true, await pending(bob));
     await ctx.shot(bob, 'pending-layout');
     ctx.check('the command orbit-sync:apply-team-layout exists', await runCommand(bob, 'orbit-sync:apply-team-layout'));

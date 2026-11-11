@@ -86,6 +86,23 @@ export async function runCommand(host, id) {
 export async function commandIds(host, prefix) {
   return host.eval(prefix => Object.keys(window.app.commands.commands).filter(id => id.startsWith(prefix)), prefix);
 }
+// Clicks the first visible element that matches `selector` the way a person does: the pointer moves to its center and
+// holds the button down there for 100 ms (DevTools input events, so the page gets pointerdown, mousedown, mouseup and
+// click on whatever is on top at that point, frames run in between, and plugins see input). Returns false when nothing
+// visible matches.
+export async function clickElement(host, selector) {
+  const point = await host.eval(selector => {
+    const node = [...document.querySelectorAll(selector)].find(item => item.getClientRects().length > 0);
+    if (!node) return null;
+    node.scrollIntoView({ block: 'nearest' });
+    const box = node.getBoundingClientRect();
+    return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
+  }, selector);
+  if (!point) return false;
+  const send = type => host.cdp.send('Input.dispatchMouseEvent', { type, ...point, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+  await send('mouseMoved'); await send('mousePressed'); await sleep(100); await send('mouseReleased');
+  return true;
+}
 // Commit log of a device's clone: [{ sha, author, email, subject, body }].
 export async function log(device, range = 'HEAD', max = 50) {
   const out = await git(device, ['log', `--max-count=${max}`, '--format=%H%x1f%an%x1f%ae%x1f%s%x1f%b%x1e', range]);

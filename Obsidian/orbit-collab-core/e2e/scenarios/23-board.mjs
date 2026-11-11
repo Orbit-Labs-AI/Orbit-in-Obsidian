@@ -5,11 +5,11 @@
 // full redraw; it sorts both ways, groups by assignee, filters by two fields and drops one chip, hides and shows a
 // column, and keeps a folded group folded after the Board is reopened; the header stays one row at 600 px with controls
 // in More; an expanding button shows its label on hover; every layout and tab is photographed at 1,200 and 600 px in
-// the light and the dark theme. Background hosts show no modal dialogs or Obsidian menus, so dialogs are driven through
-// the functions that take their values (Identity's requests, the Board view's own methods); the kit's popovers are page
-// elements and are clicked.
+// the light and the dark theme; the New task dialog, opened for real in a window 800 px tall, keeps every field in reach.
+// The other steps go through the functions that take a dialog's values (Identity's requests, the Board view's own
+// methods); the kit's popovers are page elements and are clicked.
 import { readdir } from 'node:fs/promises';
-import { syncNow, waitSynced, writeNote, sleep, diskPath, readDisk } from '../lib.mjs';
+import { syncNow, waitSynced, writeNote, sleep, diskPath, readDisk, clickElement } from '../lib.mjs';
 
 const NOTE = '产品与研发/看板测试/相关性.md', BOARDS = 'Collaboration/state/boards/default', ROSTER = '团队/看板测试名册.md';
 const DATA = '.obsidian/plugins/orbit-board/data.json';
@@ -523,6 +523,352 @@ export default {
     ctx.check('Display fits in a 900 px window without scrolling', Boolean(displayFit) && displayFit.overflow <= 0, displayFit);
     await choose(maint, null, ['sort']); await ctx.shot(maint, 'display-sort-choices'); await dismiss(maint);
     await choose(maint, 'filter', []); await ctx.shot(maint, 'filter-popover'); await dismiss(maint);
+
+    // 17. New task, a real dialog, in a window 800 px tall: it stays inside the window, its footer with 创建任务 shows,
+    //     and every field of its form scrolls into reach above that sticky footer, those behind 更多字段 once that
+    //     disclosure is opened. Cancel closes it and creates nothing.
+    await maint.cdp.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
+    await sleep(400);
+    const tasksBefore = await maint.eval(() => window.app.plugins.plugins['orbit-identity'].api.list('task').length);
+    const reach = await maint.eval(async () => {
+      const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+      window.app.commands.executeCommandById('orbit-board:new-task');
+      let modal = null;
+      for (let i = 0; i < 40 && !modal; i++) { await wait(100); modal = document.querySelector('.modal.orbit-board-dialog .orbit-board-task-editor')?.closest('.modal') || null; }
+      if (!modal) return { open: false, containers: document.querySelectorAll('.modal-container').length };
+      await wait(400);
+      const body = modal.querySelector('.modal-content'), footer = modal.querySelector('.orbit-ui-modal-footer'), box = modal.getBoundingClientRect();
+      // Every field a person sees (none behind a closed disclosure), scrolled into view the way focus scrolls it.
+      const measure = async () => {
+        const fields = [];
+        for (const node of [...modal.querySelectorAll('[data-field]')].filter(item => item.getClientRects().length && !item.parentElement?.closest('details:not([open])'))) {
+          node.scrollIntoView({ block: 'nearest' }); await wait(80);
+          const field = node.getBoundingClientRect(), view = body.getBoundingClientRect(), floor = Math.min(view.bottom, footer?.getBoundingClientRect().top ?? view.bottom);
+          // In reach: the field's first line shows inside the scrolling body, above the footer.
+          const inReach = field.top >= view.top - 1 && Math.min(field.bottom, field.top + 24) <= floor + 1;
+          fields.push({ field: node.dataset.field, reach: inReach, ...(inReach ? {} : { top: Math.round(field.top), bottom: Math.round(field.bottom), floor: Math.round(floor), body: [Math.round(view.top), Math.round(view.bottom)],
+            scroll: [Math.round(body.scrollTop), body.scrollHeight - body.clientHeight] }) });
+        }
+        return fields;
+      };
+      const closed = await measure(), more = modal.querySelector('details[data-field="more"]');
+      more?.querySelector(':scope > summary')?.click(); await wait(300);
+      const opened = more?.open ? (await measure()).filter(item => !closed.some(seen => seen.field === item.field)) : [];
+      body.scrollTop = 0; await wait(80);
+      const primary = footer?.querySelector('button.mod-primary')?.getBoundingClientRect();
+      return { open: true, window: window.innerHeight, dialog: [Math.round(box.top), Math.round(box.bottom)], scrolls: body.scrollHeight > body.clientHeight,
+        primary: primary ? Math.round(primary.bottom) : null, fields: closed, more: { opened: Boolean(more?.open), fields: opened } };
+    });
+    await ctx.shot(maint, 'new-task-800');
+    ctx.check('at 800 px height the New task dialog stays in the window, shows its footer, and every field scrolls into reach above it, also behind 更多字段',
+      reach.open && reach.dialog[0] >= 0 && reach.dialog[1] <= reach.window && reach.primary !== null && reach.primary <= reach.window && reach.fields.length >= 3 && reach.fields.every(item => item.reach)
+      && reach.more.opened && reach.more.fields.length >= 1 && reach.more.fields.every(item => item.reach), reach);
+    const cancelled = await clickElement(maint, '.modal.orbit-board-dialog .orbit-ui-modal-footer button.mod-quiet');
+    await sleep(600);
+    const closed = await maint.eval(() => ({ dialog: Boolean(document.querySelector('.modal.orbit-board-dialog')), tasks: window.app.plugins.plugins['orbit-identity'].api.list('task').length }));
+    ctx.check('Cancel closes it and creates no task', cancelled && !closed.dialog && closed.tasks === tasksBefore, { cancelled, ...closed, before: tasksBefore });
+    if (closed.dialog) await maint.eval(() => { document.querySelectorAll('.modal.orbit-board-dialog').forEach(node => node.closest('.modal-container')?.querySelector('.modal-close-button')?.click()); return true; });
+
+    // 18. Fixes after the documentation pass (0.1.0-dev.6). A drop in the table changes no field and raises no error; in
+    //     the list and the board a drop into a group sets the grouped field to that group's value; an inline to-do cannot
+    //     be dragged but can hold a subtask; a click on comment text in a thread under a row navigates nowhere; the team
+    //     default archivedOpen opens the Archived decisions; a member link and a jump to a discussion leave this device's
+    //     filters alone; a shared view stores only filters that builds before 0.1.0-dev.6 read.
+    {
+      await size(maint, 1200);
+      const wanted = id => maint.eval(id => {
+        const record = window.app.plugins.plugins['orbit-identity'].api.get('task', id);
+        return record ? { status: record.values.status, priority: record.values.priority || 'none', project: record.values.project || '', parentId: record.values.parentId || '',
+          assignees: [...(record.assignees || [record.values.assignee].filter(Boolean))].sort() } : null;
+      }, id);
+      const steps = list => maint.eval(async list => {
+        const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
+        for (const [name, ...args] of list) view[name](...args);
+        await new Promise(resolve => setTimeout(resolve, 500));
+        return true;
+      }, list);
+      const deviceView = () => maint.eval(() => window.app.loadLocalStorage(`orbit-board-view:${window.app.plugins.plugins['orbit-identity'].api.getActor()}`) || {});
+      // A person's drag of one task's row or card, as its events fire: dragstart on it, dragover and drop where it lands
+      // (`group`: below the last row of that group or column; `onto`: the middle of another task; `before`: just inside
+      // the top of another task), then dragend. Returns whether a drag started and what the status line says.
+      const drag = (id, at) => maint.eval(async (id, at) => {
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
+        view.showStatus('');
+        const items = () => [...view.board.querySelectorAll('.orbit-board-task-row, .orbit-board-card')];
+        const source = items().find(node => node.dataset.taskId === id);
+        if (!source) return { error: 'not drawn' };
+        source.scrollIntoView({ block: 'nearest' });
+        let target = null, x = 0, y = 0;
+        if (at.onto || at.before) {
+          target = items().find(node => node.dataset.taskId === (at.onto || at.before) && node !== source);
+          if (!target) return { error: 'no target' };
+          target.scrollIntoView({ block: 'nearest' });
+          const box = target.getBoundingClientRect();
+          x = box.left + Math.min(60, box.width / 2); y = at.onto ? box.top + box.height / 2 : box.top + 2;
+        } else {
+          const group = [...view.board.querySelectorAll('.orbit-ui-group, .orbit-board-lane')].find(node => node.dataset.group === at.group);
+          if (!group) return { error: `no group ${at.group}` };
+          target = group.querySelector('.orbit-ui-group-inner, .orbit-board-lane-body') || group;
+          const last = [...target.children].filter(node => node.dataset?.taskId).at(-1);
+          last?.scrollIntoView({ block: 'nearest' });
+          const box = target.getBoundingClientRect();
+          x = box.left + 40; y = (last ? last.getBoundingClientRect().bottom : box.top) + 3;
+        }
+        const data = new DataTransfer(), from = source.closest('.orbit-ui-group, .orbit-board-lane')?.dataset.group ?? null;
+        const fire = (node, type) => node.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, dataTransfer: data }));
+        const draggable = source.draggable, started = fire(source, 'dragstart');
+        fire(target, 'dragover'); fire(target, 'drop'); fire(source, 'dragend');
+        await wait(1500);
+        return { draggable, started, from, status: view.statusLine.hidden ? '' : view.statusText.textContent, tone: view.statusLine.hidden ? '' : view.statusLine.dataset.tone || '' };
+      }, id, at);
+      const unchanged = (before, after) => Boolean(before && after) && ['status', 'priority', 'project'].every(key => before[key] === after[key]) && before.assignees.join() === after.assignees.join();
+
+      // 18a. The table is one flat list: a drag reorders it (under Manual order), Alt+↓ too, and neither changes a field
+      //      or raises "Unknown status column.", under status grouping or under priority grouping.
+      await steps([['selectTab', 'tasks', ''], ['clearFilters'], ['setLayout', 'list'], ['setGroup', 'status'], ['setSort', 'tasks', 'created', 'desc'], ['setLayout', 'table']]);
+      const tableIds = (await rows(maint)).filter(item => !item.depth && seeded.includes(item.id)).map(item => item.id);
+      const [rowA, rowB] = [tableIds[3], tableIds[0]], tableBefore = await wanted(rowA);
+      const underStatus = await drag(rowA, { before: rowB }), afterStatusDrop = await wanted(rowA);
+      await steps([['setGroup', 'priority']]);
+      const underPriority = await drag(rowA, { before: rowB }), afterPriorityDrop = await wanted(rowA);
+      const altDown = await maint.eval(async id => {
+        const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
+        view.showStatus('');
+        const row = [...view.board.querySelectorAll('.orbit-board-task-row')].find(node => node.dataset.taskId === id);
+        if (!row) return { error: 'not drawn' };
+        row.focus(); row.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true }));
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        return { status: view.statusLine.hidden ? '' : view.statusText.textContent, tone: view.statusLine.hidden ? '' : view.statusLine.dataset.tone || '' };
+      }, rowA);
+      const afterAlt = await wanted(rowA);
+      ctx.check('in the table a drag and Alt+↓ reorder without an error and change no field, under status and under priority grouping',
+        [underStatus, underPriority, altDown].every(result => !result.error && result.tone !== 'error') && underStatus.started && unchanged(tableBefore, afterStatusDrop) && unchanged(tableBefore, afterPriorityDrop) && unchanged(tableBefore, afterAlt),
+        { underStatus, underPriority, altDown, tableBefore, afterStatusDrop, afterPriorityDrop, afterAlt });
+
+      // 18b. In the list and the board, a drop into a group sets the grouped field to that group's value; the "none"
+      //      group clears it (priority, project), and under assignee grouping the member it came from leaves.
+      const moving = await maint.eval(ids => {
+        const api = window.app.plugins.plugins['orbit-identity'].api;
+        const found = ids.map(id => api.get('task', id)).find(record => record && !record.values.parentId && (record.values.priority || 'none') === 'low' && record.values.project
+          && ['todo', 'backlog', 'in-progress'].includes(record.values.status) && (record.assignees || []).length === 1);
+        return found?.id || '';
+      }, seeded);
+      const groupDrops = [];
+      const dropInto = async (layout, groupBy, group, expect) => {
+        await steps([['selectTab', 'tasks', ''], ['setLayout', layout], ['setGroup', groupBy]]);
+        const result = await drag(moving, { group }), value = await wanted(moving);
+        groupDrops.push({ layout, groupBy, group, ok: !result.error && result.tone !== 'error' && expect(value), result, value });
+      };
+      await dropInto('list', 'priority', 'high', value => value.priority === 'high');
+      await dropInto('list', 'priority', 'none', value => value.priority === 'none');
+      const projectNow = (await wanted(moving))?.project, otherProject = projectNow === '官网' ? 'TeamHub' : '官网';
+      await dropInto('list', 'project', otherProject, value => value.project === otherProject);
+      await dropInto('list', 'project', '', value => value.project === '');
+      await dropInto('list', 'status', 'in-review', value => value.status === 'in-review');
+      const memberNow = (await wanted(moving))?.assignees[0], otherMember = memberNow === 'carol' ? 'alice' : 'carol';
+      await dropInto('list', 'assignee', otherMember, value => value.assignees.join() === otherMember);
+      await dropInto('board', 'priority', 'medium', value => value.priority === 'medium');
+      ctx.check('in the list and the board a drop into a group sets status, assignee, priority or project to that group\'s value, and the empty group clears it',
+        Boolean(moving) && groupDrops.length === 7 && groupDrops.every(item => item.ok), { moving, groupDrops });
+      await steps([['setLayout', 'list'], ['setGroup', 'status']]);
+
+      // 18c. An inline to-do (a line of a note) cannot be dragged, in the list or on the board; a task dropped onto it
+      //      becomes its subtask, as the Relations picker allows.
+      await writeNote(maint, '产品与研发/看板测试/行内待办.md', ['---', 'orbit_owner: maint', '---', '', '- [ ] @maint 行内待办拖动测试', ''].join('\n'));
+      const inlineId = await until(() => maint.eval(() => window.app.plugins.plugins['orbit-identity'].api.list('task').find(record => record.source && !record.source.managed && !record.source.documentTask
+        && String(record.values.title || '').includes('行内待办拖动测试'))?.id || null), 20, 1000);
+      const holder = await request(maint, { operation: 'task.create', values: { title: '行内待办的子任务', assignees: ['maint'] } });
+      await until(async () => (await wanted(holder.value?.id)) || null, 10, 800);
+      await steps([['selectTab', 'tasks', ''], ['setLayout', 'list'], ['setGroup', 'status'], ['setSearch', '行内待办'], ['renderData']]);
+      await until(() => maint.eval(ids => ids.every(id => [...window.app.workspace.getLeavesOfType('orbit-board')[0].view.board.querySelectorAll('.orbit-board-task-row')].some(node => node.dataset.taskId === id)) || null, [inlineId, holder.value?.id]), 10, 800);
+      const inlineDrag = await drag(inlineId, { before: holder.value?.id }), inlineAfter = await wanted(inlineId);
+      await steps([['setLayout', 'board']]);
+      const inlineCard = await maint.eval(id => [...window.app.workspace.getLeavesOfType('orbit-board')[0].view.board.querySelectorAll('.orbit-board-card')].find(node => node.dataset.taskId === id)?.draggable ?? null, inlineId);
+      await steps([['setLayout', 'list']]);
+      ctx.check('an inline to-do cannot be dragged: neither its row nor its card is draggable, and a drag of it starts nothing and reports nothing',
+        Boolean(inlineId) && inlineDrag.draggable === false && inlineDrag.started === false && !inlineDrag.status && inlineAfter?.status === 'todo' && inlineCard === false, { inlineId, inlineDrag, inlineAfter, inlineCard });
+      const onto = await drag(holder.value?.id, { onto: inlineId }), nested = await until(async () => { const value = await wanted(holder.value?.id); return value?.parentId === inlineId ? value : null; }, 6, 800);
+      ctx.check('a task dropped onto an inline to-do becomes its subtask', Boolean(nested) && onto.tone !== 'error', { onto, nested: nested || await wanted(holder.value?.id) });
+      await steps([['setSearch', ''], ['renderData']]);
+
+      // 18d. A click on the text of a comment in a thread opened under a row opens nothing: the row neither navigates
+      //      nor opens details (Discussions and Decisions rows, a real click).
+      const clickComment = async (tab, selector) => {
+        await steps([['selectTab', tab, '']]);
+        const opened = await maint.eval(async selector => {
+          const wait = ms => new Promise(resolve => setTimeout(resolve, ms)), view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
+          for (const group of [...view.board.querySelectorAll('.orbit-ui-group:not(.is-open)')]) group.querySelector('.orbit-ui-group-toggle')?.click();
+          await wait(400);
+          const row = view.board.querySelector(selector);
+          if (!row) return { error: 'no row' };
+          const toggle = row.querySelector('.orbit-discussion-toggle');
+          if (toggle && toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+          for (let i = 0; i < 30 && !row.querySelector('.orbit-discussion-text'); i++) await wait(100);
+          row.querySelector('.orbit-discussion-text')?.scrollIntoView({ block: 'center' });
+          return { toggle: Boolean(toggle), text: Boolean(row.querySelector('.orbit-discussion-text')) };
+        }, selector);
+        const where = () => maint.eval(() => ({ modals: document.querySelectorAll('.modal-container').length, view: window.app.workspace.activeLeaf?.view?.getViewType?.() || '', file: window.app.workspace.getActiveFile()?.path || '' }));
+        const before = await where(), clicked = await clickElement(maint, `${selector} .orbit-discussion-text`);
+        await sleep(1500);
+        const after = await where();
+        // When the click did navigate, the steps after this one need every dialog closed and the Board back in front.
+        if (after.modals > before.modals || after.view !== 'orbit-board') {
+          await maint.eval(() => { for (const modal of [...(window.app.plugins.plugins['orbit-board'].modals || [])]) modal.close(); return true; });
+          for (let i = 0; i < 3 && await maint.eval(() => document.querySelectorAll('.modal-container').length > 0); i++) { await maint.key('Escape', 'Escape', 27); await sleep(300); }
+          await maint.eval(async () => { await window.app.plugins.plugins['orbit-board'].openBoard(); return true; });
+          await sleep(500);
+        }
+        return { opened, clicked, before, after };
+      };
+      const postClick = await clickComment('posts', `.orbit-board-post[data-orbit-topic-id="${seeded[0]}"]`);
+      const decisionClick = await clickComment('decisions', `.orbit-board-row[data-orbit-topic-id="${votes[0]}"]`);
+      ctx.check('a click on comment text in a thread under a Discussions row or a Decisions row opens nothing and stays on the Board',
+        [postClick, decisionClick].every(result => result.opened.text && result.clicked && result.after.modals === result.before.modals && result.after.view === 'orbit-board' && result.after.file === result.before.file),
+        { postClick, decisionClick });
+
+      // 18e. The team default archivedOpen opens the Archived decisions where this device chose nothing; this device's own
+      //      choice wins, and Save as team default writes it back as archivedOpen.
+      const archived = await maint.eval(async id => {
+        const api = window.app.plugins.plugins['orbit-identity'].api, record = api.get('decision', id);
+        if (!record) return 'no decision';
+        try { await api.archive('decision', id, { expectedHeads: record.heads }); return true; } catch (error) { return String(error?.message || error); }
+      }, votes[2]);
+      const archivedOpen = () => maint.eval(async () => {
+        const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
+        view.selectTab('decisions', '');
+        await new Promise(resolve => setTimeout(resolve, 600));
+        const group = view.board.querySelector('.orbit-ui-group[data-key="decisions:archived"]');
+        return group ? group.classList.contains('is-open') : null;
+      });
+      await maint.eval(() => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view, folded = view.device().tabs.decisions?.folded; if (folded) delete folded['decisions:archived']; view.saveDevice(); return true; });
+      const builtIn = await until(async () => { const open = await archivedOpen(); return open === null ? null : { open }; }, 10, 800);
+      const teamData = await maint.eval(() => JSON.parse(JSON.stringify(window.app.plugins.plugins['orbit-board'].data || {})));
+      await maint.eval(data => { window.app.plugins.plugins['orbit-board'].applyTeamData({ ...data, archivedOpen: true }); return true; }, teamData);
+      const teamOpen = await archivedOpen();
+      const ownChoice = await maint.eval(async () => {
+        const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view, states = [];
+        for (let i = 0; i < 2; i++) {
+          view.board.querySelector('.orbit-ui-group[data-key="decisions:archived"] .orbit-ui-group-toggle')?.click();
+          await new Promise(resolve => setTimeout(resolve, 300));
+          states.push({ open: Boolean(view.board.querySelector('.orbit-ui-group[data-key="decisions:archived"]')?.classList.contains('is-open')), archivedOpen: view.teamData().archivedOpen });
+        }
+        return states;
+      });
+      await maint.eval(data => { window.app.plugins.plugins['orbit-board'].applyTeamData(data); return true; }, teamData);
+      ctx.check('the team default archivedOpen opens the Archived decisions where this device chose nothing, and Save as team default writes this device\'s state back',
+        archived === true && builtIn?.open === false && teamOpen === true && ownChoice.length === 2 && ownChoice.every(state => state.open === state.archivedOpen), { archived, builtIn, teamOpen, ownChoice });
+
+      // 18f. A member link (Tasks, bob) and a jump to a discussion show what they point at for that visit without writing
+      //      this device's filters; the member's own filters come back when the member leaves the tab and returns.
+      const tabState = tab => maint.eval(tab => {
+        const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
+        return { filters: view.filtersOf(tab), state: tab === 'posts' ? view.opt('state', 'posts') : undefined, scope: view.state.filters.assignee,
+          chips: [...view.contentEl.querySelectorAll('.orbit-board-chips .orbit-ui-filter-chip')].map(chip => chip.dataset.field) };
+      }, tab);
+      await steps([['selectTab', 'tasks', ''], ['setFilter', 'priority', ['high'], 'tasks'], ['renderData']]);
+      await maint.eval(async () => { await window.app.plugins.plugins['orbit-board'].openForMember('bob', 'tasks'); await new Promise(resolve => setTimeout(resolve, 600)); return true; });
+      const linkVisit = await tabState('tasks'), linkStored = (await deviceView()).tabs?.tasks?.filters || {};
+      await steps([['selectTab', 'mentions'], ['selectTab', 'tasks']]);
+      const linkBack = await tabState('tasks');
+      await steps([['selectTab', 'posts', ''], ['setFilter', 'kind', ['task'], 'posts'], ['setOpt', 'state', 'resolved', 'posts'], ['renderData']]);
+      const jumped = await maint.eval(async id => window.app.plugins.plugins['orbit-board'].openThread({ topicKind: 'task', topicId: id }), seeded[0]);
+      const threadVisit = await tabState('posts'), threadStored = (await deviceView()).tabs?.posts || {};
+      await steps([['selectTab', 'tasks'], ['selectTab', 'posts']]);
+      const threadBack = await tabState('posts');
+      ctx.check('a member link and a jump to a discussion show what they point at without writing this device\'s filters, which come back when the member leaves the tab',
+        linkVisit.scope === 'bob' && !Object.keys(linkVisit.filters).length && (linkStored.priority || []).join() === 'high' && (linkBack.filters.priority || []).join() === 'high' && linkBack.chips.includes('priority')
+        && jumped === true && threadVisit.state === 'all' && !Object.keys(threadVisit.filters).length && (threadStored.filters?.kind || []).join() === 'task' && threadStored.state === 'resolved'
+        && threadBack.state === 'resolved' && (threadBack.filters.kind || []).join() === 'task',
+        { linkVisit, linkStored, linkBack, jumped, threadVisit, threadStored: { filters: threadStored.filters, state: threadStored.state }, threadBack });
+      await steps([['setOpt', 'filters', {}, 'posts'], ['setOpt', 'state', 'unresolved', 'posts'], ['selectTab', 'tasks', ''], ['setOpt', 'filters', {}, 'tasks'], ['renderData']]);
+
+      // 18g. A shared view with several values in one filter: builds before 0.1.0-dev.6 compare one value per field, so
+      //      the view leaves that filter out (it stays on this device, and the dialog says so) and keeps the single ones.
+      await steps([['selectTab', 'tasks', ''], ['setLayout', 'list'], ['setOpt', 'filters', { status: ['todo', 'in-progress'], priority: ['high'] }, 'tasks'], ['renderData'], ['openSaveView']]);
+      const saveDialog = await until(() => maint.eval(() => { const modal = document.querySelector('.modal [data-field="name"]')?.closest('.modal'); return modal ? { text: modal.textContent } : null; }), 10, 300);
+      await maint.eval(name => { const field = document.querySelector('.modal [data-field="name"] input'); if (field) { field.value = name; field.dispatchEvent(new Event('input', { bubbles: true })); } return Boolean(field); }, '多值筛选视图');
+      const saveClicked = await clickElement(maint, '.modal:has([data-field="name"]) .orbit-ui-modal-footer button.mod-primary');
+      const sharedView = await until(() => maint.eval(name => window.app.plugins.plugins['orbit-identity'].api.list('view').find(record => record.values?.name === name)?.values?.filters || null, '多值筛选视图'), 10, 500);
+      ctx.check('a shared view leaves out a filter with several values (builds before 0.1.0-dev.6 read one value per field), keeps the single ones, and the dialog names what stays on this device',
+        saveClicked && Boolean(sharedView) && !Object.values(sharedView).some(value => String(value).includes('\n')) && sharedView.status === '' && sharedView.priority === 'high' && /只保留在本机/.test(saveDialog?.text || ''),
+        { saveDialog: saveDialog?.text?.slice(0, 300), sharedView });
+      const teamDefault = await maint.eval(() => {
+        const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
+        view.setFilter('kind', ['task', 'decision'], 'posts');
+        const data = view.teamData();
+        view.setOpt('filters', {}, 'posts'); view.setOpt('filters', {}, 'tasks'); view.renderData();
+        return { keys: Object.keys(data), postsKind: data.postsKind };
+      });
+      ctx.check('Save as team default writes no task filters, and several discussion kinds as all, which builds before 0.1.0-dev.6 read as they did',
+        !teamDefault.keys.includes('filters') && teamDefault.postsKind === 'all', teamDefault);
+
+      // 18h. The New task dialog's Relations (关系), a real dialog in a window 800 px tall: every relation's controls start
+      //      at the status field's left edge with their content at their start (not stretched and centred), 添加 is a kit
+      //      button in the row of the new subtask's title, and at the end of the scroll the last control clears the footer.
+      await maint.cdp.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
+      await sleep(400);
+      const relationForm = await maint.eval(async () => {
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        window.app.commands.executeCommandById('orbit-board:new-task');
+        let modal = null;
+        for (let i = 0; i < 40 && !modal; i++) { await wait(100); modal = document.querySelector('.modal.orbit-board-dialog .orbit-board-task-editor')?.closest('.modal') || null; }
+        if (!modal) return { open: false };
+        await wait(400);
+        const left = modal.querySelector('[data-field="status"]').getBoundingClientRect().left, controls = [];
+        for (const field of ['parentId', 'children', 'related', 'blockedBy']) {
+          for (const node of modal.querySelectorAll(`[data-field="${field}"] > button.orbit-ui-btn, [data-field="${field}"] > .orbit-board-new-child > input`)) {
+            node.scrollIntoView({ block: 'nearest' }); await wait(60);
+            const box = node.getBoundingClientRect(), start = (node.querySelector('svg, .orbit-ui-btn-label') || node).getBoundingClientRect();
+            controls.push({ field, text: (node.textContent || node.placeholder || '').trim(), left: Math.round(box.left - left), content: Math.round(start.left - left) });
+          }
+        }
+        const line = modal.querySelector('[data-field="children"] .orbit-board-new-child'), title = line?.querySelector('input'), add = line?.querySelector('button.orbit-ui-btn');
+        const middle = node => { const box = node.getBoundingClientRect(); return box.top + box.height / 2; };
+        const body = modal.querySelector('.modal-content'), footer = modal.querySelector('.orbit-ui-modal-footer');
+        body.scrollTop = body.scrollHeight; await wait(400);
+        // A person sees no control behind a closed disclosure (更多字段) but its summary.
+        const last = [...body.querySelectorAll('button, input, select, textarea, summary')].filter(node => node.getClientRects().length && !footer.contains(node)
+          && !(node.closest('details:not([open])') && !node.matches('details > summary'))).at(-1);
+        return { open: true, controls, add: add && title ? { kit: add.classList.contains('orbit-ui-btn'), text: add.textContent.trim(), sameRow: Math.abs(middle(add) - middle(title)) <= 4 } : null,
+          last: last ? { text: (last.textContent || last.getAttribute('aria-label') || '').trim().slice(0, 40), bottom: Math.round(last.getBoundingClientRect().bottom), footer: Math.round(footer.getBoundingClientRect().top) } : null };
+      });
+      await ctx.shot(maint, 'new-task-relations');
+      await clickElement(maint, '.modal.orbit-board-dialog .orbit-ui-modal-footer button.mod-quiet');
+      await sleep(500);
+      await maint.eval(() => { for (const modal of [...(window.app.plugins.plugins['orbit-board'].modals || [])]) modal.close(); return true; });
+      ctx.check('the New task dialog\'s Relations line up: each control starts at the status field\'s left edge with its content at its start, 添加 is a kit button in the new subtask\'s row, and at the end of the scroll the last control is above the footer',
+        relationForm.open && relationForm.controls.length >= 5 && relationForm.controls.every(item => Math.abs(item.left) <= 1 && item.content <= 32) && relationForm.add?.kit && relationForm.add.sameRow
+        && Boolean(relationForm.last) && relationForm.last.bottom <= relationForm.last.footer + 1, relationForm);
+      await size(maint, 1200);
+
+      // 18i. The whiteboard with a card placed where the automatic places used to start (x 0): the tasks without a
+      //      position go beside the placed cards, no two cards overlap, a redraw keeps every place, and only the moved
+      //      card waits to be saved (nothing is written for tasks nobody moved).
+      const plane = await maint.eval(async id => {
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms)), view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
+        view.selectTab('tasks', ''); view.setLayout('whiteboard');
+        await wait(800);
+        view.wbMove(id, 0, 240);
+        await wait(300);
+        const W = 240, H = 96, places = () => view.wb.nodes.map(task => ({ id: task.id, ...view.wbPosition(task.id), placed: view.wb.pending.has(task.id) || view.wb.folded.has(task.id) }));
+        const first = places();
+        view.renderData(); await wait(800);
+        const second = places();
+        let overlaps = 0, sample = null;
+        for (let i = 0; i < first.length; i++) for (let j = i + 1; j < first.length; j++) {
+          const a = first[i], b = first[j];
+          if (a.x < b.x + W && b.x < a.x + W && a.y < b.y + H && b.y < a.y + H) { overlaps++; sample ||= [a, b]; }
+        }
+        const placedRight = Math.max(...first.filter(item => item.placed).map(item => item.x + W)), loose = first.filter(item => !item.placed);
+        return { cards: first.length, placed: first.length - loose.length, overlaps, sample, beside: loose.every(item => item.x >= placedRight),
+          stable: first.every(item => { const again = second.find(other => other.id === item.id); return again && again.x === item.x && again.y === item.y; }), pending: view.wb.pending.size };
+      }, seeded[5]);
+      await ctx.shot(maint, 'whiteboard-placed-and-free');
+      ctx.check('on the whiteboard the tasks without a position sit beside the placed cards, no two cards overlap, a redraw keeps every place, and only the moved card is waiting to be saved',
+        plane.cards > 20 && plane.placed >= 2 && plane.overlaps === 0 && plane.beside && plane.stable && plane.pending === 1, plane);
+      await steps([['setLayout', 'list']]);
+    }
     const errors = maint.consoleErrors.filter(text => /orbit-board|ui-kit|orbit-ui|OrbitBoard/.test(text));
     ctx.check('no console error from the Board', errors.length === 0, errors.slice(0, 3));
     await maint.cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});

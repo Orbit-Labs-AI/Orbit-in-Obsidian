@@ -174,6 +174,9 @@ export class Host {
       const errors = {};
       for (const id of ids) if (!plugins.enabledPlugins.has(id) || !plugins.plugins[id]) { try { await plugins.enablePlugin(id); } catch (error) { errors[id] = String(error?.message || error); } }
       await new Promise(r => setTimeout(r, 500));
+      // Obsidian 1.15 opens Settings in a window of its own when community plugins are switched on. While it is open it
+      // is the active window, so every dialog and menu of a scenario would open there and seem not to render: close it.
+      try { window.app.setting?.close?.(); } catch { /* Not open. */ }
       return { enabled: ids.filter(id => Boolean(plugins.plugins[id]?._loaded ?? plugins.plugins[id])), missing: ids.filter(id => !plugins.plugins[id]), errors,
         versions: Object.fromEntries(ids.map(id => [id, plugins.manifests[id]?.version || null])) };
     }, ids);

@@ -6,9 +6,8 @@
 // repository, a commit and a pull request's sub-page (one request each, then from the device cache), and publishes a
 // page as a pull request. Nothing read from GitHub reaches the vault. The proposed path of a page follows its language
 // (docs/human/zh-CN/ or docs/human/en-US/), publishing drops a card's width with its title, and while the folder owners'
-// rules are enforced a page the member may not edit is refused before anything reaches the stand-in. Background hosts
-// show no dialogs, so the scenario calls the functions that the dialogs call with the confirmed values (connect,
-// postToGitHub, publishTarget, publishPage).
+// rules are enforced a page the member may not edit is refused before anything reaches the stand-in. The scenario calls
+// the functions that the dialogs call with the confirmed values (connect, postToGitHub, publishTarget, publishPage).
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { syncNow, readDisk, sleep, git, diskPath, writeNote } from '../lib.mjs';
@@ -290,8 +289,7 @@ export default {
         }, PAGE);
         ctx.check('publishing the page is refused with a sentence that names the owner', denied.ok === false && /@maint/.test(denied.message), denied);
         // The command's own check says whether it acts on the active page (Obsidian reports any command as executed). Obsidian
-        // shows a notice in its activeDocument, which in a background host is an about:blank document, not the vault
-        // window's own document.
+        // shows a notice in its activeDocument, which is another window's document while another window is active.
         const command = await bob.eval(async page => {
           const leaf = window.app.workspace.getLeaf('tab');
           await leaf.openFile(window.app.vault.getAbstractFileByPath(page), { active: true });

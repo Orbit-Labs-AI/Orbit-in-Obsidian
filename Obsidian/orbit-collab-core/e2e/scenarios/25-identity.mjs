@@ -1,5 +1,6 @@
 // Orbit Identity, round Feature 11 (0.1.0-dev.5), on the TeamHub-shaped vault.
-// 1. The getting started guide opens by itself on bob1 (bob joined in this run) and not on maint (a maintainer).
+// 1. The getting started guide opens by itself as a dialog on a device of bob's (bob joined in this run) and not on maint
+//    (a maintainer); while it shows on bob1, its closing button closes it and records how it ended.
 // 2. 规范全部文档属性: a dry run reports a non-canonical note and changes nothing; bob (a member) may not apply; maint's
 //    apply changes only front matter bytes, lands as one commit, and a second dry run reports nothing.
 // 3. 重建缓存并清理: maintenance.status lists an installer backup older than seven days and maintenance.clean removes it and
@@ -7,9 +8,9 @@
 // 4. Owners and permissions: a rule maint writes reaches bob1 with one sync; with enforce off bob can type and sees the
 //    bar, with enforce on the note is read-only on bob1 and writable on maint; bob cannot change the rules; the folder's
 //    history lists maint's and bob's editing sessions.
-// Modal dialogs do not render in background hosts, so the scenario calls the functions behind them.
+// Steps 2 to 4 go through Identity's requests, the functions behind its dialogs, with the values a person would confirm.
 import { utimes, mkdir, writeFile } from 'node:fs/promises';
-import { syncNow, waitSynced, writeNote, readDisk, exists, diskPath, git, sleep, openAndPlaceCursor } from '../lib.mjs';
+import { syncNow, waitSynced, writeNote, readDisk, exists, diskPath, git, sleep, openAndPlaceCursor, clickElement } from '../lib.mjs';
 
 const FOLDER = '产品与研发/示例项目/', NOTE = '产品与研发/示例项目/属性示例.md', LOCKED = '产品与研发/示例项目/项目说明.md';
 const BODY = '\n## 说明\n\n正文在规范属性前后保持一字不差。\n\n- 第一条\n- 第二条\n';
@@ -42,12 +43,19 @@ export default {
     ctx.require(api.access === 1 && api.guide, `Identity offers api.access and the guide (${JSON.stringify(api)})`);
 
     // ---------- 1. The getting started guide ----------
-    const guide = host => host.eval(() => window.app.plugins.plugins['orbit-identity'].guide.status());
-    const bobGuide = await until(async () => { const value = await guide(bob1); return value.value ? value : null; });
-    ctx.check('the guide opened by itself on bob1 (bob joined in this run)', bobGuide?.opened === true && ['shown', 'done', 'dismissed'].includes(bobGuide.value), bobGuide);
-    const maintGuide = await until(async () => { const value = await guide(maint); return value.value ? value : null; });
-    ctx.check('the guide did not open on maint', maintGuide?.opened === false && maintGuide.value === 'existing', maintGuide);
-    await bob1.eval(() => { window.app.plugins.plugins['orbit-identity'].guide.modal?.close(); return true; });
+    // It opens by itself once per member, on the first of the member's devices that decides, and the record reaches the
+    // others. The harness kept each device's guide at the end of the start (ctx.setup.<device>.start.guide): an earlier
+    // scenario may have reloaded Identity on bob1 since (split-view does), which closes the dialog and starts a session
+    // that knows the guide only from its record.
+    const bobs = ctx.env.devices.filter(device => device.login === 'bob').map(device => device.name), started = name => ctx.setup?.[name]?.start?.guide || null;
+    ctx.check('the guide opened by itself on a device of bob\'s (bob joined in this run), as a dialog in the main window',
+      bobs.some(name => started(name)?.opened === true && started(name).dialog) && bobs.every(name => ['shown', 'done', 'dismissed'].includes(started(name)?.value)), Object.fromEntries(bobs.map(name => [name, started(name)])));
+    ctx.check('the guide did not open on maint', started('maint')?.opened === false && started('maint').value === 'existing' && !started('maint').dialog, started('maint'));
+    // While it still shows on bob1, a member closes it with its closing button, which records how it ended.
+    if (await clickElement(bob1, '.modal.orbit-guide .orbit-ui-modal-footer button.mod-primary')) {
+      const closed = await until(() => bob1.eval(() => { const status = window.app.plugins.plugins['orbit-identity'].guide.status(); return !document.querySelector('.modal.orbit-guide') && status.value !== 'shown' ? status : null; }), 10, 500);
+      ctx.check('its closing button closes the guide on bob1 and records how it ended', ['done', 'dismissed'].includes(closed?.value), closed || await bob1.eval(() => ({ ...window.app.plugins.plugins['orbit-identity'].guide.status(), dialog: Boolean(document.querySelector('.modal.orbit-guide')) })));
+    } else ctx.note(`the guide no longer shows on bob1 (${JSON.stringify(await bob1.eval(() => window.app.plugins.plugins['orbit-identity'].guide.status()))}): an earlier scenario closed it or reloaded Identity`);
 
     // ---------- 2. Normalize all document properties ----------
     await writeNote(maint, NOTE, RAW);

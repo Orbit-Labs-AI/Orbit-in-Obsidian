@@ -1,7 +1,7 @@
 // Workspace core, round Feature 11 (0.1.0-dev.5): one bad note is set aside without freezing the Board, an idle vault
 // costs no revision and no redraw, old task history folds into packs in one commit, and a member's task file rolls its
 // closed tasks into a period page and takes a reopened task back. Everything the scenario writes is synthetic.
-// Background hosts show no dialogs, so the steps go through Identity's requests (task.create, task.update,
+// The steps go through what Identity's dialogs and commands call: its requests (task.create, task.update,
 // workspace.scan, history.compact) and the workspace service that Identity's API exposes (api.workspace: revision,
 // quarantined, history, tidyTaskFiles). tidyTaskFiles and the Board view's renderBody are internals: the scenario
 // checks that they exist and reports BLOCKED otherwise, never a false pass.
@@ -216,8 +216,12 @@ export default {
     const left = tracked.filter(file => !removed.has(file)), unpacked = (applied.value?.packs || []).filter(id => !packed.has(`${PACKS}/${id}.json`) || !packed.has(`${PACKS}/${id}.index.json`));
     ctx.check('the packs, the history-compacted record and every removal land in one commit', commits.length === 1 && applied.ok && !unpacked.length && written.includes('history-compacted') && !left.length && removed.size > limit,
       { commits: commits.length, packFiles: packed.size, written, removed: removed.size, left: left.length, limit });
+    // The saving is measured against what this scenario wrote: the store also holds the history of everything the
+    // scenarios before it did (in a full run hundreds of kilobytes of fresh records with little to fold), so a ratio
+    // of the whole folder says more about the run than about the compaction.
     size.after = (await folderBytes(maintDevice, HISTORY)) + (await folderBytes(maintDevice, PACKS));
-    ctx.check('the history takes less room than before', size.after < size.before / 4, size);
+    size.own = Object.values(old.files).reduce((sum, text) => sum + Buffer.byteLength(text), 0);
+    ctx.check('the history takes less room than before: it shrank by more than three quarters of what this scenario\'s old records took', size.before - size.after > size.own * 0.75, size);
     await syncNow(bob);
     const retold = await until(async () => { const history = await historyOf(bob, old.target); return history.records < told.records ? history : null; }, 10, 1500) || await historyOf(bob, old.target);
     ctx.check('bob1, one sync later, lists the same changes and actions for the task', JSON.stringify(retold.changes) === JSON.stringify(told.changes) && JSON.stringify(retold.actions) === JSON.stringify(told.actions),
@@ -263,7 +267,11 @@ export default {
     const page = `${folder}/${pages[0]}`, added = await git(bobDevice, ['log', '--diff-filter=A', '--format=%H', `${rollBase}..HEAD`, '--', page]);
     const rollCommits = added.split('\n').map(line => line.trim()).filter(Boolean), rollFiles = rollCommits.length === 1 ? await filesOf(bobDevice, rollCommits[0]) : [];
     ctx.check('the period page and the shortened task file land in one commit', rollCommits.length === 1 && rollFiles.some(line => line.endsWith(live)) && rollFiles.some(line => line.endsWith(page)), { commits: rollCommits.length, files: rollFiles });
-    ctx.check('the task file is small again and keeps its open task', Buffer.byteLength(await readDisk(bobDevice, live) || '') < 65536 && (await task(bob, seed.value.id))?.path === live, Buffer.byteLength(await readDisk(bobDevice, live) || ''));
+    // Small again is measured against the file before the padding: in a full run it already holds bob's open tasks from
+    // the scenarios before this one (the Board's paging tasks alone take tens of kilobytes), which no rollover moves.
+    const shortened = await readDisk(bobDevice, live) || '', sizes = { padded: bytes, before: Buffer.byteLength(raw), after: Buffer.byteLength(shortened), limit: 262144 };
+    ctx.check('the task file is small again and keeps its open task: none of the padding is left, it is under the limit and at most 4 KiB larger than before the padding',
+      !blocks.some(block => shortened.includes(`^orbit-${block.id}`)) && sizes.after < sizes.limit && sizes.after <= sizes.before + 4096 && (await task(bob, seed.value.id))?.path === live, sizes);
     const sample = [blocks[0].id, blocks[35].id, blocks[69].id];
     const resolved = async host => { const found = []; for (const id of sample) found.push(await task(host, id)); return found; };
     const onOwner = await until(async () => { const found = await resolved(bob); return found.every(item => item?.path === page) ? found : null; }, 10, 1000);
