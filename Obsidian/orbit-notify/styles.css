@@ -11,19 +11,12 @@
 .orbit-notify-inbox { --orbit-notify-bg: var(--background-primary); display: flex; flex-direction: column; padding: 0 !important; overflow: hidden !important; }
 .mod-sidedock .orbit-notify-inbox { --orbit-notify-bg: var(--background-secondary); }
 
-/* Header: title with the unread count, quiet icon actions, the Activity / To-do switch, status and attention banners. */
+/* Header (0.1.0-dev.6): one kit toolbar row (the Activity / To-do switch with each tab's unread count, then four quiet
+   icon actions that fold into More when the sidebar is narrow), then the status line and attention banners. */
 /* One edge for the whole page, 12px in: the header's content and the rows' boxes start on it; a row's content (the
    avatar) and the group titles start on the kit's 12px inset from it. */
-.orbit-notify-header { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 10px; border-bottom: 1px solid var(--background-modifier-border); background: var(--orbit-notify-bg); }
+.orbit-notify-header { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 4px 12px 8px; border-bottom: 1px solid var(--background-modifier-border); background: var(--orbit-notify-bg); }
 .orbit-notify-status[hidden] { display: none; }
-.orbit-notify-titlebar { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.orbit-notify-title { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; color: var(--text-normal); font: 650 16px / 1.3 var(--font-interface); letter-spacing: -.01em; }
-.orbit-notify-title .orbit-ui-count[hidden], .orbit-notify-tabs .orbit-ui-count[hidden] { display: none; }
-.orbit-notify-titlebar > .orbit-ui-spacer { flex: 1 1 auto; }
-.orbit-notify-tabs { display: flex; width: 100%; box-sizing: border-box; }
-body .orbit-notify-tabs > button { flex: 1 1 0; justify-content: center; min-width: 0; }
-.orbit-notify-tabs > button .orbit-ui-count { min-width: 18px; height: 16px; padding: 0 5px; font-size: 10.5px; }
-.orbit-notify-tabs > button.is-active .orbit-ui-count { background: hsla(var(--interactive-accent-hsl), .16); color: var(--text-accent); }
 .orbit-notify-status { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-width: 0; color: var(--text-muted); font-size: 12px; line-height: 1.4; }
 .orbit-notify-status-item { display: inline-flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; }
 .orbit-notify-status-item > span:first-child { display: inline-flex; color: var(--text-faint); }
@@ -161,8 +154,6 @@ body .orbit-notify-row button.orbit-notify-overflow { position: absolute; top: -
 .orbit-notify-time.is-wrapped { color: inherit; }
 /* Task checkboxes in excerpts are pictures, never controls: a click on one opens the row. */
 .orbit-notify-excerpt input[type="checkbox"] { pointer-events: none; }
-.orbit-notify-refresh.is-busy svg { animation: orbit-notify-spin 900ms linear infinite; }
-@keyframes orbit-notify-spin { to { transform: rotate(360deg); } }
 
 /* Settings tab. */
 .orbit-notify-settings-error { margin: 0 0 8px; color: var(--text-error); }
@@ -174,40 +165,55 @@ body .orbit-notify-row button.orbit-notify-overflow { position: absolute; top: -
 .orbit-notify-team svg { width: 14px; height: 14px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .orbit-notify-row, .orbit-notify-row.is-leaving { transition: none; }
-  .orbit-notify-refresh.is-busy svg, .orbit-notify-row.is-arriving { animation: none; }
+  .orbit-notify-row, .orbit-notify-row.is-leaving, .orbit-notify-feed-toggle { transition: none; }
+  .orbit-notify-row.is-arriving { animation: none; }
 }
 /* A notice has nothing to open. */
 .orbit-notify-row.is-static { cursor: default; }
 
-/* The team activity board (团队动态): a main-area tab with a header (title, Mark all as seen, the range and grouping
-   switches and Include my own) and groups of rows by member or by top-level folder; the list grows by pages. */
-.orbit-notify-bulletin { --orbit-notify-bg: var(--background-primary); max-width: 860px; margin: 0 auto; padding: 16px 20px 40px !important; }
-.orbit-notify-bulletin-header { display: flex; flex-direction: column; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--background-modifier-border); }
-.orbit-notify-bulletin-header .orbit-notify-titlebar { gap: 6px; }
-.orbit-notify-bulletin-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-.orbit-notify-bulletin-own { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 12.5px; cursor: pointer; }
-.orbit-notify-bulletin-header .orbit-notify-bulletin-meta { color: var(--text-faint); font-size: 12px; }
-.orbit-notify-bulletin-note { color: var(--text-muted); font-size: 12.5px; }
-.orbit-notify-bulletin-list { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; }
-.orbit-notify-bulletin-group { display: flex; align-items: center; gap: 8px; margin: 14px 0 4px; color: var(--text-normal); font-weight: 600; font-size: 13.5px; }
-.orbit-notify-bulletin-group svg { width: 15px; height: 15px; color: var(--text-muted); }
-.orbit-notify-bulletin-group .orbit-person { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }
-.orbit-notify-bulletin-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: 8px; }
-.orbit-notify-bulletin-row:hover { background: var(--background-modifier-hover); }
-.orbit-notify-bulletin-icon { display: inline-flex; flex: none; margin-top: 2px; color: var(--text-muted); }
-.orbit-notify-bulletin-icon svg { width: 15px; height: 15px; }
-.orbit-notify-bulletin-row.is-created .orbit-notify-bulletin-icon { color: var(--color-green); }
-.orbit-notify-bulletin-row.is-deleted .orbit-notify-bulletin-icon { color: var(--color-red); }
-.orbit-notify-bulletin-main { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; }
-.orbit-notify-bulletin-title { display: flex; flex: 1 1 100%; align-items: center; gap: 8px; min-width: 0; }
-.orbit-notify-bulletin-title .orbit-notify-bulletin-page { overflow: hidden; height: auto; padding: 0; border: 0; background: none; box-shadow: none; color: var(--text-normal); font-weight: 600; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-notify-bulletin-title button.orbit-notify-bulletin-page { cursor: pointer; }
-.orbit-notify-bulletin-title button.orbit-notify-bulletin-page:hover { color: var(--text-accent); }
-.orbit-notify-bulletin-row.is-deleted .orbit-notify-bulletin-page { color: var(--text-muted); text-decoration: line-through; }
-.orbit-notify-bulletin-main .orbit-notify-bulletin-meta { flex: 1 1 auto; color: var(--text-muted); font-size: 12px; }
-.orbit-notify-bulletin-folder { color: var(--text-faint); overflow-wrap: anywhere; }
-.orbit-notify-bulletin-actions { flex: none; }
-.orbit-notify-bulletin > .orbit-ui-sentinel { display: flex; justify-content: center; padding: 10px 0 0; }
-.orbit-notify-bulletin > .orbit-ui-sentinel[hidden] { display: none; }
-.orbit-notify-bulletin .orbit-ui-sentinel-more { height: auto; padding: 2px 10px; border: 0; background: none; box-shadow: none; color: var(--text-faint); font-size: 12px; cursor: pointer; }
+/* Team activity (团队动态, 0.1.0-dev.6): a main-area tab made of the kit's parts. A sticky head holds toolbar row 1 and,
+   while filters are set, row 2; below it, groups (orbit-ui-group) of rows on one grid (orbit-ui-rows): avatar, kind,
+   the sentence, the folder and the time. A row's actions take the time's place while it is hovered or focused, and an
+   optional second line (mod-detail) says what changed. These rules only lay the kit's parts out. */
+.orbit-notify-bulletin { --orbit-notify-bg: var(--background-primary); padding: 0 !important; background: var(--background-primary); }
+.orbit-notify-bulletin-head, .orbit-notify-bulletin-body { box-sizing: border-box; width: 100%; max-width: 1080px; margin: 0 auto; padding-inline: 20px; }
+.orbit-notify-bulletin-head { position: sticky; top: 0; z-index: 3; padding-block: 6px 4px; background: var(--background-primary); }
+.orbit-notify-bulletin-body { padding-block: 2px 48px; }
+.orbit-notify-bulletin-chevron { display: inline-flex; margin-inline-start: -2px; color: var(--text-faint); }
+.orbit-notify-bulletin-loading { display: flex; align-items: center; gap: 8px; padding: 16px 8px; color: var(--text-muted); font-size: 13px; }
+.orbit-notify-bulletin-end { padding-top: 8px; }
+.orbit-notify-bulletin-note { margin: 8px 8px 0; color: var(--text-faint); font-size: 12px; }
+.orbit-notify-feed > .orbit-ui-group + .orbit-ui-group { margin-top: 10px; }
+.orbit-notify-feed .orbit-ui-group-icon .orbit-person { box-shadow: none; }
+/* The sentence: the actor and the item in the text colour, the verb muted; the item gives way first, and the stats and
+   the unfold chevron never wrap. */
+.orbit-notify-feed-title { display: flex; align-items: baseline; gap: 4px; }
+.orbit-notify-feed-actor { flex: 0 1 auto; min-width: 2em; overflow: hidden; color: var(--text-normal); font-weight: 500; text-overflow: ellipsis; }
+.orbit-notify-feed-verb { flex: none; color: var(--text-muted); }
+.orbit-notify-feed-item { flex: 0 1000 auto; min-width: 0; overflow: hidden; color: var(--text-normal); font-weight: 500; text-overflow: ellipsis; }
+.orbit-notify-feed-item.is-long { min-width: 3em; }
+.orbit-notify-feed-stats { flex: none; margin-inline-start: 4px; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.orbit-notify-feed-agent, .orbit-notify-feed-toggle { display: inline-flex; flex: none; align-self: center; color: var(--text-faint); }
+.orbit-notify-feed-agent svg { width: 13px; height: 13px; }
+.orbit-notify-feed-toggle svg { width: 14px; height: 14px; }
+.orbit-notify-feed-toggle { transition: transform var(--orbit-ui-fast, 120ms) var(--orbit-ui-ease, ease); }
+.orbit-notify-feed-row[aria-expanded="true"] .orbit-notify-feed-toggle { transform: rotate(90deg); }
+/* The kind: a 14px icon in one tone. */
+.orbit-notify-feed-kind { justify-content: center; color: var(--text-muted); }
+.orbit-notify-feed-kind svg { width: 14px; height: 14px; }
+.orbit-notify-feed-kind[data-tone="green"] { color: rgb(var(--color-green-rgb)); }
+.orbit-notify-feed-kind[data-tone="red"] { color: rgb(var(--color-red-rgb)); }
+.orbit-notify-feed-kind[data-tone="orange"] { color: rgb(var(--color-orange-rgb)); }
+.orbit-notify-feed-kind[data-tone="accent"] { color: var(--text-accent); }
+/* The time and the actions share the last column of line 1; the actions show (and the time steps aside) on hover or focus. */
+.orbit-notify-feed-time, .orbit-notify-feed-actions { grid-row: 1; grid-column: 5; }
+.orbit-notify-feed-row:is(:hover, :focus-within):has(> .orbit-notify-feed-actions) > .orbit-notify-feed-time { visibility: hidden; }
+@media (hover: none) { .orbit-notify-feed-row:has(> .orbit-notify-feed-actions) > .orbit-notify-feed-time { visibility: hidden; } }
+.orbit-notify-feed-folder { text-align: end; }
+/* The files of an unfolded row sit right below it on the same grid, a step quieter. */
+.orbit-notify-feed-sub { display: flex; flex-direction: column; min-width: 0; }
+.orbit-notify-feed-row.is-sub { --orbit-ui-row-h: var(--orbit-ui-row-compact, 28px); }
+.orbit-notify-feed-row.is-sub .orbit-notify-feed-item { color: var(--text-muted); font-weight: 450; }
+.orbit-notify-feed-row.is-sub:is(:hover, :focus-within) .orbit-notify-feed-item { color: var(--text-normal); }
+body button.orbit-ui-btn.orbit-notify-feed-more { align-self: flex-start; margin: 2px 0 4px 44px; }
+.orbit-notify-bulletin .orbit-ui-sentinel { padding-top: 8px; }

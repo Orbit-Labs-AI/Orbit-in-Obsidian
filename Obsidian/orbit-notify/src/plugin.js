@@ -23,9 +23,13 @@ const { ReminderView } = require("./view");
 const { Lists } = require("./todos");
 const { Navigation } = require("./navigate");
 const { Releases } = require("./releases");
-const { BulletinView, Bulletin, BULLETIN } = require("./bulletin");
+const { BulletinView, Bulletin, BULLETIN, bulletinState } = require("./bulletin");
 // A reminder snapshot serves its epoch for at most this long (release records and plugin versions fire no event).
 const SNAPSHOT_MS = 30000;
+// A start (0.1.0-dev.6): until the first background cycle succeeds, and for at most START_QUIET_MS after the layout is
+// ready, a cycle that fails because Identity, its reminders or the account are not ready yet retries quietly every
+// START_RETRY_MS instead of logging notify.failed; a normal start then logs nothing.
+const START_QUIET_MS = 90000, START_RETRY_MS = 2000;
 // Where a click on a notification opens a note (a device setting): its choices and their labels.
 const OPEN_IN = ["reuse", "current", "tab"];
 const OPEN_IN_LABELS = { reuse: "Go to the tab that shows it, else use the current tab", current: "Open in the current tab", tab: "Open in a new tab" };
@@ -105,7 +109,7 @@ class NotifySettings extends PluginSettingTab {
         for (const value of OPEN_IN) control.addOption(value, t(OPEN_IN_LABELS[value]));
         control.setValue(plugin.device.openIn || "reuse").onChange(value => plugin.saveDevice({ openIn: OPEN_IN.includes(value) ? value : "reuse" }, { quiet: true }));
       });
-    new Setting(container).setName(t("Show team activity on start")).setDesc(t("After the first sync of a session, the team activity board opens as a tab when others changed something since your last visit."))
+    new Setting(container).setName(t("Show team activity on start")).setDesc(t("After the first sync of a session, team activity opens as a tab when it has something to show you since your last visit (with the filters you chose there)."))
       .addToggle(control => control.setValue(plugin.device.bulletinOnStart !== false).onChange(value => plugin.saveDevice({ bulletinOnStart: Boolean(value) }, { quiet: true })));
     toggle("Show previews in banners", "Off by default. Banners always name the item and who acted; this adds the start of the text (a comment, the line that mentions you) as plain text. Previews can appear on the lock screen.", state.previews, value => save({ previews: value }));
     new Setting(container).setName(t("Notify me about")).setHeading();
@@ -222,6 +226,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.changed();
     this.app.workspace.onLayoutReady(() => {
       if (!this.active) return;
+      this.readySince = Date.now();
       this.stopWatch = this.feed?.watch(() => this.schedule());
       this.schedule();
       this.bulletinStart();
@@ -315,13 +320,20 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     clearTimeout(this.timer); this.timer = setTimeout(() => { const wanted = this.feedWanted; this.feedWanted = false; void this.run(() => this.refresh({ feed: wanted }), false); }, 1000);
   }
   // Background cycles (showError false) never keep "Identity is not ready" as an error: Identity reports diagnostics for a
-  // moment during every Git pull, and the next cycle tries again (0.1.0).
+  // moment during every Git pull, and the next cycle tries again (0.1.0). A start's first cycle can run before Identity's
+  // reminders, its actor or the account are ready ("Local reminders are not ready.", "Enable Orbit Identity, …"): until a
+  // cycle succeeds, and for at most START_QUIET_MS, such a failure retries in START_RETRY_MS and logs nothing (0.1.0-dev.6;
+  // every start logged one notify.failed before).
   async run(action, showError = true) {
     try { return await action(); }
     catch (error) {
       if (!this.active) return;
       const message = error?.message || "Orbit notifications are unavailable.";
       if (!showError && error?.transient) return;
+      if (!showError && !this.cycled && this.readySince && Date.now() - this.readySince < START_QUIET_MS) {
+        clearTimeout(this.startTimer); this.startTimer = setTimeout(() => this.schedule(), START_RETRY_MS);
+        return;
+      }
       if (message !== this.lastError) this.logger?.warn("notify.failed", { error: message });
       this.lastError = message; if (showError) new Notice(t(this.lastError)); this.changed();
     }
@@ -348,8 +360,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return { check: ["untested", "pending", "seen", "missed"].includes(value?.check) ? value.check : "untested", at: Number.isSafeInteger(value?.at) ? value.at : 0,
       // Where a click on a notification opens a note (0.1.0): "reuse" (a tab that shows it, else the current tab), "current" or "tab".
       openIn: OPEN_IN.includes(value?.openIn) ? value.openIn : "reuse",
-      // Whether the team activity board opens on start (0.1.0, on by default).
-      bulletinOnStart: value?.bulletinOnStart !== false,
+      // Whether the team activity board opens on start (0.1.0, on by default), and the board's grouping, filters and folded
+      // groups (0.1.0-dev.6; earlier builds drop the field when they save, which only resets them).
+      bulletinOnStart: value?.bulletinOnStart !== false, bulletin: bulletinState(value?.bulletin),
       migrated: Object.fromEntries(Object.entries(map("migrated")).filter(([login, done]) => validLogin(login) && done === true)), titles: Object.fromEntries(titles), panes, seen: Object.fromEntries(seen),
       // What earlier builds kept here, read once by migrate().
       legacy: { tab: value?.tab, readOpen: map("readOpen"), todoRead: map("todoRead"), archived: map("archived"), snapshots: map("snapshots") } };
@@ -518,6 +531,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         // in this cycle reports its own.
         this.lastError = "";
         await this.delivery.refresh(actor, { reminders: snapshot.rows, feedHealthy: this.feed.healthy(actor), analyzed: path => this.analyzed(path), held: path => this.feed.held(actor, path) }, api);
+        this.cycled = true;
       } while (this.refreshPending && this.active);
       const { at: _at, ...now } = this.feed?.status || {}, { at: _before, ...before } = JSON.parse(status);
       if (changed || this.delivery.state !== state || JSON.stringify(now) !== JSON.stringify(before) || error !== this.lastError) this.changed();
@@ -614,6 +628,14 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!actor || !this.current(actor, api)) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
     const file = typeof path === "string" ? this.app.vault.getAbstractFileByPath(path) : null;
     if (!(file instanceof TFile) || file.extension !== "md" || !this.allowed(file.path, api)) throw new Error("Choose a Markdown page that Orbit may read.");
+    // Raising the round writes into the note: while the folder rules are enforced (Identity's access, 0.1.0), a member who
+    // may not edit the note is refused with its owners' names instead (0.1.0-dev.6; before, the round was written anyway).
+    let verdict = null;
+    try { verdict = api.access?.can?.("edit", file.path) || null; } catch { verdict = null; }
+    if (verdict && verdict.ok === false && verdict.enforced) {
+      const members = memberList(api), owners = (Array.isArray(verdict.owners) ? verdict.owners : []).filter(validLogin).map(login => `@${members.find(member => member.id === login)?.label || login}`);
+      throw new Error(owners.length ? t("{owners} in charge of this page: only they can send its mentions again.", { owners: owners.join("、") }) : t("You may not edit this page, so you cannot send its mentions again."));
+    }
     const raw = await this.app.vault.read(file);
     let properties = {}, body = raw;
     try { ({ properties, body } = splitFrontmatter(raw, parseYaml)); } catch { throw new Error("Fix this page's properties first."); }
@@ -1073,7 +1095,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   onunload() {
     void this.logger?.dispose().catch(() => {});
-    this.active = false; clearTimeout(this.timer); clearTimeout(this.moreTimer); clearTimeout(this.countTimer); this.countEl = null; this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null; this.dropReader(); this.announce?.cancel();
+    this.active = false; clearTimeout(this.timer); clearTimeout(this.moreTimer); clearTimeout(this.countTimer); clearTimeout(this.startTimer); this.countEl = null; this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null; this.dropReader(); this.announce?.cancel();
     // Pending account marks are written before the plugin goes.
     void this.account?.store?.dispose?.(); this.account = null;
     // The inbox's leaves stay where they are: Obsidian opens them again when the plugin loads again (an update through

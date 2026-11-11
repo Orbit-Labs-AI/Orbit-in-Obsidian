@@ -1,13 +1,26 @@
-// Orbit Notify, round Feature 11 (0.1.0-dev.5), on the TeamHub-shaped vault.
+// Orbit Notify on the TeamHub-shaped vault: rounds Feature 11 (0.1.0-dev.5) and Feature 12 (0.1.0-dev.6).
+// Start: a normal start logs no notify.failed on any device (the first refresh waits for Identity's reminders).
 // Part A: the Read pane draws 30 rows and more once its end comes into view; a click on an edit row whose note was
 // renamed afterwards opens the renamed note and marks the row read; with "When you click a notification" set to a new
 // tab, a row click opens a second tab.
-// Part B, the team activity board (团队动态): after maint creates one page and edits another, bob1's board lists both
-// under maint and not bob's own edit; 全部标为已看 on bob1 writes the visit marks, and after one sync bob2's board shows
-// nothing new; the board writes no file other than bob1's Notify account-state file.
+// Part B, team activity (团队动态): after maint creates one page and edits another, bob1's board lists both under maint
+// and not bob's own edit; 全部标为已看 on bob1 writes the visit marks, and after one sync bob2's board shows nothing new;
+// the board writes no file other than bob1's Notify account-state file.
+// Part C, the redesign on the UI kit: three days of activity by alice, carol and maint (Git commits dated over three
+// days, page moves and deletions, a comment, a vote, a closed decision and a completed task), at least 40 rows. The feed
+// is newest first across members; eight answer.md files in sibling folders are one row that unfolds to them; a page
+// named index shows its folder; a moved page shows where it lives now and an archived page is absent; the comment, the
+// vote and the completed task each say what happened and open their place (the page, the decision, the task); the member
+// and type filters work and stay after the view is opened again; groups fold and stay folded. The view is photographed
+// at 1,000 and 600 px, light and dark, and its grid is measured: one 36 px toolbar row, one time column edge, rows of at
+// most two lines, no sideways overflow.
+// Part D: after a change of properties only, the start check (would the board show a row?) agrees with the view, which
+// shows its empty message when nothing is left.
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { syncNow, commitOld, notifyList, notifyRefresh, openInbox, writeNote, readNote, pauseSync, resumeSync, git, sleep } from '../lib.mjs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { syncNow, commitOld, notifyList, notifyRefresh, openInbox, writeNote, readNote, pauseSync, resumeSync, git, diskPath, sleep } from '../lib.mjs';
 
 const { STALE_MS } = createRequire(import.meta.url)('../../editing.js');
 
@@ -15,6 +28,18 @@ const OWNED = '产品与研发/示例项目/设计/接口设计.md', RENAMED = '
 const CREATED = '产品与研发/示例项目/新页面.md', EDITED = '市场与增长/推广计划.md', OWN = '团队/分工.md';
 const ROWS = 80;
 const sha = text => createHash('sha256').update(text).digest('hex');
+// Part C's pages. alice and carol exist only as Git authors (no device), maint is the maintainer's device.
+const C = '产品与研发/动态测试', MEMBERS = ['alice', 'carol', 'maint'], DAY_MS = 86400000;
+const EDIT = (login, day, i) => `${C}/${login}/编辑-${day}-${i}.md`, NEW = (login, day, i) => `${C}/${login}/新建-${day}-${i}.md`;
+const MOVE_FROM = `${C}/草稿/待移动.md`, MOVE_TO = `${C}/定稿/已移动.md`, ARCHIVED = `${C}/草稿/待归档.md`, ARCHIVE_TO = `Archive/${ARCHIVED}`;
+const GONE = [`${C}/旧/删除一.md`, `${C}/旧/删除二.md`], COMMENTED = `${C}/评论页.md`, DECIDED = `${C}/决策页.md`, GENERIC = '市场与增长/渠道调研/index.md';
+const ANSWERS = Array.from({ length: 8 }, (_, i) => `${C}/raw-results/r1-00${i + 1}/answer.md`), IMAGES = [1, 2, 3].map(n => `Attachments/渠道/海报-${n}.png`);
+const PASSAGE = '这里的口径需要统一。', COMMENT = '这里的口径要统一，按季度算。', TASK = '整理渠道调研的结论', VOTE = '渠道调研用哪一版？';
+// A 1×1 PNG (one byte after its end tells the copies apart).
+const PNG = n => Buffer.concat([Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5f0000000049454e44ae426082', 'hex'), Buffer.from([n])]);
+const page = (login, title, body) => `---\nadded: 2026-11-01\nupdated: 2026-11-01\nAuthor:\n  - ${login}\n---\n\n## ${title}\n\n${body}\n`;
+const noreply = login => `${login}@users.noreply.github.com`;
+
 // The inbox's Read pane on a device: how many rows it draws, after `scroll` scrolled it to its end.
 async function readPane(host, scroll = false) {
   return host.eval(async scroll => {
@@ -35,11 +60,104 @@ async function mainTabs(host) {
 async function dirty(device) {
   return (await git(device, ['status', '--porcelain', '-uall', '-z'])).split('\0').filter(Boolean).map(line => line.slice(3));
 }
+// Writes files (text or bytes) into a device's clone and commits them as `login`, dated `at` (ms). Orbit Sync must be
+// paused; its next cycle pushes the commit.
+async function commitAs(device, login, at, files, message) {
+  for (const [rel, content] of Object.entries(files)) { const file = diskPath(device, rel); await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, content); }
+  const date = new Date(at).toISOString();
+  await git(device, ['add', '--', ...Object.keys(files)]);
+  await git(device, ['commit', '-q', '-m', message, '--', ...Object.keys(files)],
+    { GIT_AUTHOR_NAME: login, GIT_AUTHOR_EMAIL: noreply(login), GIT_COMMITTER_NAME: login, GIT_COMMITTER_EMAIL: noreply(login), GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+}
+// Identity's (or another plugin's) request API on a device: { ok, value } or { ok: false, error }.
+const request = (host, body, plugin = 'orbit-identity') => host.eval(async (body, plugin) => {
+  try { return { ok: true, value: await window.app.plugins.plugins[plugin].api.request(body) }; } catch (error) { return { ok: false, error: String(error?.message || error) }; }
+}, body, plugin);
+async function until(test, { tries = 40, wait = 1000 } = {}) {
+  let last = null;
+  for (let i = 0; i < tries; i++) { try { last = await test(); } catch (error) { last = { error: String(error?.message || error) }; } if (last && !last.error) return last; await sleep(wait); }
+  return null;
+}
+// The team activity view on a device, read once it has drawn everything it has (scrolled to its end page by page):
+// its top-level rows with their stable hooks, the groups and the active filter chips.
+const board = host => host.eval(async () => {
+  const view = window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view;
+  if (!view) return { error: 'no team activity view' };
+  for (let i = 0; i < 60 && (!view.data || view.containerEl.querySelector('.orbit-notify-bulletin-loading')); i++) await new Promise(r => setTimeout(r, 250));
+  for (let i = 0; i < 20 && view.queue && view.cursor < view.queue.length; i++) { view.contentEl.scrollTop = view.contentEl.scrollHeight; await new Promise(r => setTimeout(r, 500)); }
+  view.contentEl.scrollTop = 0; await new Promise(r => setTimeout(r, 300));
+  const text = (row, selector) => row.querySelector(selector)?.textContent || '';
+  return {
+    rows: [...view.containerEl.querySelectorAll('.orbit-notify-feed-row:not(.is-sub)')].map(row => ({ kind: row.dataset.kind, login: row.dataset.login, path: row.dataset.path || '', id: row.dataset.id || '',
+      at: Number(row.dataset.at), text: text(row, '.orbit-notify-feed-title'), item: text(row, '.orbit-notify-feed-item'), detail: text(row, '.orbit-notify-feed-detail'), visible: row.getClientRects().length > 0 })),
+    groups: [...view.containerEl.querySelectorAll('.orbit-notify-feed > .orbit-ui-group')].map(group => ({ key: group.dataset.key, open: group.classList.contains('is-open') })),
+    chips: [...view.containerEl.querySelectorAll('.orbit-ui-filter-chip')].map(chip => chip.dataset.filter || ''), drawn: view.cursor, queued: view.queue?.length ?? -1,
+    empty: Boolean(view.containerEl.querySelector('.orbit-notify-bulletin-end .orbit-ui-empty')),
+  };
+});
+// Opens the view again (a new view: its filters and folds come from the device's state). It starts at "since your last
+// visit", which closing the old tab just recorded (it was in front for more than five seconds), so `range` then picks
+// another range through the range control's options (data-range).
+const reopen = (host, range = '') => host.eval(async range => {
+  const plugin = window.app.plugins.plugins['orbit-notify'];
+  for (const leaf of window.app.workspace.getLeavesOfType('orbit-notify-bulletin')) leaf.detach();
+  const view = await plugin.openBulletin({ focus: true });
+  for (let i = 0; i < 60 && !view?.data; i++) await new Promise(r => setTimeout(r, 250));
+  const chips = [...view.containerEl.querySelectorAll('.orbit-ui-filter-chip')].map(chip => chip.dataset.filter || '');
+  if (!range) return { chips };
+  view.containerEl.querySelector('.orbit-notify-bulletin-head [data-action="range"]').click(); await new Promise(r => setTimeout(r, 300));
+  const options = [...document.querySelectorAll('.orbit-ui-popover .orbit-ui-pop-row[data-range]')].map(row => row.dataset.range);
+  const option = document.querySelector(`.orbit-ui-popover .orbit-ui-pop-row[data-range="${range}"]`);
+  if (!option) return { chips, options, error: `no range option ${range}` };
+  option.click(); await new Promise(r => setTimeout(r, 300));
+  return { chips, options, range: view.range };
+}, range);
+// Clicks a toolbar control of the view, then one row of the popover it opens (by its data-value), and closes it.
+const pick = (host, action, value) => host.eval(async (action, value) => {
+  const view = window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view, button = view?.containerEl.querySelector(`.orbit-notify-bulletin-head [data-action="${action}"]`);
+  if (!button) return { error: `no ${action} control` };
+  button.click(); await new Promise(r => setTimeout(r, 300));
+  const row = document.querySelector(`.orbit-ui-popover .orbit-ui-pop-row[data-value="${value}"]`);
+  if (!row) { const rows = [...document.querySelectorAll('.orbit-ui-popover .orbit-ui-pop-row')].map(item => item.dataset.value); button.click(); return { error: `no ${value} in the ${action} popover`, rows }; }
+  row.click(); await new Promise(r => setTimeout(r, 300));
+  if (document.querySelector('.orbit-ui-popover')) button.click();
+  await new Promise(r => setTimeout(r, 600));
+  return { ok: true };
+}, action, value);
+// The window size that gives the view `width` CSS pixels (both sidebars folded).
+async function boardWidth(host, width, height = 900) {
+  const content = () => host.eval(() => window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view?.contentEl?.clientWidth || 0);
+  await host.cdp.send('Emulation.setDeviceMetricsOverride', { width: width + 100, height, deviceScaleFactor: 1, mobile: false });
+  await sleep(300);
+  const extra = await host.eval(() => window.innerWidth) - await content();
+  await host.cdp.send('Emulation.setDeviceMetricsOverride', { width: width + extra, height, deviceScaleFactor: 1, mobile: false });
+  await sleep(600);
+  return content();
+}
+// The grid as drawn: the toolbar's height and folded controls, the right edges of the visible time cells, the tallest
+// row and any sideways overflow.
+const grid = host => host.eval(() => {
+  const view = window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view, bar = view.containerEl.querySelector('.orbit-notify-bulletin-head > .orbit-ui-toolbar:not(.mod-sub)');
+  const rows = [...view.containerEl.querySelectorAll('.orbit-notify-feed-row:not(.is-sub)')].filter(row => row.getClientRects().length && row.getBoundingClientRect().bottom > 0 && row.getBoundingClientRect().top < window.innerHeight);
+  return { toolbar: Math.round(bar.getBoundingClientRect().height), folded: bar.querySelectorAll('.is-folded').length, rows: rows.length,
+    timeEdges: [...new Set(rows.map(row => Math.round(row.querySelector('.orbit-notify-feed-time').getBoundingClientRect().right)))],
+    folderEdges: [...new Set(rows.map(row => Math.round(row.querySelector('.orbit-notify-feed-folder').getBoundingClientRect().right)))],
+    tallest: Math.max(0, ...rows.map(row => Math.round(row.getBoundingClientRect().height))), overflow: view.contentEl.scrollWidth - view.contentEl.clientWidth };
+});
+const theme = (host, dark) => host.eval(dark => { document.body.classList.toggle('theme-dark', dark); document.body.classList.toggle('theme-light', !dark); return true; }, dark);
 
 export default {
-  name: 'notify', fixture: 'teamhub', title: 'Notify 0.1.0-dev.5: paged panes, exact clicks, open-in setting, team activity board', devices: ['maint', 'bob1', 'bob2'], timeout: 600000,
+  name: 'notify', fixture: 'teamhub', title: 'Notify 0.1.0-dev.6: quiet start, paged panes, exact clicks, open-in setting, team activity on the UI kit', devices: ['maint', 'bob1', 'bob2'], timeout: 900000,
   async run(ctx) {
     const { maint, bob1, bob2 } = ctx.hosts;
+    // ---------- Start: no notify.failed on a normal start ----------
+    const started = await until(async () => {
+      const states = await Promise.all([maint, bob1, bob2].map(host => host.eval(() => Boolean(window.app.plugins.plugins['orbit-notify']?.cycled))));
+      return states.every(Boolean) ? { states } : null;
+    }, { tries: 90, wait: 1000 });
+    const failures = await Promise.all([maint, bob1, bob2].map(host => host.eval(() => { try { return (window.app.orbitDiagnostics?.recent?.(500) || []).filter(record => record.plugin === 'orbit-notify' && record.event === 'notify.failed').map(record => record.data?.error || ''); } catch (error) { return [`unreadable: ${error?.message}`]; } })));
+    ctx.check('every device finished a Notify cycle and logged no notify.failed on start', Boolean(started) && failures.every(list => !list.length), { started, failures });
+
     // ---------- Part A: 80 read rows; the Read pane pages them ----------
     const actor = await bob1.eval(() => window.app.plugins.plugins['orbit-identity']?.api?.getActor?.());
     ctx.require(actor === 'bob', `bob1 runs as ${actor}`);
@@ -59,6 +177,10 @@ export default {
     ctx.check('the Read pane draws 30 rows when opened', first.rows >= 30 && first.rows < 40, first);
     const later = await readPane(bob1, true);
     ctx.check('the Read pane draws more once its end comes into view', later.rows > first.rows, later);
+    const inboxRows = await bob1.eval(() => [...document.querySelectorAll('.workspace-leaf-content[data-type="orbit-notify-inbox"] .orbit-notify-pane[data-pane="read"] .orbit-notify-row')].slice(0, 5).map(row => row.dataset.kind || ''));
+    const header = await bob1.eval(() => { const root = document.querySelector('.workspace-leaf-content[data-type="orbit-notify-inbox"]'), bar = root?.querySelector('.orbit-notify-header > .orbit-ui-toolbar');
+      return { toolbar: Math.round(bar?.getBoundingClientRect().height || 0), tabs: [...(root?.querySelectorAll('.orbit-ui-segmented button[data-tab]') || [])].map(button => button.dataset.tab), actions: bar?.querySelectorAll('.orbit-ui-icon-btn').length || 0 }; });
+    ctx.check('the inbox header is one kit toolbar row with the 动态 and 待办 switch, and its rows carry data-kind', header.toolbar === 36 && header.tabs.join() === 'activity,todo' && header.actions >= 4 && inboxRows.length > 0 && inboxRows.every(kind => kind === 'edit'), { header, inboxRows });
     await ctx.shot(bob1, 'read-pane');
 
     // ---------- Part A: a click on an edit row of a note renamed afterwards ----------
@@ -137,19 +259,19 @@ export default {
     // bob1's sync waits while the board is used, so whatever it writes stays visible in the working tree.
     await pauseSync(bob1);
     const dirtyBefore = await dirty(ctx.device('bob1'));
-    const board = await bob1.eval(async () => {
+    const read = await bob1.eval(async () => {
       const plugin = window.app.plugins.plugins['orbit-notify'];
-      const data = await plugin.bulletinData('visit');
-      const pages = data.items.filter(item => item.kind === 'page');
-      await plugin.bodyChanged(pages.filter(item => item.check));
-      const view = await plugin.openBulletin({ focus: true }); await new Promise(r => setTimeout(r, 3000));
-      return { head: data.head, pages: pages.map(item => ({ login: item.login, path: item.path, action: item.action, body: item.body })), text: view?.containerEl?.innerText?.slice(0, 4000) || '' };
+      const data = await plugin.bulletinData('visit'), pages = data.events.filter(item => ['created', 'edited'].includes(item.type)), checks = new Map();
+      await plugin.checkBulletinRows(plugin.bulletinPending(pages, checks), checks);
+      await plugin.openBulletin({ focus: true });
+      return { head: data.head, pages: pages.map(item => ({ login: item.login, path: item.path, type: item.type, shown: Boolean(plugin.settleBulletinRow(item, checks)) })) };
     });
-    const byMaint = path => board.pages.find(item => item.login === 'maint' && item.path === path);
-    ctx.check('the board lists the page maint created under maint', byMaint(CREATED)?.action === 'created', board.pages.filter(item => item.path === CREATED));
-    ctx.check('the board lists the page maint edited under maint, as a body change', byMaint(EDITED)?.action === 'edited' && byMaint(EDITED)?.body !== false, board.pages.filter(item => item.path === EDITED));
-    ctx.check('the board leaves out bob\'s own edit', !board.pages.some(item => item.login === 'bob'), board.pages.filter(item => item.login === 'bob'));
-    ctx.check('the board tab shows both page names', board.text.includes('新页面') && board.text.includes('推广计划'), board.text.slice(0, 600));
+    const drawn = await board(bob1);
+    const byMaint = path => read.pages.find(item => item.login === 'maint' && item.path === path);
+    ctx.check('the board lists the page maint created under maint', byMaint(CREATED)?.type === 'created' && drawn.rows?.some(row => row.login === 'maint' && row.path === CREATED && row.kind === 'created'), read.pages.filter(item => item.path === CREATED));
+    ctx.check('the board lists the page maint edited under maint, as a body change', byMaint(EDITED)?.type === 'edited' && byMaint(EDITED)?.shown && drawn.rows?.some(row => row.path === EDITED && row.kind === 'edited'), read.pages.filter(item => item.path === EDITED));
+    ctx.check('the board leaves out bob\'s own edit', !drawn.rows?.some(row => row.login === 'bob'), drawn.rows?.filter(row => row.login === 'bob'));
+    ctx.check('the board tab shows both page names', drawn.rows?.some(row => row.item.includes('新页面')) && drawn.rows?.some(row => row.item.includes('推广计划')), drawn.rows?.map(row => row.item));
     await ctx.shot(bob1, 'bulletin');
     const marked = await bob1.eval(async () => {
       const leaf = window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0];
@@ -157,9 +279,9 @@ export default {
       if (!button) return { error: 'no 全部标为已看 button' };
       button.click(); await new Promise(r => setTimeout(r, 2500));
       const store = window.app.plugins.plugins['orbit-notify'].store();
-      return { head: store.get('visit:head'), at: store.get('visit:at'), text: leaf.view.containerEl.innerText.slice(0, 400) };
+      return { head: store.get('visit:head'), at: store.get('visit:at'), empty: Boolean(leaf.view.containerEl.querySelector('.orbit-ui-empty')) };
     });
-    ctx.check('全部标为已看 wrote the visit marks', marked.head === board.head && Number.isSafeInteger(marked.at), marked);
+    ctx.check('全部标为已看 wrote the visit marks and the view says nothing is new', marked.head === read.head && Number.isSafeInteger(marked.at) && marked.empty, marked);
     await sleep(2500); // the account state writes after its debounce
     const written = (await dirty(ctx.device('bob1'))).filter(path => !dirtyBefore.includes(path) && !/^Collaboration\/log\/diagnostics\//i.test(path));
     ctx.check('the board wrote no file other than bob1\'s Notify account state', written.every(path => /^Collaboration\/state\/accounts\/bob\/notify--[^/]+\.json$/i.test(path)), written);
@@ -167,10 +289,221 @@ export default {
     await syncNow(bob1); await syncNow(bob2); await sleep(3000);
     const other = await bob2.eval(async () => {
       const plugin = window.app.plugins.plugins['orbit-notify'];
-      try { const data = await plugin.bulletinData('visit'); return { items: data.items.map(item => ({ kind: item.kind, login: item.login, path: item.path || item.title })), head: plugin.store().get('visit:head') }; }
+      try { const data = await plugin.bulletinData('visit'); return { events: data.events.filter(item => item.login !== data.actor).map(item => ({ type: item.type, login: item.login, path: item.path || item.title })), head: plugin.store().get('visit:head') }; }
       catch (error) { return { error: String(error?.message || error) }; }
     });
-    ctx.check('after one sync bob2\'s board shows nothing new', !other.error && other.items.length === 0, other);
-    ctx.check('bob2 reads bob1\'s visit head', other.head === board.head, { bob2: other.head, bob1: board.head });
+    ctx.check('after one sync bob2\'s board shows nothing new', !other.error && other.events.length === 0, other);
+    ctx.check('bob2 reads bob1\'s visit head', other.head === read.head, { bob2: other.head, bob1: read.head });
+
+    // ---------- Part C: three days of activity by three members ----------
+    const device = ctx.device('maint'), midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+    const dayAt = (daysAgo, hour, minute = 0) => midnight.getTime() - daysAgo * DAY_MS + (hour * 60 + minute) * 60000;
+    const minutesAgo = minutes => Date.now() - minutes * 60000;
+    // 1. The pages the range edits, committed by maint before bob1's next visit.
+    await pauseSync(maint);
+    const seed = { [ARCHIVED]: page('alice', '待归档', '草稿。'), [GONE[0]]: page('maint', '删除一', '旧内容一。'), [GONE[1]]: page('maint', '删除二', '旧内容二。'),
+      [COMMENTED]: page('maint', '评论页', `第一段。${PASSAGE}\n\n第二段。`), [DECIDED]: page('maint', '决策页', '第一段。\n\n## 待决定\n') };
+    for (const login of MEMBERS) for (const day of [2, 1, 0]) for (const i of [1, 2]) seed[EDIT(login, day, i)] = page(login, `编辑 ${day}-${i}`, '初始内容。');
+    await commitAs(device, 'maint', dayAt(3, 9), seed, 'docs: pages for team activity');
+    await resumeSync(maint);
+    await syncNow(maint); await syncNow(bob1); await syncNow(bob2);
+    const visit = await bob1.eval(async () => { try { await window.app.plugins.plugins['orbit-notify'].markVisit(); return true; } catch (error) { return String(error?.message || error); } });
+    ctx.require(visit === true, `bob1 could not record its visit before part C: ${visit}`);
+    // 2. Git activity, dated over three days in commit order: alice's eight answer.md files in sibling folders (one
+    //    commit), carol's page named index, alice's draft that maint moves later and the one maint archives, carol's three
+    //    images, and two new pages and two edits a day by each member.
+    await pauseSync(maint);
+    const daily = async (day, hour) => {
+      for (const [n, login] of MEMBERS.entries()) {
+        const created = day ? dayAt(day, hour, n * 20) : minutesAgo(100 - n * 20), edited = day ? dayAt(day, hour + 3, n * 20) : minutesAgo(90 - n * 20);
+        await commitAs(device, login, created, { [NEW(login, day, 1)]: page(login, `新建 ${day}-1`, `${login} 新建的页面。`), [NEW(login, day, 2)]: page(login, `新建 ${day}-2`, `${login} 的第二个页面。`) }, `docs: ${login}'s pages`);
+        const edits = {};
+        for (const i of [1, 2]) edits[EDIT(login, day, i)] = page(login, `编辑 ${day}-${i}`, `初始内容。\n\n${login} 补充了第 ${i} 条结论。`);
+        await commitAs(device, login, edited, edits, `docs: ${login}'s edits`);
+      }
+    };
+    await commitAs(device, 'alice', dayAt(2, 10), Object.fromEntries(ANSWERS.map((path, i) => [path, `# answer\n\n第 ${i + 1} 组原始结果。\n`])), 'research: raw results');
+    await commitAs(device, 'carol', dayAt(2, 10, 30), { [GENERIC]: page('carol', '渠道调研', '渠道调研的入口页。') }, 'docs: channel research index');
+    await daily(2, 11);
+    await commitAs(device, 'alice', dayAt(1, 9, 30), { [MOVE_FROM]: page('alice', '待移动', '移动前的草稿。') }, 'docs: a draft to move');
+    await commitAs(device, 'alice', dayAt(1, 9, 40), { [ARCHIVED]: page('alice', '待归档', '草稿，后来归档。') }, 'docs: a draft to archive');
+    await commitAs(device, 'carol', dayAt(1, 10), Object.fromEntries(IMAGES.map((path, i) => [path, PNG(i)])), 'assets: channel images');
+    await daily(1, 11);
+    await daily(0, 0);
+    await resumeSync(maint);
+    await syncNow(maint);
+    // 3. maint today: moves one draft, archives the other, deletes two pages (Obsidian's own file operations).
+    const moved = await maint.eval(async (from, to, archived, archiveTo, gone) => {
+      const vault = window.app.vault, folder = async path => { const parent = path.slice(0, path.lastIndexOf('/')); if (parent && !vault.getAbstractFileByPath(parent)) await vault.createFolder(parent).catch(() => {}); };
+      for (let i = 0; i < 20 && ![from, archived, ...gone].every(path => vault.getAbstractFileByPath(path)); i++) await new Promise(r => setTimeout(r, 250));
+      await folder(to); await window.app.fileManager.renameFile(vault.getAbstractFileByPath(from), to);
+      await folder(archiveTo); await window.app.fileManager.renameFile(vault.getAbstractFileByPath(archived), archiveTo);
+      for (const path of gone) await vault.delete(vault.getAbstractFileByPath(path));
+      return [to, archiveTo].every(path => vault.getAbstractFileByPath(path)) && !gone.some(path => vault.getAbstractFileByPath(path));
+    }, MOVE_FROM, MOVE_TO, ARCHIVED, ARCHIVE_TO, GONE);
+    ctx.require(moved, 'maint could not move, archive and delete the pages');
+    await syncNow(maint);
+    // 4. maint's records today: a comment on a page, a decision with maint's vote, closed with its result, a completed task.
+    const comment = await maint.eval(async (path, passage, text) => {
+      const api = window.app.plugins.plugins['orbit-identity'].api, comments = api.comments;
+      if (!comments) return { error: 'no comments service' };
+      for (let i = 0; i < 20 && !comments.document(path); i++) { await comments.refresh({ scan: true }); await new Promise(r => setTimeout(r, 500)); }
+      const doc = comments.document(path), raw = await window.app.vault.read(window.app.vault.getAbstractFileByPath(path)), from = raw.indexOf(passage);
+      if (!doc || from < 0) return { error: 'the page is not ready for comments' };
+      const anchor = await comments.capture({ path, expectedHash: doc.documentHash, from, to: from + passage.length });
+      return { id: (await comments.add({ topicKind: 'document', text, anchor, expectedSourceHash: doc.documentHash })).id };
+    }, COMMENTED, PASSAGE, COMMENT);
+    ctx.require(comment?.id, `maint could not comment: ${JSON.stringify(comment)}`);
+    const created = await request(maint, { operation: 'decision.create', values: { title: VOTE, options: ['第一版', '第二版'], allowOther: false }, insert: { path: DECIDED, heading: '待决定' } }, 'orbit-decisions');
+    const decisionId = created.value?.decision?.id || created.value?.decision || created.value?.id;
+    ctx.require(created.ok && decisionId, `maint could not create the decision: ${created.error || JSON.stringify(created.value)?.slice(0, 200)}`);
+    await maint.eval(async id => { await window.app.plugins.plugins['orbit-decisions'].api.vote(id, ['option-2']); return true; }, decisionId);
+    const heads = await maint.eval(id => window.app.plugins.plugins['orbit-identity'].api.get('decision', id)?.heads || [], decisionId);
+    const concluded = await request(maint, { operation: 'decision.conclude', id: decisionId, outcome: 'option-2', expectedHeads: heads }, 'orbit-decisions');
+    ctx.require(concluded.ok, `maint could not close the decision: ${concluded.error}`);
+    const task = await request(maint, { operation: 'task.create', values: { title: TASK, assignees: ['maint'] } });
+    ctx.require(task.ok && task.value?.id, `maint could not create the task: ${task.error}`);
+    const taskHeads = await maint.eval(id => window.app.plugins.plugins['orbit-identity'].api.get('task', id)?.heads || [], task.value.id);
+    const done = await request(maint, { operation: 'task.update', id: task.value.id, patch: { status: 'done' }, expectedHeads: taskHeads });
+    ctx.require(done.ok, `maint could not complete the task: ${done.error}`);
+    await syncNow(maint); await syncNow(maint);
+    // 5. bob1 receives everything; its Identity knows the records.
+    const arrived = await until(async () => {
+      await syncNow(bob1);
+      return bob1.eval((comment, decision, task) => {
+        const api = window.app.plugins.plugins['orbit-identity'].api;
+        return api.get('comment', comment) && api.get('decision', decision)?.values?.status === 'closed' && api.get('task', task)?.values?.status === 'done' ? { ok: true } : null;
+      }, comment.id, decisionId, task.value.id);
+    }, { tries: 30, wait: 2000 });
+    ctx.require(arrived, 'bob1 did not receive maint\'s comment, decision and task');
+    await bob1.eval(async () => { window.app.workspace.leftSplit?.collapse?.(); window.app.workspace.rightSplit?.collapse?.(); await window.app.plugins.plugins['orbit-notify'].openBulletin({ focus: true }); return true; });
+    const feed = await board(bob1);
+    ctx.require(feed.rows, `bob1 shows no team activity: ${feed.error}`);
+    ctx.note(`part C: ${feed.rows.length} rows (${[...new Set(feed.rows.map(row => row.kind))].join(', ')}), ${feed.groups.length} groups`);
+    ctx.check('the feed holds at least 40 rows over three days from alice, carol and maint', feed.rows.length >= 40 && feed.groups.length >= 3 && ['alice', 'carol', 'maint'].every(login => feed.rows.some(row => row.login === login)),
+      { rows: feed.rows.length, groups: feed.groups, logins: [...new Set(feed.rows.map(row => row.login))] });
+    const order = feed.rows.map(row => row.at);
+    ctx.check('the feed is newest first across members', order.every((at, index) => !index || order[index - 1] >= at), feed.rows.slice(0, 8).map(row => [row.login, row.kind, new Date(row.at).toISOString()]));
+    const answers = feed.rows.filter(row => row.path.endsWith('/answer.md')), bulk = feed.rows.filter(row => row.kind === 'files' && row.login === 'alice');
+    ctx.check('eight answer.md files in sibling folders are one row', bulk.length === 1 && /8/.test(bulk[0].text) && !answers.length, { bulk, answers: answers.length });
+    const unfolded = await bob1.eval(async () => {
+      const view = window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view, row = view.containerEl.querySelector('.orbit-notify-feed-row[data-kind="files"][data-login="alice"]');
+      row.click(); await new Promise(r => setTimeout(r, 500));
+      const files = [...(row.nextElementSibling?.querySelectorAll('.orbit-notify-feed-row.is-sub') || [])].map(sub => sub.querySelector('.orbit-notify-feed-item')?.textContent || '');
+      row.click(); await new Promise(r => setTimeout(r, 300));
+      return files;
+    });
+    ctx.check('the row unfolds to its eight files, each with its folder', unfolded.length === 8 && unfolded.every(name => /r1-00\d \/ answer$/.test(name)), unfolded);
+    const generic = feed.rows.find(row => row.path === GENERIC);
+    ctx.check('a page named index shows its folder', generic?.item === '渠道调研 / index', generic);
+    ctx.check('a moved page shows where it lives now, and the archived page is absent', feed.rows.some(row => row.path === MOVE_TO && row.login === 'alice') && !feed.rows.some(row => row.path === MOVE_FROM || row.path.includes('待归档')),
+      feed.rows.filter(row => row.path.includes('草稿') || row.path.includes('定稿')));
+    const deletion = feed.rows.find(row => row.kind === 'deleted' && row.login === 'maint'), images = feed.rows.find(row => row.kind === 'attachment' && row.login === 'carol');
+    ctx.check('maint\'s two deletions are one row, carol\'s three images are one row', /2/.test(deletion?.text || '') && /3/.test(images?.text || ''), { deletion, images });
+    const actions = await bob1.eval(() => { const rows = [...document.querySelectorAll('.workspace-leaf.mod-active .orbit-notify-feed-row[data-kind="edited"]')];
+      return { edited: rows.length, changes: rows.filter(row => row.querySelector('[data-action="changes"]')).length }; });
+    ctx.check('every edited page row keeps 查看改动', actions.edited > 0 && actions.changes === actions.edited, actions);
+    const said = kind => feed.rows.find(row => row.kind === kind && row.login === 'maint');
+    const thread = said('thread'), voted = said('vote'), finished = said('completed');
+    ctx.check('the comment, the vote and the completed task each say what happened', thread?.path === COMMENTED && thread.detail.includes(COMMENT) && thread.text.includes('评论了')
+      && voted?.id === decisionId && voted.text.includes('「第二版」') && voted.text.includes(VOTE) && finished?.id === task.value.id && finished.text.includes('完成了任务') && finished.text.includes(TASK), { thread, voted, finished });
+    // 6. Screenshots at 1,000 and 600 px in the light and the dark theme, and the grid measured in each.
+    await bob1.eval(() => { window.app.workspace.leftSplit?.collapse?.(); window.app.workspace.rightSplit?.collapse?.(); return true; });
+    const darkBefore = await bob1.eval(() => document.body.classList.contains('theme-dark'));
+    try {
+      for (const dark of [false, true]) {
+        await theme(bob1, dark);
+        for (const width of [1000, 600]) {
+          const got = await boardWidth(bob1, width);
+          // The pointer rests on the toolbar's empty middle, away from rows, tabs and tooltips; nothing keeps focus.
+          const rest = await bob1.eval(() => { document.activeElement?.blur?.(); const box = document.querySelector('.workspace-leaf.mod-active .orbit-notify-bulletin-head .orbit-ui-spacer')?.getBoundingClientRect(); return box ? { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) } : { x: 4, y: 300 }; });
+          await bob1.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...rest, button: 'none', clickCount: 0 }).catch(() => {});
+          await sleep(400);
+          const measured = await grid(bob1);
+          ctx.check(`${dark ? 'dark' : 'light'} at ${width} px: one 36 px toolbar row, one time column, one folder column, rows of at most two lines, no sideways overflow`,
+            measured.toolbar === 36 && measured.timeEdges.length === 1 && measured.folderEdges.length === 1 && measured.tallest <= 56 && measured.overflow <= 0 && measured.rows >= 8, { width: got, ...measured });
+          await ctx.shot(bob1, `activity-${dark ? 'dark' : 'light'}-${width}`);
+          if (!dark && width === 1000) {
+            await bob1.eval(() => { const view = window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view; view.contentEl.scrollTop = 900; return true; });
+            await sleep(500); await ctx.shot(bob1, 'activity-light-1000-older');
+            await bob1.eval(() => { const view = window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view; view.contentEl.scrollTop = 0; view.containerEl.querySelector('[data-action="members"]').click(); return true; });
+            await sleep(500); await ctx.shot(bob1, 'activity-members-popover');
+            await bob1.eval(() => { window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view.containerEl.querySelector('[data-action="members"]').click(); document.activeElement?.blur?.(); return true; });
+            await sleep(300);
+          }
+        }
+      }
+    } finally {
+      await theme(bob1, darkBefore);
+      await bob1.cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
+      await sleep(500);
+    }
+    // Each opens its place: the comment its page (Orbit Comments reveals the thread there); the vote the decision and
+    // the task the task dialog, through Notify's own openDecision and openTask (dialogs do not render in a background
+    // host, so the calls are recorded).
+    const opened = await bob1.eval(async (decision, task, page) => {
+      const plugin = window.app.plugins.plugins['orbit-notify'], view = window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view, calls = [];
+      plugin.openDecision = async (...args) => { calls.push(['decision', ...args]); }; plugin.openTask = async (...args) => { calls.push(['task', ...args]); };
+      const click = async selector => { const row = view.containerEl.querySelector(selector); if (!row) return false; row.click(); await new Promise(r => setTimeout(r, 2000)); return true; };
+      try {
+        const out = { vote: await click(`.orbit-notify-feed-row[data-kind="vote"][data-id="${decision}"]`), completed: await click(`.orbit-notify-feed-row[data-kind="completed"][data-id="${task}"]`) };
+        out.page = await click(`.orbit-notify-feed-row[data-path="${page}"]`); out.pageActive = window.app.workspace.getActiveFile()?.path || '';
+        out.thread = await click('.orbit-notify-feed-row[data-kind="thread"]');
+        return { ...out, calls, active: window.app.workspace.getActiveFile()?.path || '' };
+      } finally { delete plugin.openDecision; delete plugin.openTask; await plugin.openBulletin({ focus: true }); }
+    }, decisionId, task.value.id, GENERIC);
+    ctx.check('the vote opens its decision, the task its dialog, a page row its page and the comment its page', opened.calls.some(call => call[0] === 'decision' && call[1] === decisionId) && opened.calls.some(call => call[0] === 'task' && call[1] === task.value.id) && opened.pageActive === GENERIC && opened.active === COMMENTED, opened);
+    // Orbit Comments keeps the revealed thread's card open; Escape closes it.
+    await bob1.key('Escape', 'Escape', 27); await sleep(300);
+    // 7. The member filter and the type filter, also after the view is opened again; a group folds and stays folded.
+    const memberPick = await pick(bob1, 'members', 'alice');
+    let filtered = await board(bob1);
+    const onlyAlice = rows => rows?.length > 0 && rows.every(row => row.login === 'alice');
+    let reopened = await reopen(bob1, 'week');
+    let again = await board(bob1);
+    ctx.check('the range control offers since your last visit, today, 7 and 30 days', reopened.options?.join() === 'visit,today,week,month', reopened.options);
+    ctx.check('the member filter shows only alice\'s rows and stays after the view is opened again', memberPick.ok && onlyAlice(filtered.rows) && filtered.chips.includes('members') && reopened.chips?.includes('members') && reopened.range === 'week' && onlyAlice(again.rows),
+      { memberPick, filtered: filtered.rows?.length, logins: [...new Set(filtered.rows?.map(row => row.login) || [])], reopened, again: [...new Set(again.rows?.map(row => row.login) || [])] });
+    await bob1.eval(() => { window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view.containerEl.querySelector('[data-action="clear"]')?.click(); return true; });
+    await sleep(800);
+    const typePicks = [await pick(bob1, 'types', 'edited'), await pick(bob1, 'types', 'created')];
+    filtered = await board(bob1);
+    const noPages = rows => rows?.length > 0 && !rows.some(row => ['edited', 'created', 'files'].includes(row.kind));
+    reopened = await reopen(bob1, 'week');
+    again = await board(bob1);
+    ctx.check('the type filter leaves out new pages and edits and stays after the view is opened again', typePicks.every(item => item.ok) && noPages(filtered.rows) && filtered.chips.includes('types') && reopened.chips?.includes('types') && noPages(again.rows),
+      { typePicks, kinds: [...new Set(filtered.rows?.map(row => row.kind) || [])], reopened, again: [...new Set(again.rows?.map(row => row.kind) || [])] });
+    await bob1.eval(() => { window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view.containerEl.querySelector('[data-action="clear"]')?.click(); return true; });
+    await sleep(800);
+    const fold = await bob1.eval(async () => {
+      const view = window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view, group = view.containerEl.querySelector('.orbit-notify-feed > .orbit-ui-group');
+      if (!group) return { error: 'no group' };
+      group.querySelector('.orbit-ui-group-toggle').click(); await new Promise(r => setTimeout(r, 500));
+      return { key: group.dataset.key, height: group.querySelector('.orbit-ui-group-body').getBoundingClientRect().height, open: group.classList.contains('is-open') };
+    });
+    await reopen(bob1, 'week');
+    again = await board(bob1);
+    const kept = again.groups?.find(group => group.key === fold.key);
+    ctx.check('a group folds to its header and stays folded after the view is opened again', fold.height === 0 && !fold.open && kept && !kept.open, { fold, kept });
+    await bob1.eval(key => { const group = window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view.containerEl.querySelector(`.orbit-ui-group[data-key="${key}"] .orbit-ui-group-toggle`); group?.click(); return true; }, fold.key);
+    await sleep(500);
+
+    // ---------- Part D: a change of properties only ----------
+    await bob1.eval(async () => { await window.app.plugins.plugins['orbit-notify'].markVisit(); return true; });
+    await sleep(1500);
+    const touched = EDIT('maint', 0, 1), text = await readNote(maint, touched);
+    await pauseSync(maint);
+    await commitAs(device, 'maint', Date.now() - 60000, { [touched]: text.replace(/^updated: .*$/m, 'updated: 2026-11-12') }, 'docs: properties only');
+    await resumeSync(maint);
+    await syncNow(maint); await syncNow(bob1); await sleep(2000);
+    const quiet = await bob1.eval(async path => {
+      const plugin = window.app.plugins.plugins['orbit-notify'], data = await plugin.bulletinData('visit');
+      return { events: data.events.filter(item => item.login !== data.actor).map(item => ({ type: item.type, login: item.login, path: item.path || '' })), shows: await plugin.bulletinShows(data), touched: data.events.some(item => item.path === path) };
+    }, touched);
+    await reopen(bob1);
+    const last = await board(bob1);
+    ctx.check('after a change of properties only, the page has no row, and the start check agrees with the view (empty message when nothing is left)',
+      quiet.touched && !last.rows?.some(row => row.path === touched) && quiet.shows === (last.rows?.length > 0) && (last.rows?.length > 0 || last.empty), { quiet, rows: last.rows?.map(row => [row.kind, row.login, row.path]), empty: last.empty });
+    await bob1.eval(() => { window.app.workspace.rightSplit?.expand?.(); window.app.workspace.leftSplit?.expand?.(); return true; });
   },
 };

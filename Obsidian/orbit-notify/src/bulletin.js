@@ -1,72 +1,63 @@
 "use strict";
-// Orbit Notify: the team's activity board (团队动态, 0.1.0). When a member comes in, one tab in the main area lists what
-// the others did since the member's last visit (or today, or in the last 7 days): pages created, edited (body changes
-// only) and deleted, each once per person with the number of changes and the newest time; tasks completed and
-// decisions closed; suite releases. Grouped by member (default) or by top-level folder.
+// Orbit Notify: team activity (团队动态), redesigned in round Feature 12 (0.1.0-dev.6) on the suite's UI kit. One tab in
+// the main area lists what the team did, newest first: pages created, edited, moved and deleted, attachments, comments,
+// decisions and votes, tasks, reviews and releases, in groups by day (or by member or folder) that fold. One toolbar row
+// holds the range, the search, the member and type filters, the grouping, fold all, refresh and 全部标为已看; a second row
+// shows the filters while any is set. team-feed.js turns what was read into rows without abstract ones.
 //
-// The source is read when the view opens or its range changes, never in the background: one read-only `git log` of
-// Markdown paths (git-history.js markdownLog, at most 2,000 commits), the body check of the rows being drawn (two blobs
-// per row, in one cat-file batch, compared as the feed compares edits: activity.js sameText), and Identity's records and
-// the plugin's verified release records at display time. Nothing about the board is written anywhere except the
-// account's last visit (account state, namespace `notify`): `visit:head`, the HEAD commit the member saw, and `visit:at`.
-// They are written when the member presses 全部标为已看, or when the tab closes after it was the active tab for at
-// least five seconds; one account's devices agree. No note text is stored: the board shows names, counts and times.
-const { ItemView, Notice } = require("obsidian");
-const { displayName, plainTitle } = require("../../orbit-collab-core/notifications");
-const { archivedPath, protectedPath, safePath } = require("../../orbit-collab-core/markdown");
+// The sources are read when the view opens, when it is opened again and when its range changes, never in the
+// background: one read-only `git log` of Markdown paths (markdownLog, at most 2,000 commits), one log of added, deleted
+// and renamed files for attachments (git.changes), Identity's records, moves and document lifecycles as they are now, and
+// the plugin's verified release records. Rows are drawn 30 at a time; before a row is drawn, its page's two versions are
+// read in one cat-file batch with the rows around it, to tell a body change from a property or link change
+// (activity.js sameText) and to say in one line what changed. That text serves the row on screen only: it is never
+// stored, logged or sent. Nothing about the board is written anywhere except the account's last visit (account state,
+// namespace `notify`): `visit:head`, the HEAD commit the member saw, and `visit:at`, written by 全部标为已看 or when the tab
+// closes after it was the active tab for at least five seconds; one account's devices agree. The filters, the grouping
+// and the folded groups are this device's (`orbit-notify-device`, field `bulletin`).
+const { ItemView, Notice, setIcon } = require("obsidian");
+const kit = require("../../orbit-collab-core/ui-kit");
+const { displayName, plainText, plainTitle, reviewPagePath, documentLifecycle } = require("../../orbit-collab-core/notifications");
+const { archivedPath, protectedPath, safePath, hiddenPath } = require("../../orbit-collab-core/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { isPersonalTaskPath } = require("../../orbit-collab-core/personal-tasks");
 const { sameText } = require("../../orbit-collab-core/activity");
-const { decisionState } = require("../../orbit-collab-core/core");
+const { decisionState, validLogin } = require("../../orbit-collab-core/core");
 const { openPlace } = require("../../orbit-collab-core/reveal");
 const { t, language } = require("../../orbit-collab-core/i18n");
 const { PAGE, sentinel } = require("../../orbit-collab-core/windowed-list");
-const { DAY, node, glyph, memberList, basename } = require("./common");
-const { iconButton, textButton, relativeTime } = require("./view");
+const { DAY, memberList } = require("./common");
+const feed = require("./team-feed");
 
 const BULLETIN = "orbit-notify-bulletin";
-// A range: since the last visit (the visit's HEAD, else the last 7 days), today, or the last 7 days.
-const RANGES = [["visit", "Since your last visit"], ["today", "Today"], ["week", "7 days"]];
-const GROUPINGS = [["member", "By member"], ["folder", "By folder"]];
+// Ranges: since the last visit (the visit's HEAD, else the last 7 days), today, the last 7 or 30 days.
+const RANGES = [["visit", "Since your last visit"], ["today", "Today"], ["week", "7 days"], ["month", "30 days"]];
+const GROUPINGS = [["day", "By day", "calendar-days"], ["member", "By member", "users"], ["folder", "By folder", "folder"]];
+const SECTIONS = [["pages", "Pages"], ["comments", "Comments"], ["decisions", "Decisions"], ["tasks", "Tasks"], ["reviews", "Reviews"], ["other", "Other"]];
 // At most this many commits are read; a visit counts when the tab was active this long; the start waits at most this
-// long for Orbit Sync's first cycle before it looks anyway.
-const MAX_COMMITS = 2000, VISIT_MS = 5000, START_WAIT_MS = 120000;
+// long for Orbit Sync's first cycle before it looks anyway; at most this many folded groups are remembered.
+const MAX_COMMITS = 2000, VISIT_MS = 5000, START_WAIT_MS = 120000, FOLDS_MAX = 200;
 // Orbit Sync states that end a cycle (with or without success): the session's first one lets the board open on start.
 const RUNNING = new Set(["idle", "syncing", "busy", "waiting"]);
-const ICONS = { created: "file-plus", edited: "file-pen-line", deleted: "file-x", task: "circle-check", decision: "vote", release: "package" };
-
-// The board's rows from one Git read: one per person and page (renames followed within the range), oldest change first
-// in `first` and newest in `last`. Pure: commits as markdownLog returns them (oldest first).
-function pageRows(commits, { actor, own = false, allowed = () => true } = {}) {
-  const rows = new Map(), key = (login, path) => `${login}\u0000${path}`;
-  for (const commit of commits) {
-    const login = commit.login || "";
-    for (const entry of commit.paths || []) {
-      // A rename carries every person's row of the old name to the new one.
-      if (entry.status === "R" && entry.oldPath && entry.oldPath !== entry.path) {
-        for (const [id, row] of [...rows]) if (row.path === entry.oldPath) { rows.delete(id); row.path = entry.path; rows.set(key(row.login, row.path), row); }
-      }
-      if (!own && login && login === actor) continue;
-      const id = key(login, entry.path);
-      let row = rows.get(id);
-      if (!row) {
-        row = { kind: "page", login, path: entry.path, start: entry.status === "R" ? entry.oldPath : entry.path, created: entry.status === "A", deleted: false,
-          count: 0, at: 0, base: commit.parents?.[0] || "", last: "" };
-        rows.set(id, row);
-      }
-      row.count++; row.at = Math.max(row.at, commit.at || 0); row.last = commit.sha; row.deleted = entry.status === "D";
-    }
-  }
-  return [...rows.values()].filter(row => allowed(row.path) && !(row.created && row.deleted)).map(row => ({
-    ...row, action: row.deleted ? "deleted" : row.created ? "created" : "edited", check: !row.deleted && !row.created && Boolean(row.base) }));
-}
-// The top-level folder of a path ("" for the vault root).
-const topFolder = path => (path.includes("/") ? path.slice(0, path.indexOf("/")) : "");
+const ICONS = { ...Object.fromEntries(feed.TYPES.map(([id, , icon]) => [id, icon])), files: "files" };
+// The tone of a kind's icon: green adds, red removes, the accent finishes; the rest stay muted.
+const TONES = { created: "green", files: "green", attachment: "green", deleted: "red", completed: "accent", approved: "green", changes: "orange", closed: "accent" };
+// The sentence of each row: the actor first, then this template with the item in its place ({item}), so word order follows
+// the language. Aggregate rows name their count.
+const VERBS = { created: "created {item}", edited: "edited {item}", moved: "moved {item}", renamed: "renamed {item}", deleted: "deleted {item}",
+  deletedMany: "deleted {count} pages", filesCreated: "created {count} files in {item}", filesEdited: "edited {count} files in {item}",
+  attachment: "added the attachment {item}", attachments: "added {count} attachments to {item}", thread: "commented on {item}", reply: "replied in {item}",
+  resolved: "resolved a comment on {item}", decision: "started the decision {item}", vote: "voted “{option}” on {item}", closed: "closed the decision {item}",
+  task: "created the task {item}", assigned: "assigned {item} to {name}", completed: "completed {item}", review: "asked for a review of {item}",
+  approved: "approved {item}", changes: "requested changes to {item}", release: "released {item}" };
+const editKey = row => (row.type === "edited" && row.base ? `e\u0000${row.base}:${row.start}\u0000${row.last}:${row.gitPath}` : row.type === "created" && row.last ? `c\u0000${row.last}:${row.gitPath}` : "");
 
 class BulletinView extends ItemView {
   constructor(leaf, plugin) {
-    super(leaf); this.plugin = plugin; this.range = "visit"; this.grouping = "member"; this.own = false; this.generation = 0;
-    this.activeSince = 0; this.activeMs = 0; this.shownHead = "";
+    super(leaf); this.plugin = plugin; this.range = "visit"; this.query = ""; this.generation = 0; this.drawing = 0;
+    this.activeSince = 0; this.activeMs = 0; this.shownHead = ""; this.data = null;
+    // Body checks of this read (by the two versions they compared) and the aggregate rows unfolded to their files.
+    this.checks = new Map(); this.expanded = new Set();
   }
   getViewType() { return BULLETIN; }
   getDisplayText() { return t("Team activity"); }
@@ -75,9 +66,11 @@ class BulletinView extends ItemView {
     this.contentEl.classList.add("orbit-notify-bulletin");
     // The board lives in the main area only: a leaf restored or dragged into a sidebar gives way to a main-area tab.
     if (this.leaf.getRoot?.() !== this.app.workspace.rootSplit) { window.setTimeout(() => { void this.plugin.openBulletin({ focus: false }).then(() => this.leaf.detach()); }, 0); return; }
-    // How long the tab was the active one: only a visit that was looked at counts (a background tab never writes).
-    this.registerEvent(this.app.workspace.on("active-leaf-change", leaf => this.track(leaf)));
+    // How long the tab was the active one: only a visit that was looked at counts (a background tab never writes). Coming
+    // to the front also brings the relative times up to date (no timer runs).
+    this.registerEvent(this.app.workspace.on("active-leaf-change", leaf => { this.track(leaf); if (leaf === this.leaf) this.times(); }));
     this.track(this.app.workspace.activeLeaf);
+    this.build();
     await this.read();
   }
   track(leaf) {
@@ -86,127 +79,501 @@ class BulletinView extends ItemView {
     if (leaf === this.leaf) this.activeSince = now;
   }
   async onClose() {
-    this.track(null); this.generation++; this.end?.disconnect();
+    this.track(null); this.generation++; this.drawing++; this.end?.disconnect(); this.resizer?.disconnect();
     // A plugin reload closes the view too; only the member's own close counts as a visit.
     if (this.plugin.active && this.activeMs >= VISIT_MS && this.shownHead && this.range === "visit") await this.plugin.markVisit(this.shownHead).catch(() => {});
   }
+  // This device's filters, grouping and folds (plugin.device.bulletin), and a change to them.
+  state() { return this.plugin.bulletinState(); }
+  setState(patch) { this.plugin.saveBulletin(patch); this.render(); }
+
+  // The toolbar: the title and the range on the left; search, members, types, grouping, fold all, refresh and the primary
+  // action on the right. Row 2 holds the active filters. Controls fold into More when the tab is narrow, the least
+  // important first; the primary action never folds.
+  build() {
+    const root = this.contentEl;
+    root.replaceChildren();
+    const head = kit.el(root, "div", "orbit-notify-bulletin-head"), bar = this.bar = kit.toolbar(head);
+    kit.el(bar.start, "span", "orbit-ui-toolbar-title", t("Team activity"));
+    this.rangeButton = kit.button(bar.start, { label: t(RANGES[0][1]), variant: "quiet", onClick: () => this.rangeMenu() });
+    this.rangeButton.dataset.action = "range"; this.rangeButton.dataset.fold = "2"; this.rangeButton.setAttribute("aria-haspopup", "dialog");
+    const chevron = kit.el(this.rangeButton, "span", "orbit-notify-bulletin-chevron"); chevron.setAttribute("aria-hidden", "true");
+    try { setIcon(chevron, "chevron-down"); } catch { /* Decoration. */ }
+    this.search = kit.search(bar.end, { placeholder: t("Search titles…"), value: this.query, delay: 150, onInput: text => { this.query = text.trim(); this.render(); } });
+    this.search.el.dataset.fold = "4";
+    const control = (icon, label, action, fold, onClick, expand = true) => {
+      const node = kit.iconButton(bar.end, { icon, label: t(label), expand, badge: expand ? "" : undefined, onClick });
+      node.dataset.action = action; node.dataset.fold = fold;
+      if (expand) node.setAttribute("aria-haspopup", "dialog");
+      return node;
+    };
+    this.memberButton = control("users", "Members", "members", "3", () => this.memberMenu());
+    this.typeButton = control("list-filter", "Type", "types", "3", () => this.typeMenu());
+    this.groupButton = control("layers", "Group by", "grouping", "2", () => this.groupMenu());
+    this.foldButton = control("chevrons-down-up", "Fold all", "fold", "1", () => this.foldAll(), false);
+    this.refreshButton = control("refresh-cw", "Refresh", "refresh", "1", () => { void this.read(); }, false);
+    this.seen = kit.button(bar.end, { label: t("Mark all as seen"), variant: "primary", onClick: () => this.act(async () => { await this.plugin.markVisit(this.shownHead); this.range = "visit"; await this.read(); }, this.seen) });
+    this.seen.dataset.action = "seen";
+    this.sub = kit.toolbar(head, { sub: true });
+    this.body = kit.el(root, "div", "orbit-notify-bulletin-body");
+    this.labels();
+  }
+  // The range button names the range; the filter buttons count what they hold; the fold button says what it does next.
+  labels() {
+    const range = RANGES.find(([id]) => id === this.range) || RANGES[0], label = this.rangeButton.querySelector(".orbit-ui-btn-label");
+    if (label) label.textContent = t(range[1]);
+    const state = this.state(), shown = feed.TYPE_IDS.filter(id => !state.hidden.includes(id));
+    const badge = (node, value) => { const element = node.querySelector(".orbit-ui-btn-badge"); if (element) element.textContent = value ? String(value) : ""; };
+    badge(this.memberButton, state.members.length);
+    badge(this.typeButton, this.typesChanged(state) ? shown.length : "");
+    const folded = this.groups?.length && this.groups.every(group => this.folded(group.key));
+    this.foldButton.setAttribute("aria-label", t(folded ? "Unfold all" : "Fold all"));
+    this.foldButton.replaceChildren(); try { setIcon(this.foldButton, folded ? "chevrons-up-down" : "chevrons-down-up"); } catch { /* Decoration. */ }
+    this.bar.fit();
+  }
+  typesChanged(state = this.state()) { return [...state.hidden].sort().join() !== [...feed.HIDDEN_TYPES].sort().join(); }
+  // Toolbar and row actions: a button waits with the kit's spinner while its task runs (a row never takes is-loading,
+  // which Obsidian would draw as a progress bar); a failure shows as a notice.
+  act(task, button = null) {
+    if (button) { button.disabled = true; button.classList.add("is-loading"); button.setAttribute("aria-busy", "true"); }
+    void Promise.resolve().then(task).catch(error => new Notice(t(error?.message || "Team activity is unavailable."))).finally(() => {
+      if (!button?.isConnected) return;
+      button.disabled = false; button.classList.remove("is-loading"); button.removeAttribute("aria-busy");
+    });
+  }
+
   // One read for the chosen range; a newer choice supersedes a read still running. Not named `load`: Obsidian's View.open
   // calls the view's Component load, which must stay Obsidian's, or the events registered in onOpen are never released.
   async read() {
-    const generation = ++this.generation, root = this.contentEl;
-    root.replaceChildren(); this.end?.disconnect(); this.end = null;
-    this.header(root);
-    const status = node(root, "p", t("Loading team activity…"), "orbit-notify-bulletin-note");
+    const generation = ++this.generation;
+    this.drawing++; this.end?.disconnect(); this.end = null; this.data = null; this.checks.clear(); this.expanded.clear();
+    this.labels();
+    this.body.replaceChildren();
+    const loading = kit.el(this.body, "div", "orbit-notify-bulletin-loading");
+    kit.spinner(loading); kit.el(loading, "span", "", t("Loading team activity…"));
+    this.refreshButton.classList.add("is-loading"); this.refreshButton.setAttribute("aria-busy", "true");
     let data;
-    try { data = await this.plugin.bulletinData(this.range, { own: this.own }); }
-    catch (error) { if (generation === this.generation) status.textContent = t(error?.message || "Team activity is unavailable."); return; }
+    try { data = await this.plugin.bulletinData(this.range); }
+    catch (error) {
+      if (generation !== this.generation) return;
+      this.body.replaceChildren();
+      kit.empty(this.body, { icon: "circle-alert", text: t(error?.message || "Team activity is unavailable."), action: { label: t("Refresh"), icon: "refresh-cw", size: "small", onClick: () => { void this.read(); } } });
+      return;
+    } finally { if (generation === this.generation) { this.refreshButton.classList.remove("is-loading"); this.refreshButton.removeAttribute("aria-busy"); } }
     if (generation !== this.generation) return;
-    status.remove(); this.data = data; this.shownHead = data.head;
-    if (data.since) node(this.sinceEl, "span", t("Since {time}", { time: new Date(data.since).toLocaleString(language()) }), "orbit-notify-bulletin-since");
-    if (!data.items.length) { const box = node(root, "div", undefined, "orbit-ui-empty orbit-notify-empty"); glyph(box, "coffee", ""); node(box, "p", t(this.range === "visit" ? "Nothing new since your last visit." : "Nothing new in this range.")); return; }
-    this.items = this.order(data.items); this.cursor = 0; this.lastGroup = null;
-    this.list = node(root, "div", undefined, "orbit-notify-bulletin-list"); this.list.setAttribute("role", "list");
-    this.end = sentinel(root, { root, more: () => this.more(), label: left => t("Show {count} older", { count: left }) });
-    if (data.more) node(root, "p", t("And older changes: only the newest {count} commits were read.", { count: MAX_COMMITS }), "orbit-notify-bulletin-note");
-    await this.more();
+    this.data = data; this.shownHead = data.head;
+    this.render();
   }
-  // Items in groups, groups by their newest item, items newest first.
-  order(items) {
-    const group = item => (this.grouping === "member" ? `m:${item.login || ""}` : item.kind === "page" ? `f:${topFolder(item.path)}` : `k:${item.kind === "release" ? "release" : "records"}`);
-    const groups = new Map();
-    for (const item of items) { const id = group(item); if (!groups.has(id)) groups.set(id, []); groups.get(id).push({ ...item, group: id }); }
-    for (const list of groups.values()) list.sort((a, b) => b.at - a.at);
-    return [...groups.values()].sort((a, b) => b[0].at - a[0].at).flat();
+  // Filters and groups what was read and draws the first page; no Git read. Body checks already made are kept.
+  render() {
+    const drawing = ++this.drawing;
+    this.end?.disconnect(); this.end = null;
+    this.labels(); this.chips();
+    if (!this.data || !this.body) return;
+    const state = this.state(), data = this.data;
+    const events = data.events.filter(event => feed.passes(event, { actor: data.actor, own: state.own, members: state.members, hidden: state.hidden, query: this.query, text: event => this.searchText(event) }));
+    this.rows = feed.aggregate(events); this.repeated = feed.repeatedNames(this.rows);
+    this.groups = feed.groupRows(this.rows, state.grouping).map(group => ({ ...group, count: group.rows.length, ui: null, skipped: [], shown: 0 }));
+    this.queue = this.groups.flatMap(group => group.rows.map(row => ({ group, row })));
+    this.cursor = 0; this.drawnRows = 0;
+    this.body.replaceChildren();
+    // One grid for every row: avatar, kind, the sentence, the folder and the time (the row's actions take the time's place
+    // on hover). The folder column narrows with the tab; English times need more room than Chinese ones.
+    this.list = kit.rows(this.body, { cols: `20px 16px minmax(0, 1fr) clamp(56px, 17%, 168px) ${language() === "en" ? 96 : 72}px` });
+    this.list.classList.add("orbit-notify-feed");
+    this.list.style.setProperty("--orbit-ui-detail-col", "3 / -1");
+    this.fitFolders();
+    const Observer = this.contentEl.ownerDocument.defaultView?.ResizeObserver;
+    this.resizer?.disconnect(); this.resizer = Observer ? new Observer(() => this.fitFolders()) : null; this.resizer?.observe(this.list);
+    this.end = sentinel(this.body, { root: this.contentEl, more: () => this.more(drawing), label: left => t("Show {count} older", { count: left }) });
+    void this.more(drawing);
   }
-  // The next page of rows. Edit rows are checked for a body change in batches first; rows that only moved a page,
-  // rewrote links or changed properties are left out.
-  async more() {
-    const generation = this.generation;
+  // How much folder text the folder column holds (feed.units: a wide character counts two), so a label keeps its last
+  // segment instead of being cut; when the tab's width changes (one ResizeObserver on the list), the drawn labels follow.
+  fitFolders() {
+    const width = this.list?.clientWidth || 0;
+    if (!width) { this.folderUnits ||= 22; return; }
+    const units = Math.max(6, Math.floor(Math.min(168, Math.max(56, 0.17 * width)) / 6.5));
+    if (units === this.folderUnits) return;
+    this.folderUnits = units;
+    for (const cell of this.list.querySelectorAll(".orbit-notify-feed-folder[data-folder]")) cell.textContent = feed.folderLabel(cell.dataset.folder, units);
+  }
+  searchText(event) {
+    const title = event.path ? `${feed.basename(event.path)} ${event.path}` : "";
+    return [title, event.title || "", event.topic?.title || "", event.folder || ""].join(" ");
+  }
+  folded(key) { return this.state().folds[key] === false; }
+
+  // The next page of rows. Before rows are drawn, the page versions of the rows ahead are read in one batch: an edit that
+  // changed nothing below the properties (a moved folder's rewritten links, property changes) is left out, and a bulk row
+  // of edits that falls below five files gives way to its files. Rows of folded groups wait until the group opens.
+  async more(drawing = this.drawing) {
     let drawn = 0;
-    while (drawn < PAGE && this.cursor < this.items.length) {
-      const pending = this.items.slice(this.cursor, this.cursor + 2 * PAGE).filter(item => item.check && item.body === undefined);
-      if (pending.length) { await this.plugin.bodyChanged(pending); if (generation !== this.generation) return; }
-      const item = this.items[this.cursor++];
-      if (item.check && !item.body) continue;
-      if (item.group !== this.lastGroup) { this.groupHeader(item); this.lastGroup = item.group; }
-      this.row(item); drawn++;
+    while (drawn < PAGE && this.cursor < this.queue.length) {
+      const ahead = this.queue.slice(this.cursor, this.cursor + 2 * PAGE).filter(item => !this.folded(item.group.key)).map(item => item.row);
+      const pending = this.plugin.bulletinPending(ahead, this.checks);
+      if (pending.length) { await this.plugin.checkBulletinRows(pending, this.checks); if (drawing !== this.drawing) return; }
+      const { group, row } = this.queue[this.cursor++];
+      if (this.folded(group.key)) { group.skipped.push(row); this.ensureGroup(group); continue; }
+      if (this.place(group, row, this.cursor)) drawn++;
     }
-    this.end?.update(this.items.length - this.cursor);
+    if (drawing !== this.drawing) return;
+    this.end?.update(this.queue.length - this.cursor);
+    if (this.cursor >= this.queue.length) this.finish();
   }
-  header(root) {
-    const bar = node(root, "div", undefined, "orbit-notify-bulletin-header"), top = node(bar, "div", undefined, "orbit-notify-titlebar");
-    node(node(top, "h2", undefined, "orbit-notify-title"), "span", t("Team activity"));
-    node(top, "span", undefined, "orbit-ui-spacer");
-    iconButton(top, "refresh-cw", "Refresh", () => { void this.read(); });
-    const seen = textButton(top, "Mark all as seen", () => this.act(seen, async () => { await this.plugin.markVisit(this.shownHead); this.range = "visit"; await this.read(); }), "mod-primary");
-    seen.dataset.action = "seen";
-    const controls = node(bar, "div", undefined, "orbit-notify-bulletin-controls");
-    const chips = node(controls, "div", undefined, "orbit-ui-segmented"); chips.setAttribute("role", "tablist");
-    for (const [id, label] of RANGES) {
-      const chip = node(chips, "button", t(label)); chip.type = "button"; chip.dataset.range = id; chip.setAttribute("role", "tab");
-      chip.classList.toggle("is-active", this.range === id); chip.setAttribute("aria-selected", String(this.range === id));
-      chip.addEventListener("click", () => { if (this.range !== id) { this.range = id; void this.read(); } });
+  // A row after its checks: drawn (true), left out, or split into its files, which go back into the queue in order.
+  place(group, row, at) {
+    const shown = this.plugin.settleBulletinRow(row, this.checks, this.state().hidden);
+    if (shown?.split) {
+      const rest = this.queue.slice(at), end = rest.findIndex(item => item.group !== group);
+      let stop = at + (end < 0 ? rest.length : end);
+      for (const member of shown.members) {
+        let index = at;
+        while (index < stop && this.queue[index].row.at >= member.at) index++;
+        this.queue.splice(index, 0, { group, row: member }); stop++;
+      }
+      group.count += shown.members.length - 1; group.ui?.setCount(group.count);
+      return false;
     }
-    const groups = node(controls, "div", undefined, "orbit-ui-segmented");
-    for (const [id, label] of GROUPINGS) {
-      const chip = node(groups, "button", t(label)); chip.type = "button"; chip.dataset.grouping = id; chip.classList.toggle("is-active", this.grouping === id);
-      chip.addEventListener("click", () => { if (this.grouping !== id) { this.grouping = id; void this.read(); } });
-    }
-    const own = node(controls, "label", undefined, "orbit-notify-bulletin-own"), box = node(own, "input"); box.type = "checkbox"; box.checked = this.own;
-    node(own, "span", t("Include my own"));
-    box.addEventListener("change", () => { this.own = box.checked; void this.read(); });
-    this.sinceEl = node(bar, "div", undefined, "orbit-notify-bulletin-meta");
+    if (!shown) { this.drop(group); return false; }
+    this.ensureGroup(group);
+    this.drawRow(group.ui.body, shown);
+    group.shown++; this.drawnRows++;
+    return true;
   }
-  act(control, task) {
-    control.disabled = true;
-    void task().catch(error => new Notice(t(error?.message || "Team activity is unavailable."))).finally(() => { if (control.isConnected) control.disabled = false; });
+  drop(group) {
+    group.count--;
+    if (!group.ui) return;
+    group.ui.setCount(group.count);
+    if (group.count <= 0 && !group.shown && !group.skipped.length) { group.ui.el.remove(); group.ui = null; }
   }
-  groupHeader(item) {
-    const head = node(this.list, "div", undefined, "orbit-notify-bulletin-group"); head.setAttribute("role", "heading"); head.setAttribute("aria-level", "3");
-    const roster = this.data.roster;
-    if (this.grouping === "member") {
-      const api = this.plugin.provider();
-      if (item.login && typeof api?.renderPerson === "function") { try { api.renderPerson(head, item.login, { members: roster }); } catch { /* A name below. */ } }
-      node(head, "span", item.login ? displayName(item.login, roster) : t("Someone"), "orbit-notify-bulletin-group-name");
-    } else {
-      glyph(head, item.kind === "page" ? "folder" : item.kind === "release" ? "package" : "list-checks", "");
-      node(head, "span", item.kind === "page" ? topFolder(item.path) || t("Vault root") : t(item.kind === "release" ? "Releases" : "Tasks and decisions"), "orbit-notify-bulletin-group-name");
+  // The group's header, once its first row is reached: its title, an icon for members and folders, and its count.
+  ensureGroup(group) {
+    if (group.ui) return group.ui;
+    const key = group.key, sample = group.rows[0], roster = this.data.roster, api = this.plugin.provider();
+    let title = "", icon;
+    if (key.startsWith("day:")) title = this.dayTitle(sample.at);
+    else if (key.startsWith("member:")) { title = sample.login ? displayName(sample.login, roster) : t("Someone"); icon = this.avatar(sample.login, api, roster); }
+    else if (sample.area === feed.RECORDS) { title = t("Tasks and decisions"); icon = "list-checks"; }
+    else if (sample.area === feed.RELEASES) { title = t("Releases"); icon = "package"; }
+    else { title = sample.area || t("Vault root"); icon = "folder"; }
+    group.ui = kit.group(this.list, { key, title, icon, count: group.count, open: !this.folded(key), onToggle: open => this.toggled(group, open) });
+    return group.ui;
+  }
+  toggled(group, open) {
+    const folds = { ...this.state().folds };
+    if (open) delete folds[group.key]; else folds[group.key] = false;
+    this.plugin.saveBulletin({ folds });
+    if (open) void this.unfold(group);
+    this.labels();
+  }
+  // A folded group that the cursor passed draws its rows when it opens, a page at a time.
+  async unfold(group) {
+    const drawing = this.drawing, rows = group.skipped.splice(0, PAGE);
+    if (!rows.length) return;
+    await this.plugin.checkBulletinRows(this.plugin.bulletinPending(rows, this.checks), this.checks);
+    if (drawing !== this.drawing || !group.ui) return;
+    group.ui.body.querySelector(":scope > .orbit-notify-feed-more")?.remove();
+    for (const row of rows) {
+      const shown = this.plugin.settleBulletinRow(row, this.checks, this.state().hidden);
+      for (const item of shown?.split ? shown.members : shown ? [shown] : []) { this.drawRow(group.ui.body, item); group.shown++; }
+      if (shown?.split) { group.count += shown.members.length - 1; group.ui.setCount(group.count); }
+      if (!shown) this.drop(group);
+    }
+    if (group.skipped.length) {
+      const more = kit.button(group.ui.body, { label: t("Show {count} older", { count: group.skipped.length }), variant: "quiet", size: "small", onClick: () => { void this.unfold(group); } });
+      more.classList.add("orbit-notify-feed-more");
+    }
+    this.times();
+  }
+  foldAll() {
+    const groups = this.groups || [], fold = !groups.every(group => this.folded(group.key)), folds = { ...this.state().folds };
+    for (const group of groups) { if (fold) folds[group.key] = false; else delete folds[group.key]; }
+    this.plugin.saveBulletin({ folds });
+    for (const group of groups) { group.ui?.setOpen(!fold); if (!fold) void this.unfold(group); }
+    this.labels();
+  }
+  // After the last row: the empty state when nothing is shown, or the note that older commits were not read.
+  finish() {
+    this.body.querySelector(":scope > .orbit-notify-bulletin-end")?.remove();
+    const anything = this.groups.some(group => group.ui);
+    if (!anything) {
+      const state = this.state(), filtered = state.members.length || state.own || this.typesChanged(state) || this.query;
+      const wider = this.range === "visit" || this.range === "today" ? "week" : this.range === "week" ? "month" : "";
+      const box = kit.el(this.body, "div", "orbit-notify-bulletin-end");
+      if (filtered) kit.empty(box, { icon: "search-x", text: t("Nothing here matches these filters."), action: { label: t("Clear filters"), size: "small", onClick: () => this.clear() } });
+      else kit.empty(box, { icon: "coffee", text: t(this.range === "visit" ? "Nothing new since your last visit." : "Nothing new in this range."),
+        action: wider ? { label: t(wider === "week" ? "Show the last 7 days" : "Show the last 30 days"), size: "small", onClick: () => { this.range = wider; void this.read(); } } : undefined });
+    } else if (this.data?.more) kit.el(kit.el(this.body, "div", "orbit-notify-bulletin-end"), "p", "orbit-notify-bulletin-note", t("And older changes: only the newest {count} commits were read.", { count: MAX_COMMITS }));
+    this.times();
+  }
+  clear() { this.query = ""; this.search.set(""); this.setState({ members: [], own: false, hidden: [...feed.HIDDEN_TYPES] }); }
+
+  // ---- Rows ---------------------------------------------------------------------------------------------------------
+  dayTitle(at) {
+    const key = feed.dayKey(at), today = new Date();
+    if (key === feed.dayKey(today.getTime())) return t("Today");
+    if (key === feed.dayKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1).getTime())) return t("Yesterday");
+    try { return new Intl.DateTimeFormat(language(), { month: language() === "en" ? "short" : "long", day: "numeric", weekday: "short", ...(new Date(at).getFullYear() !== today.getFullYear() ? { year: "numeric" } : {}) }).format(new Date(at)); }
+    catch { return key; }
+  }
+  // A member's 20 px avatar (Identity's person chip in the kit's avatar stack), or the icon name "user" without Identity.
+  avatar(login, api = this.plugin.provider(), roster = this.data?.roster || []) {
+    const holder = this.contentEl.ownerDocument.createElement("span");
+    if (typeof api?.renderPerson === "function") return kit.avatarStack(holder, [login || ""], { renderPerson: (parent, who) => { try { api.renderPerson(parent, who, { members: roster }); } catch { /* No avatar. */ } } });
+    return "user";
+  }
+  // What a row says: { verb (template with {item}), values, item, stats, detail, folder, open, changes }.
+  describe(row) {
+    const repeated = this.repeated || new Set(), title = path => feed.pageTitle(path, repeated), page = row.path || "";
+    const name = login => (login ? displayName(login, this.data?.roster || []) : t("Someone"));
+    const record = value => plainTitle(value || "", 120) || t("Untitled");
+    const out = { verb: VERBS[row.type] || "", values: {}, item: "", stats: "", detail: "", folder: feed.parentOf(page), open: true, changes: false };
+    switch (row.type) {
+      case "created":
+        out.item = title(page); if (row.sentence) out.detail = t("“{title}”", { title: row.sentence });
+        break;
+      case "edited":
+        out.item = title(page); out.changes = true;
+        out.stats = [[row.added ? `+${row.added}` : "", row.removed ? `−${row.removed}` : ""].filter(Boolean).join(" "), row.count > 1 ? t("{count} times", { count: row.count }) : ""].filter(Boolean).join(" · ");
+        if (row.sentence) out.detail = t("Added “{text}”", { text: row.sentence }); else if (row.removedSentence) out.detail = t("Removed “{text}”", { text: row.removedSentence });
+        break;
+      case "moved": {
+        const from = row.from || "", same = feed.parentOf(from) === feed.parentOf(page);
+        out.verb = same ? VERBS.renamed : VERBS.moved; out.item = title(page);
+        if (from) out.detail = t(same ? "Was “{name}”" : "From {path}", { name: feed.basename(from), path: from.replace(/\.md$/i, "") });
+        break;
+      }
+      case "deleted":
+        if (row.members) { out.verb = VERBS.deletedMany; out.values.count = row.members.length; out.folder = row.folder || ""; out.open = "toggle"; }
+        else { out.item = title(page); out.open = false; }
+        break;
+      case "files":
+        out.verb = row.action === "created" ? VERBS.filesCreated : VERBS.filesEdited; out.values.count = row.members.length;
+        out.item = feed.tail(row.folder.split("/").at(-1), 24); out.folder = feed.parentOf(row.folder); out.open = "toggle";
+        break;
+      case "attachment":
+        if (row.members?.length > 1) { out.verb = VERBS.attachments; out.values.count = row.members.length; out.item = feed.tail(row.folder.split("/").at(-1) || t("Vault root"), 24); out.folder = feed.parentOf(row.folder); out.open = "toggle"; }
+        else { const file = row.members?.[0] || row; out.item = file.path.split("/").at(-1); out.folder = feed.parentOf(file.path); }
+        break;
+      case "thread": case "reply": case "resolved":
+        out.item = row.topic?.kind === "document" ? title(page) : record(row.topic?.title); out.folder = row.topic?.kind === "document" ? feed.parentOf(page) : "";
+        if (row.type !== "resolved") out.detail = plainText(row.text || "", 160);
+        if (row.type === "reply" && row.count > 1) out.stats = t("{count} replies", { count: row.count });
+        break;
+      case "decision": case "closed":
+        out.item = record(row.title); out.folder = "";
+        if (row.type === "closed" && (row.outcome?.label || row.outcome?.id)) out.detail = t("Outcome: {option}", { option: this.outcome(row.outcome) });
+        break;
+      case "vote":
+        out.item = record(row.title); out.folder = ""; out.values.option = (row.options || []).map(option => this.outcome(option)).join("、");
+        break;
+      case "task": case "assigned": case "completed":
+        out.item = record(row.title); out.folder = "";
+        if (row.type === "assigned") out.values.name = name(row.assignee);
+        if (row.type === "task" && row.assignee && row.assignee !== row.login) out.detail = t("Assignee: {name}", { name: name(row.assignee) });
+        break;
+      case "review": case "approved": case "changes":
+        out.item = title(page);
+        break;
+      case "release":
+        out.item = record(row.title); out.folder = ""; out.detail = plainTitle(row.summary || "", 160);
+        break;
+      default: break;
+    }
+    return out;
+  }
+  outcome(option) {
+    if (option?.label) return plainTitle(option.label, 40);
+    return { yes: t("Yes"), no: t("No"), other: t("Other") }[option?.id] || plainTitle(option?.id || "", 40);
+  }
+  // One row on the grid: avatar, kind icon, the sentence (actor, verb, item, stats), folder and time; the actions take the
+  // time's place on hover or focus; the second line says what changed. Aggregate rows unfold to their files.
+  drawRow(parent, row, { sub = false } = {}) {
+    const said = this.describe(row), roster = this.data?.roster || [], api = this.plugin.provider();
+    const opens = said.open === true ? event => this.activate(row, event) : said.open === "toggle" ? () => this.toggle(row, node) : null;
+    const node = kit.row(parent, opens ? { onOpen: opens } : {});
+    node.classList.add("orbit-notify-feed-row"); if (sub) node.classList.add("is-sub");
+    // Stable hooks for agents, tests and the members' guide: the kind of activity (a type of team-feed.js, or "files"),
+    // the page's vault path on a row that stands for a page, the record's ID, the actor and the time.
+    Object.assign(node.dataset, { kind: row.type, at: String(row.at), login: row.login || "", key: row.key || "" });
+    if (row.path && row.type !== "release") node.dataset.path = row.path;
+    if (row.id) node.dataset.id = row.id;
+    if (said.open === "toggle") node.setAttribute("aria-expanded", String(this.expanded.has(row.key)));
+    const who = kit.cell(node, "mod-icon orbit-notify-feed-avatar"), face = sub ? null : this.avatar(row.login, api, roster);
+    if (face && typeof face !== "string") who.appendChild(face);
+    const kind = kit.cell(node, "mod-icon orbit-notify-feed-kind");
+    kind.dataset.tone = TONES[row.type] || ""; kind.setAttribute("aria-hidden", "true");
+    try { setIcon(kind, sub ? (/\.md$/i.test(row.path || "") ? "file-text" : "file") : ICONS[row.type] || "dot"); } catch { /* Decoration. */ }
+    const sentence = kit.cell(node, "mod-title orbit-notify-feed-title");
+    if (sub) kit.el(sentence, "span", "orbit-notify-feed-item", feed.pageTitle(row.path, this.repeated));
+    else {
+      kit.el(sentence, "span", "orbit-notify-feed-actor", row.login ? displayName(row.login, roster) : t("Someone"));
+      const text = t(said.verb, { ...said.values, item: "\u0000" }), [before, after = ""] = text.split("\u0000");
+      if (before.trim()) kit.el(sentence, "span", "orbit-notify-feed-verb", before.trim());
+      // A long item keeps three characters when the line is narrow; a short one takes only its own width.
+      if (said.item) kit.el(sentence, "span", `orbit-notify-feed-item${[...said.item].length > 3 ? " is-long" : ""}`, said.item);
+      if (after.trim()) kit.el(sentence, "span", "orbit-notify-feed-verb", after.trim());
+      if (row.type !== "files" && row.type !== "attachment" && row.path && this.agentPage(row.path)) {
+        const mark = kit.el(sentence, "span", "orbit-notify-feed-agent"); mark.setAttribute("aria-label", t("Written by an agent"));
+        try { setIcon(mark, "bot"); } catch { mark.textContent = "Agent"; }
+      }
+      if (said.stats) kit.el(sentence, "span", "orbit-notify-feed-stats", said.stats);
+      if (said.open === "toggle") { const chevron = kit.el(sentence, "span", "orbit-notify-feed-toggle"); chevron.setAttribute("aria-hidden", "true"); try { setIcon(chevron, "chevron-right"); } catch { /* Decoration. */ } }
+    }
+    const folder = kit.cell(node, "mod-meta orbit-notify-feed-folder", feed.folderLabel(said.folder, this.folderUnits || 22));
+    if (said.folder) { folder.title = said.folder; folder.dataset.folder = said.folder; }
+    const time = kit.cell(node, "mod-num orbit-notify-feed-time", kit.relativeTime(row.at));
+    time.dataset.at = String(row.at); time.title = new Date(row.at).toLocaleString(language());
+    const actions = [];
+    if (said.changes) actions.push(["git-compare", "View changes", "changes", (event, button) => this.act(() => this.plugin.openBulletinChanges(row, this.data?.since), button)]);
+    if (said.open === true) actions.push(["arrow-up-right", "Open", "open", (event, button) => this.activate(row, event, button)]);
+    if (actions.length) {
+      const bar = kit.cell(node, "mod-actions orbit-notify-feed-actions");
+      for (const [icon, label, action, run] of actions) {
+        const button = kit.iconButton(bar, { icon, label: t(label), size: "small", onClick: event => { event.stopPropagation(); run(event, button); } });
+        button.dataset.action = action;
+      }
+    }
+    if (said.detail) kit.cell(node, "mod-detail orbit-notify-feed-detail", said.detail);
+    if (said.open === "toggle" && this.expanded.has(row.key)) this.subRows(node, row);
+    return node;
+  }
+  agentPage(path) {
+    try { const file = this.app.vault.getAbstractFileByPath(path); return Boolean(file && this.app.metadataCache.getFileCache(file)?.frontmatter?.origin === "agent"); } catch { return false; }
+  }
+  // An aggregate row unfolds to its files, one sub-row each, right below it.
+  toggle(row, node) {
+    const open = !this.expanded.has(row.key);
+    if (open) this.expanded.add(row.key); else this.expanded.delete(row.key);
+    node.setAttribute("aria-expanded", String(open));
+    if (open) this.subRows(node, row); else if (node.nextElementSibling?.classList.contains("orbit-notify-feed-sub")) node.nextElementSibling.remove();
+  }
+  subRows(node, row) {
+    if (node.nextElementSibling?.classList.contains("orbit-notify-feed-sub")) return;
+    const box = node.ownerDocument.createElement("div");
+    box.className = "orbit-notify-feed-sub"; box.setAttribute("role", "list");
+    node.after(box);
+    for (const member of row.members || []) {
+      const sub = this.drawRow(box, { ...member, key: `${row.key}\u0000${member.path}`, type: member.type === "deleted" ? "deleted" : member.type }, { sub: true });
+      if (member.type === "deleted") sub.classList.remove("is-action");
+    }
+    this.times();
+  }
+  // Relative times in place (when the tab comes to the front and after each page; no timer).
+  times() {
+    for (const element of this.body?.querySelectorAll(".orbit-notify-feed-time[data-at]") || []) {
+      const text = kit.relativeTime(Number(element.dataset.at));
+      if (element.textContent !== text) element.textContent = text;
     }
   }
-  row(item) {
-    const row = node(this.list, "div", undefined, `orbit-notify-bulletin-row is-${item.kind === "page" ? item.action : item.kind}`); row.setAttribute("role", "listitem");
-    glyph(row, ICONS[item.kind === "page" ? item.action : item.kind] || "dot", "orbit-notify-bulletin-icon");
-    const main = node(row, "div", undefined, "orbit-notify-bulletin-main"), top = node(main, "div", undefined, "orbit-notify-bulletin-title");
-    const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-bulletin-meta");
-    const who = item.login ? displayName(item.login, this.data.roster) : "";
-    if (this.grouping === "folder" && who) node(meta, "span", who, "orbit-notify-bulletin-who");
-    const open = event => this.act(row, () => this.plugin.openBulletinItem(item, event));
-    if (item.kind === "page") {
-      const title = node(top, item.action === "deleted" ? "span" : "button", basename(item.path), "orbit-notify-bulletin-page"); title.title = item.path;
-      if (item.action !== "deleted") { title.type = "button"; title.addEventListener("click", open); title.addEventListener("auxclick", event => { if (event.button === 1) open(event); }); }
-      if (item.agent) { const chip = node(top, "span", t("Written by an agent"), "orbit-ui-chip"); chip.dataset.tone = "accent"; }
-      node(meta, "span", item.action === "created" ? t("Created the page") : item.action === "deleted" ? t("Deleted the page") : t("Edited {count} times", { count: item.count }));
-      if (this.grouping === "member" && item.path.includes("/")) node(meta, "span", item.path.slice(0, item.path.lastIndexOf("/")), "orbit-notify-bulletin-folder");
-    } else {
-      const title = node(top, "button", plainTitle(item.title || "", 120) || t("Untitled"), "orbit-notify-bulletin-page"); title.type = "button"; title.addEventListener("click", open);
-      node(meta, "span", t(item.kind === "task" ? "Completed the task" : item.kind === "decision" ? (item.outcome ? "Closed the decision: {outcome}" : "Closed the decision") : "Released an update",
-        { outcome: item.outcome || "" }));
+  activate(row, event, button = null) { this.act(() => this.plugin.openBulletinItem(row, event), button); }
+
+  // ---- Popovers and filter chips -------------------------------------------------------------------------------------
+  rangeMenu(anchor = this.rangeButton) {
+    kit.popover(anchor, (panel, close) => {
+      const section = kit.popSection(panel);
+      for (const [id, label] of RANGES) {
+        const hint = id === "visit" && this.data?.since && this.range === "visit" ? kit.relativeTime(this.data.since) : "";
+        kit.popRow(section, { label: t(label), hint, checked: this.range === id, onClick: () => { close(); if (this.range !== id) { this.range = id; void this.read(); } } }).dataset.range = id;
+      }
+    }, { placement: "bottom-start", width: 240 });
+  }
+  // How many rows each member or kind would show with the other filters as they are (rows as aggregated, before their
+  // body checks), for the popovers' hints.
+  counts(field) {
+    const state = this.state(), data = this.data, counts = new Map();
+    if (!data) return counts;
+    const filters = { actor: data.actor, own: state.own, members: field === "login" ? [] : state.members, hidden: field === "type" ? [] : state.hidden, query: this.query, text: event => this.searchText(event) };
+    for (const row of feed.aggregate(data.events.filter(event => feed.passes(event, filters)))) {
+      const key = field === "type" ? (row.type === "files" ? row.action : row.type) : row.login;
+      if (key) counts.set(key, (counts.get(key) || 0) + 1);
     }
-    const time = node(meta, "span", relativeTime(item.at), "orbit-notify-time"); time.title = new Date(item.at).toLocaleString(language());
-    if (item.kind === "page" && item.action !== "deleted") textButton(node(main, "div", undefined, "orbit-notify-bulletin-actions"), "View changes", () => this.act(row, () => this.plugin.openBulletinChanges(item, this.data.since)), "mod-quiet").dataset.action = "changes";
+    return counts;
+  }
+  // Members: everyone in the roster and everyone in what was read, but not the reader (own activity is the switch).
+  memberLogins() {
+    const actor = this.data?.actor || "", counts = this.counts("login");
+    const logins = new Set([...memberList(this.plugin.provider()).map(member => member.id).filter(validLogin), ...(this.data?.events || []).map(event => event.login).filter(Boolean)]);
+    logins.delete(actor);
+    const roster = this.data?.roster || [];
+    return [...logins].sort((a, b) => (counts.get(b) || 0) - (counts.get(a) || 0) || displayName(a, roster).localeCompare(displayName(b, roster))).map(login => ({ login, count: counts.get(login) || 0 }));
+  }
+  memberMenu(anchor = this.memberButton) {
+    kit.popover(anchor, panel => {
+      const roster = this.data?.roster || [], rows = [];
+      const sync = () => { const chosen = this.state().members; everyone.setAttribute("aria-pressed", String(!chosen.length)); for (const row of rows) row.setAttribute("aria-pressed", String(chosen.includes(row.dataset.value))); };
+      const top = kit.popSection(panel);
+      const everyone = kit.popRow(top, { label: t("All members"), checked: !this.state().members.length, onClick: () => { this.setState({ members: [] }); sync(); } });
+      everyone.dataset.value = "";
+      const people = kit.popSection(panel, t("Members"));
+      for (const { login, count } of this.memberLogins()) {
+        const row = kit.popRow(people, { label: displayName(login, roster), icon: this.avatar(login, undefined, roster), hint: count ? String(count) : "", checked: this.state().members.includes(login),
+          onClick: () => { const chosen = new Set(this.state().members); if (chosen.has(login)) chosen.delete(login); else chosen.add(login); this.setState({ members: [...chosen] }); sync(); } });
+        row.dataset.value = login; rows.push(row);
+      }
+      const own = kit.popSection(panel), mine = kit.popRow(own, { label: t("Include my own") });
+      kit.switchControl(mine.control, { value: this.state().own, label: t("Include my own"), onChange: value => this.setState({ own: value }) });
+      mine.dataset.value = "own";
+    }, { placement: "bottom-end", width: 260 });
+  }
+  typeMenu(anchor = this.typeButton) {
+    kit.popover(anchor, panel => {
+      const counts = this.counts("type"), rows = [];
+      const sync = () => { const hidden = this.state().hidden; for (const row of rows) row.setAttribute("aria-pressed", String(!hidden.includes(row.dataset.value))); };
+      kit.popRow(kit.popSection(panel), { label: t("Default types"), icon: "rotate-ccw", onClick: () => { this.setState({ hidden: [...feed.HIDDEN_TYPES] }); sync(); } }).dataset.value = "default";
+      for (const [section, heading] of SECTIONS) {
+        const block = kit.popSection(panel, t(heading));
+        for (const [id, , icon, label] of feed.TYPES.filter(type => type[1] === section)) {
+          const row = kit.popRow(block, { label: t(label), icon, hint: counts.get(id) ? String(counts.get(id)) : "", checked: !this.state().hidden.includes(id),
+            onClick: () => { const hidden = new Set(this.state().hidden); if (hidden.has(id)) hidden.delete(id); else hidden.add(id); this.setState({ hidden: [...hidden] }); sync(); } });
+          row.dataset.value = id; rows.push(row);
+        }
+      }
+    }, { placement: "bottom-end", width: 260 });
+  }
+  groupMenu(anchor = this.groupButton) {
+    kit.popover(anchor, (panel, close) => {
+      const section = kit.popSection(panel, t("Group by"));
+      for (const [id, label, icon] of GROUPINGS) kit.popRow(section, { label: t(label), icon, checked: this.state().grouping === id, onClick: () => { close(); this.setState({ grouping: id }); } }).dataset.value = id;
+    }, { placement: "bottom-end", width: 220 });
+  }
+  // Row 2: one chip per active filter, then Clear; the kit hides the row while it is empty.
+  chips() {
+    if (!this.sub) return;
+    const { start } = this.sub, state = this.state(), roster = this.data?.roster || [];
+    start.replaceChildren();
+    const few = (names, more) => (names.length > 2 ? `${names.slice(0, 2).join("、")} +${names.length - 2}` : names.join("、")) || more;
+    if (state.members.length || state.own) {
+      const names = few(state.members.map(login => displayName(login, roster)), t("All members"));
+      kit.filterChip(start, { icon: "users", field: t("Members"), value: state.own ? t("{names}, with yours", { names }) : names, onOpen: anchor => this.memberMenu(anchor), onRemove: () => this.setState({ members: [], own: false }) }).dataset.filter = "members";
+    }
+    if (this.typesChanged(state)) {
+      const shown = feed.TYPES.filter(([id]) => !state.hidden.includes(id)).map(([, , , label]) => t(label));
+      kit.filterChip(start, { icon: "list-filter", field: t("Type"), value: shown.length ? few(shown, "") : t("None"), onOpen: anchor => this.typeMenu(anchor), onRemove: () => this.setState({ hidden: [...feed.HIDDEN_TYPES] }) }).dataset.filter = "types";
+    }
+    if (this.query) kit.filterChip(start, { icon: "search", field: t("Search"), value: this.query, onOpen: () => this.search.input.focus(), onRemove: () => { this.search.set(""); this.query = ""; this.render(); } }).dataset.filter = "search";
+    if (start.childElementCount) kit.button(start, { label: t("Clear"), variant: "quiet", size: "small", onClick: () => this.clear() }).dataset.action = "clear";
   }
 }
 
 // The board as plugin methods (mixed into the plugin like the other parts).
 class Bulletin {
-  // The board for a range: { head, since, items, more, roster }. One Git read; Identity's records at display time.
-  async bulletinData(range, { own = false } = {}) {
+  // The board's device state: grouping, chosen members, hidden types, own activity and folded groups.
+  bulletinState() { return this.device?.bulletin || bulletinState(null); }
+  saveBulletin(patch) {
+    const next = bulletinState({ ...this.bulletinState(), ...patch });
+    this.saveDevice({ bulletin: next }, { quiet: true });
+  }
+  // What the board shows for a range: { head, since, more, actor, roster, events }. Git and Identity's records are read
+  // now; text is not (bodies are checked when rows are drawn).
+  async bulletinData(range) {
     const api = this.provider(), actor = api?.getActor?.();
     if (!actor || !this.sameIdentity(actor, api)) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
     await this.ensureAccount(actor, api);
     const git = await this.gitReader(), head = await git.head(), store = this.store(actor), now = Date.now();
     if (!head) throw new Error("Team activity needs a vault that is a Git repository with commits.");
-    let base = null, since = range === "today" ? new Date(new Date().setHours(0, 0, 0, 0)).getTime() : now - 7 * DAY;
+    let base = null, since = range === "today" ? new Date(new Date().setHours(0, 0, 0, 0)).getTime() : now - (range === "month" ? 30 : 7) * DAY;
     if (range === "visit") {
       const visit = store.get("visit:head"), at = store.get("visit:at");
       // A visit commit unknown here (a fresh clone, rewritten history) falls back to the last 7 days.
@@ -214,55 +581,115 @@ class Bulletin {
     }
     const span = this.logger?.span?.("notify.bulletin");
     const { commits, more } = base === head ? { commits: [], more: false } : await git.markdownLog({ base, head, since: base ? 0 : since, max: MAX_COMMITS });
-    span?.end?.({ commits: commits.length });
-    const allowed = path => safePath(path) && !protectedPath(path) && !archivedPath(path, this.app) && !inStore(path) && !isPersonalTaskPath(path)
-      && (!this.app.vault.getAbstractFileByPath(path) || this.allowed(path, api));
-    const pages = pageRows(commits, { actor, own, allowed }).map(row => {
-      const file = this.app.vault.getAbstractFileByPath(row.path);
-      return { ...row, agent: Boolean(file && this.app.metadataCache.getFileCache(file)?.frontmatter?.origin === "agent") };
-    });
-    const from = since, mine = login => !own && login === actor;
-    return { head, since: from, more, roster: memberList(api), items: [...pages, ...this.recordItems(api, from, mine), ...(await this.releaseItems(from, mine))] };
-  }
-  // Tasks completed and decisions closed since `from`, from Identity's records as they are now (the decision's computed
-  // state, as the reminders use it). A task's completion is its latest event that set status done, or, for a task in a
-  // member file, the time and member of its last update.
-  recordItems(api, from, mine) {
-    const items = [], list = kind => { try { return api.list(kind) || []; } catch { return []; } };
-    const latest = (record, test) => { let found = null; for (const event of record.history || []) if (test(event.patch || {}) && (!found || String(event.at) > String(found.at))) found = event; return found; };
-    for (const task of list("task")) {
-      if (task.values?.status !== "done") continue;
-      const event = latest(task, patch => patch.status === "done"), at = Date.parse(event?.at || task.values.updatedAt || ""), login = event ? event.by || event.actor : task.values.updatedBy;
-      if (Number.isFinite(at) && at >= from && !mine(login)) items.push({ kind: "task", id: task.id, title: task.values.title, login: login || "", at });
+    // Attachments: every file added in the same range (a time range starts at the newest commit before it).
+    let files = [];
+    if (base !== head) {
+      try { const from = base || await git.commitBefore(head, since); if (from !== head) files = await git.changes(from, head); }
+      catch (error) { this.logger?.warn?.("notify.bulletin-files", { error: error?.name || "Error" }); files = []; }
     }
-    const ballots = list("ballot"), team = (() => { try { return api.team?.() || null; } catch { return null; } })(), now = Date.now();
-    for (const decision of list("decision")) {
-      let state = null;
-      try { state = decisionState(decision, ballots.filter(ballot => ballot.values?.decisionId === decision.id || ballot.id.startsWith(`${decision.id}--`)), { team, now }); } catch { state = null; }
-      if (!state || !["closed", "ended"].includes(state.phase)) continue;
-      const event = state.phase === "closed" ? latest(decision, patch => patch.status === "closed") : null;
-      const at = state.phase === "closed" ? Date.parse(event?.at || "") : Date.parse(state.deadline || ""), login = event ? event.by || event.actor : decision.values?.owner;
-      const outcome = decision.values?.outcome || state.outcome || "", label = decision.values?.options?.find?.(option => option?.id === outcome)?.label || (["yes", "no", "other"].includes(outcome) ? t(outcome[0].toUpperCase() + outcome.slice(1)) : outcome);
-      if (Number.isFinite(at) && at >= from && at <= now && !mine(login)) items.push({ kind: "decision", id: decision.id, title: decision.values?.title, outcome: typeof label === "string" ? label : "", login: login || "", at });
+    const vault = this.app.vault, lifecycle = documentLifecycle(this.app), inRange = new Set(commits.map(commit => commit.sha));
+    const exists = path => Boolean(vault.getAbstractFileByPath(path));
+    const resolve = path => { try { const found = api.moves?.resolve?.(path); return typeof found === "string" && found ? found : null; } catch { return null; } };
+    const fate = path => { try { return lifecycle?.status?.(path) || {}; } catch { return {}; } };
+    // A page that arrived at `path` by a move inside the range from another place than the row's own first name.
+    const arrived = (path, start) => {
+      try { const last = api.moves?.history?.(path)?.at(-1); return Boolean(last && last.from !== start && (last.sha ? inRange.has(last.sha) : last.at >= since)); }
+      catch { return false; }
+    };
+    const plain = path => typeof path === "string" && safePath(path, "") && !hiddenPath(path) && !protectedPath(path) && !archivedPath(path, this.app) && !inStore(path) && !isPersonalTaskPath(path);
+    // Pages Orbit keeps by itself (a member's task and board pages) are no one's activity.
+    const kept = path => { try { const file = vault.getAbstractFileByPath(path); return ["personal-tasks", "personal-board"].includes(file && this.app.metadataCache.getFileCache(file)?.frontmatter?.orbit_kind); } catch { return false; } };
+    // Pages in Orbit's scope (a page that is gone is only checked by its path); attachments by their path alone, since the
+    // scope's excluded folders (Attachments/ among them in TeamHub) are about indexing notes, not about seeing a file arrive.
+    const shown = (path, gone = false) => plain(path) && (gone || (this.allowed(path, api) && !kept(path)));
+    const pages = feed.placeRows(feed.pageRows(commits), { exists, resolve, fate, arrived, shown });
+    const attachments = feed.attachmentRows(files, { exists, resolve, shown: plain, since: base ? 0 : since });
+    const records = this.bulletinRecords(api, { since, until: now, exists, resolve, shown });
+    const releases = (await this.releases().catch(() => [])).map(record => ({ type: "release", login: record.by, at: Date.parse(record.at), path: record.path, title: record.title, summary: record.summary }))
+      .filter(item => Number.isFinite(item.at) && item.at >= since && item.at <= now);
+    const events = [...pages, ...attachments, ...records, ...releases];
+    span?.end?.({ range, commits: commits.length, files: files.length, events: events.length });
+    return { head, since, more, actor, roster: memberList(api), events };
+  }
+  // Events from Identity's records as they are now (team-feed.js recordEvents), with the titles of comment topics.
+  bulletinRecords(api, { since, until, exists, resolve, shown }) {
+    const list = kind => { try { return api.list(kind) || []; } catch { return []; } };
+    const comments = list("comment"), decisions = list("decision"), ballots = list("ballot"), tasks = list("task");
+    const team = (() => { try { return api.team?.() || null; } catch { return null; } })(), byDecision = new Map();
+    for (const ballot of ballots) { const id = ballot.values?.decisionId || String(ballot.id).split("--")[0]; if (!byDecision.has(id)) byDecision.set(id, []); byDecision.get(id).push(ballot); }
+    const roots = new Map(comments.map(record => [record.id, record]));
+    // Where a document thread's page is now: Orbit Comments' location, else the thread's anchor followed through moves.
+    const topicPath = id => {
+      let path = "";
+      try { const location = api.comments?.location?.(id); if (location?.status === "deleted") return ""; path = location?.path || ""; } catch { path = ""; }
+      if (!path) path = roots.get(id)?.values?.anchor?.path || "";
+      if (path && !exists(path)) path = resolve(path) || "";
+      return path && exists(path) && shown(path) ? path : "";
+    };
+    const reviewPath = values => {
+      const target = reviewPagePath(values);
+      if (!target) return "";
+      const path = /\.md$/i.test(target) ? target : `${target}.md`, found = exists(path) ? path : resolve(path);
+      return found && exists(found) && shown(found) ? found : "";
+    };
+    const review = path => { try { return api.reviews?.get?.(path) || null; } catch { return null; } };
+    const ended = decision => {
+      try { const state = decisionState(decision, byDecision.get(decision.id) || [], { team, now: until }); return state?.phase === "ended" ? Date.parse(state.deadline || "") || 0 : 0; }
+      catch { return 0; }
+    };
+    const events = feed.recordEvents({ comments, decisions, ballots, tasks }, { since, until, topicPath, reviewPath, review, ended });
+    for (const event of events) {
+      if (!event.topic || event.topic.kind === "document") continue;
+      try { event.topic.title = api.get(event.topic.kind, event.topic.id)?.values?.title || ""; } catch { event.topic.title = ""; }
     }
-    return items;
+    return events;
   }
-  async releaseItems(from, mine) {
-    let records = [];
-    try { records = await this.releases(); } catch { records = []; }
-    return records.map(record => ({ kind: "release", path: record.path, title: record.title, login: record.by, at: Date.parse(record.at) }))
-      .filter(item => Number.isFinite(item.at) && item.at >= from && !mine(item.login));
+  // The body checks that the rows (and the files of bulk rows of edits) still need.
+  bulletinPending(rows, checks) {
+    const pending = new Map();
+    const add = row => { const key = editKey(row); if (key && !checks.has(key)) pending.set(key, row); };
+    for (const row of rows) { if (row.type === "files") { if (row.action === "edited") row.members.forEach(add); } else add(row); }
+    return [...pending.values()];
   }
-  // Whether each edit row changed the page's body between the row's first parent and its last commit (sets `body`). One
-  // cat-file batch for all of them; a version Git cannot supply counts as changed.
-  async bodyChanged(rows) {
-    const specs = rows.flatMap(row => [`${row.base}:${row.start}`, `${row.last}:${row.path}`]);
+  // Reads the rows' page versions in one cat-file batch: an edit compares its first parent's version with its newest (a
+  // version Git cannot supply counts as changed), a new page reads its first sentence. Only counts and one sentence stay,
+  // in the open view's memory.
+  async checkBulletinRows(rows, checks) {
+    if (!rows.length) return;
+    const specs = new Set();
+    for (const row of rows) { if (row.type === "edited") specs.add(`${row.base}:${row.start}`); specs.add(`${row.last}:${row.gitPath}`); }
     let blobs = null;
-    try { blobs = await this.readBlobs(specs); } catch { blobs = null; }
+    try { blobs = await this.readBlobs([...specs]); } catch { blobs = null; }
     for (const row of rows) {
-      const a = blobs?.get(`${row.base}:${row.start}`)?.text, b = blobs?.get(`${row.last}:${row.path}`)?.text;
-      row.body = typeof a === "string" && typeof b === "string" ? !sameText(a, b) : true;
+      const after = blobs?.get(`${row.last}:${row.gitPath}`)?.text;
+      if (row.type === "created") { checks.set(editKey(row), typeof after === "string" ? { body: true, ...feed.whatChanged(null, after) } : { body: true }); continue; }
+      const before = blobs?.get(`${row.base}:${row.start}`)?.text;
+      checks.set(editKey(row), typeof before === "string" && typeof after === "string" ? { body: !sameText(before, after), ...feed.whatChanged(before, after) } : { body: true });
     }
+  }
+  // A row as drawn after its checks: null when it shows nothing (an edit of properties or links only, or a move while
+  // moves are hidden); a bulk row of edits with its changed files, `split` when fewer than five are left.
+  settleBulletinRow(row, checks, hidden = feed.HIDDEN_TYPES) {
+    if (row.type === "edited") { const result = feed.settled(row, checks.get(editKey(row))); return result && !hidden.includes(result.type) ? result : null; }
+    if (row.type === "created") { const result = checks.get(editKey(row)); return result?.sentence ? { ...row, sentence: result.sentence } : row; }
+    if (row.type === "files" && row.action === "edited") {
+      const members = row.members.map(member => feed.settled(member, checks.get(editKey(member)))).filter(Boolean);
+      if (!members.length) return null;
+      return members.length < feed.BULK_MIN ? { ...row, members, split: true } : { ...row, members, at: Math.max(...members.map(member => member.at)) };
+    }
+    return row;
+  }
+  // Whether the board would show a row: the device's filters, then rows in feed order, their checks a batch at a time,
+  // until one stays. The start uses it, so the board never opens on a range that shows nothing.
+  async bulletinShows(data) {
+    const state = this.bulletinState(), checks = new Map();
+    const rows = feed.aggregate(data.events.filter(event => feed.passes(event, { actor: data.actor, own: state.own, members: state.members, hidden: state.hidden })));
+    for (let at = 0; at < rows.length; at += 2 * PAGE) {
+      const batch = rows.slice(at, at + 2 * PAGE);
+      await this.checkBulletinRows(this.bulletinPending(batch, checks), checks);
+      if (batch.some(row => this.settleBulletinRow(row, checks, state.hidden))) return true;
+    }
+    return false;
   }
   // The last visit: the HEAD the member saw (or HEAD now) and the time, for every device of the account.
   async markVisit(head = "") {
@@ -272,19 +699,31 @@ class Bulletin {
     if (!at) throw new Error("Team activity needs a vault that is a Git repository with commits.");
     store.setMany({ "visit:head": at, "visit:at": Date.now() });
   }
-  async openBulletinItem(item, event = null) {
-    if (item.kind === "page") {
-      if (!this.app.vault.getAbstractFileByPath(item.path)) throw new Error("This page is no longer available.");
-      return openPlace(this.app, { path: item.path }, { mode: this.openMode(event) });
+  // A row's place, by the suite's reveal functions: the page (where a click opens notes), the comment thread at its
+  // passage or in its task or decision, the decision, the task, a review page at its banner, an attachment, a release.
+  async openBulletinItem(row, event = null) {
+    const api = this.provider(), mode = this.openMode(event), nav = require("../../orbit-collab-core/reminders");
+    const page = path => { if (!path || !this.app.vault.getAbstractFileByPath(path)) throw new Error("This page is no longer available."); return path; };
+    switch (row.type) {
+      case "created": case "edited": case "moved": return openPlace(this.app, { path: page(row.path) }, { mode });
+      case "attachment": { const path = page(row.members?.[0]?.path || row.path); return this.app.workspace.openLinkText(path, "", mode === "tab" ? "tab" : mode === "split" ? "split" : false); }
+      case "thread": case "reply": case "resolved": {
+        const topic = row.topic || {}, details = { commentId: row.id };
+        if (topic.kind === "task") return this.openTask(topic.id, details);
+        if (topic.kind === "decision") return this.openDecision(topic.id, details);
+        return nav.revealThread(this.app, { topicId: topic.id, commentId: row.id, comments: api?.comments, path: row.path }, { newLeaf: mode });
+      }
+      case "decision": case "vote": case "closed": return this.openDecision(row.id);
+      case "task": case "assigned": case "completed": return this.openTask(row.id);
+      case "review": case "approved": case "changes": return nav.revealPage(this.app, page(row.path), { newLeaf: mode });
+      case "release": return this.openRelease(row.path, "notes", event);
+      default: return null;
     }
-    if (item.kind === "task") return this.openTask(item.id);
-    if (item.kind === "decision") return this.openDecision(item.id);
-    return this.openRelease(item.path, "notes", event);
   }
   // The suite's diff view of the page, with the changes since the range's start as its first entry.
-  async openBulletinChanges(item, since) {
-    if (!this.app.vault.getAbstractFileByPath(item.path)) throw new Error("This page is no longer available.");
-    return require("../../orbit-collab-core/changes").openChanges(this.app, item.path, Number.isSafeInteger(since) && since > 0 ? { since } : {});
+  async openBulletinChanges(row, since) {
+    if (!this.app.vault.getAbstractFileByPath(row.path)) throw new Error("This page is no longer available.");
+    return require("../../orbit-collab-core/changes").openChanges(this.app, row.path, Number.isSafeInteger(since) && since > 0 ? { since } : {});
   }
   // Opens the board in the main area (a background open keeps the note in front). A board that is open already is shown
   // and, when the member opens it (focus), read again: it may hold what it read on start, long before (0.1.0).
@@ -305,7 +744,8 @@ class Bulletin {
   }
   // On start (the device's choice, on by default): after Orbit Sync's first finished cycle of this session (without Orbit
   // Sync, after the Git feed's first run), the board opens once as a background tab when the range since the last visit
-  // holds changes by others. Nothing opens when a board is already open.
+  // holds a row it would really show, with this device's filters (0.1.0-dev.6; before, any commit by others opened it,
+  // also one whose rows were all left out). Nothing opens when a board is already open.
   bulletinStart() {
     if (this.device?.bulletinOnStart === false || this.bulletinStarted) return;
     const sync = () => { try { const api = this.syncApi(); return typeof api?.status === "function" ? api.status() : null; } catch { return null; } };
@@ -319,7 +759,7 @@ class Bulletin {
       if (this.bulletinStarted || !this.active || !ready()) return;
       this.bulletinStarted = true; this.bulletinCheck = null;
       if (this.app.workspace.getLeavesOfType(BULLETIN).length) return;
-      try { const data = await this.bulletinData("visit"); if (data.items.length) await this.openBulletin({ focus: false }); }
+      try { const data = await this.bulletinData("visit"); if (this.active && await this.bulletinShows(data)) await this.openBulletin({ focus: false }); }
       catch { this.bulletinStarted = false; /* Identity not ready yet: the next sync or feed run asks again. */ }
     };
     this.bulletinCheck = () => { void go(); };
@@ -331,4 +771,14 @@ class Bulletin {
   }
 }
 
-module.exports = { BulletinView, Bulletin, BULLETIN, pageRows };
+// The board's device state, as read from local storage or a patch: grouping (day, member or folder), chosen members (none:
+// all), hidden types (moves by default), own activity, and folded groups (key → false; the newest FOLDS_MAX kept).
+function bulletinState(value) {
+  const list = (items, test, max) => (Array.isArray(items) ? [...new Set(items.filter(test))].slice(0, max) : null);
+  const folds = value?.folds && typeof value.folds === "object" && !Array.isArray(value.folds)
+    ? Object.fromEntries(Object.entries(value.folds).filter(([key, open]) => typeof key === "string" && key.length <= 300 && open === false).slice(-FOLDS_MAX)) : {};
+  return { grouping: GROUPINGS.some(([id]) => id === value?.grouping) ? value.grouping : "day", members: list(value?.members, validLogin, 50) || [],
+    hidden: list(value?.hidden, id => feed.TYPE_IDS.includes(id), feed.TYPE_IDS.length) || [...feed.HIDDEN_TYPES], own: value?.own === true, folds };
+}
+
+module.exports = { BulletinView, Bulletin, BULLETIN, bulletinState };

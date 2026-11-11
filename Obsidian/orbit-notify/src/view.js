@@ -1,12 +1,15 @@
 "use strict";
-// Orbit Notify: the inbox view (the right sidebar's Activity and To-do tabs).
-const { ItemView, Menu, Component, MarkdownRenderer, Keymap, setIcon } = require("obsidian");
+// Orbit Notify: the inbox view (the right sidebar's Activity and To-do tabs). Its header, buttons and tab switch are the
+// suite's UI kit (orbit-collab-core/ui-kit.js, 0.1.0-dev.6); its rows keep their cards.
+const { ItemView, Menu, Component, MarkdownRenderer, Keymap } = require("obsidian");
+const kit = require("../../orbit-collab-core/ui-kit");
 const { displayName, activityText, reminderText, quote, plainText, plainTitle } = require("../../orbit-collab-core/notifications");
 const { MENTION_CATEGORIES, MENTION_REASONS, todoSection, activitySection } = require("../../orbit-collab-core/notify-sections");
 const { mentionSpans } = require("../../orbit-collab-core/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { isPersonalTaskPath } = require("../../orbit-collab-core/personal-tasks");
 const { t, language } = require("../../orbit-collab-core/i18n");
+const { relativeTime } = kit;
 const { frameBatched } = require("../../orbit-collab-core/schedule");
 const { PAGE, nextCount, sentinel } = require("../../orbit-collab-core/windowed-list");
 const { VIEW, HOUR, DAY, NAME, ITEM, SHARE_MIN, PANE_MIN, PANE_STEP, PANES, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, node, glyph, memberList, platform, record, reviewUi, dueText } = require("./common");
@@ -18,6 +21,13 @@ const ACTIVITY_CHIPS = { comment: ["Comment", "pink"], edit: ["Changed", "yellow
 function activityChip(row) {
   if (MENTION_CATEGORIES.includes(row.category) || MENTION_REASONS.includes(row.reason)) return row.reason === "decision-request" ? ["Request", "cyan"] : ["Mention", "cyan"];
   return ACTIVITY_CHIPS[row.kind] || ["Notice", "gray"];
+}
+// A row's `data-kind`, a stable hook for agents, tests and the members' guide (0.1.0-dev.6): an activity row's kind as its
+// chip names it (mention, request, comment, edit, assignment, task, decision, agent, release, notice); a to-do's item kind
+// (task, decision, page, document, sync, release).
+function activityKind(row) {
+  if (MENTION_CATEGORIES.includes(row.category) || MENTION_REASONS.includes(row.reason)) return row.reason === "decision-request" ? "request" : "mention";
+  return row.kind === "summary" ? "edit" : Object.hasOwn(ACTIVITY_CHIPS, row.kind) ? row.kind : "notice";
 }
 // Rows fold away in LEAVE_MS when they change section; read marks of to-dos that are no longer listed fade after two weeks.
 const LEAVE_MS = 200;
@@ -62,24 +72,25 @@ function selectedIn(element) {
   } catch { return false; }
 }
 function selectionText(element) { try { return String(element.ownerDocument.getSelection?.() || ""); } catch { return ""; } }
-// Quiet icon-only buttons: the label is the aria-label, which Obsidian also shows as the tooltip.
+// The kit's quiet icon buttons (named by aria-label, which Obsidian shows as the tooltip; "mod-small" in `className`
+// asks for the 24 px size) and small buttons (the variant from a "mod-primary", "mod-quiet", … class). The label is
+// translated here, and a click never reaches the row behind the button.
+const VARIANTS = ["primary", "quiet", "soft", "danger", "link"];
 function iconButton(parent, name, label, onClick, className = "") {
-  const element = node(parent, "button", undefined, `orbit-ui-icon-btn ${className}`.trim()); element.type = "button"; element.setAttribute("aria-label", t(label));
-  try { setIcon(element, name); } catch { element.textContent = t(label); }
-  element.addEventListener("click", event => { event.stopPropagation(); onClick(event); }); return element;
+  const classes = className.split(/\s+/).filter(Boolean);
+  const element = kit.iconButton(parent, { icon: name, label: t(label), size: classes.includes("mod-small") ? "small" : undefined, onClick: event => { event.stopPropagation(); onClick(event); } });
+  element.classList.add(...classes.filter(item => item !== "mod-small"));
+  return element;
 }
 function textButton(parent, label, onClick, className = "") {
-  const element = node(parent, "button", t(label), `orbit-ui-btn mod-small ${className}`.trim()); element.type = "button";
-  element.addEventListener("click", event => { event.stopPropagation(); onClick(event); }); return element;
+  const classes = className.split(/\s+/).filter(Boolean), variant = VARIANTS.filter(name => classes.includes(`mod-${name}`)).join(" ");
+  const element = kit.button(parent, { label: t(label), size: "small", variant, onClick: event => { event.stopPropagation(); onClick(event); } });
+  element.classList.add(...classes.filter(item => !VARIANTS.some(name => item === `mod-${name}`)));
+  // A button whose text the caller sets (a vote option) is no square icon button.
+  if (!label) element.classList.remove("mod-icon");
+  return element;
 }
 const reduced = element => Boolean(element.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-function relativeTime(at, now = Date.now()) {
-  const seconds = Math.round((at - now) / 1000), size = Math.abs(seconds);
-  if (size < 45) return t("Just now");
-  const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, span]) => size >= span) || ["minute", 60];
-  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); }
-  catch { return new Date(at).toLocaleString(language()); }
-}
 function todoKind(row) {
   if (Object.hasOwn(TODO, row.category)) return TODO[row.category];
   return row.kind === "decision" ? TODO.vote : row.kind === "page" ? TODO["page-review"] : row.kind === "document" ? TODO["comment-mention"] : TODO.assignment;
@@ -207,35 +218,29 @@ class ReminderView extends ItemView {
     const item = node(status, "span", undefined, "orbit-notify-status-item is-warning is-stalled"); glyph(item, "loader", "");
     node(item, "span", t("Waiting for Orbit Identity. The list updates when it is ready.")); status.hidden = false;
   }
+  // The header is one kit toolbar row (0.1.0-dev.6): the Activity / To-do switch with each tab's unread count, then the four
+  // actions, which fold into the row's More menu when the sidebar is narrow (settings first, Mark all as read last).
   build() {
     const root = this.contentEl; root.replaceChildren();
-    const header = node(root, "div", undefined, "orbit-notify-header"), bar = node(header, "div", undefined, "orbit-notify-titlebar");
-    const title = node(bar, "h2", undefined, "orbit-notify-title"); node(title, "span", t("Notifications"));
-    const count = node(title, "span", "", "orbit-ui-count mod-accent");
-    node(bar, "span", undefined, "orbit-ui-spacer");
+    const header = node(root, "div", undefined, "orbit-notify-header"), bar = kit.toolbar(header);
+    const tabs = kit.segmented(bar.start, { label: t("Notifications"), value: this.plugin.tab(), onChange: id => this.select(id),
+      options: [{ id: "activity", label: t("Activity"), count: "" }, { id: "todo", label: t("To-do"), count: "" }] });
+    tabs.el.classList.add("orbit-notify-tabs");
+    for (const element of tabs.el.querySelectorAll(":scope > button")) {
+      element.dataset.tab = element.dataset.id; element.id = `${this.uid}-tab-${element.dataset.id}`; element.setAttribute("aria-controls", `${this.uid}-list`);
+    }
+    const action = (icon, label, run, fold, className = "") => { const element = iconButton(bar.end, icon, label, event => this.act(event.currentTarget, run), className); element.dataset.fold = fold; return element; };
     // Marks the open tab's items read: activity rows, or to-dos on this device.
-    const readAll = iconButton(bar, "check-check", "Mark all as read", event => this.act(event.currentTarget, () => (this.plugin.tab() === "todo" ? this.plugin.markAllTodosRead() : this.plugin.markAllRead())));
-    const refresh = iconButton(bar, "refresh-cw", "Refresh", event => this.act(event.currentTarget, () => this.plugin.refresh({ force: true })), "orbit-notify-refresh");
-    // The team's activity since the last visit (bulletin.js), in a main-area tab.
-    iconButton(bar, "megaphone", "Team activity", event => this.act(event.currentTarget, () => this.plugin.openBulletin({ focus: true })), "orbit-notify-bulletin-button");
-    iconButton(bar, "settings", "Notification settings", event => this.act(event.currentTarget, () => this.plugin.openSettings()));
-    const strip = node(header, "div", undefined, "orbit-ui-segmented orbit-notify-tabs"); strip.setAttribute("role", "tablist");
-    const tab = (id, label) => {
-      const element = node(strip, "button"); element.type = "button"; element.dataset.tab = id; element.id = `${this.uid}-tab-${id}`;
-      element.setAttribute("role", "tab"); element.setAttribute("aria-controls", `${this.uid}-list`);
-      node(element, "span", t(label)); const badge = node(element, "span", "", "orbit-ui-count");
-      element.addEventListener("click", () => this.select(id)); return { element, badge };
-    };
-    const tabs = { activity: tab("activity", "Activity"), todo: tab("todo", "To-do") };
-    strip.addEventListener("keydown", event => {
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-      event.preventDefault(); const next = this.plugin.tab() === "todo" ? "activity" : "todo";
-      this.select(next); tabs[next].element.focus();
-    });
+    const readAll = action("check-check", "Mark all as read", () => (this.plugin.tab() === "todo" ? this.plugin.markAllTodosRead() : this.plugin.markAllRead()), "4");
+    const refresh = action("refresh-cw", "Refresh", () => this.plugin.refresh({ force: true }), "3", "orbit-notify-refresh");
+    // The team's activity (bulletin.js), in a main-area tab.
+    action("megaphone", "Team activity", () => this.plugin.openBulletin({ focus: true }), "2", "orbit-notify-bulletin-button");
+    action("settings", "Notification settings", () => this.plugin.openSettings(), "1");
     const status = node(header, "div", undefined, "orbit-notify-status"), attention = node(header, "div", undefined, "orbit-notify-attention");
-    const list = node(root, "div", undefined, "orbit-notify-list"); list.id = `${this.uid}-list`; list.setAttribute("role", "tabpanel");
+    const list = node(root, "div", undefined, "orbit-notify-list"); list.id = `${this.uid}-list`; list.setAttribute("role", "region");
     this.wire(list);
-    return { count, readAll, refresh, tabs, status, attention, list };
+    bar.fit();
+    return { bar, readAll, refresh, tabs, status, attention, list };
   }
   // Links inside rendered excerpts open in the workspace (with hover previews); arrow keys move between rows.
   wire(list) {
@@ -285,18 +290,13 @@ class ReminderView extends ItemView {
     if (this.plugin.tab() === id) return;
     this.plugin.setTab(id); void this.render(true);
   }
-  // The title counts everything unread; each tab counts its own unread items.
+  // Each tab counts its own unread items (the sum is what the title counted before 0.1.0-dev.6).
   renderHeader(shell, data) {
-    const total = data.unread + data.todoUnread;
-    shell.count.textContent = total ? String(total) : ""; shell.count.hidden = !total;
-    shell.count.setAttribute("aria-label", t("{count} unread", { count: total }));
-    shell.readAll.disabled = !(data.tab === "todo" ? data.todoUnread : data.unread);
-    for (const [id, { element, badge }] of Object.entries(shell.tabs)) {
-      const selected = id === data.tab, count = id === "todo" ? data.todoUnread : data.unread;
-      element.classList.toggle("is-active", selected); element.setAttribute("aria-selected", String(selected)); element.tabIndex = selected ? 0 : -1;
-      badge.textContent = count ? String(count) : ""; badge.hidden = !count;
-    }
+    if (!shell.readAll.classList.contains("is-loading")) shell.readAll.disabled = !(data.tab === "todo" ? data.todoUnread : data.unread);
+    shell.tabs.set(data.tab);
+    shell.tabs.setCount("activity", data.unread || ""); shell.tabs.setCount("todo", data.todoUnread || "");
     shell.list.setAttribute("aria-labelledby", `${this.uid}-tab-${data.tab}`);
+    shell.bar.fit();
   }
   // A calm header: the status line appears only when a state needs a look (banners not confirmed, Git activity not up
   // to date, history still loading); a kit banner only when something needs action.
@@ -335,15 +335,15 @@ class ReminderView extends ItemView {
     if (plugin.feed?.status?.state === "unavailable") list.push({ tone: "warning", lines: [t("Git activity is unavailable. Reminders still arrive."), t(plugin.feed.status.reason)], actions: [action("Retry", () => plugin.refresh({ force: true }))] });
     return list;
   }
-  // Header and banner actions: busy while running, errors in the view's own status area (never a corner toast).
+  // Header and banner actions: the kit's spinner while running, errors in the view's own status area (never a corner toast).
   act(control, task) {
-    if (control) { control.disabled = true; control.setAttribute("aria-busy", "true"); control.classList.add("is-busy"); }
+    if (control) { control.disabled = true; control.setAttribute("aria-busy", "true"); control.classList.add("is-loading"); }
     this.viewError = "";
     void (async () => {
       try { await task(); }
       catch (error) { if (this.alive) this.viewError = error?.message || "Orbit notifications are unavailable."; }
       finally {
-        if (control) { control.disabled = false; control.removeAttribute("aria-busy"); control.classList.remove("is-busy"); }
+        if (control) { control.disabled = false; control.removeAttribute("aria-busy"); control.classList.remove("is-loading"); }
         this.queue();
       }
     })();
@@ -737,6 +737,7 @@ class ReminderView extends ItemView {
     const { actor, api } = data, plugin = this.plugin, reminder = row.reminder || null, ids = (row.rows || [row]).map(item => item.id);
     const facts = reminder ? plugin.facts(reminder, false, api) : plugin.facts(row, true, api), target = facts.target || { kind: reminder?.kind || "none" }, gone = Boolean(target.gone);
     const { item, lead, main } = this.row(row.id, `is-card ${row.read ? "is-read" : "is-unread"}${gone ? " is-gone" : ""}`, row.read ? "read" : activitySection(row));
+    item.dataset.kind = activityKind(row);
     if (!row.read) { const dot = node(lead, "span", undefined, "orbit-ui-dot orbit-notify-dot"); dot.setAttribute("aria-label", t("Unread")); dot.setAttribute("role", "img"); }
     lead.classList.add("is-slim");
     const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
@@ -809,6 +810,7 @@ class ReminderView extends ItemView {
     const facts = plugin.facts(row, false, api), person = row.sender || facts.sender;
     const [chip, tone] = todoKind(row), late = !ended && overdue(row), receipt = plugin.delivery?.receipt(actor, row.id), snoozed = !ended && !archived && receipt?.status === "snoozed" && receipt.until > Date.now();
     const { item, lead, main } = this.row(row.id, `is-card is-todo ${read ? "is-read" : "is-unread"}${snoozed ? " is-snoozed" : ""}${ended || archived ? " is-ended" : ""}`, archived ? "archived" : todoSection(row) || "tasks");
+    item.dataset.kind = row.kind || "task";
     if (!read) { const dot = node(lead, "span", undefined, "orbit-ui-dot orbit-notify-dot"); dot.setAttribute("aria-label", t("Unread")); dot.setAttribute("role", "img"); }
     lead.classList.add("is-slim");
     const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");

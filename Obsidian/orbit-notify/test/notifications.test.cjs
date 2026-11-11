@@ -95,3 +95,86 @@ test("concurrent refresh and disposal do not duplicate or deliver late callbacks
   await Promise.all([f.delivery.refresh("bob", [row("x")]), f.delivery.refresh("bob", [row("x")])]); assert.equal(f.notices.length, 1);
   f.delivery.dispose(); await f.notices[0].onClick(); assert.equal(f.opens.length, 0); await assert.rejects(f.delivery.refresh("bob", []), /disabled/);
 });
+
+// Team activity (0.1.0-dev.6): the pure functions that turn Git commits and records into the feed's rows.
+const feed = require("../src/team-feed");
+const sha = n => String(n).padStart(40, "0"), HOUR_MS = 3600000, START = Date.parse("2026-11-09T08:00:00Z");
+const commit = (n, login, at, paths) => ({ sha: sha(n), login, at, parents: [sha(n - 1)], paths: paths.map(([status, path, oldPath = ""]) => ({ status, path, oldPath: oldPath || (status === "A" ? "" : path) })) });
+const places = (existing, extra = {}) => ({ exists: path => existing.has(path), resolve: () => null, fate: () => ({ state: "deleted" }), shown: () => true, ...extra });
+test("team activity: one row per person and page, one row for eight answer.md files, newest first across members", () => {
+  const answers = Array.from({ length: 8 }, (_, i) => `研究/原始结果/r1-00${i + 1}/answer.md`);
+  const commits = [commit(1, "alice", START, answers.map(path => ["A", path])), commit(2, "carol", START + HOUR_MS, [["M", "产品/规划.md"]]),
+    commit(3, "alice", START + 2 * HOUR_MS, [["M", "产品/规划.md"]]), commit(4, "alice", START + 3 * HOUR_MS, [["M", "产品/规划.md"]]), commit(5, "maint", START + 4 * HOUR_MS, [["A", "公司/周会.md"]])];
+  const rows = feed.aggregate(feed.placeRows(feed.pageRows(commits), places(new Set([...answers, "产品/规划.md", "公司/周会.md"]))));
+  assert.deepEqual(rows.map(item => [item.type, item.login]), [["created", "maint"], ["edited", "alice"], ["edited", "carol"], ["files", "alice"]]);
+  const bulk = rows.find(item => item.type === "files");
+  assert.equal(bulk.members.length, 8); assert.equal(bulk.folder, "研究/原始结果"); assert.equal(bulk.action, "created");
+  assert.equal(rows.find(item => item.login === "alice" && item.type === "edited").count, 2);
+  // Four files are no bulk row; five under different top-level folders are none either (never the vault root).
+  const few = feed.aggregate(feed.placeRows(feed.pageRows([commit(1, "alice", START, answers.slice(0, 4).map(path => ["A", path]))]), places(new Set(answers))));
+  assert.equal(few.filter(item => item.type === "created").length, 4);
+  const spread = ["甲/a.md", "乙/b.md", "丙/c.md", "丁/d.md", "戊/e.md"];
+  assert.equal(feed.aggregate(feed.placeRows(feed.pageRows([commit(1, "bob", START, spread.map(path => ["A", path]))]), places(new Set(spread)))).length, 5);
+  // Day groups, newest first, each newest first.
+  const groups = feed.groupRows([{ at: START, key: "a" }, { at: START + 30 * HOUR_MS, key: "b" }, { at: START + 2 * HOUR_MS, key: "c" }], "day");
+  assert.deepEqual(groups.map(group => group.rows.map(item => item.key)), [["b"], ["c", "a"]]);
+});
+test("team activity: generic and repeated titles carry their folder", () => {
+  const rows = [{ type: "created", path: "A/index.md" }, { type: "edited", path: "B/index.md" }, { type: "edited", path: "x/raw-results-r1-001/answer.md" }, { type: "edited", path: "产品/规划.md" }];
+  const repeated = feed.repeatedNames(rows);
+  assert.equal(feed.pageTitle("A/index.md", repeated), "A / index");
+  assert.equal(feed.pageTitle("x/raw-results-r1-001/answer.md", repeated), "…-results-r1-001 / answer");
+  assert.equal(feed.pageTitle("产品/规划.md", repeated), "规划");
+  assert.equal(feed.pageTitle("a/周报.md", feed.repeatedNames([{ type: "edited", path: "a/周报.md" }, { type: "created", path: "b/周报.md" }])), "a / 周报");
+  for (const name of ["answer", "README", "Untitled 2", "未命名", "notes", "index"]) assert.equal(feed.isGeneric(name), true, name);
+  assert.equal(feed.isGeneric("产品规划"), false);
+});
+test("team activity: a moved page shows its present path, archived and gone pages are left out, deletions are one row", () => {
+  const commits = [commit(1, "alice", START, [["M", "项目/旧/方案.md"], ["M", "项目/旧/草稿.md"], ["M", "项目/旧/废弃.md"]]),
+    commit(2, "maint", START + HOUR_MS, [["D", "项目/旧/方案.md"], ["D", "项目/旧/草稿.md"], ["D", "项目/旧/废弃.md"], ["D", "项目/旧/一.md"], ["A", "产品与研发/方案.md"]])];
+  const existing = new Set(["产品与研发/方案.md", "Archive/项目/旧/草稿.md"]);
+  const moves = { "项目/旧/方案.md": "产品与研发/方案.md", "项目/旧/草稿.md": "Archive/项目/旧/草稿.md" };
+  const fates = { "项目/旧/方案.md": { state: "moved", path: "产品与研发/方案.md" }, "项目/旧/草稿.md": { state: "archived", path: "Archive/项目/旧/草稿.md" } };
+  const placed = feed.placeRows(feed.pageRows(commits), { exists: path => existing.has(path), resolve: path => moves[path] || null, fate: path => fates[path] || { state: "deleted" },
+    arrived: (path, start) => path === "产品与研发/方案.md" && start !== "项目/旧/方案.md", shown: path => !path.startsWith("Archive/") });
+  const alice = placed.filter(item => item.login === "alice");
+  assert.deepEqual(alice.map(item => [item.type, item.path, item.gitPath]), [["edited", "产品与研发/方案.md", "项目/旧/方案.md"]]);
+  const maint = placed.filter(item => item.login === "maint").map(item => [item.type, item.path]).sort();
+  assert.deepEqual(maint, [["deleted", "项目/旧/一.md"], ["deleted", "项目/旧/废弃.md"], ["moved", "产品与研发/方案.md"]]);
+  const rows = feed.aggregate(placed);
+  assert.equal(rows.filter(item => item.type === "deleted").length, 1);
+  assert.equal(rows.find(item => item.type === "deleted").members.length, 2);
+  // Moves are hidden by default; an edit by its renamer may still turn out to be a move.
+  assert.equal(feed.passes({ type: "moved", login: "maint" }, { actor: "bob" }), false);
+  assert.equal(feed.passes({ type: "edited", renamed: true, login: "maint" }, { actor: "bob", hidden: ["edited"] }), true);
+  assert.equal(feed.passes({ type: "edited", login: "bob" }, { actor: "bob" }), false);
+  assert.equal(feed.passes({ type: "edited", login: "bob" }, { actor: "bob", own: true }), true);
+  assert.equal(feed.passes({ type: "edited", login: "carol" }, { actor: "bob", members: ["alice"] }), false);
+});
+test("team activity: records say what happened, and an edit of properties only shows nothing", () => {
+  const at = minutes => new Date(START + minutes * 60000).toISOString();
+  const comments = [{ id: "t1", values: { documentId: "t1", text: "这里的口径要统一", owner: "alice" }, history: [{ at: at(5), actor: "alice", patch: {} }], conflicts: {} },
+    { id: "r1", values: { documentId: "t1", parentId: "t1", text: "好的", owner: "carol" }, history: [{ at: at(6), actor: "carol", patch: {} }], conflicts: {} },
+    { id: "r2", values: { documentId: "t1", parentId: "t1", text: "已改", owner: "carol" }, history: [{ at: at(7), actor: "carol", patch: {} }], conflicts: {} }];
+  const decisions = [{ id: "d1", values: { title: "采用新方案", owner: "maint", options: [{ id: "a", label: "通过" }, { id: "b", label: "否决" }], status: "closed", outcome: "a" }, conflicts: {},
+    history: [{ at: at(1), actor: "maint", patch: {} }, { at: at(30), actor: "maint", patch: { status: "closed", outcome: "a" } }] }];
+  const ballots = [{ id: "d1--alice", values: { decisionId: "d1", choices: ["a"] }, conflicts: {}, history: [{ at: at(10), actor: "alice", patch: { choices: ["a"] } }] }];
+  const tasks = [{ id: "k1", values: { title: "整理周报", status: "done", assignee: "carol" }, conflicts: {}, history: [{ at: at(2), actor: "maint", patch: { assignee: "carol" } }, { at: at(20), actor: "carol", patch: { status: "done" } }] }];
+  const events = feed.recordEvents({ comments, decisions, ballots, tasks }, { since: START, topicPath: id => (id === "t1" ? "产品/规划.md" : "") });
+  const said = Object.fromEntries(events.map(event => [`${event.type}:${event.login}`, event]));
+  assert.equal(said["thread:alice"].path, "产品/规划.md"); assert.equal(said["thread:alice"].text, "这里的口径要统一");
+  assert.equal(said["reply:carol"].count, 2); assert.equal(said["reply:carol"].text, "已改");
+  assert.deepEqual(said["vote:alice"].options, [{ id: "a", label: "通过" }]);
+  assert.equal(said["closed:maint"].outcome.label, "通过"); assert.ok(said["decision:maint"]);
+  assert.ok(said["task:maint"]); assert.ok(said["completed:carol"]);
+  // Before `since` nothing shows; a comment on a page that is gone (no path) shows nothing.
+  assert.equal(feed.recordEvents({ comments, decisions, ballots, tasks }, { since: START + HOUR_MS }).length, 0);
+  assert.equal(feed.recordEvents({ comments }, { since: START }).length, 0);
+  // Body checks: a property change is no edit (unless its person renamed the page: then it is a move).
+  const edit = { type: "edited", path: "产品/规划.md" };
+  assert.equal(feed.settled(edit, { body: false }), null);
+  assert.equal(feed.settled({ ...edit, renamed: true }, { body: false }).type, "moved");
+  const changed = feed.whatChanged("---\nupdated: 1\n---\n\n## 渠道\n\n- 社区\n", "---\nupdated: 2\n---\n\n## 渠道\n\n- 社区\n- 播客。还有\n");
+  assert.deepEqual(changed, { added: 1, removed: 0, sentence: "播客。", removedSentence: "" });
+  assert.equal(feed.whatChanged(null, "---\na: 1\n---\n\n## 新页面\n\n第一句话。第二句。\n").sentence, "第一句话。");
+});
