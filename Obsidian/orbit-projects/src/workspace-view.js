@@ -8,7 +8,8 @@ const { ItemView, TFile, TFolder, Vault } = require("obsidian");
 const { t } = require("../../orbit-collab-core/i18n");
 const { sentinel, nextCount } = require("../../orbit-collab-core/windowed-list");
 const { frameBatched, hiddenWindow } = require("../../orbit-collab-core/schedule");
-const { node, button, iconButton, chip, stateChip, person, relativeTime, itemActions, renderDetail } = require("./detail-view");
+const kit = require("../../orbit-collab-core/ui-kit");
+const { node, button, iconButton, titleButton, chip, stateWord, stateChip, person, relativeTime, itemActions, renderDetail } = require("./detail-view");
 const { parsePublished, prepare, textHash, PROPERTY } = require("./publish");
 const { httpsUrl } = require("./safe-html");
 const { isGitHubCom } = require("./github");
@@ -21,13 +22,15 @@ const SCOPES = [["mine", "Related to me"], ["everyone", "Everyone"]];
 const valid = (list, value, fallback) => (list.some(([id]) => id === value) ? value : fallback);
 const lower = value => String(value || "").toLowerCase();
 
-function segmented(parent, entries, current, onPick) {
-  const group = node(parent, "div", "orbit-ui-segmented");
-  for (const [id, label] of entries) {
-    const control = button(group, t(label), () => onPick(id), "");
-    control.setAttribute("aria-pressed", String(id === current));
-  }
-  return group;
+// The kit's segmented control (ui-kit.js). `hook` names the group and each option for tests and the guide's screenshots
+// (data-tab, data-scope, data-state), independent of the visible text.
+// Open and Closed are GitHub's states here, which have words of their own (detail-view.js stateWord).
+function segmented(parent, entries, current, onPick, hook) {
+  const label = text => (hook === "state" && text !== "All" ? stateWord(text) : t(text));
+  const control = kit.segmented(parent, { options: entries.map(([id, text]) => ({ id, label: label(text) })), value: current, onChange: onPick });
+  control.el.dataset.group = hook;
+  for (const option of control.el.querySelectorAll(":scope > button")) option.dataset[hook] = option.dataset.id;
+  return control;
 }
 
 class ProjectsView extends ItemView {
@@ -136,6 +139,7 @@ class ProjectsView extends ItemView {
     const bar = node(header, "div", "orbit-ui-toolbar");
     if (projects.length) {
       const select = node(bar, "select", "dropdown orbit-projects-switcher");
+      select.dataset.field = "project";
       for (const item of projects) {
         const option = node(select, "option", "", `${item.name} · ${item.repo}${item.broken ? ` (${t("folder missing")})` : ""}`);
         option.value = item.id;
@@ -175,8 +179,8 @@ class ProjectsView extends ItemView {
       if (problem && !plugin.connection.state().connected) {
         const banner = node(body, "div", "orbit-ui-banner", problem.message); banner.dataset.tone = "error";
         const again = node(body, "div", "orbit-ui-toolbar");
-        button(again, t("Try again"), () => { void this.refresh(true); });
-        button(again, t("Connect GitHub…"), () => plugin.openConnect());
+        button(again, t("Try again"), () => { void this.refresh(true); }).dataset.action = "retry";
+        button(again, t("Connect GitHub…"), () => plugin.openConnect()).dataset.action = "connect";
       }
       this.controlsEl = node(body, "div", "orbit-projects-controls");
       this.statusEl = node(body, "div", "orbit-projects-status");
@@ -191,22 +195,28 @@ class ProjectsView extends ItemView {
     node(box, "p", "", t("Connect GitHub to see this project's issues and pull requests and to review with your own account."));
     const ways = node(box, "ul", "orbit-projects-ways");
     for (const text of ["Paste a token: kept in Obsidian's secret storage on this device.", "Use the GitHub CLI: the account that gh auth login signed in.", "Use the Git credential: the github.com login that syncs this vault."]) node(ways, "li", "", t(text));
-    button(box, t("Connect GitHub…"), () => this.plugin.openConnect(), "orbit-ui-btn mod-primary");
+    button(box, t("Connect GitHub…"), () => this.plugin.openConnect(), { variant: "primary", size: "" }).dataset.action = "connect";
   }
+  // Tabs, then scope, state and the text filter: the kit's segmented controls and search field. A choice redraws these
+  // rows, so a control that had the keyboard focus gets it back.
   renderControls() {
     const { tab, state, scope } = this.view, key = JSON.stringify([tab, state, scope, t("Pull requests")]);
     if (key === this.keys.controls) return;
     this.keys.controls = key;
-    const controls = this.controlsEl; controls.replaceChildren();
-    segmented(node(controls, "div", "orbit-ui-toolbar"), TABS, tab, id => this.pick({ tab: id }));
-    if (tab === "published") return;
-    const bar = node(controls, "div", "orbit-ui-toolbar");
-    segmented(bar, SCOPES, scope, id => this.pick({ scope: id }));
-    segmented(bar, STATES, state, id => this.pick({ state: id }));
-    const filter = node(bar, "input", "orbit-projects-filter");
-    filter.type = "search"; filter.placeholder = t("Filter"); filter.value = this.view.filter;
-    const apply = frameBatched(() => { this.view.filter = filter.value; this.renderList(this.current()); }, () => this.containerEl.ownerDocument.defaultView);
-    filter.addEventListener("input", () => apply());
+    const controls = this.controlsEl, active = controls.ownerDocument.activeElement;
+    const focused = controls.contains(active) ? active.closest?.("[data-group]")?.dataset.group || "" : "";
+    controls.replaceChildren();
+    segmented(node(controls, "div", "orbit-ui-toolbar"), TABS, tab, id => this.pick({ tab: id }), "tab");
+    if (tab !== "published") {
+      const bar = node(controls, "div", "orbit-ui-toolbar");
+      segmented(bar, SCOPES, scope, id => this.pick({ scope: id }), "scope");
+      segmented(bar, STATES, state, id => this.pick({ state: id }), "state");
+      const apply = frameBatched(() => this.renderList(this.current()), () => this.containerEl.ownerDocument.defaultView);
+      const filter = kit.search(bar, { placeholder: t("Filter"), value: this.view.filter, onInput: text => { this.view.filter = text; apply(); } });
+      filter.el.classList.remove("mod-expand"); filter.el.classList.add("orbit-projects-filter");
+      filter.el.dataset.group = "filter"; filter.input.dataset.field = "filter";
+    }
+    if (focused) controls.querySelector(`[data-group="${focused}"] :is([aria-checked="true"], input)`)?.focus();
   }
   // The rows of the shown list after scope and filter.
   rows(project) {
@@ -254,7 +264,7 @@ class ProjectsView extends ItemView {
     row.dataset.number = String(item.number);
     stateChip(row, item).classList.add("orbit-ui-list-chip");
     const main = node(row, "div", "orbit-projects-row-main");
-    const title = button(main, `${item.title} #${item.number}`, () => this.show({ project: project.id, number: item.number }), "orbit-ui-list-title");
+    const title = titleButton(main, `${item.title} #${item.number}`, () => this.show({ project: project.id, number: item.number }));
     title.title = item.title;
     const meta = node(main, "div", "orbit-ui-list-meta orbit-ui-meta");
     node(meta, "span", "", `@${item.user?.login || "?"}`);
@@ -278,7 +288,7 @@ class ProjectsView extends ItemView {
     const row = node(this.listEl, "div", "orbit-ui-list-row orbit-projects-row");
     chip(row, changed ? t("Changed since publishing") : t("In step"), changed ? "orange" : "green").classList.add("orbit-ui-list-chip");
     const main = node(row, "div", "orbit-projects-row-main");
-    button(main, file.basename, () => { void this.app.workspace.getLeaf(false).openFile(file); }, "orbit-ui-list-title");
+    titleButton(main, file.basename, () => { void this.app.workspace.getLeaf(false).openFile(file); });
     const meta = node(main, "div", "orbit-ui-list-meta orbit-ui-meta");
     node(meta, "span", "", `${info.repo}:${info.path}`);
     node(meta, "span", "", `#${info.pr}`);

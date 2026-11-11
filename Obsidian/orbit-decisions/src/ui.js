@@ -5,6 +5,7 @@
 const { Component, MarkdownRenderer, setIcon } = require("obsidian");
 const { t } = require("../../orbit-collab-core/i18n");
 const { createLiveEditor } = require("../../orbit-collab-core/live-editor");
+const kit = require("../../orbit-collab-core/ui-kit");
 
 function element(parent, tag, text, className) {
   const node = parent.ownerDocument.createElement(tag);
@@ -14,6 +15,8 @@ function element(parent, tag, text, className) {
   return node;
 }
 
+// A plain button for the controls that a container styles: the ballot's option cards and the buttons of an
+// .orbit-ui-segmented group.
 function button(parent, text, action, className) {
   const node = element(parent, "button", t(text), className);
   node.type = "button";
@@ -21,18 +24,34 @@ function button(parent, text, action, className) {
   return node;
 }
 
-// Kit text button with an optional lucide icon; mods: primary, quiet, danger, small. `setLabel` keeps the icon.
+// A kit button (ui-kit.js) with an optional Lucide icon; mods: the variants primary, soft, quiet, danger, link, the sizes
+// small and large, and flush (a quiet button that starts a line hangs its padding). `labelEl` is its label, which
+// setLabel changes and which a caller may fill (an option's rendered label), so a button always has one.
 function kitButton(parent, label, action, { icon = "", mods = [] } = {}) {
-  const node = element(parent, "button", undefined, ["orbit-ui-btn", ...mods.map(mod => `mod-${mod}`)].join(" "));
-  node.type = "button";
-  if (icon && typeof setIcon === "function") setIcon(element(node, "span", undefined, "orbit-decisions-glyph"), icon);
-  node.labelEl = element(node, "span", t(label), "orbit-decisions-button-label");
-  if (action) node.addEventListener("click", action);
+  const size = mods.find(mod => mod === "small" || mod === "large");
+  const node = kit.button(parent, { label: t(label), icon: icon || undefined, size, variant: mods.filter(mod => mod !== size && mod !== "flush").join(" "), onClick: action || undefined });
+  if (mods.includes("flush")) node.classList.add("mod-flush");
+  node.labelEl = node.querySelector(".orbit-ui-btn-label");
+  if (!node.labelEl) { node.classList.remove("mod-icon"); node.labelEl = element(node, "span", undefined, "orbit-ui-btn-label"); }
+  if (icon) node.dataset.icon = icon;
   return node;
 }
 
 function setLabel(node, text) {
   if (node.labelEl) node.labelEl.textContent = text; else node.textContent = text;
+}
+
+// Swaps a kit button's icon (Archive ↔ Unarchive).
+function setButtonIcon(node, icon) {
+  if (node.dataset.icon === icon || typeof setIcon !== "function") return;
+  const holder = node.ownerDocument.createElement("span");
+  setIcon(holder, icon);
+  const svg = holder.querySelector("svg");
+  if (!svg) return;
+  svg.setAttribute("aria-hidden", "true");
+  const old = [...node.children].find(child => child.tagName?.toLowerCase() === "svg");
+  if (old) old.replaceWith(svg); else node.insertBefore(svg, node.firstChild);
+  node.dataset.icon = icon;
 }
 
 function chip(parent, text, tone = "gray", className = "") {
@@ -98,14 +117,11 @@ function uniqueId(prefix) {
   return `${prefix}-${uniqueCounter}`;
 }
 
-// Icon-only controls carry the accessible name, which Obsidian also shows as the tooltip. Containers never get
-// aria-label, because Obsidian shows aria-label as a hover tooltip.
+// Icon-only controls are the kit's small icon buttons and carry the accessible name, which Obsidian also shows as the
+// tooltip. Containers never get aria-label, because Obsidian shows aria-label as a hover tooltip.
 function iconButton(parent, icon, label, action, className = "") {
-  const node = element(parent, "button", undefined, `orbit-ui-icon-btn mod-small orbit-decisions-icon ${className}`.trim());
-  node.type = "button";
-  node.setAttribute("aria-label", t(label));
-  if (typeof setIcon === "function") setIcon(node, icon);
-  node.addEventListener("click", (event) => { event?.stopPropagation?.(); action(event); });
+  const node = kit.iconButton(parent, { icon, label: t(label), size: "small", onClick: (event) => { event?.stopPropagation?.(); action(event); } });
+  node.classList.add("orbit-decisions-icon", ...className.split(/\s+/).filter(Boolean));
   return node;
 }
 
@@ -185,4 +201,4 @@ function renderMarkdown(owner, parent, text, app, sourcePath = "") {
   } catch (_) { fail(); }
 }
 
-module.exports = { element, button, kitButton, setLabel, chip, field, advancedSection, option, checkbox, liveField, fieldBlock, uniqueId, iconButton, feedbackLine, report, personName, person, namesOf, sentence, clearMarkdown, renderMarkdown };
+module.exports = { element, button, kitButton, setLabel, setButtonIcon, chip, field, advancedSection, option, checkbox, liveField, fieldBlock, uniqueId, iconButton, feedbackLine, report, personName, person, namesOf, sentence, clearMarkdown, renderMarkdown };

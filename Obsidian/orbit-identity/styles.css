@@ -411,6 +411,8 @@ body button.orbit-ui-btn.mod-link:active:not(:disabled, [aria-disabled="true"]) 
 body button.orbit-ui-btn.mod-small { --orbit-ui-btn-h: var(--orbit-ui-control-s); gap: 5px; padding: 0 9px; font-size: 12px; }
 body button.orbit-ui-btn.mod-large { --orbit-ui-btn-h: var(--orbit-ui-control-l); gap: 8px; padding: 0 14px; }
 body button.orbit-ui-btn.mod-large svg { width: 16px; height: 16px; }
+/* A link keeps no side padding at any size, so it stays in line with the text around it (after the size rules). */
+body button.orbit-ui-btn.mod-link:is(.mod-small, .mod-large) { padding: 0; }
 body button.orbit-ui-btn.mod-icon { width: var(--orbit-ui-btn-h); padding: 0; }
 /* A quiet button that starts a line hangs its padding, so its icon box or its label sits on the column edge. */
 body button.orbit-ui-btn.mod-quiet.mod-flush { margin-inline-start: -12px; }

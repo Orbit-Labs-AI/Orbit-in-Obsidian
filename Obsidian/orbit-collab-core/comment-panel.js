@@ -43,8 +43,10 @@ function anchoredPanel(content, { owner, anchor, label = "Discussion", onClose =
   content.classList.add("orbit-comment-panel");
   content.setAttribute("role", "dialog"); content.setAttribute("aria-modal", "false"); content.setAttribute("aria-label", t(label));
   content.tabIndex = -1; content.hidden = true;
-  const close = doc.createElement("button"); close.type = "button"; close.className = "orbit-comment-panel-close";
-  close.textContent = t("Close discussion"); close.setAttribute("aria-label", close.textContent); content.appendChild(close);
+  // A quiet small kit button (the markup of ui-kit.js button(); this module stays free of `obsidian` for its tests).
+  const close = doc.createElement("button"); close.type = "button"; close.className = "orbit-ui-btn mod-quiet mod-small orbit-comment-panel-close";
+  const closeLabel = doc.createElement("span"); closeLabel.className = "orbit-ui-btn-label"; closeLabel.textContent = t("Close discussion");
+  close.appendChild(closeLabel); close.setAttribute("aria-label", closeLabel.textContent); content.appendChild(close);
   function listen(target, event, callback, options) {
     target?.addEventListener?.(event, callback, options);
     cleanups.push(() => target?.removeEventListener?.(event, callback, options));

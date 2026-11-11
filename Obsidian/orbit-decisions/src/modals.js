@@ -2,7 +2,7 @@
 
 // The dialogs around a decision: Browse decisions, Apply the outcome to the task, New decision and the reference to
 // copy after a vote whose block could not be inserted.
-const { Modal, Component, Notice, setIcon } = require("obsidian");
+const { Modal, Component, Notice } = require("obsidian");
 const { t, language } = require("../../orbit-collab-core/i18n");
 const { frameBatched } = require("../../orbit-collab-core/schedule");
 const { newId, validLogin } = require("./core");
@@ -10,7 +10,7 @@ const { openTrajectory, openDecisionHistory, reviewsByDecision, journalListing }
 const { dateField } = require("../../orbit-collab-core/date-picker");
 const { outcomeRationale } = require("./results");
 const { localDate } = require("./quick");
-const { element, kitButton, chip, field, advancedSection, option, checkbox, liveField, fieldBlock, iconButton, feedbackLine, report, person, clearMarkdown, renderMarkdown } = require("./ui");
+const { element, kitButton, setLabel, chip, field, advancedSection, option, checkbox, liveField, fieldBlock, iconButton, feedbackLine, report, person, clearMarkdown, renderMarkdown } = require("./ui");
 const { errorMessage } = require("./errors");
 const { PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PRIORITY_RANK, STATUS_LABELS, PERMISSION_LABELS, priorityOf, hasConflicts, teamOf, checkQuorum, deadlineIso, localTime, dateLabel, voteState, stateLabel, stateNote, olderDecisions, effective } = require("./vote-view");
 const { queued, provider, freshIdentity } = require("./providers");
@@ -46,7 +46,7 @@ class OpenDecisionModal extends Modal {
     const advanced = advancedSection(this.contentEl, "Open by reference");
     advanced.open = Boolean(this.initial);
     const input = field(advanced, "Decision ID or reference", "Paste a UUID, the JSON reference, or a complete orbit-decision fence.", "textarea");
-    input.rows = 3;
+    input.rows = 3; input.dataset.field = "reference";
     input.value = this.initial;
     kitButton(advanced, "Open decision", () => this.plugin.guard(() => {
       const id = referenceId(input.value);
@@ -119,12 +119,13 @@ class OpenDecisionModal extends Modal {
     }
   }
 
-  // One quiet full-width row loads the packed decisions for this session; the list re-renders from the change event.
+  // One quiet full-width row loads the packed decisions for this session (the kit's spinner while it loads); the list
+  // re-renders from the change event.
   olderRow(count, api) {
-    const row = element(this.listEl, "button", undefined, "orbit-ui-btn mod-quiet orbit-decisions-older");
-    row.type = "button";
-    if (typeof setIcon === "function") setIcon(element(row, "span", undefined, "orbit-decisions-glyph"), this.loadingOlder ? "loader" : "history");
-    element(row, "span", t(this.loadingOlder ? "Loading…" : "Show {count} older decisions", { count }), "orbit-decisions-button-label");
+    const row = kitButton(this.listEl, "", null, { icon: "history", mods: ["quiet"] });
+    setLabel(row, t(this.loadingOlder ? "Loading…" : "Show {count} older decisions", { count }));
+    row.classList.add("orbit-decisions-older");
+    row.classList.toggle("is-loading", Boolean(this.loadingOlder));
     row.setAttribute("aria-busy", String(Boolean(this.loadingOlder)));
     if (this.loadingOlder) row.setAttribute("aria-disabled", "true");
     row.addEventListener("click", () => {
@@ -212,7 +213,7 @@ class ApplyOutcomeModal extends Modal {
     element(section, "p", task.values.title, "orbit-decisions-apply-task");
     const status = field(section, "New status", undefined, "select");
     for (const value of Object.keys(STATUS_LABELS)) option(status, value, t(STATUS_LABELS[value]));
-    status.value = task.values.status;
+    status.value = task.values.status; status.dataset.field = "status";
     const change = element(section, "p", "", "orbit-decisions-change");
     element(section, "p", t("Voting and quorum never move work automatically. The change and its history are shared with the team."), "orbit-ui-field-help");
     const feedback = feedbackLine(this.contentEl);
@@ -268,6 +269,7 @@ class CreateDecisionModal extends Modal {
     this.titleInput.setAttribute("aria-label", t("Question"));
     this.titleInput.placeholder = t("What needs to be decided?");
     this.titleInput.value = defaults.title || "";
+    this.titleInput.dataset.field = "title";
     // Enter moves on to the options instead of creating a decision with the default ones.
     this.titleInput.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.isComposing && !(event.metaKey || event.ctrlKey)) { event.preventDefault(); this.rows[0]?.focus(); }
@@ -295,6 +297,8 @@ class CreateDecisionModal extends Modal {
     this.deadlineTime.setAttribute("aria-label", t("Time"));
     this.deadlineTime.disabled = !this.deadlineInput.value;
     element(deadline, "span", t("Optional. Reopening never extends it."), "orbit-ui-field-help");
+    // Stable hooks for tests and the guide's screenshots: data-field names each field of the dialog.
+    for (const [name, control] of [["mode", this.modeInput], ["deadline", this.deadlineInput], ["time", this.deadlineTime]]) control.dataset.field = name;
     this.priorityInput = field(grid, "Priority", undefined, "select");
     for (const priority of PRIORITY_ORDER) option(this.priorityInput, priority, t(PRIORITY_LABELS[priority]));
     this.priorityInput.value = defaults.priority || "none";
@@ -329,19 +333,22 @@ class CreateDecisionModal extends Modal {
     renderParticipants();
     this.otherInput = checkbox(advanced, "Allow Other with a written answer", defaults.allowOther !== false);
     this.otherInput.addEventListener("change", () => { this.markOptions(); summarize(); });
+    for (const [name, control] of [["priority", this.priorityInput], ["quorum", this.quorumInput], ["task", taskBox], ["permission", this.permissionInput], ["voters", people], ["other", this.otherInput]]) control.dataset.field = name;
     // Context in Live Preview; Mod+Enter starts voting like the rest of the dialog.
     this.editorOwner = new Component(); this.editorOwner.load();
     this.rationaleInput = fieldBlock(advanced, "Context", wrap => liveField(this.app, this.editorOwner, wrap, { value: defaults.context || "", className: "orbit-decisions-create-context",
       sourcePath: () => this.source?.path || "", placeholder: t("Why this decision, and what each option means"), onChange: summarize, onSubmit: () => this.submit(true), onEscape: () => this.close() }),
       "Optional. Background that helps people vote; Markdown is supported.");
+    this.rationaleInput.el.dataset.field = "context";
     // Decision format 2 lets the owner change them later; before it they are fixed.
     element(advanced, "p", t(teamOf(provider(this.app)).decisionFormat >= 2 ? "You can change the question, options and voting rules later; voters are then asked to check their vote."
       : "The question, options and voting rules cannot change after creation."), "orbit-ui-field-help");
     this.feedback = feedbackLine(form);
+    // The suite's footer order: the alternative on the left; Cancel, then the primary action on the right.
     const footer = element(form, "footer", undefined, "orbit-ui-modal-footer");
+    this.createButton = kitButton(footer, "Save as draft", () => this.submit(false));
     element(footer, "span", undefined, "orbit-ui-spacer");
     kitButton(footer, "Cancel", () => this.close(), { mods: ["quiet"] });
-    this.createButton = kitButton(footer, "Save as draft", () => this.submit(false));
     this.openButton = kitButton(footer, "Start voting", null, { mods: ["primary"] });
     this.openButton.type = "submit";
     form.addEventListener("submit", (event) => { event.preventDefault(); this.submit(true); });
@@ -376,6 +383,7 @@ class CreateDecisionModal extends Modal {
     element(head, "span", undefined, "orbit-ui-spacer");
     const presets = element(head, "div", undefined, "orbit-decisions-presets");
     this.optionList = element(section, "div", undefined, "orbit-decisions-option-rows");
+    this.optionList.dataset.field = "options";
     this.addOptionButton = kitButton(section, "Add option", () => { this.addRow(""); this.rows.at(-1)?.focus(); }, { icon: "plus", mods: ["quiet", "small", "flush"] });
     this.rows = [];
     this.presetInput = { value: "yesno" };
@@ -528,11 +536,13 @@ class CreateDecisionModal extends Modal {
     const block = field(advanced, "Created decision reference", "Only the reference belongs in Markdown. The immutable definition is already in the journal.", "textarea");
     block.rows = 4;
     block.readOnly = true;
+    block.dataset.field = "reference";
     block.value = decisionBlock(id);
+    // The suite's footer order: the alternative on the left; Close, then the primary action on the right.
     const footer = element(this.contentEl, "footer", undefined, "orbit-ui-modal-footer");
+    kitButton(footer, "Open decision", () => this.plugin.guard(() => { this.close(); this.plugin.openDecision(id); }, feedback));
     element(footer, "span", undefined, "orbit-ui-spacer");
     kitButton(footer, "Close", () => this.close(), { mods: ["quiet"] });
-    kitButton(footer, "Open decision", () => this.plugin.guard(() => { this.close(); this.plugin.openDecision(id); }, feedback));
     const copy = kitButton(footer, "Copy block", () => this.plugin.guard(async () => {
       try { await this.plugin.copy(decisionBlock(id)); } catch (failure) { advanced.open = true; throw failure; }
       report(feedback, t("Copied decision reference."));

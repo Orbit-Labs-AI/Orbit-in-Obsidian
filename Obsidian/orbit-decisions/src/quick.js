@@ -6,6 +6,7 @@
 const { Platform, Scope, setIcon } = require("obsidian");
 const { t } = require("../../orbit-collab-core/i18n");
 const { dateField } = require("../../orbit-collab-core/date-picker");
+const kit = require("../../orbit-collab-core/ui-kit");
 const { optionLines, checkVote } = require("./lists");
 
 function node(parent, tag, className = "", text) {
@@ -57,13 +58,12 @@ class QuickVote {
     this.count = node(root, "div", "orbit-decisions-quick-count");
     const footer = node(root, "div", "orbit-decisions-quick-footer");
     this.deadline = dateField(footer, { value: localDate(this.initial.closesAt), placeholder: t("No deadline"), label: t("Deadline"), className: "mod-quiet orbit-decisions-quick-deadline" });
-    this.moreButton = node(footer, "button", "orbit-ui-btn mod-quiet mod-small orbit-decisions-quick-more", t("More settings…"));
-    this.moreButton.type = "button";
+    this.moreButton = kit.button(footer, { label: t("More settings…"), variant: "quiet", size: "small" });
+    this.moreButton.classList.add("orbit-decisions-quick-more");
     node(footer, "span", "orbit-ui-spacer");
-    const keys = node(footer, "span", "orbit-decisions-quick-keys", Platform?.isMacOS ? "⌘↩" : "Ctrl+↩");
-    keys.setAttribute("aria-hidden", "true");
-    this.startButton = node(footer, "button", "orbit-ui-btn mod-primary mod-small", t("Start voting"));
-    this.startButton.type = "button";
+    // The shortcut is the kit's hint inside the primary button.
+    this.startButton = kit.button(footer, { label: t("Start voting"), variant: "primary", size: "small", kbd: Platform?.isMacOS ? "⌘↩" : "Ctrl+↩" });
+    this.startButton.querySelector(".orbit-ui-kbd")?.setAttribute("aria-hidden", "true");
     this.feedback = node(root, "p", "orbit-decisions-feedback");
     this.feedback.setAttribute("role", "status"); this.feedback.hidden = true;
     this.moreButton.addEventListener("click", () => this.more());

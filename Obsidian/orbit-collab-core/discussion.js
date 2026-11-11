@@ -13,6 +13,7 @@ const { personColor } = require("./person-style");
 const { t, language, configureI18n } = require("./i18n");
 const { boundDecision } = require("./notifications");
 const { deleteButton } = require("./delete-button");
+const kit = require("./ui-kit");
 // Only catalogued messages reach the UI: provider diagnostics may carry raw record identifiers.
 const catalogs = [require("./locales/board"), require("./locales/discussion"), require("./locales/comments"), require("./locales/store"), require("./locales/common")];
 
@@ -65,6 +66,8 @@ function node(parent, tag, className, text) {
 }
 // Icon-only controls are named by aria-label, which Obsidian shows as their tooltip.
 function named(el, label) { el.setAttribute("aria-label", label); return el; }
+// A kit button's visible label (ui-kit.js keeps it in .orbit-ui-btn-label).
+function relabel(button, text) { const label = button.querySelector(".orbit-ui-btn-label"); if (label) label.textContent = text; else button.textContent = text; }
 function action(parent, icon, label, callback, className = "") {
   const el = node(parent, "button", `orbit-ui-icon-btn mod-small orbit-discussion-action ${className}`.trim());
   el.type = "button"; named(el, t(label)); setIcon(el, icon);
@@ -170,9 +173,10 @@ function renderDiscussion(parent, options = {}) {
     return api?.version === 1 ? api : null;
   };
   const root = node(parent, "section", "orbit-discussion");
-  const toggle = node(root, "button", "orbit-discussion-toggle"); toggle.type = "button";
-  setIcon(toggle, "message-square");
-  const badge = node(toggle, "span", "orbit-discussion-count");
+  // The toggle is a quiet small kit button: the icon, then the count as its label (square while there is none).
+  const toggle = kit.button(root, { icon: "message-square", variant: "quiet", size: "small" });
+  toggle.classList.add("orbit-discussion-toggle");
+  const badge = node(toggle, "span", "orbit-ui-btn-label orbit-discussion-count");
   const body = node(root, "div", "orbit-discussion-body");
   const status = node(body, "p", "orbit-discussion-status"); status.setAttribute("role", "status");
   const fold = node(body, "button", "orbit-discussion-fold"); fold.type = "button"; fold.hidden = true;
@@ -442,10 +446,9 @@ function renderDiscussion(parent, options = {}) {
         quick.setAttribute("aria-pressed", String(summary.own === value)); quick.disabled = disabled;
       }
       if (!summary[value]) continue;
-      const pill = node(pills, "button", `orbit-discussion-reaction${summary.own === value ? " is-own" : ""}`); pill.type = "button";
-      setIcon(node(pill, "span", "orbit-discussion-reaction-icon"), icon); node(pill, "span", "").textContent = String(summary[value]);
-      named(pill, `${t(label)} · ${summary[value]}`); pill.setAttribute("aria-pressed", String(summary.own === value)); pill.disabled = disabled;
-      pill.addEventListener("click", react(value));
+      // A total is a small kit button (the icon and the count); the member's own reaction reads pressed.
+      const pill = kit.button(pills, { icon, label: String(summary[value]), size: "small", tooltip: `${t(label)} · ${summary[value]}`, pressed: summary.own === value, disabled, onClick: react(value) });
+      pill.classList.add("orbit-discussion-reaction"); pill.classList.toggle("is-own", summary.own === value);
     }
     if (!pills.children.length) pills.remove();
     if (!conflicted(own) || !tools) return;
@@ -562,7 +565,7 @@ function renderDiscussion(parent, options = {}) {
       const size = sizes[index], expanded = !size;
       if (size) text.classList.toggle("orbit-ui-clamp", Number.isFinite(size.cap) && size.height >= size.cap - 1 && size.scroll - size.height > 2);
       more.hidden = !expanded && !text.classList.contains("orbit-ui-clamp");
-      more.textContent = t(expanded ? "Show less" : "Show more"); more.setAttribute("aria-expanded", String(expanded));
+      relabel(more, t(expanded ? "Show less" : "Show more")); more.setAttribute("aria-expanded", String(expanded));
     });
   }
   // A short timer, not an animation frame: a window in the background runs no frames, yet a thread moved into it
@@ -576,9 +579,10 @@ function renderDiscussion(parent, options = {}) {
   const isFolded = () => foldStyle !== "none" && (draft.folded ?? foldedByDefault);
   // `order` holds the live comments only: deleted placeholders and undo rows are not part of the summary.
   function renderFold(folded, order, api, members) {
-    fold.replaceChildren(); fold.className = `orbit-discussion-fold is-${foldStyle}`;
+    // The "link" style is a kit link button; the summary is a row of the thread's grid (avatars, count, first words).
+    fold.replaceChildren(); fold.className = `orbit-discussion-fold is-${foldStyle}${foldStyle === "link" ? " orbit-ui-btn mod-link" : ""}`;
     fold.setAttribute("aria-expanded", String(!folded));
-    if (foldStyle === "link") { fold.textContent = folded ? t("Show all {count} comments", { count: order.length }) : t("Show less"); return; }
+    if (foldStyle === "link") { node(fold, "span", "orbit-ui-btn-label").textContent = folded ? t("Show all {count} comments", { count: order.length }) : t("Show less"); return; }
     // The chevron sits in the avatar column; the summary starts where comment bodies start.
     setIcon(node(fold, "span", "orbit-discussion-fold-icon"), folded ? "chevron-right" : "chevron-down");
     const line = node(fold, "span", "orbit-discussion-fold-main");
@@ -744,8 +748,8 @@ function renderDiscussion(parent, options = {}) {
         if (kind === "undo") {
           node(line, "span", "orbit-discussion-deleted-text", "Deleted");
           node(line, "span", "orbit-discussion-separator").textContent = "·";
-          const restore = node(line, "button", "orbit-discussion-undo", "Undo"); restore.type = "button"; restore.disabled = busy;
-          restore.addEventListener("click", () => restoreComment(record, undo.get(record.id)?.mode));
+          const restore = kit.button(line, { label: t("Undo"), variant: "link", disabled: busy, onClick: () => restoreComment(record, undo.get(record.id)?.mode) });
+          restore.classList.add("orbit-discussion-undo");
           undoButtons.set(record.id, restore);
         } else node(line, "span", "orbit-discussion-deleted-text", "This comment was deleted");
         // The owner (or an admin) can restore a placeholder or delete it for good, with the replies it keeps.
@@ -781,7 +785,7 @@ function renderDiscussion(parent, options = {}) {
         if (conflicted(record) && !editing) node(main, "p", "orbit-discussion-note", "Comment has conflicting versions.");
         else if (!editing) {
           const text = node(main, "div", "orbit-discussion-text orbit-ui-markdown");
-          const more = node(main, "button", "orbit-ui-more orbit-discussion-more-text"); more.type = "button"; more.hidden = true;
+          const more = kit.button(main, { label: t("Show more"), variant: "link" }); more.classList.add("orbit-discussion-more-text"); more.hidden = true;
           more.addEventListener("click", () => {
             const open = new Set(draft.unclamped || []);
             if (open.has(record.id)) open.delete(record.id); else open.add(record.id);
@@ -796,6 +800,7 @@ function renderDiscussion(parent, options = {}) {
         if (api?.comments?.react && !conflicted(record)) reactions(main, tools, row, record, api, currentTopicRevision);
         if (tools) {
           const reply = action(tools, "reply", "Reply", () => startReply(record));
+          reply.dataset.action = "reply";
           reply.disabled = busy || !writable || conflicted(record) || cut || Boolean(origin?.values.resolved);
         }
         if (own && tools) {
@@ -849,10 +854,9 @@ function renderDiscussion(parent, options = {}) {
       if (rowError?.id === record.id) { const failure = node(main, "p", "orbit-discussion-error", rowError.message); failure.setAttribute("role", "alert"); }
       if (!foldedNow && moreAfter.has(record.id)) {
         const { root: rootId, count: hiddenCount } = moreAfter.get(record.id);
-        const more = node(thread, "button", "orbit-discussion-replies"); more.type = "button";
-        setIcon(node(more, "span", "orbit-discussion-replies-icon"), "corner-down-right");
-        node(more, "span", "").textContent = t("Show {count} more replies", { count: hiddenCount });
-        more.addEventListener("click", () => { draft.replies = [...new Set([...(draft.replies || []), rootId])]; refresh(); });
+        const more = kit.button(thread, { label: t("Show {count} more replies", { count: hiddenCount }), icon: "corner-down-right", variant: "link",
+          onClick: () => { draft.replies = [...new Set([...(draft.replies || []), rootId])]; refresh(); } });
+        more.classList.add("orbit-discussion-replies");
       }
     }
     lastShown = shown;
@@ -914,7 +918,7 @@ function renderDiscussion(parent, options = {}) {
     root.classList.toggle("is-read-only", archived);
     toggle.setAttribute("aria-expanded", String(open));
     named(toggle, t("Discussion ({count})", { count }));
-    badge.textContent = count ? String(count) : ""; badge.hidden = !count;
+    badge.textContent = count ? String(count) : ""; badge.hidden = !count; toggle.classList.toggle("mod-icon", !count);
     let resolved = false;
     try { resolved = resolvedTopic(api); } catch { /* Unavailable topic. */ }
     const composing = writable && (showComposer || Boolean(draft.compose) || Boolean(draft.parentId));

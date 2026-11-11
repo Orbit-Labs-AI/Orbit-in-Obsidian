@@ -4,8 +4,9 @@
 // (collapsed, at most 400 diff lines each), and the composer: Comment, and for an open pull request by someone else
 // Approve and Request changes. Each post asks once, "Post to GitHub as @login?". There is no merge button.
 // The small DOM helpers at the top are shared with the list (workspace-view.js).
-const { Notice, setIcon } = require("obsidian");
+const { Notice } = require("obsidian");
 const { t, language } = require("../../orbit-collab-core/i18n");
+const kit = require("../../orbit-collab-core/ui-kit");
 const { renderBody } = require("./safe-html");
 
 const MAX_DIFF_LINES = 400;
@@ -17,25 +18,35 @@ function node(parent, tag, className = "", text) {
   parent.appendChild(el);
   return el;
 }
-function button(parent, label, onClick, className = "orbit-ui-btn mod-small") {
-  const el = node(parent, "button", className, label); el.type = "button";
-  el.addEventListener("click", event => { event.stopPropagation(); onClick(event); });
+const stop = onClick => event => { event.stopPropagation(); onClick(event); };
+// A kit button (ui-kit.js): small and secondary unless `variant` and `size` say otherwise, with an optional leading
+// `icon`; `className` adds hooks or mod-flush. A click does not reach the row behind it.
+function button(parent, label, onClick, { variant = "", size = "small", className = "", icon } = {}) {
+  const el = kit.button(parent, { label, icon, variant, size: size || undefined, onClick: stop(onClick) });
+  if (className) el.classList.add(...className.split(/\s+/).filter(Boolean));
   return el;
 }
+// A kit icon button, named by aria-label (Obsidian shows it as the tooltip).
 function iconButton(parent, icon, label, onClick) {
-  const el = button(parent, "", onClick, "orbit-ui-icon-btn mod-small");
-  el.setAttribute("aria-label", label); el.title = label;
-  try { setIcon(el, icon); } catch { el.textContent = label; }
+  return kit.iconButton(parent, { icon, label, size: "small", onClick: stop(onClick) });
+}
+// A list row's title: the kit list's title button (orbit-ui-list-title), which opens the row's item.
+function titleButton(parent, label, onClick) {
+  const el = node(parent, "button", "orbit-ui-list-title", label); el.type = "button";
+  el.addEventListener("click", stop(onClick));
   return el;
 }
 function chip(parent, text, tone = "gray") { const el = node(parent, "span", "orbit-ui-chip", text); el.dataset.tone = tone; return el; }
+// GitHub's states in the words of GitHub's Chinese interface (未关闭, 已关闭). The suite's shared "Open" and "Closed" mean
+// "open it" and "a vote that ended", so the states have keys of their own; in English they read as the plain word.
+function stateWord(word) { const key = `GitHub state: ${word}`, text = t(key); return text === key ? word : text; }
 // The state chip of an issue or pull request (GitHub's colours: open green, merged purple, closed red, draft gray).
 function stateChip(parent, item) {
   const merged = Boolean(item.merged_at || item.merged || item.pull_request?.merged_at);
   if (merged) return chip(parent, t("Merged"), "purple");
-  if (item.state === "closed") return chip(parent, t("Closed"), "red");
+  if (item.state === "closed") return chip(parent, stateWord("Closed"), "red");
   if (item.draft) return chip(parent, t("Draft"), "gray");
-  return chip(parent, t("Open"), "green");
+  return chip(parent, stateWord("Open"), "green");
 }
 // A GitHub login as the suite draws members (logins are the members' ids), or plain text without Identity.
 function person(plugin, parent, login) {
@@ -63,7 +74,7 @@ async function renderDetail(view, parent, project, number) {
   const plugin = view.plugin, token = (view.detailToken = {});
   parent.replaceChildren();
   const back = node(parent, "div", "orbit-projects-back");
-  button(back, t("Back to the list"), () => view.closeDetail(), "orbit-ui-btn mod-quiet mod-small mod-flush");
+  button(back, t("Back to the list"), () => view.closeDetail(), { variant: "quiet", icon: "arrow-left", className: "mod-flush" }).dataset.action = "back";
   const body = node(parent, "div", "orbit-projects-detail");
   node(body, "div", "orbit-ui-empty", t("Loading…"));
   let data;
@@ -131,7 +142,7 @@ async function renderDetail(view, parent, project, number) {
   // Composer.
   const composer = node(body, "div", "orbit-projects-composer");
   const input = node(composer, "textarea", "orbit-projects-input");
-  input.placeholder = t("Write on GitHub…"); input.rows = 4;
+  input.placeholder = t("Write on GitHub…"); input.rows = 4; input.dataset.field = "body";
   const bar = node(composer, "div", "orbit-ui-toolbar");
   const post = action => async () => {
     for (const control of bar.querySelectorAll("button")) control.disabled = true;
@@ -139,11 +150,11 @@ async function renderDetail(view, parent, project, number) {
     catch (error) { new Notice(error?.message || String(error)); }
     for (const control of bar.querySelectorAll("button")) control.disabled = false;
   };
-  button(bar, t("Comment"), post("comment"), "orbit-ui-btn mod-small mod-primary");
+  button(bar, t("Comment"), post("comment"), { variant: "primary" }).dataset.action = "comment";
   if (pull && pull.state === "open" && pull.user?.login?.toLowerCase() !== String(viewer || "").toLowerCase()) {
-    button(bar, t("Approve"), post("approve"));
-    button(bar, t("Request changes"), post("changes"));
+    button(bar, t("Approve"), post("approve")).dataset.action = "approve";
+    button(bar, t("Request changes"), post("changes")).dataset.action = "changes";
   }
 }
 
-module.exports = { MAX_DIFF_LINES, node, button, iconButton, chip, stateChip, person, relativeTime, itemActions, renderDetail };
+module.exports = { MAX_DIFF_LINES, node, button, iconButton, titleButton, chip, stateWord, stateChip, person, relativeTime, itemActions, renderDetail };

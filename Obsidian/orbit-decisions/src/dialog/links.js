@@ -7,7 +7,7 @@ const { t, language } = require("../../../orbit-collab-core/i18n");
 const { manages } = require("../admin");
 const { pickTasks, pickDecision, pickNotes, taskItem, statusChip } = require("../../../orbit-collab-core/pickers");
 const { MAX_LINKS, outgoingLinks, applyLinkChanges, linkPatch } = require("../editing");
-const { element, kitButton, chip, iconButton, report, sentence } = require("../ui");
+const { element, kitButton, setLabel, chip, iconButton, report, sentence } = require("../ui");
 const { hasConflicts, revision, teamOf, EDITING_OFF, LINK_LABELS, REVERSE_LABELS, LINK_TONES, PICK_TITLES, safeList, plainLabel } = require("../vote-view");
 const { queued, provider, followPage, followedLinks, boardProvider, freshIdentity } = require("../providers");
 const { checkTask } = require("../tasks");
@@ -25,9 +25,10 @@ class DecisionLinks {
     if (!first) return;
     if (typeof setIcon === "function") setIcon(element(this.supersededEl, "span", undefined, "orbit-decisions-glyph"), "replace");
     const text = element(this.supersededEl, "div", undefined, "orbit-decisions-superseded-text");
-    const link = element(text, "button", plainLabel(first.values?.title || t("Untitled decision"), 80), "orbit-decisions-inline-link");
-    link.type = "button";
-    link.addEventListener("click", () => this.plugin.guard(() => this.openOtherDecision(first.id), this.ownerStatus));
+    // The newer decision's title is a kit link inside the sentence.
+    const link = kitButton(text, "", () => this.plugin.guard(() => this.openOtherDecision(first.id), this.ownerStatus), { mods: ["link"] });
+    setLabel(link, plainLabel(first.values?.title || t("Untitled decision"), 80));
+    link.classList.add("orbit-decisions-inline-link");
     sentence(text, by.length > 1 ? "Superseded by {title} and {count} more" : "Superseded by {title}", "title", link, { count: by.length - 1 });
   }
 
@@ -86,8 +87,9 @@ class DecisionLinks {
       const line = element(list, "div", undefined, "orbit-decisions-link-row");
       line.dataset.kind = row.kind;
       chip(line, t(row.label), row.tone, "orbit-decisions-link-kind");
-      const title = element(line, row.open ? "button" : "span", row.title, `orbit-decisions-link-title${row.missing ? " is-missing" : ""}`);
-      if (row.open) { title.type = "button"; title.addEventListener("click", () => this.plugin.guard(row.open, this.linksStatus)); }
+      // The title takes the row's free width; a target that can be opened is a kit link inside it.
+      const title = element(line, "span", row.open ? undefined : row.title, `orbit-decisions-link-title${row.missing ? " is-missing" : ""}`);
+      if (row.open) setLabel(kitButton(title, "", () => this.plugin.guard(row.open, this.linksStatus), { mods: ["link"] }), row.title);
       if (row.meta) element(line, "span", row.meta, "orbit-decisions-link-meta");
       if (row.status) chip(line, row.status.text, row.status.tone, "orbit-decisions-link-status");
       if (editable && !row.incoming) iconButton(line, "x", t("Remove {name}", { name: row.title }),

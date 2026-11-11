@@ -31,4 +31,8 @@
 .orbit-projects-input { width: 100%; min-height: 84px; resize: vertical; }
 .orbit-projects-publish-removed { margin: 8px 0; padding-inline-start: 1.2em; color: var(--text-muted); font-size: var(--font-ui-small); }
 .orbit-projects-settings .is-broken .setting-item-description { color: var(--text-error); }
+/* Bind a folder: its five fields and Add wrap below the row's name instead of pushing the name out of the pane. */
+.orbit-projects-settings .setting-item:has(input[data-field="repo"]) { flex-wrap: wrap; }
+.orbit-projects-settings .setting-item:has(input[data-field="repo"]) > .setting-item-control { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; gap: 8px; margin-top: 8px; }
+.orbit-projects-settings .setting-item:has(input[data-field="repo"]) input[type="text"] { flex: 1 1 140px; min-width: 0; }
 .orbit-projects-login { color: var(--text-muted); }

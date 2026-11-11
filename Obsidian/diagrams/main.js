@@ -1214,8 +1214,9 @@ class FullView extends Modal {
     this.stage = stage;
     this.view = svg;
     const bar = this.contentEl.createDiv({ cls: 'orbit-diagrams-zoombar' });
+    // Icon buttons with the Orbit UI kit's measures and states (styles.css), named by aria-label.
     const button = (icon, label, run) => {
-      const b = bar.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': label } });
+      const b = bar.createEl('button', { cls: 'orbit-diagrams-icon-btn', attr: { type: 'button', 'aria-label': label } });
       setIcon(b, icon);
       b.addEventListener('click', run);
     };
@@ -2282,7 +2283,8 @@ class DiagramsPlugin extends Plugin {
     const tools = div.createDiv({ cls: 'orbit-diagrams-tools' });
     // Pele's zoom listens on the whole diagram: a press on the button is no pan and no zoom.
     for (const type of ['pointerdown', 'dblclick']) tools.addEventListener(type, (e) => e.stopPropagation());
-    const open = tools.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': t.fullView } });
+    // A small icon button with the Orbit UI kit's measures and states (styles.css).
+    const open = tools.createEl('button', { cls: 'orbit-diagrams-icon-btn mod-small', attr: { type: 'button', 'aria-label': t.fullView } });
     setIcon(open, 'maximize-2');
     // In Live Preview a press would otherwise move the cursor into the code block.
     open.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
@@ -2591,13 +2593,14 @@ class DiagramsSettingTab extends PluginSettingTab {
       .addDropdown(d => d.addOptions(names).setValue(suite ?? s.language).setDisabled(Boolean(suite))
         .onChange((v) => update('language', v)));
     if (!suite) mark(language, 'language');
+    // A secondary button with the Orbit UI kit's measures and states (styles.css).
     mark(new Setting(containerEl).setName(t.reset).setDesc(t.resetDesc)
-      .addButton(b => b.setButtonText(t.resetButton).onClick(async () => {
+      .addButton(b => { b.buttonEl.classList.add('orbit-diagrams-btn'); b.setButtonText(t.resetButton).onClick(async () => {
         const before = { ...plugin.settings };
         plugin.settings = { ...DEFAULTS };
         await plugin.saveSettings(before);
         this.display();
-      })), ...Object.keys(DEFAULTS));
+      }); }), ...Object.keys(DEFAULTS));
     containerEl.scrollTop = scroll;
   }
 }

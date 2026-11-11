@@ -9,7 +9,8 @@
 //   pickDecision(app, { decisions, selected, onApply }) build items from records (taskItem / decisionItem).
 // - pickNotes(app, { exclude, max, note, onApply }) multi-selects Markdown notes (never Archive, private, hidden or
 //   Orbit data); onApply(paths).
-// - chipList(parent, { items: [{ id, label, title, icon, tone, onOpen }], onRemove(id), empty, disabled }) removable chips.
+// - chipList(parent, { items: [{ id, label, title, icon, tone, onOpen }], onRemove(id), empty, disabled }) removable chips,
+//   drawn as the UI kit's filter chips (value only; no field name).
 // - tokenField(parent, { value, suggestions, placeholder, label, onChange, disabled, maxLength }) multi-select labels:
 //   chips, typing creates, Enter/comma adds, Backspace on empty removes the last, × removes one. `.value` is an array.
 // - comboField(parent, { value, options, placeholder, label, createLabel, onChange, disabled }) single select with
@@ -20,6 +21,7 @@
 const obsidian = require("obsidian");
 const { Modal, setIcon } = obsidian;
 const { t } = require("./i18n");
+const kit = require("./ui-kit");
 const { archivedPath, within } = require("./markdown");
 const { inStore } = require("./store-layout");
 const { safeNotePath } = require("./core");
@@ -103,7 +105,7 @@ class ListPicker extends Modal {
     this.titleEl?.setText?.(this.options.title || t("Choose"));
     const contentEl = this.contentEl;
     this.search = node(contentEl, "input", "orbit-picker-search");
-    this.search.type = "search"; this.search.autocomplete = "off"; this.search.spellcheck = false;
+    this.search.type = "search"; this.search.autocomplete = "off"; this.search.spellcheck = false; this.search.dataset.field = "search";
     this.search.placeholder = this.options.placeholder || t("Search…");
     this.search.setAttribute("aria-label", this.options.placeholder || t("Search…"));
     if (this.options.note) node(contentEl, "p", "orbit-picker-note", this.options.note);
@@ -116,10 +118,8 @@ class ListPicker extends Modal {
       this.count = node(footer, "span", "orbit-picker-count");
       this.count.setAttribute("aria-live", "polite");
       node(footer, "span", "orbit-ui-spacer");
-      const cancel = node(footer, "button", "orbit-ui-btn mod-quiet", t("Cancel")); cancel.type = "button";
-      cancel.addEventListener("click", () => this.close());
-      this.applyButton = node(footer, "button", "orbit-ui-btn mod-primary", this.options.applyLabel || t("Apply")); this.applyButton.type = "button";
-      this.applyButton.addEventListener("click", () => this.apply());
+      kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() });
+      this.applyButton = kit.button(footer, { label: this.options.applyLabel || t("Apply"), variant: "primary", onClick: () => this.apply() });
     }
     this.search.addEventListener("input", () => this.render());
     this.search.addEventListener("keydown", event => {
@@ -265,25 +265,31 @@ function pickNotes(app, { exclude = [], selected = [], max, note, title, onApply
 
 // ---- Chips -------------------------------------------------------------------------------------------------------
 
+// The kit's filter chip anatomy for a value: its open part (a button when the chip opens something, else plain text) and
+// a × that removes it.
+function valueChip(parent, { label, icon: glyph, title, onOpen, onRemove, focusKey, removable = true }) {
+  const chip = node(parent, "span", "orbit-ui-filter-chip orbit-picker-chip");
+  const body = node(chip, onOpen ? "button" : "span", "orbit-ui-filter-chip-open");
+  if (onOpen) { body.type = "button"; body.addEventListener("click", onOpen); }
+  if (glyph) icon(body, glyph);
+  node(body, "span", "orbit-ui-filter-chip-value", label);
+  if (title) body.title = title;
+  if (focusKey) body.dataset.focusKey = `${focusKey}-open`;
+  if (!removable) return chip;
+  const remove = node(chip, "button", "orbit-ui-filter-chip-remove"); remove.type = "button";
+  icon(remove, "x");
+  remove.setAttribute("aria-label", t("Remove {name}", { name: label }));
+  if (focusKey) remove.dataset.focusKey = `${focusKey}-remove`;
+  remove.addEventListener("click", event => { event.stopPropagation(); onRemove(); });
+  return chip;
+}
 function chipList(parent, { items = [], onRemove, empty = "", disabled = false, className = "" } = {}) {
   ensureStyles(parent.ownerDocument);
   const list = node(parent, "div", `orbit-picker-chips${className ? ` ${className}` : ""}`);
   for (const item of items) {
-    const chip = node(list, "span", "orbit-picker-chip");
+    const chip = valueChip(list, { label: item.label, icon: item.icon, title: item.title, focusKey: item.focusKey, onOpen: item.onOpen ? () => item.onOpen(item.id) : null,
+      removable: !disabled && Boolean(onRemove), onRemove: () => onRemove(item.id) });
     if (item.tone) chip.dataset.tone = item.tone;
-    const body = item.onOpen ? node(chip, "button", "orbit-picker-chip-open") : node(chip, "span", "orbit-picker-chip-open");
-    if (item.onOpen) { body.type = "button"; body.addEventListener("click", () => item.onOpen(item.id)); }
-    if (item.icon) icon(body, item.icon);
-    node(body, "span", "orbit-picker-chip-label", item.label);
-    if (item.title) body.title = item.title;
-    if (item.focusKey) body.dataset.focusKey = `${item.focusKey}-open`;
-    if (!disabled && onRemove) {
-      const remove = node(chip, "button", "orbit-picker-chip-remove"); remove.type = "button";
-      icon(remove, "x", "orbit-picker-glyph");
-      remove.setAttribute("aria-label", t("Remove {name}", { name: item.label }));
-      if (item.focusKey) remove.dataset.focusKey = `${item.focusKey}-remove`;
-      remove.addEventListener("click", event => { event.stopPropagation(); onRemove(item.id); });
-    }
   }
   if (!items.length && empty) node(list, "span", "orbit-picker-empty-inline", empty);
   return list;
@@ -366,13 +372,10 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
   const render = () => {
     chips.replaceChildren();
     for (const item of values) {
-      const chip = node(chips, "span", "orbit-picker-chip is-token");
-      node(chip, "span", "orbit-picker-chip-label", item);
-      if (!el.disabled) {
-        const remove = node(chip, "button", "orbit-picker-chip-remove"); remove.type = "button"; remove.tabIndex = -1;
-        icon(remove, "x"); remove.setAttribute("aria-label", t("Remove {name}", { name: item }));
-        remove.addEventListener("click", () => { values = values.filter(entry => entry !== item); render(); commit(); input.focus(); });
-      }
+      const chip = valueChip(chips, { label: item, removable: !el.disabled, onRemove: () => { values = values.filter(entry => entry !== item); render(); commit(); input.focus(); } });
+      chip.classList.add("is-token");
+      const remove = chip.querySelector(".orbit-ui-filter-chip-remove");
+      if (remove) remove.tabIndex = -1;
     }
     input.placeholder = values.length ? "" : placeholder;
   };
@@ -423,8 +426,8 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
   input.type = "text"; input.autocomplete = "off"; input.spellcheck = false; input.placeholder = placeholder;
   input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list"); input.setAttribute("aria-expanded", "false");
   if (label) input.setAttribute("aria-label", label);
-  const clear = node(el, "button", "orbit-ui-icon-btn mod-small orbit-picker-combo-clear"); clear.type = "button";
-  icon(clear, "x"); clear.setAttribute("aria-label", t("Clear"));
+  const clear = kit.iconButton(el, { icon: "x", label: t("Clear"), size: "small" });
+  clear.classList.add("orbit-picker-combo-clear");
   const list = new Suggestions(input, { label, onPick: item => choose(item.value) });
   input.setAttribute("aria-controls", list.id);
   const show = () => { input.value = current ? format(current) : ""; clear.hidden = !current || el.disabled; };
@@ -556,17 +559,12 @@ const CSS = `
 .orbit-picker-count { color: var(--text-muted); font-size: 12px; }
 .orbit-picker-error:empty { display: none; }
 .orbit-picker-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 28px; }
-.orbit-picker-chip { display: inline-flex; align-items: center; max-width: 100%; height: 26px; border: 1px solid var(--background-modifier-border); border-radius: 999px; background: var(--background-primary); font-size: 13px; }
-.orbit-picker-chip.is-token { height: 22px; border-color: transparent; background: var(--background-modifier-hover); font-size: 12px; }
-.orbit-picker-chip-open { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 10px; color: var(--text-normal); }
-.orbit-picker-chip.is-token .orbit-picker-chip-open, .orbit-picker-chip.is-token > .orbit-picker-chip-label { padding: 0 4px 0 8px; }
-body button.orbit-picker-chip-open { margin: 0; border: 0; border-radius: 999px; background: transparent; box-shadow: none; font: inherit; cursor: pointer; }
-body button.orbit-picker-chip-open:hover { color: var(--text-accent); }
-.orbit-picker-chip-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-body button.orbit-picker-chip-remove { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; min-width: 20px; margin: 0 3px 0 -4px; padding: 0; border: 0; border-radius: 999px; background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer; }
-body button.orbit-picker-chip-remove:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
-body button.orbit-picker-chip-remove:focus-visible, body button.orbit-picker-chip-open:focus-visible { outline: none; box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45); }
-.orbit-picker-chip-remove svg { width: 12px; height: 12px; }
+/* Value chips are the kit's filter chips (Identity's stylesheet). The kit draws a chip's open part as a button; a chip
+   that opens nothing shows its value as text with the same spacing, and one without × keeps the same end padding. */
+.orbit-ui-filter-chip.orbit-picker-chip { max-width: 100%; }
+.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 100%; padding: 0 2px 0 8px; }
+.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open svg { width: 13px; height: 13px; }
+.orbit-ui-filter-chip > .orbit-ui-filter-chip-open:last-child { padding-inline-end: 8px; }
 .orbit-picker-empty-inline { margin: 0; color: var(--text-faint); font-size: 13px; }
 .orbit-picker-add { align-self: flex-start; }
 .orbit-picker-tokens, .orbit-picker-combo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: 100%; min-height: 32px; padding: 2px 6px; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-s, 6px); background: var(--background-primary); cursor: text; }

@@ -97,7 +97,9 @@ class DecisionBallot {
     this.optionElements = new Map();
     const options = [...values.options, ...(values.allowOther ? [{ id: "other", label: t("Other") }] : [])];
     for (const item of options) {
+      // An option card (radio or checkbox) lays out the option's own content: its mark, label, voters, count and bar.
       const control = button(grid, "", () => this.choose(item.id, values), "orbit-decisions-option");
+      control.dataset.option = item.id;
       control.setAttribute("role", single ? "radio" : "checkbox");
       element(control, "span", undefined, "orbit-decisions-option-mark");
       const label = element(control, "div", undefined, "orbit-decisions-option-label");
@@ -128,6 +130,7 @@ class DecisionBallot {
         this.updateDirtyLabel();
       },
       onSubmit: () => { if (!this.saveButton.disabled) this.saveButton.click(); }, onEscape: () => this.closeDialog?.() }), "Shared with your ballot.");
+    this.otherInput.el.dataset.field = "other";
     this.ballotActions = element(this.otherField, "div", undefined, "orbit-decisions-actions");
     this.saveButton = kitButton(this.ballotActions, "Save answer", () => this.plugin.guard(() => this.saveBallot(false), this.ballotStatus), { mods: ["primary", "small"] });
     this.dirtyLabel = element(this.ballotActions, "span", "", "orbit-decisions-draft-status");

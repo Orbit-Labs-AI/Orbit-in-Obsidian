@@ -90,6 +90,8 @@ class DecisionCardChild extends MarkdownRenderChild {
     const footer = element(this.root, "div", undefined, "orbit-decisions-card-footer");
     this.voteButton = kitButton(footer, "Vote", () => this.open({ ballot: true }), { icon: "vote", mods: ["primary", "small"] });
     this.detailsButton = kitButton(footer, "Open details", () => this.open(), { icon: "panel-right-open", mods: ["quiet", "small"] });
+    // Stable hooks for tests and the guide's screenshots, independent of the visible text.
+    this.voteButton.dataset.action = "vote"; this.detailsButton.dataset.action = "details";
     this.missingEl = element(this.containerEl, "p", "", "orbit-decisions-missing");
     this.missingEl.hidden = true;
     // The thread and composer open inline, directly under the card.

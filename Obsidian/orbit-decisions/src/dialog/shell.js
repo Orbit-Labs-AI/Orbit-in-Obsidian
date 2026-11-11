@@ -91,6 +91,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.titleInput.setAttribute("aria-label", t("Question"));
     this.titleInput.placeholder = t("What needs to be decided?");
     this.titleInput.hidden = true;
+    this.titleInput.dataset.field = "title";
     this.titleInput.addEventListener("input", () => this.renderEditEffects());
     const chips = element(hero, "div", undefined, "orbit-decisions-chips");
     this.statusEl = chip(chips, "", "gray", "orbit-decisions-status");
@@ -219,6 +220,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
         this.updateOwnerDraftLabel();
       },
       onSubmit: () => { if (!this.contextSave.disabled) this.contextSave.click(); }, onEscape: () => this.editContext(false) });
+    this.rationaleInput.el.dataset.field = "context";
     const actions = element(this.contextEditor, "div", undefined, "orbit-decisions-actions");
     this.ownerDraftLabel = element(actions, "span", "", "orbit-decisions-draft-status");
     element(actions, "span", undefined, "orbit-ui-spacer");
@@ -572,12 +574,11 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const app = this.plugin.app;
     element(this.reviewBody, "h3", t("Reviewed page"), "orbit-ui-modal-section-title");
     const row = element(this.reviewBody, "div", undefined, "orbit-decisions-review-row");
-    const page = element(row, "button", undefined, "orbit-decisions-review-page");
-    page.type = "button";
-    if (typeof setIcon === "function") setIcon(element(page, "span", undefined, "orbit-decisions-glyph"), "file-text");
-    element(page, "span", review.title, "orbit-decisions-review-title");
+    // The page's name is a kit link that opens it; its path is the tooltip.
+    const page = kitButton(row, "", () => this.plugin.guard(async () => { await this.plugin.openPage(review.path); this.closeDialog?.(); }, this.reviewStatus), { icon: "file-text", mods: ["link"] });
+    setLabel(page, review.title);
+    page.classList.add("orbit-decisions-review-page");
     page.title = review.path;
-    page.addEventListener("click", () => this.plugin.guard(async () => { await this.plugin.openPage(review.path); this.closeDialog?.(); }, this.reviewStatus));
     stateChip(row, review.state); roundChip(row, review.round);
     element(row, "span", undefined, "orbit-ui-spacer");
     const steps = this.reviewWritable ? review.next.filter(to => !Object.values(VERDICT_STEPS).includes(to)) : [];
@@ -611,6 +612,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       }
       const pick = (key, build) => {
         const control = element(this.factCells[key].cell, "select", undefined, "dropdown orbit-decisions-prop-select");
+        control.dataset.field = key;
         control.setAttribute("aria-label", t({ priority: "Priority", taskId: "Linked task", permission: "Permission" }[key]));
         build(control);
         control.addEventListener("change", () => this.plugin.guard(() => this.saveOwnerField(key, control.value), this.ownerStatus));
@@ -619,6 +621,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.priorityInput = pick("priority", control => { for (const value of PRIORITY_ORDER) option(control, value, t(PRIORITY_LABELS[value])); });
       // The linked task uses the shared task picker (search, status), not a select of every task.
       this.taskInput = element(this.factCells.taskId.cell, "div", undefined, "orbit-decisions-task-picker");
+      this.taskInput.dataset.field = "taskId";
       this.permissionInput = pick("permission", control => { for (const [value, label] of Object.entries(PERMISSION_LABELS)) option(control, value, t(label)); });
     }
     // An archived decision shows plain values, even to its owner.

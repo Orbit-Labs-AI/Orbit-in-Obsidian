@@ -34,8 +34,10 @@ function confirmDialog(app, text, action) {
         this.modalEl.classList.add("orbit-ui-modal", "mod-narrow");
         this.contentEl.createEl("p", { text });
         const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
-        footer.createEl("button", { cls: "orbit-ui-btn", text: t("Cancel") }).addEventListener("click", () => this.close());
+        footer.createDiv({ cls: "orbit-ui-spacer" });
+        footer.createEl("button", { cls: "orbit-ui-btn mod-quiet", text: t("Cancel") }).addEventListener("click", () => this.close());
         const ok = footer.createEl("button", { cls: "orbit-ui-btn mod-primary", text: action });
+        ok.type = "button"; ok.dataset.action = "confirm";
         ok.addEventListener("click", () => { answered = true; this.close(); });
         window.setTimeout(() => ok.focus(), 0);
       }

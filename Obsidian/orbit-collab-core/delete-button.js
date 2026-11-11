@@ -2,34 +2,36 @@
 
 // The two-step delete button on its own, so that Orbit Decisions can use it without bundling the comment service that
 // discussion.js brings along. discussion.js re-exports it for older callers.
-const { setIcon } = require("obsidian");
 const { t } = require("./i18n");
+const { button } = require("./ui-kit");
 
 // An armed button waits ARM_MS for the second click.
 const ARM_MS = 4000;
 
-// Two-step delete: the first click arms the button (solid red, it says what goes with it); a second click within
-// ARM_MS deletes. Blur, Escape or the timeout disarms it. Icon-only, so aria-label names it (Obsidian shows it as the
-// tooltip).
+// Two-step delete in the kit's danger variants: at rest a quiet red trash icon, named by aria-label (Obsidian shows it as
+// the tooltip); the first click arms it, a red fill whose label says what goes with it, and a second click within ARM_MS
+// deletes. Blur, Escape or the timeout disarms it. `is-armed` marks the armed state for hosts.
 function deleteButton(parent, armedLabel, onConfirm) {
-  const doc = parent.ownerDocument;
-  const el = doc.createElement("button");
-  el.className = "orbit-ui-icon-btn mod-small orbit-discussion-action mod-delete";
-  el.type = "button"; el.setAttribute("aria-label", t("Delete")); setIcon(el, "trash-2");
-  parent.appendChild(el);
-  const text = doc.createElement("span");
-  text.className = "orbit-discussion-armed"; text.hidden = true;
-  el.appendChild(text);
-  let timer = null;
+  const el = button(parent, { icon: "trash-2", variant: "quiet danger", tooltip: t("Delete") });
+  el.dataset.action = "delete";
+  let timer = null, text = null;
+  const look = armed => {
+    el.classList.toggle("is-armed", armed);
+    el.classList.toggle("mod-primary", armed);
+    el.classList.toggle("mod-quiet", !armed);
+    el.classList.toggle("mod-icon", !armed);
+  };
   const disarm = () => {
     if (timer === null) return;
     clearTimeout(timer); timer = null;
-    el.classList.remove("is-armed"); text.hidden = true; el.setAttribute("aria-label", t("Delete"));
+    look(false); text?.remove(); text = null; el.setAttribute("aria-label", t("Delete"));
   };
   el.addEventListener("click", event => {
     event.stopPropagation?.();
     if (timer !== null) { disarm(); onConfirm(); return; }
-    el.classList.add("is-armed"); text.hidden = false; text.textContent = armedLabel; el.setAttribute("aria-label", armedLabel);
+    look(true);
+    text = el.ownerDocument.createElement("span"); text.className = "orbit-ui-btn-label"; text.textContent = armedLabel;
+    el.appendChild(text); el.setAttribute("aria-label", armedLabel);
     timer = setTimeout(disarm, ARM_MS);
   });
   el.addEventListener("blur", disarm);

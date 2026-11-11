@@ -2,13 +2,12 @@
 
 // The decision dialog's owner steps: start, end and reopen voting, the tie-break, context and properties, archive,
 // delete and Resolve conflicts. Methods of DecisionRenderChild (shell.js).
-const { setIcon } = require("obsidian");
 const { t, language } = require("../../../orbit-collab-core/i18n");
 const { manages } = require("../admin");
 const { dateField } = require("../../../orbit-collab-core/date-picker");
 const { endPlan, tieBreakerOf, tiebreakReady, REPAIRABLE, repairable, repairView, repairPlan, GRACE_MS } = require("../results");
 const { localDate } = require("../quick");
-const { element, button, kitButton, setLabel, uniqueId, report, personName, clearMarkdown, renderMarkdown } = require("../ui");
+const { element, button, kitButton, setLabel, setButtonIcon, uniqueId, report, personName, clearMarkdown, renderMarkdown } = require("../ui");
 const { END_REASONS, endRefusal } = require("../errors");
 const { hasConflicts, revision, teamOf, EDITING_OFF, REPAIR_LABELS, deadlineIso, localTime, dateLabel, voteState, optionLabel, plainLabel, cascadeCounts, armedText } = require("../vote-view");
 const { queued, provider, withMovedLinks, freshIdentity } = require("../providers");
@@ -73,10 +72,7 @@ class DecisionOwner {
     this.deleteButton.disabled = !this.canManageUngated;
     this.archiveButton.hidden = !owner || typeof api?.archive !== "function" || this.choosing || Boolean(this.archivedDerived);
     setLabel(this.archiveButton, t(this.archived ? "Unarchive" : "Archive"));
-    const glyph = this.archiveButton.querySelector(".orbit-decisions-glyph");
-    if (glyph && glyph.dataset.icon !== (this.archived ? "archive-restore" : "archive") && typeof setIcon === "function") {
-      glyph.replaceChildren(); setIcon(glyph, this.archived ? "archive-restore" : "archive"); glyph.dataset.icon = this.archived ? "archive-restore" : "archive";
-    }
+    setButtonIcon(this.archiveButton, this.archived ? "archive-restore" : "archive");
     this.archiveButton.disabled = !this.canArchive || unavailable;
     // After its deadline an open vote is reopened by moving the deadline, which needs decision format 2; a closed one by
     // opening it again (under format 1 its ballots then stay closed when the deadline passed).

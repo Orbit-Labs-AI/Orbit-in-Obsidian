@@ -88,7 +88,116 @@ body:not(.orbit-diagrams-theme).theme-dark .orbit-diagrams-scroller > svg {
   display: none;
 }
 
-/* The full-size button, shown on hover (always on touch devices). */
+/* Buttons: the measures and states of the Orbit UI kit (orbit-identity/styles.css) without depending on it, since
+   Diagrams also runs without Orbit Identity. Where the kit is loaded its tokens apply; otherwise the same values do.
+   Icon buttons are quiet at rest, 28px (24px small) with a 16px (14px) icon and a 6px radius; the secondary button is
+   28px high with a hairline border, a raised surface and a faint shadow. Hover and press answer in 120ms, a press
+   sinks half a pixel, and the focus ring keeps a 1px gap. */
+body {
+  --orbit-diagrams-raised: var(--orbit-ui-raised, var(--background-primary));
+  --orbit-diagrams-raised-hover: var(--orbit-ui-raised-hover, color-mix(in srgb, var(--background-primary) 95%, var(--text-normal)));
+  --orbit-diagrams-raised-active: var(--orbit-ui-raised-active, color-mix(in srgb, var(--background-primary) 90%, var(--text-normal)));
+  --orbit-diagrams-press: var(--orbit-ui-press, color-mix(in srgb, var(--text-normal) 10%, transparent));
+  --orbit-diagrams-shadow-xs: var(--orbit-ui-shadow-xs, 0 1px 1px rgba(0, 0, 0, .04), 0 1px 2px rgba(0, 0, 0, .06));
+  --orbit-diagrams-focus: var(--orbit-ui-focus-color, hsla(var(--interactive-accent-hsl), .7));
+}
+
+.theme-dark {
+  --orbit-diagrams-raised: var(--orbit-ui-raised, color-mix(in srgb, var(--text-normal) 6%, transparent));
+  --orbit-diagrams-raised-hover: var(--orbit-ui-raised-hover, color-mix(in srgb, var(--text-normal) 10%, transparent));
+  --orbit-diagrams-raised-active: var(--orbit-ui-raised-active, color-mix(in srgb, var(--text-normal) 14%, transparent));
+  --orbit-diagrams-shadow-xs: var(--orbit-ui-shadow-xs, 0 1px 1px rgba(0, 0, 0, .18), 0 1px 2px rgba(0, 0, 0, .22));
+}
+
+body button.orbit-diagrams-icon-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--orbit-ui-control, 28px);
+  height: var(--orbit-ui-control, 28px);
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: var(--orbit-ui-radius-s, 6px);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+body button.orbit-diagrams-icon-btn.mod-small {
+  width: var(--orbit-ui-control-s, 24px);
+  height: var(--orbit-ui-control-s, 24px);
+}
+
+body button.orbit-diagrams-icon-btn svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+body button.orbit-diagrams-icon-btn.mod-small svg {
+  width: 14px;
+  height: 14px;
+}
+
+body button.orbit-diagrams-icon-btn:hover:not(:disabled) {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+body button.orbit-diagrams-icon-btn:active:not(:disabled) {
+  background-color: var(--orbit-diagrams-press);
+}
+
+body button.orbit-diagrams-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--orbit-ui-control, 28px);
+  min-width: 0;
+  padding: 0 12px;
+  margin: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--orbit-ui-radius-s, 6px);
+  background: var(--orbit-diagrams-raised);
+  box-shadow: var(--orbit-diagrams-shadow-xs);
+  color: var(--text-normal);
+  font: 500 13px / 1 var(--font-interface);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, opacity 120ms ease, transform 60ms ease;
+}
+
+body button.orbit-diagrams-btn:hover:not(:disabled) {
+  border-color: var(--background-modifier-border-hover);
+  background-color: var(--orbit-diagrams-raised-hover);
+}
+
+body button.orbit-diagrams-btn:active:not(:disabled) {
+  background-color: var(--orbit-diagrams-raised-active);
+  box-shadow: none;
+  transform: translateY(.5px);
+}
+
+body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn):focus-visible {
+  outline: 2px solid var(--orbit-diagrams-focus);
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
+body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn):disabled {
+  opacity: .5;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+/* The full-size button: a small floating group at the top right, shown on hover (always on touch devices); with Pele
+   it joins Pele's zoom buttons (below). */
 .orbit-diagrams-tools {
   position: absolute;
   top: 6px;
@@ -96,6 +205,10 @@ body:not(.orbit-diagrams-theme).theme-dark .orbit-diagrams-scroller > svg {
   z-index: 2;
   display: flex;
   gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--background-primary) 90%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-normal) 9%, transparent), 0 1px 4px rgb(0 0 0 / 0.08);
   opacity: 0;
   transition: opacity 120ms ease;
 }
@@ -108,18 +221,6 @@ body:not(.orbit-diagrams-theme).theme-dark .orbit-diagrams-scroller > svg {
 
 .cm-embed-block .orbit-diagrams-tools {
   right: 38px;
-}
-
-.orbit-diagrams-tools .clickable-icon {
-  padding: 4px;
-  border-radius: var(--radius-s, 6px);
-  background-color: var(--background-primary);
-  color: var(--text-muted);
-}
-
-.orbit-diagrams-tools .clickable-icon:hover {
-  background-color: var(--background-modifier-hover);
-  color: var(--text-normal);
 }
 
 /* Full view */
@@ -576,6 +677,17 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > but
   color: var(--text-normal);
 }
 
+/* Pele's zoom buttons take the kit's press and focus states too, so the group behaves as one. */
+body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button:not([disabled]):active {
+  background: var(--orbit-diagrams-press) !important;
+}
+
+body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button:focus-visible {
+  outline: 2px solid var(--orbit-diagrams-focus);
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
 body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button svg {
   width: 14px;
   height: 14px;
@@ -605,4 +717,17 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > but
   inset: 0 0 auto 0;
   visibility: hidden;
   pointer-events: none;
+}
+
+/* Under reduced motion the buttons change state without transitions, and a press does not move. */
+@media (prefers-reduced-motion: reduce) {
+  body button.orbit-diagrams-icon-btn,
+  body button.orbit-diagrams-btn,
+  .orbit-diagrams-tools {
+    transition: none;
+  }
+
+  body button.orbit-diagrams-btn:active:not(:disabled) {
+    transform: none;
+  }
 }

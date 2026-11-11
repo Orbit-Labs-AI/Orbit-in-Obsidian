@@ -26,6 +26,9 @@ const SOURCE_LABELS = { token: "a pasted token", gh: "the GitHub CLI", git: "the
 function addSettingsTab(plugin) {
   const { PluginSettingTab, Setting, Notice } = require("obsidian");
   if (typeof PluginSettingTab !== "function" || typeof Setting !== "function" || typeof plugin.addSettingTab !== "function") return null;
+  // The tab's buttons are the UI kit's (ui-kit.js), placed in each setting's control area.
+  const kit = require("../../orbit-collab-core/ui-kit");
+  const action = (setting, options) => kit.button(setting.controlEl, options);
   class ProjectsSettingsTab extends PluginSettingTab {
     display() {
       const el = this.containerEl, settings = plugin.settings;
@@ -37,13 +40,13 @@ function addSettingsTab(plugin) {
       if (state.connected) connection.setDesc(t("Connected as @{login} through {source}.", { login: state.login, source: t(SOURCE_LABELS[state.source]) }));
       else if (settings.source) connection.setDesc(problem?.message || t("Connects through {source} when the projects view opens.", { source: t(SOURCE_LABELS[settings.source]) }));
       else connection.setDesc(t("Not connected. Nothing is read from GitHub until you connect."));
-      connection.addButton(button => button.setButtonText(t("Connect GitHub…")).setCta().onClick(() => plugin.openConnect()));
-      if (settings.source) connection.addButton(button => button.setButtonText(t("Disconnect")).onClick(async () => { await plugin.disconnect(); this.display(); }));
+      if (settings.source) action(connection, { label: t("Disconnect"), onClick: async () => { await plugin.disconnect(); this.display(); } });
+      action(connection, { label: t("Connect GitHub…"), variant: "primary", onClick: () => plugin.openConnect() });
       // The team's API address: the maintainers' value applies to every member.
       new Setting(el).setName(t("GitHub API address"))
         .setDesc(t("{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token.", { base: DEFAULT_BASE }))
         .addText(text => {
-          text.setValue(settings.apiBase).setDisabled(locked);
+          text.setValue(settings.apiBase).setDisabled(locked); text.inputEl.dataset.field = "apiBase";
           text.inputEl.addEventListener("change", () => {
             const base = normalizeBase(text.getValue());
             if (base) void plugin.updateSettings({ apiBase: base }); else { text.setValue(plugin.settings.apiBase); new Notice(t("The GitHub API address is not valid.")); }
@@ -52,8 +55,8 @@ function addSettingsTab(plugin) {
       if (locked) el.createEl("p", { cls: "setting-item-description", text: t("Team settings · managed by {maintainers}", { maintainers: (team.maintainers || []).map(login => `@${login}`).join(", ") || "—" }) });
       new Setting(el).setName(t("Open the projects view in"))
         .addDropdown(dropdown => dropdown.addOption("tab", t("A tab")).addOption("right", t("The right sidebar")).setValue(settings.openIn).onChange(value => { void plugin.updateSettings({ openIn: value }); }));
-      new Setting(el).setName(t("Clear the GitHub cache")).setDesc(t("Lists and items from GitHub are kept on this device only. Clearing them loads everything again."))
-        .addButton(button => button.setButtonText(t("Clear")).onClick(async () => { await plugin.clearCache(); new Notice(t("The GitHub cache is cleared.")); }));
+      action(new Setting(el).setName(t("Clear the GitHub cache")).setDesc(t("Lists and items from GitHub are kept on this device only. Clearing them loads everything again.")),
+        { label: t("Clear"), onClick: async () => { await plugin.clearCache(); new Notice(t("The GitHub cache is cleared.")); } });
       this.projectsSection(el);
     }
     // The bindings: everyone sees them; maintainers add and remove them.
@@ -65,14 +68,14 @@ function addSettingsTab(plugin) {
       for (const project of projects) {
         const row = new Setting(el).setName(project.name).setDesc(`${project.folder} → ${project.repo}${project.docs ? ` · ${project.docs}` : ""}${project.broken ? ` · ${t("The folder does not exist.")}` : ""}`);
         if (project.broken) row.settingEl.classList.add("is-broken");
-        if (maintainer) row.addExtraButton(button => button.setIcon("trash-2").setTooltip(t("Remove")).onClick(() => this.save(projects.filter(item => item.id !== project.id))));
+        if (maintainer) action(row, { icon: "trash-2", variant: "quiet danger", tooltip: t("Remove"), onClick: () => this.save(projects.filter(item => item.id !== project.id)) });
       }
       if (!maintainer) { el.createEl("p", { cls: "setting-item-description", text: t("Only maintainers bind project folders.") }); return; }
       const draft = { id: "", name: "", folder: "", repo: "", docs: "" };
       const add = new Setting(el).setName(t("Bind a folder")).setDesc(t("Id (lowercase letters, digits and hyphens), name, vault folder, repository as owner/name, and optionally the repository folder for published pages."));
       // An empty folder for published pages means docs/human/<language>/ by each page's language.
-      for (const [key, placeholder] of [["id", "orbit"], ["name", t("Name")], ["folder", t("Vault folder")], ["repo", "owner/name"], ["docs", t("docs/human/<language>")]]) add.addText(text => text.setPlaceholder(placeholder).onChange(value => { draft[key] = value.trim(); }));
-      add.addButton(button => button.setButtonText(t("Add")).onClick(() => this.save([...projects, { ...draft, docs: draft.docs || undefined }])));
+      for (const [key, placeholder] of [["id", "orbit"], ["name", t("Name")], ["folder", t("Vault folder")], ["repo", "owner/name"], ["docs", t("docs/human/<language>")]]) add.addText(text => { text.inputEl.dataset.field = key; text.setPlaceholder(placeholder).onChange(value => { draft[key] = value.trim(); }); });
+      action(add, { label: t("Add"), onClick: () => this.save([...projects, { ...draft, docs: draft.docs || undefined }]) });
     }
     async save(list) {
       const projects = {};

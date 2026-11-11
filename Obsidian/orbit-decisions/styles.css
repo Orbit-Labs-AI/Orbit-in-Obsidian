@@ -10,9 +10,9 @@
 .orbit-decisions-modal .orbit-ui-modal-hero { padding-inline-end: 36px; }
 .orbit-decisions-dialog-title { margin: 0; color: var(--text-normal); font: 650 20px / 1.35 var(--font-interface); letter-spacing: -.01em; overflow-wrap: anywhere; }
 .modal.orbit-decisions-modal.mod-narrow .orbit-decisions-dialog-title { font-size: 17px; }
-.orbit-decisions-modal .orbit-ui-btn .orbit-decisions-glyph, .orbit-decisions-card .orbit-ui-btn .orbit-decisions-glyph { display: inline-flex; }
-.orbit-decisions-modal :is(button, input, textarea, select, summary):focus-visible,
-.orbit-decisions-card :is(button, input, textarea, select, summary):focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+/* Kit buttons draw their own focus ring; fields, summaries and the option cards use the kit's ring of older markup. */
+.orbit-decisions-modal :is(input, textarea, select, summary, button.orbit-decisions-option):focus-visible,
+.orbit-decisions-card :is(input, textarea, select, summary):focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
 
 /* Rendered Markdown: display only, compact. */
 .orbit-decisions-markdown { min-width: 0; font: inherit; line-height: inherit; overflow-wrap: anywhere; }
@@ -125,10 +125,11 @@
 .orbit-decisions-owner { display: flex; flex-direction: column; gap: 12px; padding: var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-m); background: hsla(var(--interactive-accent-hsl), .05); box-shadow: inset 0 0 0 1px hsla(var(--interactive-accent-hsl), .35); }
 .orbit-decisions-owner > .orbit-ui-field-help { margin: -6px 0 0; }
 .orbit-decisions-owner > .orbit-decisions-actions > .orbit-ui-spacer { flex: 1 1 auto; }
-/* The owner's tie-break: one button per tied option (its label rendered, inert), Cancel at the row's end. */
+/* The owner's tie-break: one small kit button per tied option (its label rendered, inert), Cancel at the row's end. An
+   option's label may run over several lines, so these buttons grow from the small control height. */
 .orbit-decisions-tie-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .orbit-decisions-tie-options > .orbit-ui-spacer { flex: 1 1 auto; }
-body .orbit-decisions-tie-options button.orbit-ui-btn { height: auto; min-height: 30px; padding-block: 4px; white-space: normal; text-align: start; }
+body .orbit-decisions-tie-options button.orbit-ui-btn { height: auto; min-height: var(--orbit-ui-control-s); padding-block: 3px; white-space: normal; text-align: start; }
 .orbit-decisions-tie-options .orbit-decisions-markdown :is(p, h1, h2, h3, h4, h5, h6) { margin: 0; font: inherit; }
 /* Why End voting is refused right now, beside the button. */
 .orbit-decisions-end-reason { color: var(--text-muted); font-size: 12.5px; line-height: 1.4; }
@@ -168,24 +169,20 @@ body .orbit-decisions-tie-options button.orbit-ui-btn { height: auto; min-height
 .orbit-decisions-check { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; color: var(--text-normal); font-size: 13px; line-height: 1.45; cursor: pointer; }
 .orbit-decisions-check > input { flex: none; margin: 2px 0 0; }
 
-/* Footer: the comment threads' two-step delete (discussion.js), a red trash that arms on the first click.
-   The armed look repeats Orbit Comments' rule so it holds while that plugin is off. */
+/* Footer: the shared two-step delete (delete-button.js) in the kit's danger variants: a quiet red trash, armed a red fill
+   that says what goes with the decision. */
 .orbit-decisions-footer-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 /* The start group holds quiet controls: each hangs its padding (a wider gap keeps 8px between them), so whichever starts
-   a line, its icon sits on the column edge. An armed delete is a filled pill and starts on the edge itself. */
+   a line, its icon sits on the column edge (the trash's icon sits 7px into its square). An armed delete is a filled
+   button and starts on the edge itself. */
 .orbit-decisions-footer > .orbit-decisions-footer-group:first-child { column-gap: 20px; }
 .orbit-decisions-footer > .orbit-decisions-footer-group:first-child > .orbit-ui-btn.mod-quiet { margin-inline-start: -12px; }
-.orbit-decisions-footer > .orbit-decisions-footer-group:first-child > .orbit-decisions-delete:has(> button:not(.is-armed)) { margin-inline-start: -8px; }
-.orbit-decisions-delete { display: inline-flex; }
+.orbit-decisions-footer > .orbit-decisions-footer-group:first-child > .orbit-decisions-delete:has(> button:not(.is-armed)) { margin-inline-start: -7px; }
+.orbit-decisions-delete { display: inline-flex; max-width: 100%; }
 /* Without a visible delete button the slot takes no place (and no gap) in the footer. */
 .orbit-decisions-delete:not(:has(> button:not([hidden]))) { display: none; }
-body .orbit-decisions-footer button.orbit-discussion-action.mod-delete { width: 30px; height: 30px; min-width: 30px; color: var(--text-error); }
-body .orbit-decisions-footer button.orbit-discussion-action.mod-delete:hover { background: rgba(var(--color-red-rgb), .12); color: var(--text-error); }
-body .orbit-decisions-footer button.orbit-discussion-action.mod-delete.is-armed {
-  gap: 6px; width: auto; padding: 0 10px; background: rgb(var(--color-red-rgb)); color: #fff; font: 600 12.5px / 1.2 var(--font-interface); white-space: normal;
-}
-body .orbit-decisions-footer button.orbit-discussion-action.mod-delete.is-armed:hover { background: rgb(var(--color-red-rgb)); color: #fff; filter: brightness(1.06); }
-.orbit-decisions-footer .orbit-discussion-armed[hidden] { display: none; }
+/* The armed label is a sentence: it wraps inside the footer instead of running past the dialog's edge. */
+body .orbit-decisions-delete > button.orbit-ui-btn.is-armed { max-width: 100%; height: auto; min-height: var(--orbit-ui-control); padding-block: 4px; white-space: normal; text-align: start; }
 
 /* The decision card inside notes: compact; the thread opens right under it. */
 .markdown-rendered .block-language-orbit-decision { max-width: 100%; padding: 0; }
@@ -223,7 +220,6 @@ section.orbit-decisions-discussion:has(.orbit-discussion.is-open) { margin: -2px
 .orbit-decisions-list-modal .orbit-decisions-advanced { margin-top: 0; }
 /* Settled decisions in history packs load from one quiet full-width row at the end of the list. */
 body button.orbit-ui-btn.orbit-decisions-older { justify-content: flex-start; width: calc(100% + 16px); margin: -8px -8px 0; }
-.orbit-decisions-older .orbit-decisions-glyph { display: inline-flex; color: var(--text-faint); }
 .orbit-decisions-list-modal .orbit-decisions-advanced .orbit-ui-btn { margin-top: 8px; }
 
 /* Create dialog: question, option rows, rules, voters, context; drafts first. */
@@ -283,15 +279,8 @@ body button.orbit-ui-btn.orbit-decisions-older { justify-content: flex-start; wi
 .orbit-decisions-review-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .orbit-decisions-review-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .orbit-decisions-review-row > .orbit-ui-spacer { flex: 1 1 auto; }
-.orbit-decisions-modal button.orbit-decisions-review-page {
-  display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; height: auto; min-height: 28px; padding: 2px 6px; margin: 0 0 0 -6px;
-  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none; color: var(--text-normal);
-  font: 600 14px / 1.4 var(--font-interface); text-align: start; white-space: normal; cursor: pointer;
-}
-.orbit-decisions-modal button.orbit-decisions-review-page:hover { background: var(--orbit-ui-hover); }
-.orbit-decisions-review-page .orbit-decisions-glyph { display: inline-flex; color: var(--text-muted); }
-.orbit-decisions-review-page .orbit-decisions-glyph svg { width: 15px; height: 15px; }
-.orbit-decisions-review-title { min-width: 0; overflow-wrap: anywhere; }
+/* The page's name is a kit link; a long name ends in an ellipsis within the row. */
+.orbit-decisions-review-row > .orbit-decisions-review-page { max-width: 100%; }
 .orbit-decisions-review .orbit-decisions-feedback:not([hidden]) { margin-top: 2px; }
 
 /* Archived: one muted line above the read-only dialog or in the note's card. discussion.js keeps the thread readable
@@ -300,14 +289,8 @@ body button.orbit-ui-btn.orbit-decisions-older { justify-content: flex-start; wi
 .orbit-decisions-archived-note { color: var(--text-muted); }
 :is(.orbit-decisions-view, .orbit-decisions-discussion)[data-archived="true"] .orbit-discussion-reaction { pointer-events: none; }
 
-/* Undo after a deletion, inside an Obsidian notice; and a non-blocking note in the create dialog. */
+/* Undo after a deletion (a small kit button) inside an Obsidian notice; and a non-blocking note in the create dialog. */
 .orbit-decisions-undo-notice { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-body button.orbit-decisions-undo {
-  height: 24px; padding: 0 10px; margin: 0; border: 1px solid currentColor; border-radius: var(--orbit-ui-radius-s, 6px);
-  background: transparent; box-shadow: none; color: inherit; font: 600 12px / 1 var(--font-interface); cursor: pointer;
-}
-body button.orbit-decisions-undo:hover { background: rgba(127, 127, 127, .15); }
-body button.orbit-decisions-undo:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
 .orbit-decisions-create-note { margin-top: 2px; }
 
 /* Quick vote (/投票 and Turn into a vote): a compact popover at the cursor, below dialogs and above the editor; the date
@@ -337,8 +320,7 @@ body .orbit-decisions-quick textarea.orbit-decisions-quick-options:focus { borde
 .orbit-decisions-quick-footer { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .orbit-decisions-quick-footer > .orbit-ui-spacer { flex: 1 1 auto; }
 body .orbit-decisions-quick-footer > button.orbit-ui-date-field.mod-quiet { flex: 0 1 auto; margin-inline-start: -8px; }
-.orbit-decisions-quick-keys { margin-inline-end: 4px; color: var(--text-faint); font-size: 11.5px; white-space: nowrap; }
-.orbit-decisions-quick :is(button, input, textarea):focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+.orbit-decisions-quick :is(input, textarea):focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
 .orbit-decisions-quick .orbit-decisions-feedback { margin: 0; }
 
 /* Decision history (trajectory.js decisionTimeline): a recorded result fills the step green, ballots take the voter's
@@ -409,11 +391,10 @@ body .orbit-decisions-quick-footer > button.orbit-ui-date-field.mod-quiet { flex
 .orbit-decisions-superseded > .orbit-decisions-glyph { display: inline-flex; color: rgb(var(--orbit-ui-tone)); }
 .orbit-decisions-superseded > .orbit-decisions-glyph svg { width: 16px; height: 16px; }
 .orbit-decisions-superseded-text { min-width: 0; overflow-wrap: anywhere; }
-.orbit-decisions-modal button.orbit-decisions-inline-link {
-  display: inline; height: auto; padding: 0; margin: 0; border: 0; background: none; box-shadow: none; color: var(--text-accent);
-  font: inherit; text-align: start; text-decoration: underline; text-underline-offset: 2px; white-space: normal; cursor: pointer;
-}
-.orbit-decisions-modal button.orbit-decisions-inline-link:focus-visible { border-radius: 3px; }
+/* The newer decision's title is a kit link that flows with its sentence and wraps with it (the kit's link is a one-line
+   control). */
+body .orbit-decisions-superseded-text > button.orbit-ui-btn.mod-link { display: inline; font: inherit; font-weight: 500; white-space: normal; text-align: start; }
+body .orbit-decisions-superseded-text > button.orbit-ui-btn.mod-link > .orbit-ui-btn-label { overflow: visible; line-height: inherit; }
 .orbit-decisions-superseded-note { color: var(--text-muted); }
 
 /* Links: one row each, its kind or relation as a tinted pill, the title (opens it), where it is or its state, and ×. */
@@ -425,9 +406,8 @@ body .orbit-decisions-quick-footer > button.orbit-ui-date-field.mod-quiet { flex
 .orbit-decisions-link-row:hover { background: var(--orbit-ui-hover); }
 .orbit-decisions-link-kind, .orbit-decisions-link-status { flex: none; }
 .orbit-decisions-link-title { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--text-normal); font-size: 14px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-decisions-modal button.orbit-decisions-link-title { display: block; height: auto; padding: 0; margin: 0; border: 0; background: none; box-shadow: none; font: inherit; text-align: start; cursor: pointer; }
-.orbit-decisions-modal button.orbit-decisions-link-title:hover { color: var(--text-accent); }
-.orbit-decisions-modal button.orbit-decisions-link-title:focus-visible { border-radius: 3px; }
+/* A title that opens its target is a kit link; it ends in an ellipsis within the title's width. */
+.orbit-decisions-link-title > .orbit-ui-btn { max-width: 100%; }
 .orbit-decisions-link-title.is-missing { color: var(--text-faint); }
 .orbit-decisions-link-meta { flex: 0 1 auto; max-width: 40%; overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .orbit-decisions-link-remove { flex: none; opacity: 0; transition: opacity 120ms ease; }
@@ -439,8 +419,9 @@ body .orbit-decisions-quick-footer > button.orbit-ui-date-field.mod-quiet { flex
    the property column and its versions as a segmented choice, then what the votes say and the two actions. */
 .orbit-decisions-repair-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .orbit-decisions-repair-label { flex: none; width: var(--orbit-ui-label-width); color: var(--text-muted); font-size: 13px; }
+/* A version can be a long option label or a date, so the segmented choices wrap and grow from the kit's height. */
 .orbit-decisions-repair-choices { flex: 0 1 auto; flex-wrap: wrap; max-width: 100%; }
-body .orbit-decisions-repair-choices > button { height: auto; min-height: 26px; white-space: normal; text-align: start; }
+body .orbit-decisions-repair-choices > button { height: auto; min-height: calc(var(--orbit-ui-control) - 4px); padding-block: 3px; white-space: normal; text-align: start; }
 .orbit-decisions-repair-note { margin: 0; color: var(--text-muted); font-size: 13px; }
 .orbit-decisions-repair .orbit-decisions-actions { display: flex; align-items: center; gap: 8px; }
 .orbit-decisions-repair .orbit-decisions-actions > .orbit-ui-spacer { flex: 1 1 auto; }

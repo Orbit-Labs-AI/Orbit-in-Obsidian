@@ -3,6 +3,7 @@
 const { Modal } = require("obsidian");
 const { digest, mentions, archivedPath } = require("./markdown");
 const { t } = require("./i18n");
+const kit = require("./ui-kit");
 const clean = record => record && !Object.keys(record.conflicts || {}).length;
 const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const DAY = 86400000;
@@ -502,8 +503,11 @@ class ReminderModal extends Modal {
       // A decision reason may name when voting now ends ({date}, the row's due time).
       item.createEl("p", { text: `${t(row.reason, { date: row.due ? dateText(row.due) : "" })}${row.due ? ` · ${row.due}` : ""}` });
       const error = item.createDiv({ cls: "orbit-identity-inline-error", attr: { role: "alert" } });
-      for (const [label, action] of [["Open item", () => this.service.open(row)], ["Acknowledge", () => this.service.acknowledge(row.id)]]) {
-        const button = item.createEl("button", { text: t(label) });
+      // Small kit buttons in a kit row (orbit-ui-toolbar keeps them 8px apart): opening is the alternative, acknowledging
+      // the quiet step. A list of reminders has no single primary action.
+      const actions = item.createDiv({ cls: "orbit-ui-toolbar orbit-reminder-actions" });
+      for (const [label, action, variant] of [["Open item", () => this.service.open(row), ""], ["Acknowledge", () => this.service.acknowledge(row.id), "quiet"]]) {
+        const button = kit.button(actions, { label: t(label), variant, size: "small" });
         button.addEventListener("click", () => { button.disabled = true; error.setText(""); void action().then(() => this.render()).catch(failure => { button.disabled = false; error.setText(t(failure.message)); }); });
       }
     }

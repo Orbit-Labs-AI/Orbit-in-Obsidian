@@ -11,6 +11,7 @@
 // typed date (year, month and day). Only dates from 2000-01-01 to 2100-12-31 commit.
 const { Platform, Scope, setIcon } = require("obsidian");
 const { t, language } = require("./i18n");
+const kit = require("./ui-kit");
 
 const MIN = "2000-01-01", MAX = "2100-12-31", DAY = 86400000;
 const pad = number => String(number).padStart(2, "0");
@@ -115,12 +116,6 @@ function create(doc, tag, className = "", text) {
   return node;
 }
 const append = (parent, tag, className, text) => parent.appendChild(create(parent.ownerDocument, tag, className, text));
-function iconButton(parent, icon, label, action) {
-  const control = append(parent, "button", "orbit-ui-icon-btn mod-small");
-  control.type = "button"; setIcon?.(control, icon); control.setAttribute("aria-label", label);
-  control.addEventListener("click", action);
-  return control;
-}
 
 let current = null; // At most one picker is open at a time.
 let fieldSerial = 0;
@@ -146,9 +141,9 @@ class DatePicker {
     this.quick.setAttribute("role", "group"); this.quick.setAttribute("aria-label", t("Quick choices"));
     this.renderQuick();
     const calendar = append(body, "div", "orbit-ui-date-picker-calendar"), head = append(calendar, "div", "orbit-ui-date-picker-month");
-    this.prev = iconButton(head, "chevron-left", t("Previous month"), () => this.shift(-1));
+    this.prev = kit.iconButton(head, { icon: "chevron-left", label: t("Previous month"), size: "small", onClick: () => this.shift(-1) });
     this.title = append(head, "div", "orbit-ui-date-picker-month-title");
-    this.next = iconButton(head, "chevron-right", t("Next month"), () => this.shift(1));
+    this.next = kit.iconButton(head, { icon: "chevron-right", label: t("Next month"), size: "small", onClick: () => this.shift(1) });
     this.grid = append(calendar, "div", "orbit-ui-date-picker-grid");
     this.grid.setAttribute("role", "grid");
     this.renderMonth();
@@ -197,29 +192,22 @@ class DatePicker {
     this.root.style.top = `${Math.round(top)}px`;
   }
 
+  // Quick choices are the kit's popover rows (ui-kit.js): the label, the date as the hint and a check mark on the date
+  // that is set; Clear follows in a section of its own.
   renderQuick() {
     this.quick.replaceChildren();
-    const base = today(), weekend = weekday(base) > 4;
+    const base = today(), weekend = weekday(base) > 4, section = kit.popSection(this.quick);
     const choices = [["Today", base], ["Tomorrow", addDays(base, 1)],
       // On a weekend this week's Friday has passed, so the choice offers next Friday instead.
       weekend ? ["Next Friday", addDays(base, 11 - weekday(base))] : ["This Friday", addDays(base, 4 - weekday(base))],
       ["Next Monday", addDays(base, 7 - weekday(base))], ["In one week", addDays(base, 7)], ["In two weeks", addDays(base, 14)]];
     for (const [label, date] of choices) {
-      const value = iso(date), option = append(this.quick, "button", "orbit-ui-date-picker-option");
-      option.type = "button";
-      append(option, "span", "orbit-ui-date-picker-option-label", t(label));
-      append(option, "span", "orbit-ui-date-picker-option-date", formatDate(value, { relative: false }));
-      option.classList.toggle("is-selected", value === this.value);
+      const value = iso(date);
+      const option = kit.popRow(section, { label: t(label), hint: formatDate(value, { relative: false }), checked: value === this.value, onClick: () => this.pick(value) });
       if (value === this.value) option.setAttribute("aria-current", "true");
-      option.addEventListener("click", () => this.pick(value));
     }
     if (!this.value) return;
-    append(this.quick, "div", "orbit-ui-date-picker-divider");
-    const clear = append(this.quick, "button", "orbit-ui-date-picker-option mod-clear");
-    clear.type = "button";
-    setIcon?.(append(clear, "span", "orbit-ui-date-picker-option-icon"), "x");
-    append(clear, "span", "orbit-ui-date-picker-option-label", t("Clear"));
-    clear.addEventListener("click", () => { this.close({ focus: true }); this.onClear?.(); });
+    kit.popRow(kit.popSection(this.quick), { label: t("Clear"), icon: "x", onClick: () => { this.close({ focus: true }); this.onClear?.(); } });
   }
 
   // Six Monday-first weeks, so the popover keeps its height; one roving tab stop on the active day.

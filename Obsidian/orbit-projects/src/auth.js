@@ -154,6 +154,7 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined } =
 // dialog shows the message and stays open.
 function openConnectDialog(app, { apiBase, onConnect }) {
   const { Modal, Notice, Setting } = require("obsidian");
+  const kit = require("../../orbit-collab-core/ui-kit");
   const github = isGitHubCom(apiBase);
   class ConnectModal extends Modal {
     onOpen() {
@@ -163,25 +164,30 @@ function openConnectDialog(app, { apiBase, onConnect }) {
       el.createEl("p", { cls: "setting-item-description", text: t("Orbit Projects reads issues and pull requests and posts your reviews with your own GitHub account. The token stays on this device and is sent only to {host}.", { host: new URL(apiBase).host }) });
       let pasted = "";
       const status = el.createDiv({ cls: "orbit-projects-connect-status" });
+      // The kit's loading state on the button that is checking; the dialog stays open on a refusal.
       const attempt = async (source, button) => {
         status.textContent = t("Checking with GitHub…"); status.removeAttribute("data-tone");
-        button.setDisabled?.(true);
+        button.disabled = true; button.classList.add("is-loading"); button.setAttribute("aria-busy", "true");
         try {
           const result = await onConnect({ source, token: source === "token" ? pasted : undefined });
           this.close();
           new Notice(result.kept === false ? t("Connected as @{login} for this session; Obsidian cannot keep the token.", { login: result.login }) : t("Connected as @{login}.", { login: result.login }));
         } catch (error) {
           status.textContent = error?.message || t("GitHub could not be reached."); status.dataset.tone = "error";
-        } finally { button.setDisabled?.(false); }
+        } finally { button.disabled = false; button.classList.remove("is-loading"); button.removeAttribute("aria-busy"); }
       };
-      new Setting(el).setName(t("Paste a token")).setDesc(t("A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing."))
-        .addText(text => { text.inputEl.type = "password"; text.inputEl.autocomplete = "off"; text.setPlaceholder("github_pat_…").onChange(value => { pasted = value; }); })
-        .addButton(button => button.setButtonText(t("Connect")).setCta().onClick(() => attempt("token", button)));
-      const cli = new Setting(el).setName(t("Use the GitHub CLI")).setDesc(t("Uses the account that gh auth login signed in on this computer."))
-        .addButton(button => button.setButtonText(t("Connect")).onClick(() => attempt("gh", button)));
-      const git = new Setting(el).setName(t("Use the Git credential")).setDesc(t("Uses the github.com credential that Git keeps for syncing this vault. No password prompt opens."))
-        .addButton(button => button.setButtonText(t("Connect")).onClick(() => attempt("git", button)));
-      if (!github) for (const setting of [cli, git]) { setting.setDesc(t("Works only with github.com.")); setting.setDisabled?.(true); }
+      // One row per source (data-source: token, gh, git) with a kit Connect button; the pasted token is the primary way.
+      const row = (source, name, description, variant = "") => {
+        const setting = new Setting(el).setName(name).setDesc(description);
+        setting.settingEl.dataset.source = source;
+        if (source === "token") setting.addText(text => { text.inputEl.type = "password"; text.inputEl.autocomplete = "off"; text.inputEl.dataset.field = "token"; text.setPlaceholder("github_pat_…").onChange(value => { pasted = value; }); });
+        const button = kit.button(setting.controlEl, { label: t("Connect"), variant, onClick: () => attempt(source, button) });
+        return { setting, button };
+      };
+      row("token", t("Paste a token"), t("A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing."), "primary");
+      const cli = row("gh", t("Use the GitHub CLI"), t("Uses the account that gh auth login signed in on this computer."));
+      const git = row("git", t("Use the Git credential"), t("Uses the github.com credential that Git keeps for syncing this vault. No password prompt opens."));
+      if (!github) for (const { setting, button } of [cli, git]) { setting.setDesc(t("Works only with github.com.")); setting.setDisabled?.(true); button.disabled = true; }
     }
     onClose() { this.contentEl.empty(); }
   }

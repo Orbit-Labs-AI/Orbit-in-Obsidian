@@ -24,7 +24,7 @@ const { DecisionHomes } = require("./homes");
 // The rest of the plugin (0.1.0-dev.5): DOM builders (ui.js), errors, the vote as views read it (vote-view.js), the other
 // plugins (providers.js), decision blocks in notes (blocks.js), the card in a note, the dialogs, the decision dialog
 // (dialog/) and the agent requests (agent.js).
-const { element, report } = require("./ui");
+const { element, report, kitButton } = require("./ui");
 const { errorMessage, coded, endRefusal, notifyError } = require("./errors");
 const { priorityOf, hasConflicts, teamOf, voteState, coldDecision, effective, pageDeleted, sameHeads } = require("./vote-view");
 const { provider, COMMENTS_MISSING, commentsApi, retireComments, requireIdentity, freshIdentity } = require("./providers");
@@ -326,10 +326,10 @@ class OrbitDecisionsPlugin extends Plugin {
     const fragment = doc.createDocumentFragment(), line = doc.createElement("span");
     line.className = "orbit-decisions-undo-notice";
     line.append(doc.createTextNode(`${t("Vote started")} · `));
-    const undo = doc.createElement("button");
-    undo.type = "button"; undo.className = "orbit-decisions-undo"; undo.textContent = t("Undo");
+    const undo = kitButton(line, "Undo", null, { mods: ["small"] });
+    undo.classList.add("orbit-decisions-undo");
     undo.setAttribute("aria-label", t("Undo: delete this vote and take it out of the note"));
-    line.append(undo); fragment.append(line);
+    fragment.append(line);
     const notice = new Notice(fragment, 10000);
     undo.addEventListener("click", event => {
       event.stopPropagation(); undo.disabled = true;
@@ -467,9 +467,9 @@ class OrbitDecisionsPlugin extends Plugin {
     const fragment = doc.createDocumentFragment(), line = doc.createElement("span");
     line.className = "orbit-decisions-undo-notice";
     line.append(doc.createTextNode(t("Decision deleted.")));
-    const undo = doc.createElement("button");
-    undo.type = "button"; undo.className = "orbit-decisions-undo"; undo.textContent = t("Undo");
-    line.append(undo); fragment.append(line);
+    const undo = kitButton(line, "Undo", null, { mods: ["small"] });
+    undo.classList.add("orbit-decisions-undo");
+    fragment.append(line);
     const notice = new Notice(fragment, 10000);
     undo.addEventListener("click", event => {
       event.stopPropagation(); undo.disabled = true;

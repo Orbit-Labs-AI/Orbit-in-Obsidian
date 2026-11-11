@@ -206,6 +206,7 @@ async function publishPage(plugin, file, { target, pull = null }) {
 // what is removed. Confirming calls publishPage with the chosen values.
 async function openPublishDialog(plugin, file) {
   const { Modal, Notice, Setting } = require("obsidian");
+  const kit = require("../../orbit-collab-core/ui-kit");
   const problem = refusal(plugin, file);
   if (problem) { new Notice(problem); return null; }
   const project = plugin.projectOf(file.path), client = await plugin.client();
@@ -221,9 +222,10 @@ async function openPublishDialog(plugin, file) {
       let target = defaultTarget(project.docs, file.basename, raw) || "", choice = "";
       new Setting(el).setName(t("Repository")).setDesc(project.repo);
       new Setting(el).setName(t("Path in the repository")).setDesc(t("The team's repositories keep pages for people under docs/human/<language>/."))
-        .addText(text => text.setValue(target).onChange(value => { target = value; }));
+        .addText(text => { text.inputEl.dataset.field = "path"; text.setValue(target).onChange(value => { target = value; }); });
       new Setting(el).setName(t("Pull request")).setDesc(t("A new branch {branch}, or one of your open pull requests, so pages in two languages go into one pull request.", { branch: branchCandidates(file.basename)[0] }))
         .addDropdown(dropdown => {
+          dropdown.selectEl.dataset.field = "pull";
           dropdown.addOption("", t("New branch and pull request"));
           for (const pull of pulls) dropdown.addOption(String(pull.number), `#${pull.number} ${pull.title} (${pull.head.ref})`);
           dropdown.onChange(value => { choice = value; });
@@ -237,17 +239,21 @@ async function openPublishDialog(plugin, file) {
       for (const name of removed.attachments) line(t("Not published: {name}", { name }));
       if (!list.childElementCount) line(t("The page is published as it is."));
       const status = el.createDiv({ cls: "orbit-projects-connect-status" });
+      // The suite's footer order: Cancel (quiet), then the primary action, on the right; the kit's loading state while it
+      // publishes.
       const footer = el.createDiv({ cls: "orbit-ui-modal-footer" });
-      const cancel = footer.createEl("button", { cls: "orbit-ui-btn", text: t("Cancel") });
-      const confirm = footer.createEl("button", { cls: "orbit-ui-btn mod-primary", text: t("Publish") });
-      cancel.addEventListener("click", () => this.close());
+      footer.createSpan({ cls: "orbit-ui-spacer" });
+      kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() });
+      const confirm = kit.button(footer, { label: t("Publish"), variant: "primary" });
+      confirm.dataset.action = "publish";
+      const busy = on => { confirm.disabled = on; confirm.classList.toggle("is-loading", on); if (on) confirm.setAttribute("aria-busy", "true"); else confirm.removeAttribute("aria-busy"); };
       confirm.addEventListener("click", async () => {
-        confirm.disabled = true; status.textContent = t("Publishing…"); status.removeAttribute("data-tone");
+        busy(true); status.textContent = t("Publishing…"); status.removeAttribute("data-tone");
         try {
           const result = await plugin.publishPage(file.path, { target, pull: pulls.find(pull => String(pull.number) === choice) || null });
           this.close();
           new Notice(t("Published to {repo} in pull request #{pr}.", { repo: result.repo, pr: result.pr }));
-        } catch (error) { status.textContent = error?.message || String(error); status.dataset.tone = "error"; confirm.disabled = false; }
+        } catch (error) { status.textContent = error?.message || String(error); status.dataset.tone = "error"; busy(false); }
       });
     }
     onClose() { this.contentEl.empty(); }

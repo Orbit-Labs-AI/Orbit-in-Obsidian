@@ -6,10 +6,11 @@
 // renderTrajectory(parent, timeline, options) draws either kind inline (timeline.kind "decision", else a review) and
 // returns a cleanup function; decisionTimeline(api, id) builds a decision's timeline and openDecisionHistory(app, id)
 // opens its dialog. Styles: section "Reviews (shared)" in orbit-identity/styles.css, loaded whenever any Orbit plugin
-// runs (Decisions adds the decision node variants). Only obsidian, i18n and core (the computed vote state) are
-// imported, so any plugin can bundle this module without the comment editor.
+// runs (Decisions adds the decision node variants). Only obsidian, i18n, the UI kit's helpers and core (the computed vote
+// state) are imported, so any plugin can bundle this module without the comment editor.
 const { Modal, setIcon } = require("obsidian");
 const { t, language } = require("./i18n");
+const { button } = require("./ui-kit");
 const { decisionState, voteDeadline, DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS } = require("./core");
 const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = require("./notifications");
 
@@ -188,12 +189,10 @@ function roundChip(parent, round, className = "") {
   node.dataset.tone = "gray";
   return node;
 }
+// A kit button (ui-kit.js) from a label to translate and modifiers: "small" or "large", the rest variants.
 function kitButton(parent, label, icon, mods = []) {
-  const node = el(parent, "button", ["orbit-ui-btn", ...mods.map(mod => `mod-${mod}`)].join(" "));
-  node.type = "button";
-  if (icon) setIcon(el(node, "span", "orbit-review-glyph"), icon);
-  el(node, "span", "orbit-review-label", t(label));
-  return node;
+  const size = mods.find(mod => mod === "small" || mod === "large");
+  return button(parent, { label: t(label), icon, size, variant: mods.filter(mod => mod !== size).join(" ") });
 }
 function stepLabel(to) { return t(REVIEW_STEPS[to]?.label || "Unknown"); }
 function doneText(to) { return t("Now {state}. The page banner is updated.", { state: t(REVIEW_STATES[to]?.label || "Unknown") }); }

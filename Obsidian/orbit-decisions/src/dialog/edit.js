@@ -85,6 +85,8 @@ class DecisionEdit {
     renderVoters();
     editing.other = checkbox(form, "Allow Other with a written answer", values.allowOther !== false);
     editing.other.addEventListener("change", () => this.renderEditEffects());
+    // Stable hooks for tests and the guide's screenshots: data-field names each field of the edit.
+    for (const [name, control] of [["options", editing.list], ["mode", editing.mode], ["deadline", editing.deadline], ["time", editing.time], ["quorum", editing.quorum], ["voters", people], ["other", editing.other]]) control.dataset.field = name;
     // What saving does to the ballots already cast, kept current while editing.
     editing.effects = element(form, "div", undefined, "orbit-decisions-edit-effects");
     editing.effects.setAttribute("role", "status");

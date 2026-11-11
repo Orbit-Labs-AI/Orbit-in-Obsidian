@@ -3,6 +3,7 @@ const { Modal, EditorSuggest, setIcon } = require("obsidian");
 const { lineContext, archivedPath, protectedPath, BROADCAST_TOKENS, isBroadcastToken } = require("./markdown");
 const { validLogin } = require("./core");
 const { t } = require("./i18n");
+const kit = require("./ui-kit");
 const MAX_ALIAS_LENGTH = 60;
 function aliasKey(value) { return String(value || "").normalize("NFKC").toLowerCase(); }
 function memberTokens(member) { return [member.id, member.label, ...(member.aliases || [])].filter(value => typeof value === "string" && value); }
@@ -63,7 +64,7 @@ class PickerModal extends Modal {
   onOpen() {
     this.modalEl.addClass("orbit-ui-modal", "mod-narrow", "orbit-member-picker");
     this.titleEl.setText(this.heading);
-    this.search = this.contentEl.createEl("input", { type: "search", cls: "orbit-member-search", attr: { placeholder: t("Find a member…"), "aria-label": t("Find members"), autocomplete: "off", spellcheck: "false" } });
+    this.search = this.contentEl.createEl("input", { type: "search", cls: "orbit-member-search", attr: { placeholder: t("Find a member…"), "aria-label": t("Find members"), autocomplete: "off", spellcheck: "false", "data-field": "search" } });
     this.list = this.contentEl.createDiv({ cls: "orbit-member-list", attr: { "aria-label": t("Members") } });
     this.error = this.contentEl.createDiv({ cls: "orbit-ui-banner orbit-member-error", attr: { "data-tone": "error", role: "alert" } });
     this.search.addEventListener("input", () => this.render());
@@ -147,10 +148,8 @@ class MultiMemberPicker extends PickerModal {
     const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
     this.count = footer.createSpan({ cls: "orbit-member-count", attr: { "aria-live": "polite" } });
     footer.createDiv({ cls: "orbit-ui-spacer" });
-    const cancel = footer.createEl("button", { cls: "orbit-ui-btn mod-quiet", text: t("Cancel"), attr: { type: "button" } });
-    cancel.addEventListener("click", () => this.close());
-    this.applyButton = footer.createEl("button", { cls: "orbit-ui-btn mod-primary", text: t("Apply"), attr: { type: "button" } });
-    this.applyButton.addEventListener("click", () => this.enter());
+    kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() });
+    this.applyButton = kit.button(footer, { label: t("Apply"), variant: "primary", onClick: () => this.enter() });
   }
   // Members first, then selected logins that are not in the roster, so a selection is never dropped silently.
   members() {
