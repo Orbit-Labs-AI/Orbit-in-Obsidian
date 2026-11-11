@@ -48,6 +48,10 @@ const MAX_LISTED = 200, MAX_CROSSED = 50, MAX_NOTES = 20;
 // The audit of a pull's commits waits this long (settings.auditDelayMs): Orbit Identity takes in the pulled journal
 // records shortly after a pull, and a vote's block is judged by its decision.
 const AUDIT_DELAY_MS = 5000;
+// A merge into an open editor is written only if the editor still holds the text the merge read (the plugin checks it in
+// the same synchronous step as the change); else it is computed again from the current text, at most EDITOR_TRIES times,
+// EDITOR_RETRY_MS apart (enough for Obsidian to copy one pane's typing to another, 10 ms after an edit).
+const EDITOR_TRIES = 3, EDITOR_RETRY_MS = 50;
 // The guard reads a blob of at most 2 MiB (a larger file is never exempt) and at most 200 blobs per Git process, so a
 // large set of held files never exceeds what one process may return.
 const BLOB_MAX = 2 * 1048576, BLOB_BATCH = 200;
@@ -90,7 +94,8 @@ class AccessPart {
     const held = new Map();
     // A file whose merge with a pull has not finished is never committed, whatever the rules say: its text is still
     // based on the version before the pull, and committing it would undo the pulled change. It waits for the merge.
-    for (const path of stage) if (pending.has(path)) held.set(path, { path, action: actionOf(path), owners: [], reason: "merge", mixed: false });
+    // A merge into an open editor that kept meeting new typing waits the same way ("typing", not listed in the status).
+    for (const path of stage) if (pending.has(path)) held.set(path, { path, action: actionOf(path), owners: [], reason: pending.get(path).kind === "editor" ? "typing" : "merge", mixed: false });
     if (guard?.rules) {
       const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
       const context = { rules: guard.rules, enforce: true, protection: null, admins };
@@ -274,14 +279,15 @@ class AccessPart {
     const fresh = added.filter(path => held.get(path).reason === "rules");
     if (fresh.length) { try { this.hooks.onAccessHeld?.({ count: held.size, added: fresh.length, paths: fresh.slice(0, 5) }); } catch { /* The status keeps the list. */ } }
   }
-  // The status: the first MAX_LISTED held changes, oldest first, with the total; set only when something changed.
+  // The status: the first MAX_LISTED held changes, oldest first, with the total; set only when something changed. A merge
+  // into an open editor that waits for the next commit step ("typing") is no change of the member's to list.
   showHeld() {
-    const listed = this.heldList(), total = this.accessHeld?.size || 0;
+    const listed = this.heldList(), total = [...(this.accessHeld?.values() || [])].filter(entry => entry.reason !== "typing").length;
     if (JSON.stringify(listed) !== JSON.stringify(this.state.heldAccess || []) || total !== (this.state.heldTotal || 0)) this.set({ heldAccess: listed, heldTotal: total });
   }
   heldList() {
     const counts = this.heldConflictIndex || new Map();
-    return [...(this.accessHeld?.values() || [])].sort((a, b) => a.since - b.since || a.path.localeCompare(b.path)).slice(0, MAX_LISTED)
+    return [...(this.accessHeld?.values() || [])].filter(entry => entry.reason !== "typing").sort((a, b) => a.since - b.since || a.path.localeCompare(b.path)).slice(0, MAX_LISTED)
       .map(entry => ({ path: entry.path, action: entry.action, owners: [...(entry.owners || [])], since: entry.since, reason: entry.reason,
         ...(entry.from ? { from: entry.from } : {}), ...(entry.mixed ? { mixed: true } : {}), ...(entry.guess ? { guess: true } : {}), ...(entry.orphan ? { orphan: true } : {}),
         ...(counts.get(entry.path)?.length ? { conflicts: counts.get(entry.path).length } : {}) }));
@@ -482,18 +488,22 @@ class AccessPart {
   }
   // One held file after a pull: base = the version the member's change started from, theirs = HEAD's version of
   // `theirsPath` (the file itself, or the source of a held move), ours = the member's file and, when the note is open,
-  // the editor (mergeOpen). Returns { done, records }: done false when the file changed between the read and the write
-  // (the next cycle merges again from the same base). A file the member removed meanwhile has nothing left to merge.
+  // the editor (mergeHeldEditor). Returns { done, records }: done false when the file changed between the read and the
+  // write (the next commit step merges again from the same base, held-merges.json). A file the member removed meanwhile
+  // has nothing left to merge.
   async mergeHeld(path, baseSha, session, at, theirsPath = path) {
     const file = this.workFile(path);
-    let disk = null, stat = null;
-    try { stat = await this.fs.stat(file); disk = await this.fs.readFile(file); } catch { disk = null; }
-    if (disk === null) return { done: true, records: [] };
     const theirs = await this.blobAt(`HEAD:${theirsPath}`);
     if (theirs === null) return { done: true, records: [] };
     const base = baseSha ? await this.blobAt(baseSha) : null;
-    const open = session?.paths?.includes?.(path) ? await session.read(path) : null;
-    if (open && typeof open.text === "string") return this.mergeHeldEditor(path, { disk, base, theirs, theirsPath, open, session, at });
+    if (session?.paths?.includes?.(path)) {
+      const outcome = await this.mergeHeldEditor(path, { base, theirs, theirsPath, session, at });
+      // null: the note was closed meanwhile; its file merges below.
+      if (outcome) return outcome;
+    }
+    let disk = null, stat = null;
+    try { stat = await this.fs.stat(file); disk = await this.fs.readFile(file); } catch { disk = null; }
+    if (disk === null) return { done: true, records: [] };
     let result = mergeFile({ path, base, ours: disk, theirs, now: new Date(at) });
     if (result.copies.length) result = mergeFile({ path, base, ours: disk, theirs, theirsLogin: await this.lastAuthor(theirsPath), now: new Date(at) });
     if (result.content === null) return { done: true, records: [] };
@@ -508,16 +518,42 @@ class AccessPart {
   // The same merge for an open note, written through the editor (settleEditors' rule). The member's file is their held
   // change and always merges in; the editor's own changes since its baseline (the text it last took in from disk, which
   // is that file once the editor has loaded or saved it) go on top, so an undo or a deletion in the editor stays made,
-  // and text the file no longer has does not come back from an editor that has not loaded the file yet.
-  async mergeHeldEditor(path, { disk, base, theirs, theirsPath, open, session, at }) {
-    const baseText = base === null ? null : lf(base.toString("utf8")), theirsText = lf(theirs.toString("utf8")), diskText = lf(disk.toString("utf8"));
-    const outcome = this.mergeOpen({ path, baseText, theirsText, saves: [diskText, ...(Array.isArray(open.seen) ? open.seen : [])], editor: lf(open.text), editorBase: typeof open.base === "string" ? lf(open.base) : null, at });
-    // A drawing or a file that is not text is never merged in an editor: it stays as the member has it.
-    if (!outcome) return { done: true, records: [] };
-    const records = outcome.conflicts.map(conflict => ({ path, conflict, theirs, theirsPath }));
-    if (outcome.text === diskText && outcome.text === lf(open.text)) return { done: true, records };
-    if (!(await session.write(path, outcome.text))) return { done: false, records: [] };
-    return { done: true, records };
+  // and text the file no longer has does not come back from an editor that has not loaded the file yet. The write
+  // happens only if the editor still holds the text the merge read; else the merge runs again from the current text, at
+  // most EDITOR_TRIES times. When every try meets new typing the member's text stays and { done: false } leaves the merge
+  // for the next commit step. Returns null when the note was closed meanwhile.
+  async mergeHeldEditor(path, { base, theirs, theirsPath, session, at }) {
+    const baseText = base === null ? null : lf(base.toString("utf8")), theirsText = lf(theirs.toString("utf8"));
+    for (let attempt = 0; attempt < EDITOR_TRIES; attempt++) {
+      if (attempt) await this.sleep(EDITOR_RETRY_MS);
+      let disk;
+      try { disk = await this.fs.readFile(this.workFile(path)); } catch { return { done: true, records: [] }; }
+      const open = await session.read(path);
+      if (!open || typeof open.text !== "string") return null;
+      const diskText = lf(disk.toString("utf8")), editorText = lf(open.text);
+      const outcome = this.mergeOpen({ path, baseText, theirsText, saves: [diskText, ...(Array.isArray(open.seen) ? open.seen : [])], editor: editorText, editorBase: typeof open.base === "string" ? lf(open.base) : null, at });
+      // A drawing or a file that is not text is never merged in an editor: it stays as the member has it.
+      if (!outcome) return { done: true, records: [] };
+      const records = outcome.conflicts.map(conflict => ({ path, conflict, theirs, theirsPath }));
+      if (outcome.text === diskText && outcome.text === editorText) return { done: true, records };
+      const written = await session.write(path, outcome.text, editorText);
+      if (written === "changed") continue;
+      return written ? { done: true, records } : { done: false, records: [] };
+    }
+    try { this.log?.info?.("sync.editor-merge-deferred", { path, tries: EDITOR_TRIES, held: true }, { keep: true }); } catch { /* Diagnostics only. */ }
+    return { done: false, records: [] };
+  }
+  // A merge into an open note that every try met new typing (settleEditors): the member's text stays as it is and the
+  // pulled change waits for the next commit step, which merges it (settlePending, through the editor, from the version
+  // before the pull, with HEAD's version as theirs) before anything of the file is committed (holdAccess holds it as
+  // "typing"), so the member's text never goes out without the pulled change.
+  async deferEditorMerge(path, before) {
+    const pending = await this.loadPending();
+    if (pending.has(path)) return;
+    const base = (await this.treeEntries(before, [path])).get(path)?.sha || "";
+    pending.set(path, { base, at: this.clock.now(), kind: "editor" });
+    await this.writePending();
+    try { this.log?.info?.("sync.editor-merge-deferred", { path, tries: EDITOR_TRIES }, { keep: true }); } catch { /* Diagnostics only. */ }
   }
   // The text an open note must hold after a pull, for settleEditors and mergeHeldEditor. `theirsText` is the pulled
   // version and `baseText` the version it replaced. `saves` are texts the member's side wrote that the editor may no
@@ -647,7 +683,7 @@ class AccessPart {
     if (read.unreadable) await this.keepUnreadable(PENDING, "pending");
     const value = read.value || {};
     for (const [path, item] of Object.entries(value.paths || {})) {
-      if (typeof item?.base === "string") this.pendingHeld.set(path, { base: item.base, at: Number(item.at) || 0, ...(typeof item.from === "string" && item.from ? { from: item.from } : {}) });
+      if (typeof item?.base === "string") this.pendingHeld.set(path, { base: item.base, at: Number(item.at) || 0, ...(typeof item.from === "string" && item.from ? { from: item.from } : {}), ...(item.kind === "editor" ? { kind: "editor" } : {}) });
     }
     for (const [path, item] of Object.entries(value.aside || {})) if (typeof item?.file === "string" && ID_FILE.test(item.file)) this.heldAside.set(path, { file: item.file, at: Number(item.at) || 0 });
     for (const [path, at] of Object.entries(value.orphans || {})) this.heldOrphans.set(path, Number(at) || 0);
@@ -997,4 +1033,4 @@ class AccessPart {
   }
 }
 
-module.exports = { AccessPart, PENDING, AUDIT, HELD_CONFLICTS, ASIDE, chunksOf };
+module.exports = { AccessPart, PENDING, AUDIT, HELD_CONFLICTS, ASIDE, EDITOR_TRIES, EDITOR_RETRY_MS, chunksOf };

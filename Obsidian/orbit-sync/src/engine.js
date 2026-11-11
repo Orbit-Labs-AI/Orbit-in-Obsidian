@@ -17,7 +17,7 @@ const { pathKey, PRIVATE_FALLBACK } = require("./private-sort");
 const { ProtectPart } = require("./engine-protect");
 const { PrivatePart } = require("./engine-private");
 const { LocalPart } = require("./engine-local");
-const { AccessPart } = require("./engine-access");
+const { AccessPart, EDITOR_TRIES, EDITOR_RETRY_MS } = require("./engine-access");
 const markerPath = () => (typeof layoutModule.markerPath === "function" ? layoutModule.markerPath() : layoutModule.MARKER);
 // The store root is collaboration/ in store layout 2 and becomes Collaboration/ in TeamHub (a case-only rename after every
 // device runs Orbit Collab 0.1.0); a device may keep either spelling on disk while Git has the other. Store rules compare
@@ -1178,28 +1178,42 @@ class SyncEngine {
       for (const path of session.paths) {
         if (held?.paths?.includes(path)) continue;
         try {
-          const state = await session.read(path);
-          if (!state) continue;
-          const seen = Array.isArray(state.seen) ? state.seen : [], editor = typeof state.text === "string" ? lf(state.text) : null;
-          if (!seen.length && editor === null) continue;
+          // Git first: from reading the editor to writing it nothing waits for a process or the disk, so no keystroke
+          // comes in between unless an input method holds the write back.
           const base = await this.blobAt(`${before}:${path}`), theirs = await this.blobAt("HEAD:" + path);
           // Deleted or moved by the pull: Obsidian closes or follows the editor.
           if (theirs === null) continue;
           const theirsText = lf(theirs.toString("utf8")), baseText = base === null ? null : lf(base.toString("utf8"));
-          // editor: the open editor's text, or null when the note was closed (closing saved it; only the file counts).
-          const outcome = this.mergeOpen({ path, baseText, theirsText, saves: seen, editor, editorBase: typeof state.base === "string" ? lf(state.base) : null, at });
-          // A drawing or a file that is not text is never merged in an editor.
-          if (!outcome) continue;
-          const merged = outcome.text, conflicts = outcome.conflicts;
-          let disk = null;
-          try { disk = lf(await this.fs.readFile(this.workFile(path), "utf8")); } catch { disk = null; }
-          // The other version of an overlapping passage is recorded whether or not anything has to be written.
-          for (const conflict of conflicts) records.push({ path, conflict, theirs });
-          if (disk === merged && (editor === null || editor === merged || merged === theirsText)) continue;
-          const raced = disk !== theirsText;
-          if (!(await session.write(path, merged))) continue;
-          this.stats.editorMerges += 1; this.dirty = true;
-          try { this.log?.info?.("sync.editor-merge", { path, raced, conflicts: conflicts.length, saves: seen.length }, { keep: raced }); } catch { /* Diagnostics only. */ }
+          // Up to EDITOR_TRIES times: read the file and the editor, merge, and write only if the editor still holds the
+          // text the merge was computed from (session.write answers "changed" otherwise, and nothing was written).
+          let finished = false, changed = false, last = null;
+          for (let attempt = 0; attempt < EDITOR_TRIES && !finished; attempt++) {
+            if (attempt) await this.sleep(EDITOR_RETRY_MS);
+            let disk = null;
+            try { disk = lf(await this.fs.readFile(this.workFile(path), "utf8")); } catch { disk = null; }
+            const state = await session.read(path);
+            if (!state) { finished = true; break; }
+            // editor: the open editor's text, or null when the note was closed (closing saved it; only the file counts).
+            const seen = Array.isArray(state.seen) ? state.seen : [], editor = typeof state.text === "string" ? lf(state.text) : null;
+            if (!seen.length && editor === null) { finished = true; break; }
+            const outcome = this.mergeOpen({ path, baseText, theirsText, saves: seen, editor, editorBase: typeof state.base === "string" ? lf(state.base) : null, at });
+            // A drawing or a file that is not text is never merged in an editor.
+            if (!outcome) { finished = true; break; }
+            last = outcome;
+            if (disk === outcome.text && (editor === null || editor === outcome.text || outcome.text === theirsText)) { finished = true; break; }
+            const written = await session.write(path, outcome.text, editor);
+            if (written === "changed") { changed = true; continue; }
+            finished = true;
+            if (!written) break;
+            const raced = disk !== theirsText;
+            this.stats.editorMerges += 1; this.dirty = true;
+            try { this.log?.info?.("sync.editor-merge", { path, raced, conflicts: outcome.conflicts.length, saves: seen.length, tries: attempt + 1 }, { keep: raced || attempt > 0 }); } catch { /* Diagnostics only. */ }
+          }
+          // The other version of an overlapping passage is recorded whether or not anything had to be written.
+          if (finished && last) for (const conflict of last.conflicts) records.push({ path, conflict, theirs });
+          // Every try met new typing: the member's text stays as it is and the pulled change waits for the next commit
+          // step, which merges it before anything of the file is committed (engine-access.js deferEditorMerge).
+          else if (!finished && changed) await this.deferEditorMerge(path, before);
         } catch (error) {
           try { this.log?.warn?.("sync.editor-merge-failed", { path, error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ }
         }

@@ -44,6 +44,19 @@ const STATE = {
 // Set by the settings sync around a planned reload of Orbit Sync: the unload is not the user turning Orbit Sync off.
 const RELOADING = Symbol.for("orbit-sync.reloading");
 const clock = at => { try { return new Date(at).toLocaleTimeString(language(), { hour: "2-digit", minute: "2-digit" }); } catch { return new Date(at).toTimeString().slice(0, 5); } };
+// The smallest single change that turns `current` into `text`: { from, to, insert } in UTF-16 offsets of `current`, from
+// the first to the last differing character; its ends never fall inside a surrogate pair.
+function smallestChange(current, text) {
+  let start = 0, endA = current.length, endB = text.length;
+  const max = Math.min(endA, endB);
+  while (start < max && current.charCodeAt(start) === text.charCodeAt(start)) start++;
+  while (endA > start && endB > start && current.charCodeAt(endA - 1) === text.charCodeAt(endB - 1)) { endA--; endB--; }
+  const high = code => code >= 0xd800 && code <= 0xdbff, low = code => code >= 0xdc00 && code <= 0xdfff;
+  if (start > 0 && high(current.charCodeAt(start - 1)) && (low(current.charCodeAt(start)) || low(text.charCodeAt(start)))) start--;
+  if (endA < current.length && low(current.charCodeAt(endA)) && endA > start && high(current.charCodeAt(endA - 1))) { endA++; endB++; }
+  else if (endA < current.length && low(current.charCodeAt(endA)) && (endB === start || high(text.charCodeAt(endB - 1)))) { endA++; endB++; }
+  return { from: start, to: endA, insert: text.slice(start, endB) };
+}
 
 function node(parent, tag, text, className = "") {
   const element = parent.ownerDocument.createElement(tag); if (className) element.className = className;
@@ -654,9 +667,12 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         if (saved !== null && saved !== entry.seen && !texts.includes(saved)) return { text: view.getViewData(), seen: [...texts], base: saved };
         return { text: view.getViewData(), seen: entry.reload ? texts.slice(0, entry.reload.at) : [], base: entry.reload ? entry.reload.base : entry.start };
       },
-      write: async (path, text) => {
-        const view = live(path);
-        if (view) return this.writeThroughEditor(view, text);
+      // write(path, text, from): `from` is the editor's text the merge was computed from (null for a closed note). The
+      // answer is true (written), false (could not write) or "changed" (an open view of the note holds other text now, or
+      // an input method is composing: nothing was written, and the engine merges again from the current text).
+      write: async (path, text, from = null) => {
+        const views = (open.get(path) || []).filter(view => view.file?.path === path && view.editor && view.containerEl?.isConnected);
+        if (views.length) return this.writeThroughEditor(views[0], text, from, views);
         const file = this.app.vault.getAbstractFileByPath(path);
         if (!file || file.children) return false;
         await this.app.vault.modify(file, text);
@@ -670,24 +686,42 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       },
     };
   }
-  // Puts merged text into an open note the way typing would: one replaced range, as small as possible, so the cursor, the
-  // selection and the undo history stay; then the view saves, and Obsidian knows the file's content as its own. A note in
-  // reading view has no cursor to keep and takes the text whole.
-  async writeThroughEditor(view, text) {
-    await this.composed([view]);
+  // Puts merged text into an open note (`views`: every open view of it, `view` the one written to). `from` is the text
+  // the merge was computed from: the check and the change happen in one synchronous step, so text typed after the merge
+  // read the editor is never replaced. When an input method is composing in a view of the note, or any view holds other
+  // text than `from` (typing since the read; another pane's typing that Obsidian has not copied over yet), nothing is
+  // written and the answer is "changed": the engine merges again from the current text. Otherwise the change is the
+  // smallest one, one range from the first to the last differing character (never the whole document, never splitting a
+  // surrogate pair), dispatched to the editor's CodeMirror view without scrolling: Obsidian's Editor.replaceRange scrolls
+  // the cursor into view, while a plain dispatch maps the cursor and the selection through the change and leaves the
+  // scroll where it is, as Obsidian's own reload does (its editor `set` dispatches a minimal range with userEvent "set"),
+  // and as that reload, a composition elsewhere is not touched. Obsidian copies the change to other panes of the note
+  // itself. A note in reading view has no cursor to keep and takes the text through setViewData, as before. Then the view
+  // saves. Returns true, or "changed".
+  async writeThroughEditor(view, text, from = null, views = [view]) {
+    await this.composed(views);
+    // Compared as the engine reads the editor (engine-access.js lf): LF line breaks, no byte-order mark.
+    const lf = value => String(value).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+    const composing = item => { try { return item.editor?.cm?.composing === true; } catch { return false; } };
+    // From here to the change nothing awaits: no keystroke can come in between.
+    if (views.some(composing)) return "changed";
     const editing = typeof view.getMode !== "function" || view.getMode() === "source", editor = view.editor;
     const current = editing ? editor.getValue() : view.getViewData();
+    if (from !== null && (lf(current) !== from || views.some(item => item !== view && lf(item.getViewData()) !== from))) return "changed";
     if (current !== text && !editing) view.setViewData(text, false);
     else if (current !== text) {
-      let start = 0, endA = current.length, endB = text.length;
-      const max = Math.min(endA, endB);
-      while (start < max && current.charCodeAt(start) === text.charCodeAt(start)) start++;
-      while (endA > start && endB > start && current.charCodeAt(endA - 1) === text.charCodeAt(endB - 1)) { endA--; endB--; }
-      editor.replaceRange(text.slice(start, endB), editor.offsetToPos(start), editor.offsetToPos(endA));
+      const change = smallestChange(current, text), cm = editor.cm;
+      if (cm && typeof cm.dispatch === "function") cm.dispatch({ changes: { from: change.from, to: change.to, insert: change.insert }, userEvent: "orbit-sync.merge" });
+      else editor.replaceRange(change.insert, editor.offsetToPos(change.from), editor.offsetToPos(change.to));
     }
     await view.save();
-    // The view saves nothing when it believes the file already holds this text; the file must hold it either way.
-    try { if ((await this.app.vault.adapter.read(view.file.path)).replace(/\r\n/g, "\n") !== text) await this.app.vault.modify(view.file, text); } catch { /* The next cycle sees the difference and merges again. */ }
+    // The view saves nothing when it believes the file already holds its text (its lastSavedData), and the file must hold
+    // what the editor holds either way. Then the view is told what the file really holds and saves itself: its own save
+    // writes the editor's text as it is at that moment, so nothing typed meanwhile is replaced from outside.
+    try {
+      const disk = lf(await this.app.vault.adapter.read(view.file.path)), now = view.getViewData();
+      if (disk !== lf(now) && view.lastSavedData === now) { view.lastSavedData = disk; await view.save(); }
+    } catch { /* The next cycle sees the difference and merges again. */ }
     return true;
   }
   // Presence is read inside the cycle (one `git log`); the team settings apply on their own queue after it, so a slow

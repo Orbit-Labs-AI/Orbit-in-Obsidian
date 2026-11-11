@@ -1005,6 +1005,199 @@ test("editor session: the read keeps a save only when a reload from outside came
   }
 });
 
+// ---- Typing while a pull is merged into an open note (the race between the merge's read and its write) ----
+
+// A pane of Obsidian as Orbit Sync's editor session uses it, over a file of a scratch clone: the CodeMirror view
+// (dispatch of { changes } maps nothing here but applies the change; `composing`), Obsidian's Editor (getValue,
+// replaceRange, which scrolls the cursor into view as Obsidian's does), the view (getViewData, setViewData, getMode,
+// lastSavedData, save: the file is written and the vault's modify event fires). `log` records how the text was changed.
+class PaneStandIn {
+  constructor(host, root, file, text) {
+    Object.assign(this, { host, root, file: { path: file }, text, lastSavedData: text, mode: "source", containerEl: { isConnected: true }, log: [], saves: 0 });
+    const pane = this;
+    this.editor = {
+      cm: { composing: false, dispatch(spec) { const { from, to, insert } = spec.changes; pane.text = pane.text.slice(0, from) + insert + pane.text.slice(to); pane.log.push({ how: "dispatch", from, to, insert, scroll: Boolean(spec.scrollIntoView) }); host.changed(pane); } },
+      getValue: () => pane.text, offsetToPos: offset => offset,
+      replaceRange(insert, from, to = from) { pane.text = pane.text.slice(0, from) + insert + pane.text.slice(to); pane.log.push({ how: "replaceRange", from, to, insert, scroll: true }); host.changed(pane); },
+    };
+  }
+  getMode() { return this.mode; }
+  getViewData() { return this.text; }
+  setViewData(data) { this.text = data; this.log.push({ how: "setViewData" }); }
+  // The member types at the end of the note.
+  type(more) { this.text += more; this.host.changed(this); }
+  async save() {
+    this.saves += 1;
+    if (this.lastSavedData === this.text) return;
+    this.lastSavedData = this.text;
+    fs.writeFileSync(path.join(this.root, ...this.file.path.split("/")), this.text);
+    this.host.modified(this.file);
+  }
+}
+// Orbit Sync's plugin around stand-in panes: its own editorSession and writeThroughEditor, a vault with modify events,
+// and Obsidian's copy of one pane's text to the other panes of the note, 10 ms after a change.
+function paneHost(root) {
+  const handlers = new Set(), panes = [];
+  const host = Object.assign(Object.create(SyncPlugin.prototype), { panes, modifies: [],
+    markdownViews: () => panes.filter(pane => pane.containerEl.isConnected),
+    app: { vault: { on: (name, fn) => { handlers.add(fn); return fn; }, offref: fn => handlers.delete(fn), getAbstractFileByPath: rel => ({ path: rel }),
+      modify: async (file, text) => { host.modifies.push(file.path); fs.writeFileSync(path.join(root, ...file.path.split("/")), text); },
+      adapter: { read: async rel => fs.readFileSync(path.join(root, ...rel.split("/")), "utf8") } } },
+    changed(pane) { setTimeout(() => { for (const other of panes) if (other !== pane && other.file.path === pane.file.path && other.text !== pane.text) other.setViewData(pane.text, false); }, 10); },
+    modified(file) { for (const fn of handlers) fn(file); },
+  });
+  host.open = (file, text) => { const pane = new PaneStandIn(host, root, file, text); panes.push(pane); return pane; };
+  // hooks.editors with a hook after each read of the session (`after(path, state)`), as typing at that moment would come.
+  host.editors = (after = null) => async list => {
+    const session = await SyncPlugin.prototype.editorSession.call(host, list);
+    if (!session || !after) return session;
+    const read = session.read;
+    session.read = async rel => { const state = await read(rel); after(rel, state); return state; };
+    return session;
+  };
+  return host;
+}
+
+test("editor write: typing since the merge's read is never replaced; the change is the smallest range, without scrolling; a composition or another pane holds it back", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sync-write-"));
+  try {
+    const host = paneHost(root), file = "n.md", B0 = "第一段。\n\n第二段。\n";
+    fs.writeFileSync(path.join(root, file), B0);
+    const write = (pane, text, from, panes = [pane]) => SyncPlugin.prototype.writeThroughEditor.call(host, pane, text, from, panes);
+    // The member typed after the merge read the editor: nothing is written, the typing stays.
+    const pane = host.open(file, B0);
+    pane.type("刚输入");
+    assert.equal(await write(pane, `${B0}团队补充。\n`, B0), "changed");
+    assert.equal(pane.text, `${B0}刚输入`);
+    assert.deepEqual(pane.log, []);
+    // The editor still holds what the merge read: one dispatched range from the first to the last differing character,
+    // without scrolling (not Obsidian's replaceRange, which scrolls the cursor into view), then the view saves.
+    assert.equal(await write(pane, "第一段。maint\n\n第二段。\n刚输入", `${B0}刚输入`), true);
+    assert.deepEqual(pane.log, [{ how: "dispatch", from: 4, to: 4, insert: "maint", scroll: false }]);
+    assert.equal(fs.readFileSync(path.join(root, file), "utf8"), "第一段。maint\n\n第二段。\n刚输入");
+    pane.log.length = 0;
+    pane.text = pane.lastSavedData = "a😀b";
+    await write(pane, "a😁b", "a😀b");
+    assert.deepEqual(pane.log, [{ how: "dispatch", from: 1, to: 3, insert: "😁", scroll: false }], "a surrogate pair is never split");
+    // An input method is composing: nothing is written (the engine merges again).
+    const composing = host.open("c.md", "x\n");
+    composing.editor.cm.composing = true;
+    host.composed = async () => {};
+    assert.equal(await write(composing, "x\ny\n", "x\n"), "changed");
+    assert.equal(composing.text, "x\n");
+    delete host.composed;
+    // The note in two panes, the other one with typing Obsidian has not copied over yet: nothing is written. Once both
+    // hold the same text, the change goes to one pane, and Obsidian copies it to the other.
+    fs.writeFileSync(path.join(root, "two.md"), B0);
+    const left = host.open("two.md", B0), right = host.open("two.md", B0);
+    right.text = `${B0}右边刚输入`;
+    assert.equal(await write(left, `${B0}合并`, B0, [left, right]), "changed");
+    assert.equal(left.text, B0);
+    left.text = right.text;
+    assert.equal(await write(left, `第一段。团队\n\n第二段。\n右边刚输入`, right.text, [left, right]), true);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(right.text, left.text);
+    // Reading view: no cursor to keep, the text goes through setViewData as before.
+    fs.writeFileSync(path.join(root, "read.md"), B0);
+    const reading = host.open("read.md", B0);
+    reading.mode = "preview";
+    assert.equal(await write(reading, `${B0}合并`, B0), true);
+    assert.deepEqual(reading.log.map(entry => entry.how), ["setViewData"]);
+    // The view believes the file holds its text but the file holds something else: the view's own save writes it, never
+    // a write from outside.
+    fs.writeFileSync(path.join(root, "stale.md"), "磁盘上的旧版本。\n");
+    const stale = host.open("stale.md", "编辑器里的版本。\n");
+    host.modifies.length = 0;
+    assert.equal(await write(stale, "编辑器里的版本。\n", "编辑器里的版本。\n"), true);
+    assert.equal(fs.readFileSync(path.join(root, "stale.md"), "utf8"), "编辑器里的版本。\n");
+    assert.deepEqual(host.modifies, [], "no vault.modify over a live editor");
+    assert.equal(stale.saves, 2);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+const TYPING = "公开/打字.md", TYPED_T = SAID.replace("第一段原文。", "第一段原文。maint 的补充。");
+// A note both open on bob's device and changed by maint in a pull: maint's change is in its first paragraph, bob types at
+// its end.
+async function typingCase(s) {
+  s.write(s.maint, TYPING, SAID);
+  s.git(s.maint, "add", "-A"); s.git(s.maint, "commit", "-q", "-m", "note"); s.git(s.maint, "push", "-q", "origin", "collab");
+  s.git(s.bob, "pull", "-q", "origin", "collab");
+  const host = paneHost(s.bob);
+  s.write(s.maint, TYPING, TYPED_T);
+  s.git(s.maint, "commit", "-q", "-am", "maint's change"); s.git(s.maint, "push", "-q", "origin", "collab");
+  return host;
+}
+
+test("editor merge: text typed between the merge's read and its write survives with the pulled change (settleEditors)", async () => {
+  const s = scratch();
+  try {
+    const host = await typingCase(s), pane = host.open(TYPING, SAID);
+    pane.type("bob 打字一。\n");
+    let typed = 0;
+    const bob = engine(s.env, s.bob, { editors: host.editors((rel, state) => { if (rel === TYPING && typeof state.text === "string" && typed++ === 0) pane.type("bob 打字二。\n"); }) });
+    await bob.cycle("manual");
+    assert.equal(pane.text, `${TYPED_T}bob 打字一。\nbob 打字二。\n`, "both typings and maint's change");
+    assert.equal(s.read(s.bob, TYPING), pane.text);
+    assert.deepEqual(pane.log.filter(entry => entry.how !== "setViewData"), [{ how: "dispatch", from: SAID.indexOf("第一段原文。") + 6, to: SAID.indexOf("第一段原文。") + 6, insert: "maint 的补充。", scroll: false }]);
+    await bob.cycle("manual");
+    assert.equal(s.remoteText(TYPING), pane.text, "published whole");
+  } finally { s.cleanup(); }
+});
+
+test("editor merge: when every try meets new typing the member's text stays, and the pulled change waits for the next commit step, never the other way round (settleEditors)", async () => {
+  const s = scratch();
+  try {
+    const host = await typingCase(s), pane = host.open(TYPING, SAID);
+    pane.type("bob 打字一。\n");
+    let typing = true, count = 0;
+    const bob = engine(s.env, s.bob, { editors: host.editors((rel, state) => { if (typing && rel === TYPING && typeof state.text === "string") pane.type(`输入 ${++count}。\n`); }) });
+    await bob.cycle("manual");
+    assert.equal(count, 3, "three tries");
+    assert.equal(pane.text, `${SAID}bob 打字一。\n输入 1。\n输入 2。\n输入 3。\n`, "the member's text stays as typed; nothing was written over it");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(s.bob, ".git/orbit-sync/held-merges.json"), "utf8")).paths[TYPING].kind, "editor");
+    // Obsidian saves the editor: the file now lacks maint's change. While the merge still cannot run, it is never
+    // committed, and the status lists nothing for it.
+    await pane.save();
+    await bob.cycle("manual");
+    assert.equal(s.remoteText(TYPING), TYPED_T, "never published without maint's change");
+    assert.deepEqual(bob.status().heldAccess, []);
+    // The typing stops: the next commit step merges, then publishes.
+    typing = false;
+    await bob.cycle("manual");
+    const merged = `${TYPED_T}bob 打字一。\n输入 1。\n输入 2。\n输入 3。\n输入 4。\n输入 5。\n输入 6。\n`;
+    assert.equal(pane.text, merged);
+    assert.equal(s.read(s.bob, TYPING), merged);
+    await bob.cycle("manual");
+    assert.equal(s.remoteText(TYPING), merged);
+    assert.equal(fs.existsSync(path.join(s.bob, ".git/orbit-sync/held-merges.json")), false);
+  } finally { s.cleanup(); }
+});
+
+test("editor merge: text typed during the merge of a held note survives too, and the note open in two panes gets one write (mergeHeldEditor)", async () => {
+  const s = scratch();
+  try {
+    const host = paneHost(s.bob);
+    s.write(s.bob, "产品/规则/说明.md", OURS);
+    const left = host.open("产品/规则/说明.md", OURS), right = host.open("产品/规则/说明.md", OURS);
+    let typed = 0;
+    // The member types in the right pane right after the merge read the left one; Obsidian copies it over 10 ms later.
+    const bob = engine(s.env, s.bob, { access: rulesOf(RULES), editors: host.editors((rel, state) => { if (typeof state.text === "string" && typed++ === 0) right.type("右边正在输入。\n"); }) });
+    await bob.cycle("manual");
+    assert.equal(bob.status().heldAccess.length, 1);
+    s.write(s.maint, "产品/规则/说明.md", SAID.replace("第三段原文。", "第三段原文。maint 的补充。"));
+    s.git(s.maint, "commit", "-q", "-am", "maint"); s.git(s.maint, "push", "-q", "origin", "collab");
+    await bob.cycle("manual");
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const expected = `${OURS.replace("第三段原文。", "第三段原文。maint 的补充。")}右边正在输入。\n`;
+    assert.equal(left.text, expected);
+    assert.equal(right.text, expected, "Obsidian copied the one write to the other pane");
+    assert.equal(s.read(s.bob, "产品/规则/说明.md"), expected);
+    assert.equal(left.log.filter(entry => entry.how === "dispatch").length, 1);
+    assert.equal(right.log.filter(entry => entry.how === "dispatch").length, 0);
+    assert.doesNotMatch(s.remoteText("产品/规则/说明.md"), /bob 改写/, "still held");
+  } finally { s.cleanup(); }
+});
+
 test("engine: a fetch or push that fails because the network is down is recorded at info, other failures at error", () => {
   const calls = [];
   const log = { info: (event, data, options) => calls.push(["info", event, data, options]), error: (event, error, data) => calls.push(["error", event, error, data]), warn() {} };

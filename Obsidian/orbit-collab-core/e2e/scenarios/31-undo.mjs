@@ -5,6 +5,8 @@
 // an undo made right after Obsidian's save (which landed after Git's write) must stay undone, and typing whose save
 // Git's write overwrote must come back, each time with bob's change. (0.1.0-dev.5 merges the undone text back: the
 // session's read in Orbit Sync's editorSession hands the merge Obsidian's earlier save as well as the editor's text.)
+// And text typed while the merge runs, between its read of the editor and its write, must survive with bob's change
+// (0.1.0-dev.5 replaced it: the write made the editor equal the text merged from the earlier read).
 // Every write to the test notes is recorded with its caller's stack (vault.modify, vault.process, the adapter,
 // processFrontMatter, a view's writeData, Node's fs).
 //
@@ -324,6 +326,47 @@ export default {
       if (patched) await maint.eval(() => { delete window.app.plugins.plugins['orbit-sync'].editorSession; return true; });
     } });
     Object.assign(variants, { 'merge-undo': merge({}), 'merge-undo-patched': merge({ patched: true }), 'merge-overwritten': merge({ overwritten: true }), 'merge-overwritten-patched': merge({ overwritten: true, patched: true }) });
+    // Text typed while Orbit Sync merges the pull into the open note: a wrapper on the session's read types a second
+    // marker right after the merge read the editor (the moment a keystroke used to be lost). The case's marker is typed
+    // just before Git's fast-forward, so the merge has text of the member's to write back around the pulled change.
+    variants['merge-typing'] = { noType: true, prepare: prepareBob, run: async ({ rel, marker, timeline }) => {
+      await maint.eval((rel, late, first) => {
+        const plugin = window.app.plugins.plugins['orbit-sync'], original = Object.getPrototypeOf(plugin).editorSession, U = window.__undo;
+        plugin.editorSession = async function (list) {
+          const session = await original.call(this, list);
+          if (!session) return session;
+          const read = session.read;
+          let typed = false;
+          session.read = async path => {
+            const state = await read(path);
+            if (path === rel && !typed && typeof state?.text === 'string') {
+              typed = true;
+              const editor = U.view(rel).editor, line = editor.getValue().split('\n').findIndex(text => text.startsWith(first));
+              editor.replaceRange(late, { line, ch: editor.getLine(line).length });
+              U.merge = { ...(U.merge || {}), late: Date.now() - U.t0 };
+            }
+            return state;
+          };
+          return session;
+        };
+        return true;
+      }, rel, marker.replace('ZQ', 'QZ'), FIRST);
+      await maint.eval((rel, marker, first) => {
+        const U = window.__undo, engine = window.app.plugins.plugins['orbit-sync'].engine, view = U.view(rel), run = engine.git.run;
+        engine.git.run = async function (args, options) {
+          if (!(args?.[0] === 'merge' && args.includes('--ff-only'))) return run.call(this, args, options);
+          engine.git.run = run;
+          const editor = view.editor, line = editor.getValue().split('\n').indexOf(first);
+          editor.replaceRange(marker, { line, ch: editor.getLine(line).length });
+          U.merge = { typed: Date.now() - U.t0 };
+          return run.call(this, args, options);
+        };
+        return true;
+      }, rel, marker, FIRST);
+      timeline.pull = await resumeMaint();
+      timeline.merge = await maint.eval(() => window.__undo.merge);
+      await maint.eval(() => { delete window.app.plugins.plugins['orbit-sync'].editorSession; return true; });
+    } };
     const resumed = () => maint.eval(async () => { const api = window.app.plugins.plugins['orbit-sync']?.api; if (api?.status().state === 'paused') await api.resume(); return true; });
 
     if (!DIAGNOSIS.length) {
@@ -340,6 +383,13 @@ export default {
         { merge: undone.timeline.merge, writes: undone.writes.filter(w => w.marker).map(w => `${w.fn} +${w.t} ${w.writer}`), bobs: undone.bobs });
       const kept = await runCase('all', 'merge-overwritten', variants['merge-overwritten']);
       if (kept) ctx.check('Orbit Sync\'s editor merge: typing whose save Git\'s write overwrote comes back, with bob\'s change', kept.samples.at(-1).disk && kept.samples.at(-1).editor && kept.bobs.disk, { merge: kept.timeline.merge, bobs: kept.bobs });
+      const typing = await runCase('all', 'merge-typing', variants['merge-typing']);
+      if (typing) {
+        const late = typing.marker.replace('ZQ', 'QZ'), disk = (await readDisk(device, typing.rel)) || '';
+        const editor = (await maint.eval(rel => window.__undo.view(rel)?.editor?.getValue() ?? null, typing.rel)) || '';
+        ctx.check('Orbit Sync\'s editor merge: text typed while the merge ran survives in the editor and on disk, with bob\'s change', [typing.marker, late, BOB].every(text => disk.includes(text) && editor.includes(text)),
+          { merge: typing.timeline.merge, line: editor.split('\n').find(text => text.startsWith(FIRST)), bobs: typing.bobs });
+      }
       await resumed();
       return;
     }
