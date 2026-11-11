@@ -5,20 +5,21 @@
 // only plain elements; the listeners are one set per window, delegated from its document, so a note with many cards
 // adds none, and nothing runs until a card is pressed.
 
-const { setIcon } = require('obsidian');
+const { Notice, setIcon } = require('obsidian');
 const { lang } = require('./strings');
 const { setCardWidth, widthRange } = require('./render');
-const { resizable, resizeCard, openMenu } = require('./menu');
+const { resizable, refusal, resizeCard, openMenu } = require('./menu');
 
 // Pointer travel below this many pixels is a click, not a drag, so a double click saves no width before it resets it.
 const DEAD_ZONE = 3;
 
-// The menu button and the resize handles, added after each render (a render empties the host). Handles only where the
-// card can write its width; the start edge's handle shows only on centred cards (styles.css).
-function addControls(host) {
+// The menu button and the resize handles, added after each render (a render empties the host; a change of the folder
+// owners' rules renders the cards again). Handles only where the card can write its width and the member may edit the
+// note; the start edge's handle shows only on centred cards (styles.css).
+function addControls(plugin, host) {
   const button = host.createEl('button', { cls: 'tweet-card-menu clickable-icon', attr: { type: 'button', 'aria-label': lang.T.cardMenu } });
   setIcon(button, 'more-horizontal');
-  if (!resizable(host)) return;
+  if (!resizable(host) || refusal(plugin, host)) return;
   for (const edge of ['start', 'end']) host.createDiv({ cls: `tweet-card-resize mod-${edge}`, attr: { 'aria-hidden': 'true' } });
 }
 
@@ -71,10 +72,15 @@ function moveCursor(event, host) {
 // Drags an edge of the card. The range is read once; the width follows the pointer once per animation frame with no
 // layout reads, the card reflows by itself, and the release writes the width into the link. Escape or a cancelled
 // pointer puts the card back. A centred card grows on both sides, so the change counts twice to keep its edge under
-// the pointer.
+// the pointer. A handle drawn before the rules refused the member starts no drag.
 function startResize(plugin, event, host, handle) {
   if (event.button !== 0 || !event.isPrimary) return;
   stop(event);
+  const denied = refusal(plugin, host);
+  if (denied) {
+    new Notice(denied);
+    return;
+  }
   const doc = host.ownerDocument, win = doc.defaultView, card = host.orbitCard;
   const { min, max, now } = widthRange(host);
   const sign = (handle.classList.contains('mod-start') ? -1 : 1) * (doc.body.classList.contains('tweet-card-centered') ? 2 : 1);

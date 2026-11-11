@@ -13,9 +13,13 @@
 // and a double click on the handle removes the number. A bare X link becomes a titled link on its first resize. In
 // Reading view a drag writes through the vault, a write after an edit above the card lands on the card's own line or is
 // refused, and a centred card grows on both sides.
+//
+// Edit rules: while maint enforces the folder owners' rules on a folder of its own, bob1 sees the card of a note there
+// without handles in both views, and its switch and resize are refused with a sentence that names maint, leaving the
+// note as it was; once the rules are lifted the handles come back.
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { writeNote, readNote, sleep, Blocked } from '../lib.mjs';
+import { writeNote, readNote, sleep, syncNow, Blocked } from '../lib.mjs';
 
 const NOTE = '产品与研发/示例项目/卡片.md';
 const URL = 'https://github.com/acme/widgets/issues/3';
@@ -41,8 +45,8 @@ const gallery = size => `## 卡片宽度\n\n${KINDS.map(([, text, url]) => `[${t
 const near = (a, b) => Math.abs(a - b) <= 2;
 
 export default {
-  name: 'cards', fixture: 'teamhub', devices: ['maint'], timeout: 300000,
-  title: 'Orbit Cards: a "card" link to GitHub renders through Orbit Projects, the menu switches it off, paste writes short links, local hosts are refused, cards resize by dragging',
+  name: 'cards', fixture: 'teamhub', devices: ['maint', 'bob1'], timeout: 300000,
+  title: 'Orbit Cards: a "card" link to GitHub renders through Orbit Projects, the menu switches it off, paste writes short links, local hosts are refused, cards resize by dragging, the edit rules refuse a member',
   async run(ctx) {
     const maint = ctx.hosts.maint;
     const ready = await maint.eval(() => {
@@ -141,6 +145,7 @@ export default {
       ctx.check('fetchable refuses http://127.0.0.1, https://10.0.0.5/x and file:///etc/hosts', refused.every(([, ok]) => ok === false), refused);
 
       await resizing(ctx, maint);
+      await rules(ctx, maint, ctx.hosts.bob1);
     } finally {
       await maint.cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
       await maint.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 }).catch(() => {});
@@ -475,4 +480,90 @@ async function resizing(ctx, maint) {
   ctx.check('dragging a centred card\'s start edge out by 40 px widens it by 80 px', grown === true, { grown, from: startAt.width, expected: startAt.width + 80 });
   await maint.eval(() => { const plugin = window.app.plugins.plugins['orbit-tweet-card']; plugin.settings.align = window.__e2eAlign; plugin.restyle(); return true; });
   await mouse('mouseMoved', 2, 2);
+}
+
+// Edit rules: while maint enforces the folder owners' rules on a folder of its own (Identity's access API, as scenario
+// 20 does), the card of a note there offers bob1 no handle in Reading view or Live Preview, and its switch and resize
+// change nothing and say who is in charge. bob1's network requests are off meanwhile (its GitHub card has no Projects
+// stub). The rules go back to none afterwards, as the fixture has them, and the handles come back.
+async function rules(ctx, maint, bob) {
+  const FOLDER = '产品与研发/卡片权限', PAGE = `${FOLDER}/负责人的卡片.md`;
+  // The card host of `rel` in the mode the view shows: its handles and whether its menu button is there.
+  const card = rel => bob.waitFor(rel => {
+    const view = window.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view).find(v => v.file?.path === rel);
+    const root = view && (view.getMode() === 'preview' ? view.previewMode.containerEl : view.editor?.cm?.contentDOM);
+    const host = root && [...root.querySelectorAll('.tweet-card-host')].find(el => el.orbitCard && el.isConnected);
+    return host ? { mode: view.getMode(), handles: host.querySelectorAll('.tweet-card-resize').length, menu: Boolean(host.querySelector('.tweet-card-menu')) } : null;
+  }, [rel], { timeout: 15000, label: 'card on bob1' }).catch(error => ({ error: error.message }));
+  const open = (rel, mode) => bob.eval(async (rel, mode) => {
+    const app = window.app, plugin = app.plugins.plugins['orbit-tweet-card'];
+    if (window.__e2eBobOffline === undefined) { window.__e2eBobOffline = plugin.offline === true; plugin.setOffline(true); }
+    await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath(rel), { active: true, state: { mode, source: false } });
+    return true;
+  }, rel, mode);
+
+  await writeNote(maint, PAGE, `## 权限\n\n${CARD_LINE}\n`);
+  await syncNow(maint);
+  const ruled = await maint.eval(async folder => {
+    const access = window.app.plugins.plugins['orbit-identity']?.api?.access;
+    if (!access) return { error: 'Identity has no api.access' };
+    try { await access.set(folder, { owners: ['maint'], editors: [] }); await access.setEnforce(true); return { enforce: access.enforce() }; }
+    catch (error) { return { error: String(error?.message || error) }; }
+  }, `${FOLDER}/`);
+  if (ruled?.error) throw new Blocked(`the folder owners' rules cannot be set: ${ruled.error}`);
+  ctx.check('maint keeps the folder to itself and enforces the rules', ruled?.enforce === true, ruled);
+  try {
+    await syncNow(maint);
+    let verdict = null;
+    for (let i = 0; i < 10 && !(verdict?.ok === false && verdict.enforced === true); i += 1) {
+      await syncNow(bob);
+      await sleep(800);
+      verdict = await bob.eval(page => { try { return window.app.plugins.plugins['orbit-identity'].api.access.can('edit', page); } catch (error) { return { error: String(error?.message || error) }; } }, PAGE);
+    }
+    ctx.check('the rules reach bob1: bob may not edit the note and maint is in charge', verdict?.ok === false && verdict.enforced === true && Boolean(verdict.owners?.includes('maint')), verdict);
+    const seen = {};
+    for (const mode of ['source', 'preview']) {
+      await open(PAGE, mode);
+      seen[mode] = await card(PAGE);
+    }
+    ctx.check('bob1 sees the card without handles in Live Preview and Reading view; its menu button stays', seen.source?.handles === 0 && seen.preview?.handles === 0 && seen.source.menu && seen.preview.menu, seen);
+    await ctx.shot(bob, 'refused');
+    // The functions behind the menu's Show as link and its width items, as bob1 would reach them.
+    const refused = await bob.eval(async rel => {
+      const app = window.app, plugin = app.plugins.plugins['orbit-tweet-card'], file = app.vault.getAbstractFileByPath(rel);
+      const view = app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view).find(v => v.file?.path === rel);
+      const host = [...view.previewMode.containerEl.querySelectorAll('.tweet-card-host')].find(el => el.orbitCard);
+      // Obsidian shows a notice in its activeDocument, which in a background host may be another document.
+      const docs = [...new Set([document, typeof activeDocument !== 'undefined' && activeDocument ? activeDocument : document])];
+      const notices = () => docs.flatMap(doc => [...doc.querySelectorAll('.notice')]);
+      const known = new Set(notices()), before = await app.vault.read(file);
+      const switched = await plugin.switchCard(host, false);
+      const resized = await plugin.resizeCard(host, 300);
+      await new Promise(resolve => setTimeout(resolve, 300));
+      return { switched, resized, unchanged: (await app.vault.read(file)) === before, notices: notices().filter(el => !known.has(el)).map(el => el.textContent) };
+    }, PAGE);
+    ctx.check('the switch and the resize are refused, the note stays as it was, and the notice names @maint', refused.switched === false && refused.resized === false && refused.unchanged && refused.notices.some(text => text.includes('@maint')), refused);
+  } finally {
+    // Later scenarios start without rules, as the fixture does.
+    await maint.eval(async folder => {
+      const access = window.app.plugins.plugins['orbit-identity']?.api?.access;
+      try { await access?.remove(folder); await access?.setEnforce(false); } catch { /* The check below reports it. */ }
+      return true;
+    }, `${FOLDER}/`);
+    await syncNow(maint);
+    await syncNow(bob);
+  }
+  // Without the rules, Identity's change renders bob1's cards again, with their handles.
+  let back = null;
+  for (let i = 0; i < 5 && !(back?.handles > 0); i += 1) {
+    back = await card(PAGE);
+    if (!(back?.handles > 0)) { await syncNow(bob); await sleep(800); }
+  }
+  ctx.check('once the rules are lifted, bob1\'s card shows its handles again', back?.handles > 0, back);
+  await bob.eval(() => {
+    const plugin = window.app.plugins.plugins['orbit-tweet-card'];
+    if (typeof window.__e2eBobOffline === 'boolean' && plugin.offline !== window.__e2eBobOffline) plugin.setOffline(window.__e2eBobOffline);
+    delete window.__e2eBobOffline;
+    return true;
+  });
 }

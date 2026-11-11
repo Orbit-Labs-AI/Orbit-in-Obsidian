@@ -96,15 +96,16 @@ class TweetCardPlugin extends Plugin {
     this.registerMarkdownPostProcessor((el, ctx) => renderLinks(this, el, ctx));
     this.registerEvent(this.app.workspace.on('editor-paste', (evt, editor, info) => this.paste(evt, editor, info)));
     this.addCommand({ id: 'refresh-cards', name: lang.T.refresh, callback: () => this.refetch() });
-    this.addCommand({ id: 'toggle-line-card', name: lang.T.toggleLine, editorCheckCallback: (checking, editor) => toggleLine(this, checking, editor) });
+    this.addCommand({ id: 'toggle-line-card', name: lang.T.toggleLine, editorCheckCallback: (checking, editor, info) => toggleLine(this, checking, editor, info) });
     this.addCommand({ id: 'line-card-menu', name: lang.T.lineMenu, editorCheckCallback: (checking, editor) => lineMenu(this, checking, editor) });
     this.addSettingTab(this.settingTab = new TweetCardSettingTab(this.app, this));
     // The suite: Orbit Identity's language and Orbit Sync's team settings, when they run; Orbit Projects' connection
-    // and cache decide what GitHub cards show.
+    // and cache decide what GitHub cards show; Identity's folder owners' rules decide whether a card offers its handles.
     for (const name of ['orbit-identity:preferences', 'orbit-language:changed', 'orbit-identity:loaded', 'orbit-identity:changed', 'orbit-sync:team-settings']) {
       this.registerEvent(this.app.workspace.on(name, () => this.suiteChanged()));
     }
     this.registerEvent(this.app.workspace.on('orbit-projects:changed', () => this.refreshViews('content', 'github')));
+    this.registerEvent(this.app.workspace.on('orbit-access:changed', () => this.refreshViews('content')));
   }
 
   cachePath() {
@@ -258,7 +259,7 @@ class TweetCardPlugin extends Plugin {
         } : null;
         provider.renderStatus(host, result.state, ref, retry);
       }
-      addControls(host);
+      addControls(this, host);
       if (onChange) onChange();
     };
     const known = this.store.peek(ref) || provider.local?.(ref, this.app) || (this.offline ? { state: 'offline' } : null);
