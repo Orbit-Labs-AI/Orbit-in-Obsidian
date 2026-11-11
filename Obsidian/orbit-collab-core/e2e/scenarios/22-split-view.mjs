@@ -366,17 +366,27 @@ export default {
     ctx.check('↓ moves through the list, not through the hidden tree', Boolean(keyed.chosen) && keyed.chosen === keyed.second && keyed.tree === before.focused && presses.every(p => p.handled),
       { ...keyed, treeBefore: before.focused, presses });
     const enter = await press('Enter');
-    const entered = keyed.chosen ? await until(() => bob.eval(path => window.app.workspace.getActiveFile()?.path === path ? path : null, keyed.chosen), 10, 300) : null;
+    // A person sees the page before choosing the next row. Obsidian reports the page as soon as its file is set, about 20 ms
+    // before its tab has finished opening it, and ignores another open into that tab meanwhile, from a row of Files as
+    // much as from this list (WorkspaceLeaf.setViewState while `working`); so the check waits until the tab is done.
+    const entered = keyed.chosen ? await until(() => bob.eval(path => {
+      const ws = window.app.workspace;
+      return ws.getActiveFile()?.path === path && !ws.activeLeaf?.working ? path : null;
+    }, keyed.chosen), 10, 300) : null;
     ctx.check('Enter opens the chosen page', Boolean(entered) && entered === keyed.chosen && enter.handled, { entered, enter });
-    // A click opens a page; it is marked in the list, and the hidden tree reveals nothing.
-    const picked = await bob.eval(async (type, path) => {
+    // A click opens a page in the same tab; it is marked in the list, and the hidden tree reveals nothing. The check waits
+    // for the page (up to 3 s) and records how long it took.
+    const rowClick = await bob.eval((type, path) => {
       const list = window.app.workspace.getLeavesOfType(type)[0].view.containerEl.querySelector('.split-explorer-review-list');
-      list.querySelector(`.split-explorer-review-row[data-path="${CSS.escape(path)}"]`)?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-      await new Promise(r => setTimeout(r, 800));
-      return window.app.workspace.getActiveFile()?.path ?? null;
+      const row = list.querySelector(`.split-explorer-review-row[data-path="${CSS.escape(path)}"]`);
+      row?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      return { row: Boolean(row), at: Date.now() };
     }, MIDDLE, WAITING[0]);
-    ctx.check('a click on a row opens its page', picked === WAITING[0], picked);
-    ctx.check('the open page is marked in the list', JSON.stringify((await reviewList(bob, MIDDLE)).active) === JSON.stringify([WAITING[0]]));
+    const picked = await until(() => bob.eval(path => window.app.workspace.getActiveFile()?.path === path ? path : null, WAITING[0]), 10, 300);
+    const pickedInfo = { picked: picked ?? await bob.eval(() => window.app.workspace.getActiveFile()?.path ?? null), row: rowClick.row, ms: await bob.eval(at => Date.now() - at, rowClick.at) };
+    ctx.check('a click on a row opens its page', picked === WAITING[0], pickedInfo);
+    const marked = await until(async () => { const active = (await reviewList(bob, MIDDLE)).active; return JSON.stringify(active) === JSON.stringify([WAITING[0]]) ? active : null; }, 10, 200);
+    ctx.check('the open page is marked in the list', Boolean(marked), marked ?? (await reviewList(bob, MIDDLE)).active);
 
     // Without a vault walk per event: an edit of a waiting page's text asks Identity nothing; a change of its review does.
     const quiet = await bob.eval(async path => {
