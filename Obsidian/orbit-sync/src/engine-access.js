@@ -99,6 +99,12 @@ class AccessPart {
     const guard = this.hooks.access ? await this.hooks.access() : null;
     this.accessGuardNow = guard;
     if (guard?.rules) { this.accessRulesSeen = true; this.lastAccessGuard = guard; }
+    // The rules file could not be read (config-sync.js accessFile): the rules read before decide, and the status names
+    // the failure (accessError "read", since its first step) until a read succeeds.
+    if (guard?.readError) {
+      const since = this.state.accessError?.kind === "read" ? this.state.accessError.at : this.clock.now();
+      this.set({ accessError: { kind: "read", at: since, error: String(guard.readError.error || "Error"), file: String(guard.readError.path || ""), kept: Boolean(guard.rules) } });
+    } else if (this.state.accessError?.kind === "read") this.set({ accessError: null });
     const actionOf = this.actionOf(candidates, tracked);
     const held = new Map();
     // A file whose merge with a pull has not finished is never committed, whatever the rules say: its text is still

@@ -246,6 +246,8 @@ module.exports = {
   "The edit rules could not be checked at the last sync ({error}); the changes held before stay held, and the next sync checks again.": "上次同步时无法检查编辑规则（{error}）；之前未同步的修改继续保留，下次同步会再检查。",
   "The edit rules could not be checked at the last sync ({error}); nothing is held for them until the next sync checks again.": "上次同步时无法检查编辑规则（{error}）；下次同步重新检查之前，不会因编辑规则暂留任何修改。",
   "{file} could not be read and was kept beside it; Orbit Sync started a new one.": "无法读取 {file}，已在旁边另存一份；Orbit 同步已重新开始记录。",
+  "The edit rules ({file}) could not be read ({error}); the rules read before stay in force, and the next sync reads them again.": "无法读取编辑规则（{file}，{error}）；此前读到的规则继续有效，下次同步会再次读取。",
+  "The edit rules ({file}) could not be read ({error}); nothing is held for them until a sync can read them.": "无法读取编辑规则（{file}，{error}）；在能读取之前，不会因编辑规则暂留任何修改。",
   "The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.": "无法读取编辑规则（{path}）；能读取之前，Orbit 同步沿用上次读到的规则。",
   // Second review of the edit rules: merges that wait for a pause in typing.
   "{count} notes wait to merge the team's change: pause typing for a moment": "{count} 篇笔记等待合并团队的修改：停止输入片刻即可",

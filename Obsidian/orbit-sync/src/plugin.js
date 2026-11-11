@@ -214,14 +214,16 @@ class SyncPanel extends Modal {
   }
   // The changes the edit rules hold on this device (engine-access.js), one row each: the note, who is in charge, what
   // the change did, since when, and the two ways out on hover or focus; then what that handling did by itself (notes),
-  // and a failure of its last step.
+  // and a failure of its last step or of the last read of the rules file.
   renderHeld(box, info, act) {
     const plugin = this.plugin, members = plugin.identity()?.getMembers?.() || [], held = info.heldAccess || [];
     const name = login => `@${members.find(member => member.id === login)?.label || login}`;
-    const failed = { error: info.accessError?.error || "Error" };
-    if (info.accessError) kit.el(box, "p", "orbit-sync-error", info.accessError.kind !== "step" ? t("{file} could not be read and was kept beside it; Orbit Sync started a new one.", { file: info.accessError.file || "" })
-      : info.accessError.kept ? t("The edit rules could not be checked at the last sync ({error}); the changes held before stay held, and the next sync checks again.", failed)
-        : t("The edit rules could not be checked at the last sync ({error}); nothing is held for them until the next sync checks again.", failed));
+    const failed = { error: info.accessError?.error || "Error", file: info.accessError?.file || "" }, kind = info.accessError?.kind;
+    if (info.accessError) kit.el(box, "p", "orbit-sync-error", kind === "read" ? (info.accessError.kept ? t("The edit rules ({file}) could not be read ({error}); the rules read before stay in force, and the next sync reads them again.", failed)
+      : t("The edit rules ({file}) could not be read ({error}); nothing is held for them until a sync can read them.", failed))
+      : kind !== "step" ? t("{file} could not be read and was kept beside it; Orbit Sync started a new one.", failed)
+        : info.accessError.kept ? t("The edit rules could not be checked at the last sync ({error}); the changes held before stay held, and the next sync checks again.", failed)
+          : t("The edit rules could not be checked at the last sync ({error}); nothing is held for them until the next sync checks again.", failed));
     if (held.length) kit.el(box, "p", "orbit-ui-meta", held.every(item => item.reason === "account") ? t("These changes wait until this device knows your account; then the edit rules decide.")
       : t("These changes stay on this device and are not synced. They sync by themselves once an owner gives you the right or the team turns the rules off."));
     const list = kit.rows(box, { cols: "minmax(0, 1fr) auto auto auto auto" });

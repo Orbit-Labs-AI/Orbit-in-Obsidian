@@ -1271,6 +1271,84 @@ test("rules reader: the rules read last are kept on the device, so a Git failure
   assert.equal(await rulesReader({ trustedText: async () => { throw new Error("no"); }, engine: none }).accessFile(), null);
 });
 
+// The maintainers' rules committed and pulled by bob; a Git wrapper on bob's clone whose `git show` can be made to fail
+// (a killed process) while every other command works; a rules reader for bob's device over it.
+function failingShow(s) {
+  s.write(s.maint, "Tools/obsidian/access.json", ACCESS_TEXT);
+  s.git(s.maint, "add", "-A"); s.git(s.maint, "commit", "-q", "-m", "rules"); s.git(s.maint, "push", "-q", "origin", "collab");
+  s.git(s.bob, "pull", "-q", "origin", "collab");
+  const real = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env }), state = { failing: false };
+  const git = { ...real, run: (args, options) => (state.failing && args[0] === "show" ? Promise.reject(Object.assign(new Error("Git timed out: git show"), { name: "GitError", code: "TIMEOUT" })) : real.run(args, options)) };
+  const device = deviceFiles();
+  const reader = () => rulesReader({ git, engine: device, app: { vault: { adapter: { exists: async () => true } } }, role: "member", login: "bob", roleAssumed: false, resolveRole() {}, sync: { maintainers: ["maint"] }, readSync: async () => {} });
+  return { state, device, reader };
+}
+
+test("rules reader: a failed git show keeps the rules read before and stores nothing; a file absent from the maintainers' commit is no rules, stored; the next good read recovers", async () => {
+  const s = scratch();
+  try {
+    const { state, device, reader } = failingShow(s), bob = reader();
+    const first = await bob.access();
+    assert.ok(first.rules);
+    assert.deepEqual([first.actor, first.readError], ["bob", undefined]);
+    const kept = device.files.get("orbit-sync/access-last.json");
+    assert.equal(kept.text, ACCESS_TEXT);
+    // A pull drops the cache and the read fails: the rules of the session stay, nothing is stored, the failure is named.
+    bob.accessCache = undefined; state.failing = true;
+    const during = await bob.access();
+    assert.deepEqual(during.rules, first.rules);
+    assert.deepEqual([during.readError.error, during.readError.path], ["timeout", "Tools/obsidian/access.json"]);
+    assert.deepEqual(device.files.get("orbit-sync/access-last.json"), kept, "the kept file is unchanged");
+    assert.match(bob.problems.get("access"), /keeps the rules it read last|沿用上次读到的规则/);
+    // A new session whose first read fails: the rules kept on the device apply, and are not overwritten.
+    const restarted = reader();
+    assert.deepEqual((await restarted.access()).rules, first.rules);
+    assert.deepEqual(device.files.get("orbit-sync/access-last.json"), kept);
+    // The next good read recovers at once and names nothing.
+    state.failing = false;
+    const again = await restarted.access();
+    assert.deepEqual([again.rules, again.readError], [first.rules, undefined]);
+    assert.equal(restarted.problems.has("access"), false);
+    // A maintainer deletes the file: absent from their last commit of it, a real "no rules", which is stored.
+    s.git(s.maint, "rm", "-q", "Tools/obsidian/access.json"); s.git(s.maint, "commit", "-q", "-m", "no rules"); s.git(s.maint, "push", "-q", "origin", "collab");
+    s.git(s.bob, "pull", "-q", "origin", "collab");
+    restarted.trustCache.clear(); restarted.accessCache = undefined;
+    assert.equal(await restarted.access(), null);
+    assert.equal(device.files.get("orbit-sync/access-last.json").text, null);
+    assert.equal(restarted.problems.has("access"), false);
+  } finally { s.cleanup(); }
+});
+
+test("engine: while the rules file cannot be read the changes held before stay held and the status names the failure; the next good read clears it", async () => {
+  const s = scratch();
+  try {
+    const { state, reader } = failingShow(s), rules = reader();
+    const bob = engine(s.env, s.bob, { access: () => rules.access() });
+    s.write(s.bob, "产品/规则/说明.md", "bob 的修改。\n");
+    s.write(s.bob, "公开/随手记.md", "第一次同步。\n");
+    await bob.cycle("manual");
+    assert.deepEqual(bob.status().heldAccess.map(item => item.path), ["产品/规则/说明.md"]);
+    // A pull of the rules drops the cache, and Git's read of them fails: what was held stays held, a new refused change
+    // is held by the same rules, the rest syncs, and the status names the failure.
+    rules.accessCache = undefined; state.failing = true;
+    s.write(s.bob, "产品/规则/丢弃页.md", "读取失败时的修改。\n");
+    s.write(s.bob, "公开/随手记.md", "照常同步。\n");
+    await bob.cycle("manual");
+    assert.equal(s.remoteText("公开/随手记.md"), "照常同步。\n");
+    assert.equal(s.remoteText("产品/规则/说明.md"), SAID, "held, not published");
+    assert.equal(s.remoteText("产品/规则/丢弃页.md"), "原文。\n", "held, not published");
+    assert.deepEqual(bob.status().heldAccess.map(item => item.path).sort(), ["产品/规则/丢弃页.md", "产品/规则/说明.md"]);
+    const error = bob.status().accessError;
+    assert.deepEqual([error.kind, error.kept, error.error, error.file], ["read", true, "timeout", "Tools/obsidian/access.json"]);
+    // The next cycle reads again: Git works, the rules hold the same changes, and the failure is gone from the status.
+    state.failing = false;
+    await bob.cycle("manual");
+    assert.equal(bob.status().accessError, null);
+    assert.deepEqual(bob.status().heldAccess.map(item => item.path).sort(), ["产品/规则/丢弃页.md", "产品/规则/说明.md"]);
+    assert.equal(s.remoteText("产品/规则/说明.md"), SAID);
+  } finally { s.cleanup(); }
+});
+
 test("engine: an error in the edit rules' step holds what the path rules refuse, also with the rules kept from before a restart (second review R2)", async () => {
   const s = scratch();
   try {

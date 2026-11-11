@@ -30,13 +30,11 @@ const { KEEP_DAYS, DAY } = require("./engine-local");
 // After a failed read of protection.json the next try waits this long (1, 5, then every 15 minutes).
 const PROTECTION_RETRY_MS = [60000, 300000, 900000];
 const { scrubText } = require("./engine");
-// protectionFile() when Git could not read protection.json (not the same as a missing file).
+// protectionFile() and auditFile() when Git could not read the file (not the same as a missing file).
 const READ_FAILED = Symbol("protection read failed");
-// After Git could not read access.json the rules are asked for again this much later (meanwhile the rules read last in
-// this session stay in force; with none read yet, nothing is held for them).
-const ACCESS_RETRY_MS = 60000;
 // The rules this member's device read last, with the commit they came from (device-local, in the Git folder): a Git
-// failure at the first read of a session keeps them instead of holding nothing.
+// failure at the first read of a session keeps them instead of holding nothing. Only a read that succeeded is kept
+// there (a file absent from the maintainers' commit counts: it is "no rules"); a failed read never is.
 const ACCESS_LAST = "orbit-sync/access-last.json";
 const { memberRootOf } = require("./access-guard");
 
@@ -119,7 +117,8 @@ class ConfigSync {
     this.headTops = null;       // HEAD's top-level names (the spelling Git commands need), refreshed when they change
     this.fileCache = new Map(); // path → { key: mtime and size, value }: configuration files are parsed again only after a change
     this.protectionCache = undefined; // parsed protection.json, null without one; undefined: read it next time
-    this.accessCache = undefined; // { stamp, value, retryAt? }: access.json as this device may believe it; undefined: read it next time
+    this.accessCache = undefined; // { stamp, value, problem }: access.json as this device may believe it; undefined: read it next time
+    this.accessFailed = null;     // { error, path, at } while the last read of access.json failed (access() hands it to the engine)
     this.warned = new Set();
   }
   get log() { return this.plugin.log || null; }
@@ -252,15 +251,30 @@ class ConfigSync {
     return result;
   }
   // The text of a shared file this device may use: the working copy on a maintainer's device or without Git, else the
-  // last version a maintainer committed (null when there is none).
+  // last version a maintainer committed. null means there is none: no history, no maintainer's commit, or the file
+  // absent from that commit (a maintainer deleted it). A read that fails for any other reason throws (authorship's
+  // `git log`; a `git show` that a lock, a full disk, a timeout or a killed process ended), so that no caller takes a
+  // passing Git error for a missing file: a missing sync.json shares every setting, a missing protection.json or
+  // access.json holds nothing.
   async trustedText(path) {
-    const exists = await this.adapter.exists(path).catch(() => false);
-    if (!this.git || this.deviceTrusted()) return exists ? this.adapter.read(path) : null;
+    if (!this.git || this.deviceTrusted()) return (await this.adapter.exists(path)) ? this.adapter.read(path) : null;
     const who = await this.authorship(path);
     if (who.untracked) return null;
     if (!who.trusted) this.reportUntrusted(path, who.login, false);
     if (!who.sha) return null;
-    try { return (await this.git.run(["show", `${who.sha}:${path}`], { ok: [0] })).stdout.toString("utf8"); } catch { return null; }
+    return this.textAt(who.sha, path);
+  }
+  // `path` in commit `sha` as text, or null when Git's own answer is that the commit has no such path (ls-tree lists
+  // nothing for it). Every other failure throws. The Git wrapper never returns output that was cut short: a kill, a
+  // timeout or a full buffer rejects.
+  async textAt(sha, path) {
+    try { return (await this.git.run(["show", `${sha}:${path}`], { ok: [0] })).stdout.toString("utf8"); }
+    catch (error) {
+      let listed = null;
+      try { listed = await this.git.text(["ls-tree", "-z", "--name-only", sha, "--", path], { ok: [0] }); } catch { /* The read failed; the first error says why. */ }
+      if (listed === "") return null;
+      throw error;
+    }
   }
   async trustedJson(path) {
     const text = await this.trustedText(path);
@@ -453,13 +467,16 @@ class ConfigSync {
   // `enforce` is off, and without a usable file. A missing file means no rules; an unreadable or invalid one fails open
   // with a status problem that names it, never closed: a broken rules file must not stop the team's sync. `actor` is ""
   // while the device's account is not known (the engine then holds a change only where the rules keep some members out).
+  // After a failed read the answer carries `readError` ({ error, path, at }; with `rules: null` when no rules were read
+  // before): the rules decided by accessFile stay in force, and the engine names the failure (accessError "read").
   async access() {
     if (!this.sync && !this.syncError) await this.readSync();
     this.resolveRole();
     if (this.role === "maintainer") return null;
     const state = await this.accessFile();
-    if (!state?.enforce) return null;
-    return { rules: state.rules, admins: this.maintainerList(), actor: this.role === "member" && !this.roleAssumed && this.login ? String(this.login).toLowerCase() : "", key: state.key };
+    const failed = this.accessFailed ? { readError: { ...this.accessFailed } } : null;
+    if (!state?.enforce) return failed ? { rules: null, ...failed } : null;
+    return { rules: state.rules, admins: this.maintainerList(), actor: this.role === "member" && !this.roleAssumed && this.login ? String(this.login).toLowerCase() : "", key: state.key, ...failed };
   }
   // For the audit of pulled commits on a maintainer's device (engine-access.js checkCrossed): null on a member's device
   // (or one whose role is only assumed), { pending: true } while the role is not known yet or Git could not tell which
@@ -489,10 +506,12 @@ class ConfigSync {
     try { who = await this.authorship(path); } catch { return READ_FAILED; }
     if (who.untracked || !who.sha) return null;
     if (this.auditCache?.sha === who.sha) return this.auditCache.value;
+    // Absent from the maintainers' last commit of it (they deleted it): no rules, not a failed read that keeps the audit
+    // waiting.
     let text;
-    try { text = (await this.git.run(["show", `${who.sha}:${path}`], { ok: [0] })).stdout.toString("utf8"); } catch { return READ_FAILED; }
-    const parsed = access.parseAccess(text, { privateFolder: await this.privateFolder() });
-    const value = parsed.errors.some(item => item.path === "") ? null : { enforce: parsed.enforce, rules: parsed.rules, key: createHash("sha1").update(text).digest("hex") };
+    try { text = await this.textAt(who.sha, path); } catch { return READ_FAILED; }
+    const parsed = text == null ? null : access.parseAccess(text, { privateFolder: await this.privateFolder() });
+    const value = !parsed || parsed.errors.some(item => item.path === "") ? null : { enforce: parsed.enforce, rules: parsed.rules, key: createHash("sha1").update(text).digest("hex") };
     this.auditCache = { sha: who.sha, value };
     return value;
   }
@@ -512,15 +531,18 @@ class ConfigSync {
   // the working copy: editing the local file grants nothing, and a member's commit of it counts for nothing either. The
   // parse is kept until a pull changes the file or the maintainers change (afterIntegrate, readSync). A maintainer's
   // device reads its own working copy (what Identity just wrote there) and parses it again when its time or size changes.
-  // A Git failure says nothing about the file: the rules read last in this session stay in force (as protection()
-  // keeps its last rules), and only without any read yet does nothing get held; a missing or invalid file fails open.
+  // A failed read (any Git failure; trustedText tells it apart from a file absent in the maintainers' commit) says
+  // nothing about the file: the rules read last in this session stay in force (as protection() keeps its last rules),
+  // else the ones kept on this device; nothing is stored, the failure is named (accessFailed, which access() hands to
+  // the engine), and the next commit step reads again. Only without any rules read yet does nothing get held; a missing
+  // or invalid file fails open.
   async accessFile() {
     if (!this.headTops) await this.refreshHeadTops();
     const path = this.teamPath("access.json"), trusted = this.deviceTrusted();
     let stamp = trusted ? "trusted:" : "member";
     if (trusted) { try { const stat = await this.adapter.stat(path); stamp += stat ? `${stat.mtime}:${stat.size}` : "none"; } catch { stamp += "none"; } }
     const cached = this.accessCache;
-    if (cached && cached.stamp === stamp && !(cached.retryAt && Date.now() >= cached.retryAt)) return cached.value;
+    if (cached && cached.stamp === stamp) return cached.value;
     let text;
     try { text = await this.trustedText(path); }
     catch (error) {
@@ -529,11 +551,13 @@ class ConfigSync {
       const problem = last ? t("The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.", { path })
         : t("The edit rules ({path}) could not be read; until they can, Orbit Sync holds no change for them.", { path });
       this.problems.set("access", problem);
-      this.accessCache = { stamp, value: last ? last.value : null, problem, retryAt: Date.now() + ACCESS_RETRY_MS };
+      this.accessCache = undefined;
+      this.accessFailed = { error: error?.code === "TIMEOUT" ? "timeout" : String(error?.name || "Error"), path, at: this.accessFailed?.at || Date.now() };
       this.accessSeen = Boolean(last?.value?.enforce);
       this.plugin.render?.();
       return last ? last.value : null;
     }
+    this.accessFailed = null;
     let value = null, problem = "";
     if (text != null) {
       const parsed = access.parseAccess(text, { privateFolder: await this.privateFolder() });
@@ -545,7 +569,7 @@ class ConfigSync {
       } else value = { enforce: parsed.enforce, rules: parsed.rules, key: createHash("sha1").update(text).digest("hex") };
     }
     if (problem) this.problems.set("access", problem); else this.problems.delete("access");
-    const changed = cached?.value?.key !== value?.key || (cached?.problem || "") !== problem;
+    const changed = !cached || cached.value?.key !== value?.key || (cached.problem || "") !== problem;
     this.accessCache = { stamp, value, problem };
     // What a later Git failure keeps, in this session and on this device (a missing or invalid file is kept as "no rules").
     this.lastAccess = { value };
