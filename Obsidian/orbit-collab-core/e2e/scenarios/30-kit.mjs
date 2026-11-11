@@ -1,0 +1,513 @@
+// Orbit UI kit, round Feature 12 (0.1.0-dev.6): a gallery of every component of orbit-collab-core/ui-kit.js, built
+// with its helpers in a tab of the test host and photographed in the light and the dark theme at 1,000 and 600 px
+// (the tab's width), with the hover-expanded state of an expanding button, the open Display popover, a toolbar's More
+// menu, a folded group and a real dialog. Mechanical checks: an expanding label is 0 px wide at rest and wider on hover,
+// the segmented thumb moves to the chosen option, a popover closes on Escape and gives focus back (inside a dialog
+// too, which stays open), a closed popover leaves no document or window listener behind, a narrow toolbar folds
+// controls into More and stays one 36 px row, a folded group's body is 0 px high, and the sizes are 24, 28 and 32 px.
+// No plugin bundles the kit yet, so the scenario evaluates the module and its relative requires in the page (as
+// build.mjs bundles them), with Obsidian's own setIcon (through a view's addAction) and Scope (app.scope's class).
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { waitSynced, sleep } from '../lib.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const SOURCE = path.resolve(here, '../../..');
+
+// The kit and every module it requires by a relative path, keyed like build.mjs keys them, with each module's
+// relative requires resolved to keys.
+async function bundle(entry) {
+  const modules = {};
+  async function visit(file) {
+    const key = path.relative(SOURCE, file).split(path.sep).join('/');
+    if (modules[key]) return key;
+    modules[key] = { code: await readFile(file, 'utf8'), deps: {} };
+    for (const match of modules[key].code.matchAll(/require\((["'])(\.[^"']+)\1\)/g)) {
+      let target = path.resolve(path.dirname(file), match[2]);
+      if (!path.extname(target)) target += '.js';
+      modules[key].deps[match[2]] = await visit(target);
+    }
+    return key;
+  }
+  return { entry: await visit(path.join(SOURCE, 'orbit-collab-core', entry)), modules };
+}
+
+// Page: a main-area tab for the gallery with both sidebars folded, and the kit loaded with Obsidian's setIcon (the one
+// addAction draws with) and Scope (the class of app.scope).
+async function install(pack) {
+  const app = window.app;
+  app.workspace.leftSplit?.collapse?.(); app.workspace.rightSplit?.collapse?.();
+  const leaf = app.workspace.getLeaf('tab');
+  await leaf.setViewState({ type: 'empty', active: true });
+  const view = leaf.view;
+  if (typeof view?.addAction !== 'function') return { ok: false, reason: 'the empty view has no addAction' };
+  const setIcon = (parent, id) => {
+    const action = view.addAction(id, '', () => {});
+    const svg = action.querySelector('svg');
+    action.remove();
+    parent.replaceChildren(...(svg ? [svg] : []));
+  };
+  const Scope = app.scope?.constructor;
+  const obsidian = { setIcon, Scope: typeof Scope?.prototype?.register === 'function' ? Scope : undefined };
+  const cache = {};
+  const load = key => {
+    if (cache[key]) return cache[key].exports;
+    const module = cache[key] = { exports: {} };
+    const { code, deps } = pack.modules[key];
+    new Function('require', 'module', 'exports', code)(name => (name === 'obsidian' ? obsidian : load(deps[name])), module, module.exports);
+    return module.exports;
+  };
+  const kit = load(pack.entry);
+  const probe = document.createElement('span'); setIcon(probe, 'plus');
+  window.__orbitKit = { kit, leaf, view, theme: document.body.classList.contains('theme-dark') ? 'dark' : 'light' };
+  return { ok: true, helpers: Object.keys(kit).length, icon: Boolean(probe.querySelector('svg')), scope: Boolean(obsidian.Scope) };
+}
+
+// Page: the gallery, built only with the kit's helpers (a little layout CSS of its own frames the sections).
+function gallery() {
+  const { kit, view } = window.__orbitKit, doc = document;
+  doc.getElementById('orbit-kit-gallery-style')?.remove();
+  const style = doc.head.appendChild(doc.createElement('style'));
+  style.id = 'orbit-kit-gallery-style';
+  style.textContent = `
+    .orbit-kit-host { padding: 0 !important; display: block !important; position: relative; overflow: hidden !important; }
+    .orbit-kit-gallery { box-sizing: border-box; height: 100%; overflow: auto; padding: 14px 20px 120px; background: var(--background-primary); color: var(--text-normal); font: 13px/1.4 var(--font-interface); }
+    .orbit-kit-gallery .kg-h { margin: 20px 0 6px; padding-bottom: 6px; border-bottom: 1px solid var(--background-modifier-border); color: var(--text-muted); font: 600 12px/1.3 var(--font-interface); }
+    .orbit-kit-gallery .kg-h:first-child { margin-top: 0; }
+    .orbit-kit-gallery .kg-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin: 8px 0; }
+    .orbit-kit-gallery .kg-label { flex: 0 0 72px; color: var(--text-faint); font-size: 12px; }
+    .orbit-kit-gallery .kg-pane { min-width: 0; margin: 8px 0; padding: 0 10px 8px; border: 1px solid var(--background-modifier-border); border-radius: 10px; }
+    .orbit-kit-gallery .kg-pane.mod-side { width: 360px; max-width: 100%; box-sizing: border-box; background: var(--background-secondary); }
+    .orbit-kit-gallery .kg-note { color: var(--text-faint); font-size: 12px; }`;
+  const host = view.contentEl;
+  host.replaceChildren(); host.classList.add('orbit-kit-host');
+  const g = kit.el(host, 'div', 'orbit-kit-gallery');
+  const h = text => kit.el(g, 'div', 'kg-h', text);
+  const line = (parent, label) => { const row = kit.el(parent, 'div', 'kg-row'); if (label) kit.el(row, 'span', 'kg-label', label); return row; };
+  const ids = window.__orbitKit.ids = {};
+  const scratch = doc.createElement('div');
+  const people = (parent, logins) => kit.avatarStack(parent, logins, { renderPerson: (to, login) => window.app.plugins.plugins['orbit-identity']?.api?.renderPerson?.(to, login) });
+  const LAYOUTS = [{ id: 'list', label: '列表', icon: 'list' }, { id: 'table', label: '表格', icon: 'table-2' }, { id: 'board', label: '看板', icon: 'columns-3' }, { id: 'canvas', label: '白板', icon: 'shapes' }];
+  const TABS = [{ id: 'tasks', label: '任务', count: 71 }, { id: 'mentions', label: '提及', count: 1 }, { id: 'reviews', label: '审阅', count: 2 }, { id: 'decisions', label: '决策' }, { id: 'posts', label: '讨论' }];
+
+  // Buttons: every variant in three sizes, then states, shortcut hints and groups.
+  h('按钮 · Buttons');
+  const matrix = kit.el(g, 'div', 'kg-buttons');
+  for (const [name, variant] of [['Primary', 'primary'], ['Secondary', ''], ['Soft', 'soft'], ['Quiet', 'quiet'], ['Danger', 'danger'], ['Danger fill', 'primary danger'], ['Link', 'link']]) {
+    const row = line(matrix, name);
+    const sizes = ['small', '', 'large'].map(size => kit.button(row, { label: '新建任务', icon: 'plus', variant, size }));
+    if (variant === 'primary') ids.sizes = sizes;
+    kit.button(row, { label: '保存', variant });
+    kit.button(row, { label: '不可用', icon: 'lock', variant, disabled: true });
+  }
+  const states = line(matrix, 'States');
+  kit.button(states, { label: '已开启', icon: 'eye', pressed: true });
+  const saving = kit.button(states, { label: '正在保存', icon: 'save', variant: 'primary' }); saving.classList.add('is-loading'); saving.setAttribute('aria-busy', 'true');
+  const syncing = kit.button(states, { label: '同步', icon: 'refresh-cw' }); syncing.classList.add('is-loading'); syncing.setAttribute('aria-busy', 'true');
+  ids.focus = kit.button(states, { label: '键盘焦点', icon: 'keyboard' });
+  kit.button(states, { label: '新建任务', icon: 'plus', variant: 'primary', kbd: 'C' });
+  kit.button(states, { label: '搜索', icon: 'search', kbd: '⌘K' });
+  kit.button(states, { icon: 'settings', tooltip: '设置' });
+  const groups = line(matrix, 'Groups');
+  const split = kit.el(groups, 'div', 'orbit-ui-btn-group');
+  kit.button(split, { label: '新建任务', icon: 'plus', variant: 'primary' }); kit.button(split, { icon: 'chevron-down', variant: 'primary', tooltip: '更多新建方式' });
+  const align = kit.el(groups, 'div', 'orbit-ui-btn-group');
+  for (const [icon, tooltip] of [['align-left', '左对齐'], ['align-center', '居中'], ['align-right', '右对齐']]) kit.button(align, { icon, tooltip, pressed: icon === 'align-left' });
+  const pager = kit.el(groups, 'div', 'orbit-ui-btn-group');
+  kit.button(pager, { label: '上一个', icon: 'chevron-left' }); kit.button(pager, { label: '下一个' });
+
+  // Icon buttons and expanding buttons.
+  h('图标按钮 · Icon buttons');
+  const iconRow = line(g, 'Icon');
+  kit.iconButton(iconRow, { icon: 'refresh-cw', label: '刷新' });
+  kit.iconButton(iconRow, { icon: 'bell', label: '通知', badge: 3 });
+  kit.iconButton(iconRow, { icon: 'pin', label: '固定', pressed: true });
+  kit.iconButton(iconRow, { icon: 'trash-2', label: '删除', size: 'small' });
+  kit.iconButton(iconRow, { icon: 'archive', label: '归档' }).disabled = true;
+  const expandRow = line(g, 'Expanding');
+  ids.expand = kit.iconButton(expandRow, { icon: 'list-filter', label: '筛选', expand: true });
+  kit.iconButton(expandRow, { icon: 'sliders-horizontal', label: '显示', expand: true });
+  kit.iconButton(expandRow, { icon: 'layers', label: '分组', expand: true, size: 'small' });
+  const valued = kit.iconButton(expandRow, { icon: 'circle-dot', label: '状态: 进行中', expand: true }); valued.classList.add('has-value');
+  kit.iconButton(expandRow, { icon: 'users', label: '成员', expand: true }).classList.add('is-open');
+  kit.el(expandRow, 'span', 'kg-note', '静止 · 悬停 · 有值 · 展开');
+
+  // Segmented controls.
+  h('分段控件 · Segmented');
+  const segRow = line(g, 'Options');
+  ids.layout = kit.segmented(segRow, { label: '布局', value: 'list', options: LAYOUTS });
+  kit.segmented(segRow, { label: '布局', value: 'board', iconsOnly: true, options: LAYOUTS });
+  kit.segmented(segRow, { value: 'body', options: [{ id: 'body', label: '正文' }, { id: 'props', label: '含属性' }] });
+  const tabRow = line(g, 'Tabs');
+  kit.segmented(tabRow, { label: '列表', value: 'tasks', options: TABS });
+  const legacy = kit.el(tabRow, 'div', 'orbit-ui-segmented');
+  for (const [index, text] of ['未解决', '全部'].entries()) { const item = kit.el(legacy, 'button', '', text); item.type = 'button'; item.setAttribute('aria-pressed', String(index === 0)); }
+  kit.el(tabRow, 'span', 'kg-note', '旧标记 (aria-pressed)');
+
+  // A view: toolbar row 1, row 2 with member avatars and filter chips, then groups of rows.
+  h('工具栏、筛选与列表 · Toolbar, filters and rows');
+  const pane = kit.el(g, 'div', 'kg-pane');
+  const build = (parent, title) => {
+    const bar = kit.toolbar(parent);
+    if (title) kit.el(bar.start, 'span', 'orbit-ui-toolbar-title', title);
+    else kit.segmented(bar.start, { label: '列表', value: 'tasks', options: TABS });
+    kit.search(bar.end, { placeholder: '搜索任务…', delay: 120 });
+    const filter = kit.iconButton(bar.end, { icon: 'list-filter', label: '筛选', expand: true, badge: 2 }); filter.dataset.fold = '2';
+    const display = kit.iconButton(bar.end, { icon: 'sliders-horizontal', label: '显示', expand: true, onClick: () => window.__orbitKit.display(display) }); display.dataset.fold = '3';
+    kit.segmented(bar.end, { label: '布局', value: 'list', iconsOnly: true, options: LAYOUTS }).el.dataset.fold = '1';
+    kit.button(bar.end, { label: '新建任务', icon: 'plus', variant: 'primary' });
+    bar.fit();
+    return { bar, filter, display };
+  };
+  const main = build(pane);
+  ids.bar = main.bar; ids.display = main.display; ids.filter = main.filter;
+  const sub = kit.toolbar(pane, { sub: true });
+  kit.button(sub.start, { label: '全部', variant: 'quiet', size: 'small' });
+  people(sub.start, ['maint', 'bob', 'alice']);
+  kit.button(sub.start, { label: '与我相关', variant: 'quiet', size: 'small', pressed: true });
+  kit.filterChip(sub.start, { icon: 'circle-dot', field: '状态', value: '进行中', onOpen: anchor => window.__orbitKit.display(anchor), onRemove() {} });
+  kit.filterChip(sub.start, { icon: 'signal-high', field: '优先级', value: '高', onOpen() {}, onRemove() {} });
+  kit.button(sub.start, { label: '清除', variant: 'quiet', size: 'small' });
+  kit.el(sub.end, 'span', 'kg-note', '已完成 12 / 71');
+  ids.sub = sub;
+
+  const cols = '14px 14px minmax(0, 1fr) 112px 80px 60px 48px 24px';
+  const list = kit.rows(pane, { cols });
+  const TASKS = {
+    'in-progress': [['high', '重新设计看板的列表视图', ['设计', 'UI'], 'Orbit Tools', '明天', ['maint', 'bob'], '2/5'],
+      ['medium', '同步提交时检查编辑权限', ['同步'], 'Orbit Tools', '11月14日', ['maint']],
+      ['urgent', '修复移动端标签页闪烁的问题，并补上回归说明与截图，标题很长用于检查截断', ['缺陷', '移动端', 'P0'], 'TeamHub', '昨天', ['bob', 'maint', 'alice', 'carol']]],
+    'in-review': [['low', '审阅：新手指南第二版', [], '文档', '11月20日', ['alice']]],
+    todo: [['none', '整理团队周会记录模板', ['流程'], '', '', []]],
+  };
+  const TITLES = { 'in-progress': '进行中', 'in-review': '待验收', todo: '待处理' };
+  let first = true;
+  for (const [status, tasks] of Object.entries(TASKS)) {
+    const icon = kit.statusIcon(scratch, status);
+    const group = kit.group(list, { key: status, title: TITLES[status], icon, count: status === 'todo' ? 41 : tasks.length, open: status !== 'todo', actions: [{ icon: 'plus', label: '新建任务', onClick() {} }] });
+    if (status === 'in-progress') ids.group = group;
+    for (const [priority, title, labels, project, due, assignees, progress] of tasks) {
+      const row = kit.row(group.body, { selected: first && status === 'in-review', onOpen() {} });
+      kit.statusIcon(kit.cell(row, 'mod-icon'), status);
+      kit.priorityIcon(kit.cell(row, 'mod-icon'), priority);
+      const name = kit.cell(row, 'mod-title', title);
+      if (progress) kit.el(name, 'span', 'kg-note', `  ${progress}`);
+      const tags = kit.cell(row, 'mod-chips');
+      for (const label of labels.slice(0, 2)) kit.el(tags, 'span', 'orbit-ui-chip', label);
+      if (labels.length > 2) kit.el(tags, 'span', 'kg-note', `+${labels.length - 2}`);
+      kit.cell(row, 'mod-meta', project);
+      const when = kit.cell(row, 'mod-num', due);
+      if (due === '昨天') when.style.color = 'var(--text-error)';
+      people(kit.cell(row, 'mod-icon'), assignees);
+      kit.iconButton(kit.cell(row, 'mod-actions'), { icon: 'more-horizontal', label: '更多操作', size: 'small' });
+    }
+  }
+  const feed = kit.rows(pane, { cols: '20px minmax(0, 1fr) 88px 64px' });
+  feed.style.setProperty('--orbit-ui-detail-col', '2 / -1');
+  const entry = kit.row(feed, { onOpen() {} });
+  people(kit.cell(entry, 'mod-icon'), ['bob']);
+  kit.cell(entry, 'mod-title', 'bob 修改了 产品设计与规划-初稿  +3 −1');
+  kit.cell(entry, 'mod-meta', '产品规划');
+  kit.cell(entry, 'mod-num', kit.relativeTime(Date.now() - 2 * 3600000));
+  kit.cell(entry, 'mod-detail', '添加「好的！」');
+
+  // The same toolbar in a 360px sidebar: controls fold into More and the row stays one line.
+  h('窄工具栏 · Narrow toolbar (360 px)');
+  const side = kit.el(g, 'div', 'kg-pane mod-side');
+  ids.narrow = build(side, '团队动态').bar;
+
+  // Search, standalone filter chips, switches.
+  h('搜索、筛选标签与开关 · Search, filter chips, switches');
+  const searchRow = line(g, 'Search');
+  kit.search(searchRow, { placeholder: '搜索任务…', value: '看板' });
+  kit.search(searchRow, { placeholder: '搜索…' });
+  const field = kit.search(searchRow, { placeholder: '查找成员…' }); field.el.classList.remove('mod-expand'); field.el.style.width = '200px';
+  const chipRow = line(g, 'Chips');
+  kit.filterChip(chipRow, { icon: 'user', field: '成员', value: 'alphainfix', onOpen() {}, onRemove() {} });
+  kit.filterChip(chipRow, { icon: 'tag', field: '类型', value: '评论', onOpen() {}, onRemove() {} });
+  kit.filterChip(chipRow, { field: '文件夹', value: '产品与研发/Orbit Tools/Orbit Collab/迭代记录', onOpen() {}, onRemove() {} });
+  const switchRow = line(g, 'Switch');
+  kit.switchControl(switchRow, { value: true, label: '显示已完成' });
+  kit.switchControl(switchRow, { value: false, label: '显示已取消' });
+  kit.switchControl(switchRow, { value: true, label: '不可用' }).disabled = true;
+
+  // Table with a sticky, sortable head.
+  h('表格 · Table');
+  const table = kit.rows(g, { cols: '14px minmax(0, 1fr) 80px 72px 56px' });
+  table.classList.add('orbit-ui-table');
+  const head = kit.el(table, 'div', 'orbit-ui-thead');
+  kit.el(head, 'span', 'orbit-ui-th');
+  for (const [text, sort, num] of [['标题', 'ascending'], ['项目'], ['负责人'], ['截止', '', true]]) {
+    const th = kit.el(head, 'button', `orbit-ui-th${num ? ' mod-num' : ''}`, text); th.type = 'button';
+    if (sort) th.setAttribute('aria-sort', sort);
+  }
+  for (const [status, title, project, who, due] of [['done', '发布开发版 0.1.0-dev.5', 'Orbit Tools', ['maint'], '11月10日'], ['canceled', '旧版看板的卡片阴影', 'Orbit Tools', ['bob'], ''], ['backlog', '为白板增加对齐线', 'Orbit Tools', [], '12月1日']]) {
+    const row = kit.row(table, { onOpen() {} });
+    kit.statusIcon(kit.cell(row, 'mod-icon'), status);
+    kit.cell(row, 'mod-title', title);
+    kit.cell(row, 'mod-meta', project);
+    people(kit.cell(row, 'mod-icon'), who);
+    kit.cell(row, 'mod-num', due);
+  }
+
+  // Marks, people, small parts.
+  h('状态、优先级与其他 · Marks, people and small parts');
+  const statusRow = line(g, 'Status');
+  for (const [status, text] of [['backlog', '待规划'], ['todo', '待处理'], ['in-progress', '进行中'], ['in-review', '待验收'], ['done', '已完成'], ['canceled', '已取消']]) { kit.statusIcon(statusRow, status); kit.el(statusRow, 'span', 'kg-note', text); }
+  const priorityRow = line(g, 'Priority');
+  for (const [priority, text] of [['none', '无'], ['low', '低'], ['medium', '中'], ['high', '高'], ['urgent', '紧急']]) { kit.priorityIcon(priorityRow, priority); kit.el(priorityRow, 'span', 'kg-note', text); }
+  const misc = line(g, 'Misc');
+  people(misc, ['maint', 'bob', 'alice', 'carol', 'dave']);
+  kit.spinner(misc);
+  for (const key of ['⌘', 'K']) kit.el(misc, 'kbd', 'orbit-ui-kbd', key);
+  const now = Date.now();
+  kit.el(misc, 'span', 'kg-note', [now - 9000, now - 300000, now - 7200000, now - 86400000 - 3600000, now - 3 * 86400000].map(at => kit.relativeTime(at, now)).join(' · '));
+  kit.empty(g, { icon: 'inbox', text: '没有符合筛选的任务。清除筛选，或新建一个任务。', action: { label: '新建任务', icon: 'plus', variant: 'primary', size: 'small' } });
+
+  // Older markup with the kit's classes and no helper.
+  h('旧标记 · Older markup');
+  const old = kit.el(g, 'div', 'orbit-ui-toolbar');
+  for (const [text, cls] of [['重试', 'orbit-ui-btn'], ['连接 GitHub…', 'orbit-ui-btn mod-primary'], ['取消', 'orbit-ui-btn mod-quiet'], ['删除', 'orbit-ui-btn mod-danger mod-small']]) { const node = kit.el(old, 'button', cls, text); node.type = 'button'; }
+  for (const [text, tone] of [['进行中', 'yellow'], ['已通过', 'green'], ['草稿', 'gray']]) kit.el(old, 'span', 'orbit-ui-chip', text).dataset.tone = tone;
+  kit.el(old, 'span', 'orbit-ui-count', '12');
+  kit.el(old, 'span', 'orbit-ui-count mod-accent', '3');
+
+  // The Display popover that the toolbar's 显示 opens.
+  window.__orbitKit.display = anchor => kit.popover(anchor, panel => {
+    const layout = kit.popSection(panel);
+    kit.segmented(kit.popRow(layout, { label: '布局' }).control, { label: '布局', iconsOnly: true, value: 'list', options: LAYOUTS });
+    const grouping = kit.popSection(panel, '分组');
+    const choices = [];
+    for (const [id, text] of [['status', '状态'], ['assignee', '负责人'], ['priority', '优先级'], ['project', '项目'], ['none', '不分组']]) {
+      const row = kit.popRow(grouping, { label: text, checked: id === 'status', onClick: () => { for (const item of choices) item.setAttribute('aria-pressed', String(item === row)); } });
+      choices.push(row);
+    }
+    const order = kit.popSection(panel, '排序');
+    kit.segmented(kit.popRow(order, { label: '截止日期', icon: 'calendar' }).control, { label: '方向', value: 'asc', options: [{ id: 'asc', label: '升序' }, { id: 'desc', label: '降序' }] });
+    const fields = kit.popSection(panel, '字段');
+    for (const [text, on] of [['标签', true], ['项目', true], ['截止日期', true], ['负责人', false]]) kit.switchControl(kit.popRow(fields, { label: text }).control, { value: on, label: text });
+    const more = kit.popSection(panel);
+    kit.segmented(kit.popRow(more, { label: '密度' }).control, { label: '密度', value: 'comfortable', options: [{ id: 'comfortable', label: '舒适' }, { id: 'compact', label: '紧凑' }] });
+    kit.switchControl(kit.popRow(more, { label: '显示已完成' }).control, { value: true, label: '显示已完成' });
+    kit.switchControl(kit.popRow(more, { label: '显示已取消', hint: '3' }).control, { value: false, label: '显示已取消' });
+  }, { placement: 'bottom-end', width: 300 });
+  return { sections: g.querySelectorAll('.kg-h').length, height: g.scrollHeight };
+}
+
+// The center of an element the page names (a path in window.__orbitKit.ids, or a selector), in viewport pixels.
+const center = (host, ref, block = 'nearest') => host.eval((ref, block) => {
+  const ids = window.__orbitKit.ids, node = ref.startsWith('#') ? ids[ref.slice(1)]?.el || ids[ref.slice(1)] : document.querySelector(ref);
+  if (!node) return null;
+  node.scrollIntoView({ block });
+  const box = node.getBoundingClientRect();
+  return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
+}, ref, block);
+const mouse = (host, type, { x, y }) => host.cdp.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+async function click(host, ref, block) {
+  const point = await center(host, ref, block);
+  if (!point) return false;
+  await mouse(host, 'mouseMoved', point); await mouse(host, 'mousePressed', point); await mouse(host, 'mouseReleased', point);
+  return true;
+}
+// Listeners on the document (pointerdown and scroll, capturing) and on the window (resize), as DevTools lists them.
+async function listeners(host) {
+  const count = async (expression, types) => {
+    const { result } = await host.cdp.send('Runtime.evaluate', { expression, objectGroup: 'kit-listeners' });
+    const { listeners: found } = await host.cdp.send('DOMDebugger.getEventListeners', { objectId: result.objectId });
+    return found.filter(item => types.includes(item.type)).length;
+  };
+  try { return { document: await count('document', ['pointerdown', 'scroll']), window: await count('window', ['resize']) }; }
+  finally { await host.cdp.send('Runtime.releaseObjectGroup', { objectGroup: 'kit-listeners' }).catch(() => {}); }
+}
+// The pointer rests in the gallery's lower right corner, away from controls and the ribbon's tooltips.
+const park = async host => mouse(host, 'mouseMoved', await host.eval(() => ({ x: window.innerWidth - 24, y: window.innerHeight - 12 })));
+const theme = (host, dark) => host.eval(dark => { document.body.classList.toggle('theme-dark', dark); document.body.classList.toggle('theme-light', !dark); return true; }, dark);
+// The window size that gives the gallery's tab `width` CSS pixels.
+async function size(host, width, height = 900) {
+  await host.cdp.send('Emulation.setDeviceMetricsOverride', { width: width + 100, height, deviceScaleFactor: 1, mobile: false });
+  await sleep(300);
+  const extra = await host.eval(() => window.innerWidth - window.__orbitKit.view.contentEl.clientWidth);
+  await host.cdp.send('Emulation.setDeviceMetricsOverride', { width: width + extra, height, deviceScaleFactor: 1, mobile: false });
+  await sleep(400);
+  return host.eval(() => window.__orbitKit.view.contentEl.clientWidth);
+}
+const scrollGallery = (host, top) => host.eval(top => { const g = document.querySelector('.orbit-kit-gallery'); g.scrollTop = top; return { top: g.scrollTop, height: g.scrollHeight, view: g.clientHeight }; }, top);
+const settle = host => host.eval(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+// A region of the window at twice the pixels, for a close look at edges and shadows.
+async function zoom(ctx, host, name, selector) {
+  const box = await host.eval(selector => { const node = document.querySelector(selector); if (!node) return null; node.scrollIntoView({ block: 'nearest' }); const r = node.getBoundingClientRect(); return { x: Math.max(0, r.left - 8), y: Math.max(0, r.top - 8), width: Math.min(r.width + 16, window.innerWidth), height: r.height + 16 }; }, selector);
+  if (!box) return null;
+  const { data } = await host.cdp.send('Page.captureScreenshot', { format: 'png', clip: { ...box, scale: 2 } });
+  const dir = path.join(ctx.results, 'shots'), file = path.join(dir, `kit-${host.name}-${name}.png`);
+  await mkdir(dir, { recursive: true }); await writeFile(file, Buffer.from(data, 'base64'));
+  return file;
+}
+
+export default {
+  name: 'kit', title: 'UI kit: gallery of every helper in light and dark at 1,000 and 600 px, with expand, thumb, popover, fold and More checks', devices: ['maint'], fixture: 'teamhub', timeout: 600000,
+  async run(ctx) {
+    const host = ctx.hosts.maint;
+    await waitSynced(host);
+    const errorsBefore = host.consoleErrors.length;
+    const installed = await host.eval(install, await bundle('ui-kit.js'));
+    ctx.require(installed?.ok, `the kit could not be loaded in the page: ${installed?.reason}`);
+    ctx.check('the kit loads with Obsidian\'s setIcon and Scope', installed.icon && installed.scope && installed.helpers >= 21, installed);
+    try {
+      ctx.check('the gallery builds', (await host.eval(gallery)).sections >= 8);
+      await size(host, 1000);
+      await park(host);
+      await settle(host);
+
+      // Sizes: one height per size; the segmented control and the icon button share the 28px line.
+      const sizes = await host.eval(() => {
+        const { ids } = window.__orbitKit, height = node => Math.round(node.getBoundingClientRect().height * 10) / 10;
+        return { buttons: ids.sizes.map(height), icon: height(document.querySelector('.orbit-kit-gallery .orbit-ui-icon-btn:not(.mod-small)')), small: height(document.querySelector('.orbit-kit-gallery .orbit-ui-icon-btn.mod-small')),
+          segmented: height(ids.layout.el), toolbar: height(ids.bar.el) };
+      });
+      ctx.check('buttons are 24, 28 and 32 px; icon buttons 28 and 24 px; a segmented control 28 px; a toolbar 36 px',
+        sizes.buttons.join() === '24,28,32' && sizes.icon === 28 && sizes.small === 24 && sizes.segmented === 28 && sizes.toolbar === 36, sizes);
+
+      // An expanding label: 0 px at rest, open while hovered, folded again after the pointer leaves.
+      const labelWidth = () => host.eval(() => window.__orbitKit.ids.expand.querySelector('.orbit-ui-btn-label').getBoundingClientRect().width);
+      const rest = await labelWidth();
+      await mouse(host, 'mouseMoved', await center(host, '#expand'));
+      await sleep(450);
+      const open = await labelWidth();
+      await ctx.shot(host, 'hover-expanded');
+      await park(host);
+      await sleep(600);
+      const folded = await labelWidth();
+      ctx.check('an expanding label is 0 px wide at rest, wider while hovered, and folds back', rest === 0 && open > 20 && folded === 0, { rest, open, folded });
+
+      // The segmented thumb moves under the chosen option.
+      const thumb = () => host.eval(() => { const seg = window.__orbitKit.ids.layout.el; return { has: seg.classList.contains('has-thumb'), x: seg.style.getPropertyValue('--orbit-ui-thumb-x'), w: seg.style.getPropertyValue('--orbit-ui-thumb-w'), transform: getComputedStyle(seg, '::before').transform }; });
+      const before = await thumb();
+      await click(host, '.orbit-kit-gallery .orbit-ui-segmented [data-id="board"]');
+      await sleep(400);
+      const after = await thumb();
+      const target = await host.eval(() => window.__orbitKit.ids.layout.el.querySelector('[data-id="board"]').offsetLeft);
+      ctx.check('the segmented thumb moves to the chosen option', before.has && after.has && before.x !== after.x && after.x === `${target}px` && after.transform.includes(`${target}`), { before, after, target });
+
+      // The Display popover: opens from its anchor with focus inside, closes on Escape and gives focus back, and takes
+      // its listeners with it.
+      const idle = await listeners(host);
+      await center(host, '.kg-pane:not(.mod-side)', 'start');
+      await click(host, '#display');
+      await sleep(300);
+      const opened = await host.eval(() => { const panel = document.querySelector('.orbit-ui-popover'), anchor = window.__orbitKit.ids.display;
+        const a = anchor.getBoundingClientRect(), p = panel?.getBoundingClientRect();
+        return panel ? { focusInside: panel.contains(document.activeElement), expanded: anchor.getAttribute('aria-expanded'), side: panel.dataset.side,
+          gap: Math.round(panel.dataset.side === 'top' ? a.top - p.bottom : p.top - a.bottom), endAligned: Math.round(a.right - p.right), rows: panel.querySelectorAll('.orbit-ui-pop-row').length } : null; });
+      const busy = await listeners(host);
+      ctx.check('the Display popover opens 8 px from 显示, aligned to its end, with focus inside', opened?.focusInside && opened.expanded === 'true' && opened.gap === 8 && Math.abs(opened.endAligned) <= 1 && opened.rows >= 12, opened);
+      await ctx.shot(host, 'popover-light');
+      await theme(host, true); await sleep(400);
+      await ctx.shot(host, 'popover-dark');
+      await theme(host, false);
+      await host.key('Escape', 'Escape', 27);
+      await sleep(200);
+      const closed = await host.eval(() => ({ gone: !document.querySelector('.orbit-ui-popover'), focusBack: document.activeElement === window.__orbitKit.ids.display, expanded: window.__orbitKit.ids.display.getAttribute('aria-expanded') }));
+      const after2 = await listeners(host);
+      ctx.check('Escape closes the popover and returns focus to its anchor', closed.gone && closed.focusBack && closed.expanded === 'false', closed);
+      ctx.check('an open popover adds its listeners and a closed one leaves none behind', busy.document === idle.document + 2 && busy.window === idle.window + 1 && after2.document === idle.document && after2.window === idle.window, { idle, open: busy, closed: after2 });
+
+      // A narrow toolbar folds into More and stays one row; More lists what folded.
+      const narrow = await host.eval(() => { const bar = window.__orbitKit.ids.narrow, more = bar.el.querySelector('.orbit-ui-toolbar-more');
+        return { height: bar.el.getBoundingClientRect().height, width: bar.el.clientWidth, folded: bar.el.querySelectorAll('.is-folded').length, more: Boolean(more && !more.hidden),
+          fits: bar.start.scrollWidth + bar.end.scrollWidth <= bar.el.clientWidth, wide: window.__orbitKit.ids.bar.el.querySelectorAll('.is-folded').length }; });
+      ctx.check('a 360 px toolbar folds controls into More and stays one 36 px row', narrow.height === 36 && narrow.folded >= 1 && narrow.more && narrow.fits && narrow.wide === 0, narrow);
+      await click(host, '.kg-pane.mod-side .orbit-ui-toolbar-more');
+      await sleep(300);
+      const menu = await host.eval(() => [...document.querySelectorAll('.orbit-ui-popover .orbit-ui-pop-row')].map(row => row.textContent.trim()));
+      ctx.check('More lists the folded controls', menu.length >= 2, menu);
+      await ctx.shot(host, 'more-menu');
+      await host.key('Escape', 'Escape', 27);
+      await sleep(200);
+
+      // A group folds: its body animates to 0 px and leaves the focus order.
+      await click(host, '.orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle');
+      await sleep(400);
+      const group = await host.eval(() => { const body = document.querySelector('.orbit-ui-group[data-key="in-progress"] .orbit-ui-group-body');
+        return { height: body.getBoundingClientRect().height, visibility: getComputedStyle(body).visibility, expanded: document.querySelector('.orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle').getAttribute('aria-expanded') }; });
+      ctx.check('a folded group\'s body is 0 px high and hidden', group.height === 0 && group.visibility === 'hidden' && group.expanded === 'false', group);
+      await park(host);
+      await ctx.shot(host, 'group-folded');
+      await click(host, '.orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle');
+      await sleep(300);
+
+      // Inside a real dialog (Identity's member picker), Escape closes the kit's popover and leaves the dialog open.
+      const dialog = await host.eval(async () => {
+        const api = window.app.plugins.plugins['orbit-identity']?.api;
+        if (typeof api?.pickMembers !== 'function') return { ok: false };
+        api.pickMembers(['maint'], () => {});
+        let modal = null;
+        for (let i = 0; i < 20 && !modal; i++) { await new Promise(resolve => setTimeout(resolve, 100)); modal = document.querySelector('.modal.orbit-member-picker'); }
+        if (!modal) return { ok: false, modals: [...document.querySelectorAll('.modal')].map(node => node.className), containers: document.querySelectorAll('.modal-container').length };
+        const { kit } = window.__orbitKit, anchor = kit.button(modal.querySelector('.orbit-ui-modal-footer'), { label: '选项', icon: 'sliders-horizontal' });
+        kit.popover(anchor, panel => { kit.switchControl(kit.popRow(kit.popSection(panel), { label: '包括我自己的' }).control, { value: true, label: '包括我自己的' }); });
+        return { ok: true, popover: Boolean(document.querySelector('.modal-container .orbit-ui-popover')) };
+      });
+      if (dialog.ok) {
+        await ctx.shot(host, 'dialog');
+        await host.key('Escape', 'Escape', 27);
+        await sleep(300);
+        const inDialog = await host.eval(() => ({ popover: Boolean(document.querySelector('.orbit-ui-popover')), modal: Boolean(document.querySelector('.modal.orbit-member-picker')) }));
+        ctx.check('in a dialog, Escape closes only the popover', dialog.popover && !inDialog.popover && inDialog.modal, { dialog, inDialog });
+        await host.key('Escape', 'Escape', 27);
+        await sleep(300);
+      } else {
+        // Background hosts render no dialog, so a scope stands in for the dialog's own (Escape closes it), as Obsidian's
+        // Modal pushes one; the kit's popover opened above it must take the first Escape and leave the second to it.
+        ctx.note(`Identity's member picker did not open in this background host (${JSON.stringify(dialog)}); a stand-in dialog scope is used`);
+        const stack = await host.eval(() => {
+          const app = window.app, Scope = app.scope.constructor, { kit, ids } = window.__orbitKit, state = window.__orbitKitDialog = { closed: 0 };
+          state.scope = new Scope(app.scope);
+          state.scope.register([], 'Escape', () => { state.closed++; return false; });
+          app.keymap.pushScope(state.scope);
+          kit.popover(ids.focus, panel => { kit.switchControl(kit.popRow(kit.popSection(panel), { label: '包括我自己的' }).control, { value: true, label: '包括我自己的' }); });
+          return Boolean(document.querySelector('.orbit-ui-popover'));
+        });
+        await host.key('Escape', 'Escape', 27); await sleep(200);
+        const first = await host.eval(() => ({ popover: Boolean(document.querySelector('.orbit-ui-popover')), closed: window.__orbitKitDialog.closed, focus: document.activeElement === window.__orbitKit.ids.focus }));
+        await host.key('Escape', 'Escape', 27); await sleep(200);
+        const second = await host.eval(() => { const state = window.__orbitKitDialog; window.app.keymap.popScope(state.scope); delete window.__orbitKitDialog; return { closed: state.closed }; });
+        ctx.check('under a dialog\'s keymap scope, Escape closes only the popover and the next Escape reaches the dialog', stack && !first.popover && first.closed === 0 && first.focus && second.closed === 1, { stack, first, second });
+      }
+
+      // The gallery in the light and the dark theme at 1,000 and 600 px.
+      for (const dark of [false, true]) {
+        await theme(host, dark);
+        for (const width of [1000, 600]) {
+          const got = await size(host, width);
+          await host.eval(() => { window.__orbitKit.ids.focus.focus({ preventScroll: true, focusVisible: true }); return true; });
+          await park(host);
+          let page = 0, at = { top: 0, height: 1, view: 1 };
+          do {
+            at = await scrollGallery(host, page * 860);
+            await settle(host);
+            await ctx.shot(host, `${dark ? 'dark' : 'light'}-${width}-${page + 1}`);
+            page++;
+          } while (at.top + at.view < at.height && page < 6);
+          ctx.note(`${dark ? 'dark' : 'light'} ${width}: tab ${got} px, ${page} shots`);
+          if (width === 600) {
+            const rows = await host.eval(() => window.__orbitKit.ids.bar.el.getBoundingClientRect().height);
+            ctx.check(`${dark ? 'dark' : 'light'} at 600 px: the view's toolbar stays one 36 px row`, rows === 36, rows);
+          }
+        }
+      }
+      await theme(host, false);
+      await size(host, 1000);
+      await scrollGallery(host, 0);
+      for (const [name, selector] of [['buttons-2x', '.orbit-kit-gallery .kg-buttons'], ['toolbar-2x', '.kg-pane:not(.mod-side) .orbit-ui-toolbar:not(.mod-sub)'], ['rows-2x', '.kg-pane:not(.mod-side) .orbit-ui-rows']]) {
+        const file = await zoom(ctx, host, name, selector);
+        if (file) ctx.note(`zoom ${name}: ${file}`);
+      }
+      const errors = host.consoleErrors.slice(errorsBefore).filter(text => /ui-kit|orbit-ui|__orbitKit/.test(text));
+      ctx.check('no console error from the kit', errors.length === 0, errors.slice(0, 3));
+    } finally {
+      await host.eval(() => { document.querySelector('.orbit-ui-popover')?.remove(); const state = window.__orbitKit; if (state) { document.body.classList.toggle('theme-dark', state.theme === 'dark'); document.body.classList.toggle('theme-light', state.theme !== 'dark'); state.leaf?.detach(); } document.getElementById('orbit-kit-gallery-style')?.remove(); delete window.__orbitKit; return true; }).catch(() => {});
+      await host.cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
+    }
+  },
+};
