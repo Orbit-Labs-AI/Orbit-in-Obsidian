@@ -83,7 +83,22 @@ are the authority for where a TeamHub page lives and what shape it has.
   `log/diagnostics/` and, from 0.1.0-dev.5, `state/boards/` and `log/explorer/`), never in one file that two devices
   rewrite. Derived files must never raise conflict to-dos. State that only one device needs stays on that device
   (Identity's index snapshot and history cache from 0.1.0, the journal cache from 0.1.0-dev.5, Orbit Cards' and Orbit
-  Projects' caches), never in Git.
+  Projects' caches, and from 0.1.0-dev.6 Orbit Sync's `.git/orbit-sync/held-merges.json`, `held-aside/`,
+  `held-conflicts/` and `access-audit.json`), never in Git.
+- View choices belong to the device and the account, never to the team: a view's layout, grouping, sort, fields,
+  density, filters and folded groups go to Obsidian's local storage under a key per account (`app.saveLocalStorage`,
+  per vault; Board's `orbit-board-view:<login>`, Notify's `bulletin` in `orbit-notify-device`, the changes view's
+  `orbit-changes-display`), never into the shared `data.json`, which Orbit Sync makes a team setting and would carry
+  from one member's device to everyone's. A team default lives in `data.json` and is written only by an explicit
+  maintainer action (Board's **Save as team default**); a device's choice falls back to it, then to the built-in value.
+- Notes that a member may not edit: while the team enforces the folder owners' rules, Orbit Sync holds a member's
+  change that the rules refuse, whole, at commit time ([edit rules at commit time](../CONTRACT.md#edit-rules-at-commit-time)).
+  A plugin that writes into notes for the member therefore asks Identity's `api.access.can("edit", path)` first and
+  refuses with the people in charge when the answer is `ok: false` with `enforced: true` and a reason other than
+  `unknown` (as Orbit Cards, Orbit Projects' publishing and Notify's re-send do), or keeps its data in the store, which
+  is never judged. A new writer whose bytes must go out from notes the member may not edit (like a vote's block or a
+  review step) is recognized in `orbit-sync/src/access-guard.js`, with a case in `orbit-sync/test/access.test.cjs`, in
+  the same build; anything else it writes is held with the rest of that note's change.
 - Paths that people may rename take any spelling: agent folders through `vault-paths.js`, the store root through
   `store-layout.js` ([agent folder names](../CONTRACT.md#agent-folder-names)). Never compare such a path's first segment
   exactly, and never rename a team folder from code.
@@ -110,15 +125,25 @@ are the authority for where a TeamHub page lives and what shape it has.
 
 ## Feature upgrades
 
-- Follow the shared design: one object anatomy (state chip, title, one meta line, people, actions), the Orbit UI kit in
-  Identity's stylesheet, theme variables, Simplified Chinese by default with English keys in `locales/`.
+- Follow the shared design: one object anatomy (state chip, title, one meta line, people, actions), the Orbit UI kit,
+  theme variables, Simplified Chinese by default with English keys in `locales/`.
+- The UI kit is the one source of controls. Build buttons, icon buttons, segmented controls, toolbars, searches, chips,
+  popovers, rows, groups and switches with `ui-kit.js` (its helpers write the kit's markup and behaviour; see
+  [shared UI modules](../CONTRACT.md#shared-ui-modules)), and write no private button, chip, toolbar, popover or row
+  styles: a plugin's stylesheet only lays out its own surface around kit controls. The kit's CSS lives in Orbit
+  Identity's `styles.css`, because every plugin that draws with the kit needs Identity for its data and Identity loads
+  whenever one of them runs, so the rules exist once; a plugin that runs without Identity (Diagrams) reads the kit's
+  tokens with the same values as fallbacks. When a surface needs something the kit lacks, add it to the kit (helper,
+  classes and a section in the `kit` scenario's gallery) instead of drawing it privately. Give controls stable hooks
+  (`data-action`, `data-field`, `data-tab`) for tests and the guide's screenshots.
 - A feature that writes shared records documents the record in CONTRACT.md, its retention and its privacy limits.
 - Keep the agent bridge (`agent.mjs`) in step: each new user action that an agent may need gets a request operation.
 
 ## Testing rules
 
 - Offline suites: `pnpm --dir Obsidian/orbit-collab-core test` (it runs `build.mjs --check`), `node --test
-  Obsidian/orbit-notify/test/*.test.cjs`, `cd Obsidian/split-explorer && npm test`, `cd Obsidian/diagrams && npm test`,
+  Obsidian/orbit-notify/test/*.test.cjs`, `cd Obsidian/orbit-sync && npm test` (from 0.1.0-dev.6, the edit rules at
+  commit time), `cd Obsidian/split-explorer && npm test`, `cd Obsidian/diagrams && npm test`,
   `cd Obsidian/tweet-card && npm test`, `node --test scripts/release-policy.test.mjs`. Orbit Projects has no offline
   suite; `cd Obsidian/orbit-projects && npm run check` checks its syntax. Add tests only on the maintainer's request;
   update existing tests when behavior changes on purpose.
@@ -130,6 +155,13 @@ are the authority for where a TeamHub page lives and what shape it has.
   pass after small changes.
 - Never open `obsidian://` URLs for unknown folders, never use the user's running Obsidian or its CLI socket for tests,
   and confirm after every run that the test instances exited.
+- In a test host, Obsidian 1.15 opens its Settings in a separate window when community plugins are turned on, and
+  dialogs and menus open there while it is open; the harness closes it after enabling the plugins
+  ([testing guide](testing.md#how-the-hosts-are-isolated)). Orbit Sync loads an updated build on a member's device only
+  while the device is idle, and an open dialog (such as the getting started guide of a member who just joined) makes it
+  wait: a scenario that expects an update closes the dialogs first.
+- The pictures of the members' guide come from the same harness (`e2e/guide.mjs`, [its page](../e2e/guide/README.md));
+  a build that changes a feature regenerates the shots of that feature's area.
 
 ## Installing into TeamHub
 

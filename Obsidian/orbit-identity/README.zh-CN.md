@@ -18,7 +18,7 @@
 - 负责 Agent 页面的审阅（见 [Agent 页面审阅](#agent-页面审阅)）：状态保存在每个页面的 front matter 和首行红色横幅中，一项审阅决策记录每次审阅意见；`api.reviews` 让页面在待审阅、需修改、已修改和已通过之间流转，并返回其审阅历史。
 - 删除只是隐藏：`api.purge` 用不含内容的回执隐藏你自己的评论讨论串或决策，`api.restore` 从保留的事件中把它恢复；`api.archive` 把你自己的决策设为只读并单独列出。
 - 例行或后台事件不弹出通知：问题保留在状态栏和诊断中，已打开对话框的错误显示在对话框内。各对话框采用统一布局：顶部标题区、带小标题的分区、以横幅显示问题并用一句话说明解决办法，以及只有一个主要按钮的底栏。
-- 在样式表中提供共享的 **Orbit UI 组件库**（Orbit UI kit：按钮、彩色标签、卡片、对话框布局、属性列表和表单字段，以及共用的日期选择器和审阅样式），供 Board、Decisions、Comments 和 Notify 使用；请与它们一起启用 Identity。
+- 在样式表中提供共享的 **Orbit UI 组件库**（Orbit UI kit：按钮、彩色标签、卡片、对话框布局、属性列表和表单字段，以及共用的日期选择器和审阅样式；从 0.1.0-dev.6 起还有重新设计的六种样式、三种尺寸的按钮，以及核心模块 `ui-kit.js` 构建的分段控件、单行工具栏、搜索框、标签、弹出面板、开关、列表行、可折叠分组和表头），供 Board、Decisions、Comments、Notify、Identity 自己的对话框，以及从 0.1.0-dev.6 起的 Orbit Projects 和 Orbit Sync 使用；请与它们一起启用 Identity。
 - 提供 API v1、按扫描范围工作的确定性扫描器、派生索引和仅追加历史。协作日志在存储文件变化和 Git 更新时刷新，另外每分钟检查一次，窗口隐藏时暂停；窗口聚焦时只重新读取 Git 身份。刷新请求共享同一个正在执行的操作。
 
 ## 要求与安装
@@ -123,7 +123,7 @@ Identity 的每个写入者（新笔记、贡献、作者变更、审阅、成�
 
 ## 负责人与权限
 
-维护者在 `<Tools>/obsidian/access.json` 中指定谁负责哪些文件夹（负责人；编辑者：所有成员、仅负责人或指定成员；以及职责），通过 **负责人与权限** 对话框或请求 `access.set`、`access.remove` 修改；其他人无法修改这个文件。成员没有编辑权限的笔记，正文上方会显示一条提示「由 … 负责 · 你没有编辑权限」和 **申请编辑**，后者会为第一位负责人新建一个看板任务。规则未启用时（默认），提示后附「当前仅提示」，不锁定任何内容；维护者在设置中打开 **启用规则** 后，这些笔记以只读方式打开（属性和标题也不能修改），Orbit Split View 也会拒绝在那里新建、移动、重命名或删除。对话框的 **历史** 标签把文件夹下的 Git 历史按成员归为编辑会话，显示增删行数和 **查看改动**。实时块 ` ```orbit-access ` 列出规则（可限定某个路径之下），用于团队的分工页面。这是协作约束，不是保密：每位成员的设备上都有完整的库，需要保密的内容放在私有文件夹。不隐藏任何内容，本轮也不改变 Orbit Sync 的提交。智能体使用 `access.get` 和 `access.check`（`action`、`path`，可选 `actor` 和 `to`）。
+维护者在 `<Tools>/obsidian/access.json` 中指定谁负责哪些文件夹（负责人；编辑者：所有成员、仅负责人或指定成员；以及职责），通过 **负责人与权限** 对话框或请求 `access.set`、`access.remove` 修改；其他人无法修改这个文件。成员没有编辑权限的笔记，正文上方会显示一条提示「由 … 负责 · 你没有编辑权限」和 **申请编辑**，后者会为第一位负责人新建一个看板任务。规则未启用时（默认），提示后附「当前仅提示」，不锁定任何内容；维护者在设置中打开 **启用规则** 后，这些笔记以只读方式打开（属性和标题也不能修改），Orbit Split View 也会拒绝在那里新建、移动、重命名或删除。对话框的 **历史** 标签把文件夹下的 Git 历史按成员归为编辑会话，显示增删行数和 **查看改动**。实时块 ` ```orbit-access ` 列出规则（可限定某个路径之下），用于团队的分工页面。这是协作约束，不是保密：每位成员的设备上都有完整的库，需要保密的内容放在私有文件夹。不隐藏任何内容。从 0.1.0-dev.6 起，规则启用时 Orbit Sync 还会把规则不允许的修改留在成员的设备上、不同步出去，这类页面也不能发布到仓库（[提交时执行编辑规则（英文）](../orbit-collab-core/CONTRACT.md#edit-rules-at-commit-time)）。智能体使用 `access.get` 和 `access.check`（`action`、`path`，可选 `actor` 和 `to`）。
 
 ## 受管理成员文件夹
 
@@ -216,9 +216,9 @@ Agent 撰写、等待审阅的页面在 front matter 中带有 `origin: agent` �
 | 已通过 | 移除 `status`，`orbit_review: approved` | `{reviewer} 已审阅通过` | 审阅人可**重新审阅**，开始新的一轮。 |
 
 - 页面的审阅决策名为“审阅：{标题}”，选项为“通过”和“需修改”，只有审阅人可以投票，其 ID 记录在 `orbit_review_decision` 中；决策投票中时，每次审阅意见都是审阅人在其中的一张选票。它不提醒投票，因为页面自身的审阅提醒就是这次审阅唯一的待办（见[本地提醒](#本地提醒)）。请求审阅时（`review.request`，或 Notify 针对该页面的 `notify.review`）或第一次给出审阅意见时创建该决策；审阅决策被删除或归档后，会换成一项新的决策。
-- `api.reviews`（版本 1；Identity 卸载期间为 `null`）提供 `list()`（扫描范围内所有审阅页面，最近变化在前，包括已通过的页面）、`get(path)`、`transition(path, to, {expected})`、`timeline(path)` 和 `ensureDecision(path)`。请把界面上显示的状态作为 `expected` 传入：页面在此期间已变化时，操作会被拒绝并提示“审阅状态刚刚变化。请重新查看页面后再选择。”每一步依次更新决策、front matter 和横幅，并触发 `orbit-reviews:changed`。
+- `api.reviews`（版本 1；Identity 卸载期间为 `null`）提供 `list()`（扫描范围内所有审阅页面，最近变化在前，包括已通过的页面）、`get(path)`、`transition(path, to, {expected})`、`timeline(path)`、`ensureDecision(path)`，以及从 0.1.0-dev.6 起的 `request(path)`（请求审阅：确保审阅决策存在，并让已通过的页面回到“待审阅”、进入新的一轮；页面的审阅人和所有可以编辑该页面的人都可以使用）。从 0.1.0-dev.6 起，各行还带有 `requester` 和 `waiting`。请把界面上显示的状态作为 `expected` 传入：页面在此期间已变化时，操作会被拒绝并提示“审阅状态刚刚变化。请重新查看页面后再选择。”每一步依次更新决策、front matter 和横幅，并触发 `orbit-reviews:changed`。
 - `timeline(path)` 汇集页面最近 80 次 Git 提交（带 `Assisted-by` 标记的提交表示有 Agent 协助）、每次提交留下的审阅状态、审阅决策的各个步骤、每次审阅意见以及页面上的文档评论。Git 只读不写。Board、Decisions 和 Notify 把它绘制为[审阅轨迹](../orbit-board/README.zh-CN.md#审阅)。
-- Agent 使用 `review.list`、`review.timeline`、`review.request`，并在改完“需修改”的页面后使用 `review.revised`。Agent 从不通过审阅或要求修改。
+- Agent 使用 `review.list`、`review.timeline`、`review.request`，并在改完“需修改”的页面后使用 `review.revised`。从 0.1.0-dev.6 起，Agent 修改已通过的页面后再次使用 `review.request`：页面回到“待审阅”并进入新的一轮。Agent 从不通过审阅或要求修改。
 
 确切规则见 [CONTRACT.md（英文）](../orbit-collab-core/CONTRACT.md#agent-page-reviews)。审阅是协作信号，不是访问控制：任何能写入仓库的人都可以编辑 front matter。
 

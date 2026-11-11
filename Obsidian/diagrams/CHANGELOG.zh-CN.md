@@ -5,7 +5,7 @@
 Diagrams 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
 ## Unreleased
-面向 Orbit Collab 0.1.0（尚未发布；以开发版 0.1.0-dev.4 安装在 TeamHub）。Obsidian 1.15 改用自己的渲染器 Pele 绘制图表，不再使用 Mermaid；Diagrams 现在让 Pele 绘制的图表沿用 Mermaid 版本的外观，Pele 的缩放按钮也只在需要时出现。
+面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.6）。Obsidian 1.15 改用自己的渲染器 Pele 绘制图表，不再使用 Mermaid；Diagrams 现在让 Pele 绘制的图表沿用 Mermaid 版本的外观，Pele 的缩放按钮也只在需要时出现。
 
 ### 新增
 
@@ -17,6 +17,7 @@ Diagrams 的重要变化，按时间倒序排列。常规发布只提升版本�
 
 ### 变更
 
+- **按钮与套件一致（0.1.0-dev.6）。** 全尺寸按钮放在图表上的小浮动按钮组中（不使用 Pele 时也一样），全尺寸视图的缩放按钮为 28 像素的图标按钮，设置中的**恢复**为 28 像素的次要按钮；悬停、按下和焦点状态都与 Orbit 组件库一致，未启用 Orbit Identity 时也是如此。
 - **缩放按钮只在需要时出现。** Pele 的缩放按钮和全尺寸按钮在图的右上角组成一个无边框的小按钮组，只有指针停在图上或键盘焦点在图内时才出现（在触屏上一直显示，但颜色很淡）。以前 Pele 的按钮在每张缩小的图上方显示为一个带边框的方框，并遮住部分图。按全尺寸按钮不会拖动或缩放图表。
 - **全尺寸查看。** 使用 Pele 时，全尺寸查看复制整张图（即使它在笔记中处于放大状态），并保留绘制它所用的颜色变量。
 - **检查 API。** 使用 Pele 时，`api.check` 像笔记一样用 Pele 绘制每个代码块，并报告 `engine`（`pele` 或 `mermaid`）；错误会说明位置和期望的内容，并给出 `errorLine`（在笔记或传入源码中的行号）和 `errorColumn`。它不再报 “this.mermaid.detectType is not a function”，使用 Pele 时也不需要信任该库。

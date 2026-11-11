@@ -5,7 +5,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 All notable changes to Orbit Split View (Split Explorer before 0.1.0), newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## Unreleased
-Split Explorer becomes **Orbit Split View**: three panes instead of a pile of top-level folders, one row each, and records and AI audits in views of their own (toward Orbit Collab 0.1.0, installed in TeamHub as development build 0.1.0-dev.4). Development build 0.1.0-dev.4 adds logs and agent docs by tag, a unified view, **Move to…**, a guardrail for top-level folders and drag and drop that the plugin decides.
+Split Explorer becomes **Orbit Split View**: three panes instead of a pile of top-level folders, one row each, and records and AI audits in views of their own (toward Orbit Collab 0.1.0; the changes below are part of its development builds, the newest being 0.1.0-dev.6). Development build 0.1.0-dev.4 adds logs and agent docs by tag, a unified view, **Move to…**, a guardrail for top-level folders and drag and drop that the plugin decides.
 
 ### Changed
 
@@ -20,6 +20,7 @@ Split Explorer becomes **Orbit Split View**: three panes instead of a pile of to
 
 ### Added
 
+- **A hook for tests (0.1.0-dev.6).** Each pane's button for a new note carries `data-action="new"`, which tests and the guide's screenshots use.
 - **To review (0.1.0-dev.5).** A third switch in the upper and middle panes' rows, left of **Logs**, lists in place the logs and agent docs that wait for you as Orbit Board's Reviews tab counts them (agent pages with `status: review` whose reviewers name you while pending or revised, or whose `Author` names you while changes are requested), opening the folders on the way and closing them again; it shows how many wait in the pane and is dimmed when none does. Command **Show the pages waiting for my review** (`show-review`).
 - **Owners and permissions (0.1.0-dev.5).** With Orbit Identity's folder rules, every create, move, rename and delete check asks Identity first: an enforced refusal says **@… is in charge here; please contact @…**, a rule that only reminds lets the change go on with one notice. Menus offer **Owners and permissions…** and, for a folder bound to a project, **Open the project workspace**; a folder with its own owners rule names them in its row's tooltip. New `workspace` and `tags` keys follow Identity's canonical property order when it offers one.
 - **The Agent pane starts folded (0.1.0-dev.5).** A device that never used the robot starts with the Agent pane folded to its row; its height is remembered first, so no pane size and no shared team layout changes. Devices that folded or unfolded it before keep their choice.

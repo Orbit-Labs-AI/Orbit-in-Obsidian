@@ -5,7 +5,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 All notable changes to Diagrams, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development build 0.1.0-dev.4). Obsidian 1.15 draws diagrams with its own renderer, Pele, instead of Mermaid; Diagrams now gives Pele's diagrams the look of the Mermaid version, and Pele's zoom buttons show only when wanted.
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.6). Obsidian 1.15 draws diagrams with its own renderer, Pele, instead of Mermaid; Diagrams now gives Pele's diagrams the look of the Mermaid version, and Pele's zoom buttons show only when wanted.
 
 ### Added
 
@@ -17,6 +17,7 @@ Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development bui
 
 ### Changed
 
+- **Buttons with the suite's measures (0.1.0-dev.6).** The full-size button sits in a small floating group over the diagram (also without Pele), the full view's zoom buttons are 28 px icon buttons, and **Reset** in the settings is a 28 px secondary button, all with the Orbit UI kit's hover, press and focus states, also when Orbit Identity is off.
 - **Zoom buttons only when wanted.** Pele's zoom buttons and the full-size button form one small, borderless group at the top right of a diagram that appears only while the pointer is over the diagram or the keyboard is in it (on touch screens it stays, faint). Before, Pele's buttons stayed in a bordered box over every shrunk diagram and covered part of it. A press on the full-size button never pans or zooms the diagram.
 - **Full view.** With Pele, the full view copies the whole diagram, also while it is zoomed in the note, and keeps the colour variables it is painted with.
 - **Check API.** With Pele, `api.check` draws each block with Pele, as notes do, and reports `engine` (`pele` or `mermaid`); an error names its position and what was expected, with `errorLine` (the line in the note or the given source) and `errorColumn`. It no longer fails with "this.mermaid.detectType is not a function", and with Pele it needs no vault trust.

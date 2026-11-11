@@ -3,7 +3,7 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; first shipped in development build 0.1.0-dev.5).
+Toward Orbit Collab 0.1.0 (not released; first shipped in development build 0.1.0-dev.5; the changes below are part of the development builds, the newest being 0.1.0-dev.6).
 
 - **New plugin (0.1.0-dev.5).** Orbit Projects binds project folders of the team vault to GitHub repositories (`Tools/obsidian/projects.json`, written by maintainers in the settings tab or through `projects.set`); renaming a bound folder on a maintainer's device keeps its binding.
 - **Connect GitHub (0.1.0-dev.5).** Each member connects with a pasted token (kept in Obsidian's secret storage for the API address it was pasted for), the GitHub CLI or the Git credential that syncs the vault; a token of another account is refused, and the token never reaches a file, a log or an error message.

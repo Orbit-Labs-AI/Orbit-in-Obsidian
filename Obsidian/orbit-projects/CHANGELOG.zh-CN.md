@@ -3,7 +3,7 @@
 [English](CHANGELOG.md) | 简体中文
 
 ## Unreleased
-面向 Orbit Collab 0.1.0（尚未发布；首次随开发构建 0.1.0-dev.5 提供）。
+面向 Orbit Collab 0.1.0（尚未发布；首次随开发构建 0.1.0-dev.5 提供；以下改动属于各开发构建，最新为 0.1.0-dev.6）。
 
 - **新插件（0.1.0-dev.5）。** Orbit Projects 把团队库中的项目文件夹绑定到 GitHub 仓库（`Tools/obsidian/projects.json`，由维护者在设置页或通过 `projects.set` 写入）；在维护者设备上重命名已绑定的文件夹，绑定随之更新。
 - **连接 GitHub（0.1.0-dev.5）。** 每位成员可粘贴令牌（保存在 Obsidian 的密钥存储中，只用于粘贴时的 API 地址）、使用 GitHub CLI，或使用同步本库的 Git 凭据连接；其他账号的令牌会被拒绝，令牌不会出现在任何文件、日志或错误信息中。

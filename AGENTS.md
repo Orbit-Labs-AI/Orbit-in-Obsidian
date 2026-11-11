@@ -79,7 +79,7 @@ working-tree changes.
   README for path overrides and explicit host-test skips).
 - For the Orbit collaboration suite: `pnpm --dir Obsidian/orbit-collab-core test`
   (includes `build.mjs --check`), `node --test Obsidian/orbit-notify/test/*.test.cjs`
-  and the `npm test` of Split Explorer (`Obsidian/split-explorer`), Diagrams
+  and the `npm test` of Orbit Sync (`Obsidian/orbit-sync`), Split Explorer (`Obsidian/split-explorer`), Diagrams
   (`Obsidian/diagrams`) and Orbit Cards (`Obsidian/tweet-card`); end-to-end scenarios run only in the isolated
   harness described in `Obsidian/orbit-collab-core/docs/testing.md`.
 - For Rich Markdown: `cd Pi/rich-markdown && npm ci --ignore-scripts --legacy-peer-deps && npm run check && npm test && npm audit --omit=dev`.

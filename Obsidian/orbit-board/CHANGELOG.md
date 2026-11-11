@@ -3,7 +3,7 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development build 0.1.0-dev.4).
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.6).
 
 - **An update keeps the board open (0.1.0-dev.4).** Board closed its open tabs whenever it was unloaded, so every update through Orbit Sync closed an open board. The tab now stays and Obsidian opens it again when the plugin loads.
 - **Project root.** `projectRoot` in `data.json` (a team setting; default `项目`) names the folder whose subfolders the project picker suggests. Existing `project` values stay. A new task's destination names the member's actual task list, wherever the member folder is.
@@ -32,6 +32,7 @@ Toward Orbit Collab 0.1.0 (not released; installed in TeamHub as development bui
 - **Dialogs (0.1.0-dev.6).** The task, decision, saved view and scan dialogs use the suite's buttons and one footer; the new-task dialog scrolls so that every field, **Relations** included, stays reachable above its footer. Fields and properties carry stable names (`data-field`) for guides and agents.
 - **Removed (0.1.0-dev.6).** **View options** (now **Display** and **Filter**), **Mentions as circles**, dragging review cards between lanes (the row's steps do this) and the Discussions filter bar.
 - **Fixed (0.1.0-dev.6).** Task details and the task dialog failed to draw for a task with linked documents (since 0.1.0-dev.5).
+- **The Bases view on the UI kit (0.1.0-dev.6).** The Orbit Board view of a Base lists its task notes as the kit's rows: the done box, the title (a click or Enter on the row opens the task), the state in words with its colour (it showed the raw status ID), the assignees and, on hover, the button that opens the task's note.
 
 ## 0.0.9 — 2026-10-29
 Released with Orbit Collab 0.0.9. Round "Feature 3": Related to me by default, folded and time-ordered Mentions and Discussions, admin controls.
