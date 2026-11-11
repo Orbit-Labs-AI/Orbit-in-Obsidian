@@ -141,11 +141,11 @@ class IdentitySettingsTab extends PluginSettingTab {
     heading(t("Owners and permissions")).setDesc(t("Who is in charge of which folders, from {path}. A guard in the interface, not confidentiality: every member's device holds the whole vault.", { path: this.plugin.access?.file || "access.json" }));
     const maintainer = this.plugin.isAdmin(this.plugin.getActor()), rules = Object.keys(this.plugin.access?.rules?.() || {}).length;
     new Setting(container).setName(t("Enforce the rules"))
-      .setDesc(t("Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, and Orbit Split View refuses to create, move, rename or delete there. {count} rule(s) are set.", { count: rules }))
+      .setDesc(t("Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, Orbit Split View refuses to create, move, rename or delete there, Orbit Sync holds such a change on their device instead of sharing it, and such a page cannot be published to a repository. {count} rule(s) are set.", { count: rules }))
       .addToggle(toggle => toggle.setValue(Boolean(this.plugin.access?.enforce?.())).setDisabled(!maintainer).onChange(value => {
         void this.plugin.access.setEnforce(value).catch(error => { this.plugin.notifyError(error); toggle.setValue(!value); });
       }));
-    container.createEl("p", { cls: "orbit-identity-settings-footnote", text: t("The journal is checked every 5 seconds and when the window gets focus. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.") });
+    container.createEl("p", { cls: "orbit-identity-settings-footnote", text: t("The journal refreshes when its store files change and when Git updates; a check every minute covers the rest and pauses while the window is hidden. Window focus rereads only the Git identity. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.") });
   }
 
   // The settings changed outside this tab (the team settings arrived): an open tab without edits shows them at once; one

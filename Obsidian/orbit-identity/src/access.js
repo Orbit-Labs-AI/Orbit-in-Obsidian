@@ -368,7 +368,7 @@ class AccessModal extends Modal {
     this.contentEl.empty();
     this.contentEl.createDiv({ cls: "orbit-ui-path", text: this.key });
     const tabs = this.contentEl.createDiv({ cls: "orbit-ui-segmented", attr: { role: "tablist" } });
-    for (const [id, label] of [["rules", t("Owners and permissions")], ["history", t("History")]]) {
+    for (const [id, label] of [["rules", t("Owners and permissions")], ["history", t("Edit history")]]) {
       const button = tabs.createEl("button", { text: label, attr: { role: "tab", "aria-selected": String(this.tab === id) } }); button.type = "button";
       if (this.tab === id) button.addClass("is-active");
       button.addEventListener("click", () => { this.tab = id; this.render(); });
