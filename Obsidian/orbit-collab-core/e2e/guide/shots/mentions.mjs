@@ -31,7 +31,7 @@ export default [
       { target: S.member('@所有人'), text: '列表最上面的“@所有人”会提醒每一个人，只在确实需要时用。' },
       { target: S.member('林知远'), text: '平时选中要提醒的队友，Orbit 会写成“@”加对方的名字，对方会在 Orbit 通知里收到提醒。' },
     ],
-    clip: { target: $ => $.rect($.q('.suggestion-container'), $.passage('请 @', $.q('.workspace-leaf.mod-active .cm-content'))), extend: { top: 34, left: 300, right: 40, bottom: 10 } },
+    clip: { target: $ => $.rect($.q('.suggestion-container'), $.passage('请 @', $.q('.workspace-leaf.mod-active .cm-content'))), extend: { top: 25, left: 300, right: 40, bottom: -1 } },
   },
   {
     id: 'mention-inbox', title: '提及出现在 Orbit 通知里', device: 'bob1',
@@ -44,6 +44,7 @@ export default [
       { target: S.activityTab, text: '打开右侧栏的 Orbit 通知，切到“动态”。' },
       { target: S.mentionRow, text: '有人提及你时，“提及”下面多一条，写着谁在哪一页提到了你；点它就打开那一行。' },
     ],
-    clip: { target: S.inbox, extend: { bottom: -34 } },
+    // The sidebar's view from its left edge (the 6 pixels of padding would show a sliver of the note beside it).
+    clip: { target: S.inbox, extend: { left: -5, bottom: -34 } },
   },
 ];

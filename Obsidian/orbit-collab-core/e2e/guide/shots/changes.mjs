@@ -1,15 +1,16 @@
-// The changes of a note: the margin's button and the view with the history and the diff.
-// The view is being redesigned in this round (0.1.0-dev.6): its targets are found by name.
-import { openNote, waitFor, layout, click, byText } from '../ui.mjs';
+// The changes of a note: the margin's button, and the changes tab with its history drawn as a Git graph and the diff.
+import { openNote, waitFor, layout, click } from '../ui.mjs';
 
-// Selectors of these shots (orbit-comments/src/margin.js and orbit-collab-core/changes.js).
+// Selectors of these shots (orbit-comments/src/margin.js; orbit-collab-core/changes.js: the tab's rail of
+// .orbit-changes-nodes, the diff's folded runs and changed blocks, the toolbar's data-action buttons).
+const VIEW = '.workspace-leaf-content[data-type="orbit-changes"]';
 const S = {
   bubble: '.workspace-leaf.mod-active .orbit-comments-margin-chip',
   tool: '.workspace-leaf.mod-active .orbit-comments-margin-changes',
-  dialog: { fn: `$ => $.modal() || $.viewEl('orbit-changes')`, describe: 'the changes view' },
-  list: { fn: `$ => { const root = $.modal() || $.viewEl('orbit-changes'); return root && $.all('*', root).find(el => /林知远/.test(el.textContent) && el.children.length && el.getBoundingClientRect().height < 80 && el.getBoundingClientRect().width < 420); }`, describe: 'a change by 林知远 in the history' },
-  diff: { fn: `$ => { const root = $.modal() || $.viewEl('orbit-changes'); return root && $.all('[class*="diff"], [class*="hunk"]', root).sort((a, b) => b.getBoundingClientRect().height - a.getBoundingClientRect().height)[0]; }`, describe: 'the diff' },
-  highlight: byText('.modal-container button, .workspace-leaf button', '在笔记中高亮'),
+  history: { fn: `$ => $.q('${VIEW} .orbit-changes-nodes')`, describe: 'the history: the graph and its changes' },
+  diff: { fn: `$ => { const parts = $.all('${VIEW} .orbit-changes-fold-run, ${VIEW} .orbit-changes-block'); return parts.length ? $.rect(parts[0], parts.at(-1)) : null; }`,
+    describe: 'the diff, from the folded unchanged lines to the last changed block' },
+  highlight: { fn: `$ => $.q('${VIEW} [data-action="highlight"]') || $.text('${VIEW} button', '在笔记中高亮')`, describe: 'the 在笔记中高亮 button' },
 };
 
 export default [
@@ -20,8 +21,8 @@ export default [
       { target: S.tool, text: '正文右侧的这个按钮是“查看其他成员的修改”；有圆点时说明别人改过这一页，点它看改动。' },
       { target: S.bubble, text: '旁边的数字是这一页的讨论数，点它展开页边的讨论。' },
     ],
-    // The note's title and first lines with the margin's buttons beside them.
-    clip: { target: $ => $.rect($.q('.workspace-leaf.mod-active .inline-title'), $.q('.workspace-leaf.mod-active .orbit-comments-margin-chip'), $.q('.workspace-leaf.mod-active .orbit-comments-margin-changes')), extend: { top: 16, left: 16, right: 16, bottom: 90 } },
+    // The note's title and its first property with the margin's buttons beside them (the second property is left out).
+    clip: { target: $ => $.rect($.q('.workspace-leaf.mod-active .inline-title'), $.q('.workspace-leaf.mod-active .orbit-comments-margin-chip'), $.q('.workspace-leaf.mod-active .orbit-comments-margin-changes')), extend: { top: 16, left: 16, right: 16, bottom: 72 } },
   },
   {
     id: 'changes-view', title: '一页的修改记录', device: 'bob1',
@@ -29,13 +30,18 @@ export default [
       await layout(host, { left: false, right: false });
       await openNote(host, seed.pages.requirements);
       await click(host, S.tool);
-      await waitFor(host, S.highlight, { label: 'the changes view' });
+      await waitFor(host, S.diff, { label: 'the changes tab' });
     },
     steps: [
-      { target: S.list, text: '左边按时间列出谁改了这一页，点一条看那次的改动。' },
-      { target: S.diff, text: '右边是改动：新增的行标绿，删掉的行标红。' },
+      { target: S.history, text: '左边是这一页的修改历史，画成 Git 图的样子：每个点是一次修改，颜色代表修改的人。点一个点看那次的改动，按住 Shift 再点另一个，看这一段合起来的改动。' },
+      { target: S.diff, text: '右边是改动：新增的标绿，删掉的标红，改动的词单独标出；没改的段落折叠起来，点一下展开。' },
       { target: S.highlight, text: '点“在笔记中高亮”，回到笔记里看改了哪几段。' },
     ],
-    clip: S.dialog,
+    // The tab from its title down to a little below the diff (the empty rest of the tab and the status bar left out); no
+    // padding, so no strip of the tab bar above the view.
+    clip: { target: $ => { const view = $.viewEl('orbit-changes'), r = view.getBoundingClientRect();
+      const bottom = Math.max(...$.all('.orbit-changes-nodes, .orbit-changes-block', view).map(el => el.getBoundingClientRect().bottom));
+      return { x: r.x, y: r.y, width: r.width, height: Math.min(r.height, bottom - r.y + 24) }; } },
+    pad: 0,
   },
 ];

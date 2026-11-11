@@ -175,8 +175,12 @@ export async function seedTeam({ env, hosts, say, cal }) {
   await until(() => bob.eval(url => Boolean(window.app.plugins.plugins['orbit-projects'].api.lookup(url)) || null, `https://github.com/${TEAM.repo}/pull/15`), { label: 'pull request 15 in the cache' });
   await bob.eval(() => { for (const leaf of window.app.workspace.getLeavesOfType('orbit-projects')) leaf.detach(); return true; });
 
-  // 8. bob's whiteboard: the release and its subtasks in a row, the other tasks below.
-  const grid = [['release', 80, 60], ['screens', 380, 20], ['notes', 380, 150], ['regression', 380, 280], ['design', 80, 300], ['expired', 80, 430], ['known', 680, 150], ['revoke', 680, 300]];
+  // 8. bob's whiteboard, every task placed (a task without a place lands on the others; cards are 240 × 96): the release,
+  // the task without an owner right of it with nothing between them (the guide drags a relation from one to the
+  // other), the release's subtasks above and below that task, and every other task in two columns further right.
+  const grid = [['release', 40, 150], ['screens', 360, 0], ['known', 360, 150], ['notes', 360, 330], ['regression', 360, 480],
+    ['revoke', 680, 0], ['design', 680, 150], ['expired', 680, 330], ['push', 680, 480],
+    ['darkmode', 1000, 0], ['article', 1000, 150], ['partners', 1000, 330], ['ipad', 1000, 480]];
   await request(bob, { operation: 'board.layout.set', nodes: grid.map(([key, x, y]) => ({ id: ids[key], x, y, at: new Date().toISOString() })) });
 
   // 9. bob looks at team activity now; what follows is new for him: a mention and two of the maintainer's edits.

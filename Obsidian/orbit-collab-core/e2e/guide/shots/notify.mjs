@@ -38,6 +38,7 @@ export default [
       { target: S.options, text: '投票直接点选项按钮，一下就投了。' },
       { target: S.review, text: 'Agent 写的页面等你审阅时，读完点“通过”或“需修改”。' },
     ],
-    clip: { target: S.inbox, extend: { bottom: -34 } },
+    // The sidebar's view from its left edge (the 6 pixels of padding would show a sliver of the note beside it).
+    clip: { target: S.inbox, extend: { left: -5, bottom: -34 } },
   },
 ];

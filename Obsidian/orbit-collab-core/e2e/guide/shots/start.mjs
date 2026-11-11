@@ -6,7 +6,7 @@ import { command, waitFor, byText, type, layout } from '../ui.mjs';
 const S = {
   guide: '.modal.orbit-guide',
   guideButton: label => byText('.modal.orbit-guide .orbit-guide-step button', label),
-  guideDone: '.modal.orbit-guide .orbit-ui-modal-footer button.mod-primary',
+  guideDone: byText('.modal.orbit-guide .orbit-ui-modal-footer button', '关闭指南'),
   card: '.modal.orbit-identity-dialog:has(#orbit-identity-alias)',
   cardHero: '.modal.orbit-identity-dialog .orbit-identity-hero',
   alias: '#orbit-identity-alias',
@@ -27,9 +27,9 @@ export default [
       { target: S.guideButton('打开同步状态'), text: '点“打开同步状态”，确认同步正常。' },
       { target: S.guideButton('发送测试通知'), text: '点“发送测试通知”，看系统通知能不能弹出来。' },
       { target: S.guideButton('新建任务'), text: '点“新建任务”，建你的第一个任务。' },
-      { target: S.guideDone, text: '看完点“已完成”。以后可以用命令“打开新手指南”再打开它。' },
+      { target: S.guideDone, text: '看完点“关闭指南”。以后可以用命令“打开新手指南”再打开它。' },
     ],
-    clip: S.guide,
+    clip: S.guide, alone: true,
   },
   {
     id: 'display-name', title: '设置显示名', device: 'bob1',
@@ -45,7 +45,7 @@ export default [
       { target: S.alias, text: '在“别名”里写上队友认得出的名字，比如“小满”。' },
       { target: S.cardSave, text: '点“保存”。你的成员文件夹会跟着改名，原来的链接不会断。' },
     ],
-    clip: S.card,
+    clip: S.card, alone: true,
   },
   {
     id: 'status-bar', title: '状态栏', device: 'bob1',

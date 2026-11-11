@@ -37,10 +37,13 @@ export default [
     async prepare({ host }) { await arrange(host); await waitFor(host, S.agentMark, { label: 'the folded Agent pane' }); },
     steps: [
       { target: S.row('upper'), text: '上栏放公司、团队、知识与指南。点左边的图标只看那个文件夹，再点一下看这一栏的全部。', badge: 'right' },
-      { target: S.row('middle'), text: '中栏放产品与研发、市场与增长等职能文件夹，用法和上栏一样。', badge: 'right' },
+      { target: S.row('middle'), text: '中栏放产品与研发、市场与增长、商务与销售、品牌与设计和其他职能，用法和上栏一样。', badge: 'right' },
       { target: S.row('agent'), text: '下栏是 Agent 和插件维护的文件，默认收起；点这一行的机器人图标展开。', badge: 'right' },
     ],
     clip: S.sidebar,
+    // The strip of the main area beside the sidebar holds the badges; its tab's header and the sidebar's own tab bar
+    // above the panes would show there cut in half.
+    blank: ['.workspace-split.mod-root', '.workspace-split.mod-left-split .workspace-tab-header-container'],
   },
   {
     id: 'pane-switches', title: '新建和三个开关', device: 'bob1',
@@ -52,6 +55,7 @@ export default [
       { target: S.middleAction(LOGS), text: '“日志”显示迭代记录这类日志。' },
       { target: S.middleAction(AGENT_DOCS), text: '“Agent 文档”显示 Agent 写的调研和审计。开关只改变显示，页面不会移动。' },
     ],
-    clip: { target: S.middle, extend: { top: 34, right: 0, bottom: 0, left: 0 } },
+    // The pane between its edges: no strip of the ribbon, the main area or the next pane's row.
+    clip: { target: S.middle, extend: { top: 34, right: -5, bottom: -5, left: -5 } },
   },
 ];

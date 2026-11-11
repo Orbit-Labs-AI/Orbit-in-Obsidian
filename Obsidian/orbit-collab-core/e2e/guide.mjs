@@ -78,7 +78,7 @@ try {
   if (!Array.isArray(manifest.shots)) manifest = { schema: 1, shots: [] };
 } catch { manifest = { schema: 1, shots: [] }; }
 
-async function runShots(shots, seed) {
+async function runShots(shots, seed, defined = all) {
   for (const shot of shots) {
     const host = hosts[shot.device || 'bob1'], file = path.join(out, `${shot.id}.png`), started = Date.now();
     // One context per shot: prepare may leave what its cleanup needs on it.
@@ -102,9 +102,11 @@ async function runShots(shots, seed) {
       try { await shot.cleanup?.(ctx); } catch (error) { say(`  cleanup of ${shot.id}: ${error.message}`); }
     }
   }
-  // Shots in the order of the definitions, so the manifest reads like the page.
-  const order = all.map(shot => shot.id);
-  manifest.shots.sort((a, b) => (order.indexOf(a.id) + 1 || 999) - (order.indexOf(b.id) + 1 || 999));
+  // Shots in the order of the definitions, so the manifest reads like the page. An entry whose shot no longer exists
+  // (renamed or removed) is dropped; its picture stays in the folder for the person who renamed it.
+  const order = defined.map(shot => shot.id), gone = manifest.shots.filter(item => !order.includes(item.id)).map(item => item.id);
+  if (gone.length) say(`Dropped from guide.json (no such shot): ${gone.join(', ')}`);
+  manifest.shots = manifest.shots.filter(item => order.includes(item.id)).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   manifest.generated = new Date().toISOString();
   // The suite build the pictures show, as Identity reports it (for example 0.0.9+2026.11.11-dev.6).
   manifest.build = suiteBuild;
@@ -136,7 +138,7 @@ async function serve(seed) {
           answer = { ok: true, value: await probe({ hosts, env, seed, out, sleep, install }) };
         } else if (request.shots) {
           const fresh = await loadShots(stamp), before = failed.length;
-          await runShots(fresh.filter(shot => request.shots.includes(shot.id)), seed);
+          await runShots(fresh.filter(shot => request.shots.includes(shot.id)), seed, fresh);
           answer = { ok: failed.length === before, failed: failed.slice(before) };
         }
       } catch (error) { answer = { ok: false, error: String(error?.stack || error) }; }

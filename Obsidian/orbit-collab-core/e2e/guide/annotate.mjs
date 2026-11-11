@@ -3,7 +3,7 @@
 // PNG. A target that cannot be found stops the shot with a message naming the shot and the step, so a changed surface
 // never yields a picture with a marker in the wrong place.
 import { writeFile } from 'node:fs/promises';
-import { install, rectOf, describe, spec } from './ui.mjs';
+import { install, rectOf, describe, spec, hover } from './ui.mjs';
 import { sleep } from '../lib.mjs';
 
 // Width and height of a PNG from its IHDR chunk.
@@ -37,15 +37,22 @@ async function region(host, shot, steps) {
 }
 
 // A shot's `hide` lists selectors of things that are not what the picture teaches (Obsidian's floating status bar over
-// the end of a short note, a passing notice); they are taken out only while the picture is taken.
-const hideStyle = selectors => `(() => { const style = document.createElement('style'); style.className = 'orbit-guide-hide';
-  style.textContent = ${JSON.stringify(`${(selectors || []).join(', ')} { display: none !important; }`)}; document.head.appendChild(style); return true; })()`;
+// the end of a short note, a passing notice); they are taken out only while the picture is taken. `blank` lists
+// selectors of things that would show at the picture's edge without belonging to it (the ribbon beside a view, the
+// empty tab beside the sidebar); they turn transparent while the picture is taken, so nothing moves. `alone: true`
+// shows a dialog by itself: the rest of the window turns transparent, so the margin around the dialog shows its plain
+// backdrop instead of half-cut text from the note behind it.
+const ALONE = 'body > :not(.modal-container):not(.orbit-guide-overlay) { opacity: 0 !important; }';
+const addStyle = css => `(() => { const style = document.createElement('style'); style.className = 'orbit-guide-hide';
+  style.textContent = ${JSON.stringify(css)}; document.head.appendChild(style); return true; })()`;
 
 export async function capture(host, shot, file) {
   await install(host);
-  if (shot.hide?.length) await host.raw(hideStyle(shot.hide));
+  const css = [shot.hide?.length ? `${shot.hide.join(', ')} { display: none !important; }` : '',
+    shot.blank?.length ? `${shot.blank.join(', ')} { opacity: 0 !important; }` : '', shot.alone ? ALONE : ''].filter(Boolean).join('\n');
+  if (css) await host.raw(addStyle(css));
   try { return await take(host, shot, file); }
-  finally { if (shot.hide?.length) await host.raw(`(() => { for (const el of document.querySelectorAll('style.orbit-guide-hide')) el.remove(); return true; })()`).catch(() => {}); }
+  finally { if (css) await host.raw(`(() => { for (const el of document.querySelectorAll('style.orbit-guide-hide')) el.remove(); return true; })()`).catch(() => {}); }
 }
 
 // Every step's target where it is now: [{ rect, badge }]. Throws, naming the shot and the step, when one is missing.
@@ -63,14 +70,25 @@ const frames = host => host.raw('new Promise(resolve => requestAnimationFrame(()
 
 // Measures until the targets hold still (a view that is still rendering moves them), draws the markers, takes the
 // picture, and checks that nothing moved meanwhile; a picture whose markers no longer sit on their targets is retaken.
+// A shot's `pointer` is a target the pointer rests on while the picture is taken (a row whose actions show only on
+// hover): the pointer is put there before each attempt, since a redraw or a real pointer passing over the window ends
+// the hover, and a target missing then only fails the shot after the last attempt.
 async function take(host, shot, file) {
+  let failure = null;
   for (let attempt = 0; attempt < 3; attempt++) {
-    let resolved = await measure(host, shot, true);
-    for (let i = 0; i < 10; i++) {
-      await sleep(200);
-      const now = await measure(host, shot, false);
-      if (same(resolved, now)) break;
-      resolved = now;
+    if (shot.pointer) { await hover(host, shot.pointer); await sleep(300); }
+    let resolved;
+    try {
+      resolved = await measure(host, shot, true);
+      for (let i = 0; i < 10; i++) {
+        await sleep(200);
+        const now = await measure(host, shot, false);
+        if (same(resolved, now)) break;
+        resolved = now;
+      }
+    } catch (error) {
+      if (!shot.pointer) throw error;
+      failure = error; continue;
     }
     const clip = await region(host, shot, resolved);
     const drawn = await host.raw(`window.__guide.draw(${JSON.stringify(resolved)}, ${JSON.stringify(clip)}, ${JSON.stringify({ pad: shot.pad ?? 6 })})`);
@@ -83,10 +101,13 @@ async function take(host, shot, file) {
     } finally {
       await host.raw('window.__guide.clear()').catch(() => {});
     }
-    if (!same(resolved, await measure(host, shot, false))) continue;
+    // A target that moved or went away while the picture was taken: the markers may be off, so take it again.
+    let after = null;
+    try { after = await measure(host, shot, false); } catch (error) { failure = error; }
+    if (!after || !same(resolved, after)) continue;
     await writeFile(file, buffer);
     return { ...pngSize(buffer), bytes: buffer.length, dpr: drawn.dpr, clip: drawn.clip, badges: drawn.placed };
   }
-  throw new Error(`shot ${shot.id}: its targets kept moving while the picture was taken`);
+  throw failure || new Error(`shot ${shot.id}: its targets kept moving while the picture was taken`);
 }
 export { spec };

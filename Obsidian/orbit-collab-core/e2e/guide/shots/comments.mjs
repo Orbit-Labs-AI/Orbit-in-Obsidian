@@ -23,9 +23,11 @@ export default [
     },
     steps: [
       { target: S.selected, text: '在笔记里选中要讨论的文字。' },
-      { target: S.pill, text: '点旁边出现的“评论”，在页边写下你的意见。也可以按 Cmd/Ctrl + Shift + M。' },
+      // Above the pill's right end, past the end of the line above: below it, the badge would sit beside badge 1.
+      { target: S.pill, text: '点旁边出现的“评论”，在页边写下你的意见。也可以按 Cmd/Ctrl + Shift + M。', badge: 'top-right' },
     ],
-    clip: { target: $ => $.rect($.q('button.orbit-comment-selection:not(.is-extra)'), $.passage('同一个日程最多同时有 3 个有效链接。', $.q('.workspace-leaf.mod-active .cm-content'))), extend: { top: 70, left: 30, right: 80, bottom: 50 } },
+    // The section's heading above and its three lines in full; the next heading below is left out.
+    clip: { target: $ => $.rect($.q('button.orbit-comment-selection:not(.is-extra)'), $.passage('同一个日程最多同时有 3 个有效链接。', $.q('.workspace-leaf.mod-active .cm-content'))), extend: { top: 80, left: 30, right: 150, bottom: 34 } },
   },
   {
     id: 'comment-thread', title: '页边的讨论和回复', device: 'bob1',
@@ -40,6 +42,7 @@ export default [
       { target: S.thread, text: '讨论显示在正文右侧的页边，回复按时间排在下面。' },
       { target: S.reply, text: '点“回复”写下你的回复，按 Cmd/Ctrl + Enter 发出。' },
     ],
-    clip: { target: $ => $.rect($.q('.workspace-leaf.mod-active .orbit-comment-underline'), $.q('.workspace-leaf.mod-active .orbit-comments-note.is-active')), extend: 16 },
+    // Wide enough on the left for the headings, which start left of the list's text.
+    clip: { target: $ => $.rect($.q('.workspace-leaf.mod-active .orbit-comment-underline'), $.q('.workspace-leaf.mod-active .orbit-comments-note.is-active')), extend: { top: 16, left: 34, right: 16, bottom: 16 } },
   },
 ];

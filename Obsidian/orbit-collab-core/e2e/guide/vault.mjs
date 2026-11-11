@@ -68,6 +68,8 @@ function history(now = new Date(), { theme = 'light' } = {}) {
     '- 同一个日程最多同时有 3 个有效链接。', ''];
   const reqDesign = ['## 交互', '', '- 共享按钮放在日程详情页右上角，和“编辑”并排。', '- 邀请弹窗先展示链接，再给出有效期选项，少一步操作。',
     '- 交互稿见 [[交互稿说明 - 日程共享]]。', ''];
+  // The latest version rewords one line of 交互 besides adding 待确认, so its diff has a removed line and changed words.
+  const reqDesignNow = reqDesign.map(line => (line.startsWith('- 邀请弹窗') ? '- 邀请弹窗先展示链接和二维码，再给出有效期选项。' : line));
   const reqOpen = ['## 待确认', '', '- 收回链接后，对方已经保存到本地的日程要不要一起删除？', '- 只读用户能不能看到日程的备注？', ''];
   const meeting = (date, lines) => fm(human(date, date, ['maint']), lines.join('\n'));
   const setup = {
@@ -123,7 +125,7 @@ function history(now = new Date(), { theme = 'light' } = {}) {
       '## 收回链接', '', '`DELETE /v1/invites/{token}`，收回后再打开链接返回 410。', ''].join('\n')) } },
     { at: at(now, -6, 16, 10), by: 'bob', files: { [`${P}/需求说明 - 日程共享.md`]: req(d(-6), ['maint', 'bob'], [...reqBackground, ...reqLinks, ...reqDesign]) } },
     { at: at(now, -5, 11, 30), by: 'maint', files: { [`${P}/发布检查清单 1.4.md`]: fm(human(d(-5), d(-5), ['maint']), [`提审日期：${c.release}（周五），审核通过后分批上线。`, '',
-      '日程共享的代码在这个拉取请求里：', '', `[${TEAM.repo}#15](https://github.com/${TEAM.repo}/pull/15 "card")`, '', '## 提审前', '',
+      '日程共享的代码在这个拉取请求里：', '', `[${TEAM.repo}#15|480](https://github.com/${TEAM.repo}/pull/15 "card")`, '', '## 提审前', '',
       '1. 版本号改为 1.4.0，构建号加一', '2. 隐私说明补上“日程共享”的数据用途', '3. 应用商店截图换成新配色', '4. 更新说明（中英文）', '5. 回归测试：日程创建、提醒、小组件、共享', '',
       '## 上线后', '', '1. 第一天每两小时看一次崩溃报告', '2. 应用商店评论里和共享有关的问题，记到用户反馈汇总', '3. 下周一周会复盘', ''].join('\n')) } },
     { at: at(now, -4, 19, 2), by: 'maint', files: { [`${P}/迭代记录/${c.sprint} Sprint 21 回顾.md`]: fm(agentPage(c.sprint, 'orbit/log', 'bob'), ['> [!danger] Agent 撰写 · 待 bob 审阅', '',
@@ -131,7 +133,7 @@ function history(now = new Date(), { theme = 'light' } = {}) {
       '- 推送文案：中英文各差两条。', '', '## 下个迭代', '', '- 提交 1.4 审核，跟进审核意见。', ''].join('\n')) } },
     { at: at(now, -3, 15, 15), by: 'bob', files: { '市场与增长/应用商店文案.md': fm(human(d(-25), d(-3), ['maint', 'bob']), ['## 标题', '', '轻舟日程 - 和家人一起安排每一天', '', '## 简介', '',
       '日程、提醒和小组件，一个应用就够了。', '', '## 1.4 更新说明', '', '- 新增日程共享：发一个链接，家人就能看到你的安排。', '- 小组件刷新更及时。', '- 修复了一些问题。', ''].join('\n')) } },
-    { at: at(now, -2, 10, 20), by: 'maint', files: { [`${P}/需求说明 - 日程共享.md`]: req(d(-2), ['maint', 'bob'], [...reqBackground, ...reqLinks, ...reqDesign, ...reqOpen]) } },
+    { at: at(now, -2, 10, 20), by: 'maint', files: { [`${P}/需求说明 - 日程共享.md`]: req(d(-2), ['maint', 'bob'], [...reqBackground, ...reqLinks, ...reqDesignNow, ...reqOpen]) } },
     { at: at(now, Math.min(c.monday, -1), 18, 5), by: 'maint', files: {
       [`公司/会议记录/${c.meeting} 周会.md`]: meeting(c.meeting, ['> 参会：林知远、周小满', '', '## 上周进展', '', '- 日程共享的邀请流程已经联调通过，剩下过期链接的处理。',
         '- 1.4 测试版的崩溃率降到 0.3%，主要问题在小组件刷新。', '', '## 本周重点', '', `1. 1.4 版本周五提交审核，检查清单见 [[发布检查清单 1.4]]。`, '2. 日程共享交互稿定稿，周三前出第二版。',

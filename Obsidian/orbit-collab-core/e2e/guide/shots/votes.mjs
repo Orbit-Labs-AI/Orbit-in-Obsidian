@@ -37,7 +37,8 @@ export default [
       { target: S.typed, text: '在新的一行开头输入 /投票。' },
       { target: S.suggestion, text: '选“发起投票”，就在这一行填问题和选项。' },
     ],
-    clip: { target: $ => $.rect($.q('.suggestion-container'), $.passage('/投票', $.q('.workspace-leaf.mod-active .cm-content'))), extend: { top: 34, left: 60, right: 40, bottom: 10 } },
+    // The list's last line above in full; the line before it is left out.
+    clip: { target: $ => $.rect($.q('.suggestion-container'), $.passage('/投票', $.q('.workspace-leaf.mod-active .cm-content'))), extend: { top: 25, left: 60, right: 50, bottom: 10 } },
   },
   {
     id: 'vote-quick', title: '填写投票', device: 'bob1',
@@ -55,7 +56,9 @@ export default [
       { target: S.deadline, text: '需要的话选一个截止日期；不选就没有截止时间，由发起人结束投票。' },
       { target: S.start, text: '点“开始投票”（或按 Cmd/Ctrl + Enter），投票卡片就插在这一行。' },
     ],
+    // The panel alone (it hangs from the page's body): the window behind it is blanked, so its margin shows no cut text.
     clip: S.quick,
+    blank: ['body > .app-container', 'body > .titlebar'],
   },
   {
     id: 'vote-card', title: '在投票卡片上投票', device: 'bob1',

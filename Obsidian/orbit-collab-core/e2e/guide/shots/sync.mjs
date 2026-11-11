@@ -21,6 +21,6 @@ export default [
       { target: S.pause, text: '需要暂时不共享时点“暂停 1 小时”；暂停期间你的修改不会发给别人。' },
       { target: S.now, text: '点“立即同步”马上同步一次，平时不用点。' },
     ],
-    clip: S.panel,
+    clip: S.panel, alone: true,
   },
 ];

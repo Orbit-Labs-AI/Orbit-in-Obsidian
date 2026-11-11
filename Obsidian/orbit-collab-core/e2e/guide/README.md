@@ -35,12 +35,15 @@ there.
 - `vault.mjs`: an invented team (轻舟, a shared calendar app) in TeamHub's folder shape: a requirements note, weekly
   meeting notes, a release checklist with a GitHub link card, a sprint log and an agent research page that wait for
   bob's review, and pages in every function folder. Its Git history is three weeks of saves by both members, dated
-  from the day of the run, so dates in the pictures are always current. It also sets Obsidian's theme, the core
-  plugins and Identity's member root (`团队/`), so no first start writes a team file.
+  from the day of the run, so dates in the pictures are always current. The requirements note's latest save rewords a
+  line besides adding a section, so its diff shows added, removed and changed words; the checklist's card has its own
+  width (`|480`), so the card menu's 恢复默认宽度 is enabled. It also sets Obsidian's theme, the core plugins and
+  Identity's member root (`团队/`), so no first start writes a team file.
 - `seed.mjs`: what members do with the plugins, through their own APIs on the device of the member who does it:
   display names, folder owners, thirteen tasks with priorities, due dates and a parent with subtasks, a vote with three
   options in the meeting note, the two review requests, a comment thread with two replies, the project binding and
-  bob's connection to the stand-in, whiteboard positions, and then, after bob's last visit, a mention and two edits by
+  bob's connection to the stand-in, a place on bob's whiteboard for every task (none overlaps another), and then, after
+  bob's last visit, a mention and two edits by
   the maintainer. It returns the IDs and paths that shots use (`seed.tasks`, `seed.pages`, `seed.thread`, …).
 - Obsidian runs in Chinese (`ui.mjs` `useLanguage`), as members' devices do; the Orbit plugins follow Identity's
   language setting, Chinese by default.
@@ -56,14 +59,17 @@ Each area file in `shots/` exports a list of shots, in page order (`shots/index.
   cleanup: async ctx => { /* optional: put back what prepare changed */ },
   steps: [ { target: S.title, text: '写任务标题，下面可以写说明。' }, … ],   // two to five
   clip: S.dialog,                                                          // the region of the picture
+  alone: true,                                                             // optional: a dialog by itself
   hide: ['.status-bar'],                                                   // optional: taken out while capturing
+  blank: ['.workspace-ribbon.mod-primary'],                                // optional: transparent while capturing
+  pointer: S.row,                                                          // optional: where the pointer rests
 }
 ```
 
 The areas are the page's topics, in its order: `start` (first-run guide, display name, status bar), `panes`,
-`mentions`, `comments`, `votes`, `tasks` (Board, task dialogs, the task to-do, whiteboard), `notify`, `activity`,
-`changes`, `sync`, `access` (folder owners), `projects` and `cards`. A build that changes one feature regenerates the
-shots of its area.
+`mentions`, `comments`, `votes`, `tasks` (Board, task dialogs, the task to-do, whiteboard), `notify`, `activity`
+(team activity), `changes` (the margin's button and the changes tab), `sync`, `access` (folder owners and the owners
+bar), `projects` and `cards`. A build that changes one feature regenerates the shots of its area.
 
 - `ctx` holds `host` (the device), `hosts`, `env`, `seed` and `cal` (the run's dates). `ui.mjs` drives the window
   with real input: `click`, `rightClick`, `hover`, `drag`, `press`, `type`, `command`, `openNote`, `editorAfter`,
@@ -79,10 +85,22 @@ shots of its area.
   Use a class name only where nothing else names the element, and say so in the comment above `S`.
 - `clip` is a target, `'window'`, a fixed `{ x, y, width, height }`, or `{ target, extend }`; `extend` adds pixels on
   each side (a number or `{ top, right, bottom, left }`, negative to trim). `{ extend }` alone grows the steps' own
-  union. The picture also grows to hold every ring and badge.
+  union. `pad` (default 6) adds a margin around the region; the picture also grows to hold every ring and badge. Trim
+  what the margin would take from a neighbour: a view in the sidebar uses `extend: { left: -5 }`, and a view whose
+  region starts at its own top edge uses `pad: 0`, so no strip of the note beside it or of the tab bar above it shows.
+  In a note, choose `extend` so that the lines at the picture's edges are whole or left out, never cut.
+- `alone: true` is for a shot whose region is a dialog: the rest of the window turns transparent while the picture is
+  taken (nothing moves), so the margin around the dialog is its plain backdrop instead of half-cut text from the note
+  behind it. `blank` does the same for chosen selectors, such as the ribbon at the left edge of a view's picture or the
+  empty tab beside the sidebar's.
 - `hide` lists selectors of things that are not what the picture teaches and would lie over it, such as Obsidian's
   floating status bar over the end of a short note or a passing notice; they are taken out (`display: none`) only
   while the picture is taken. Tooltips and notices are always hidden then.
+- A control that shows only while the pointer is over its row or card (the actions of a team activity row, a card's
+  resize handle): `hover` the row in `prepare`, name the row as the shot's `pointer`, and let the step's target
+  resolve only once the control is fully shown (`activity.mjs` checks the faded-in opacity). The pointer is put back
+  before each attempt at the picture: a view that redraws, or the user's own pointer passing over the test window
+  (the instances' windows are on screen), ends a hover.
 - A step's `text` is the Chinese sentence of the page. Quote names exactly as the interface shows them: take them
   from `locales/*.js` or the plugin's string table, and look at the picture. `badge` may force a side (`left`,
   `right`, `top`, `bottom`, the four corners, or `inside-…`); without it the badge goes to the first corner or side
@@ -101,11 +119,17 @@ failed shot.
    - the badges are numbered in the order of the steps and each sits next to the control its step names, not on it,
      not on another badge and not on the text that the step is about;
    - the ring encloses that control and nothing else, and nothing that the picture needs is clipped at its edge;
-   - the content is the team's (no test data, no `127.0.0.1`, no English where members see Chinese), and no dialog,
-     menu or tooltip of another shot is left over;
+   - no strip of a neighbouring pane, the tab bar or the note behind a dialog shows at the picture's edge (`extend`,
+     `pad`, `alone`), and no focus ring that a member's click would not show;
+   - the content is the team's (no test data, no `127.0.0.1`, no English where members see Chinese), Obsidian's
+     Settings window is not in it, and no dialog, menu or tooltip of another shot is left over;
    - the step texts still match what the picture shows (names, order, what a click does);
    - the PNG stays small: crop to the feature (`clip`, `extend`), not the whole window.
 4. Check the badges in the other theme once in a while (`--theme dark` into another folder).
+
+To rename a shot, change its `id`, rename its image link in the guide page and its row in the attachment index
+(`Attachments/知识与指南/新手指南/附件索引.md`), and delete the old PNG from the output folder: the next run drops the
+old id's entry from `guide.json` and says so, but leaves the file.
 
 ## From the manifest to the page
 

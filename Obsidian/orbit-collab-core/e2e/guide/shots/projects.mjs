@@ -22,7 +22,15 @@ export default [
     id: 'project-open', title: '打开项目工作区', device: 'bob1',
     async prepare({ host }) {
       await layout(host, { left: true, right: false });
-      await host.eval(async () => { const plugin = window.app.plugins.plugins['orbit-split-explorer'], view = window.app.workspace.getLeavesOfType('split-explorer-middle')[0]?.view; if (plugin.targetFolder?.('middle')?.path !== '产品与研发') plugin.setScope(view, '产品与研发'); return true; });
+      // An empty tab in front, so no note that an earlier shot left open is highlighted in the panes.
+      await host.eval(async () => {
+        const ws = window.app.workspace;
+        if (!ws.getLeavesOfType('empty').some(leaf => leaf.getRoot() === ws.rootSplit)) await ws.getLeaf('tab').setViewState({ type: 'empty' });
+        ws.setActiveLeaf(ws.getLeavesOfType('empty').find(leaf => leaf.getRoot() === ws.rootSplit), { focus: false });
+        const plugin = window.app.plugins.plugins['orbit-split-explorer'], view = ws.getLeavesOfType('split-explorer-middle')[0]?.view;
+        if (plugin.targetFolder?.('middle')?.path !== '产品与研发') plugin.setScope(view, '产品与研发');
+        return true;
+      });
       const name = await rectOf(host, S.folder);
       await rightClick(host, S.folder, { offset: { x: name.width + 10, y: name.height / 2 } });
       await waitFor(host, S.openItem, { label: 'the folder menu' });
@@ -31,7 +39,9 @@ export default [
       { target: S.folder, text: '绑定了 GitHub 仓库的项目文件夹，右键它。' },
       { target: S.openItem, text: '选“打开项目工作区”，也可以用命令“打开项目”。' },
     ],
-    clip: { target: $ => $.rect($.row('产品与研发/轻舟日程', $.pane('middle')), $.menu()), extend: { top: 12, left: 12, right: 12, bottom: 12 } },
+    clip: { target: $ => $.rect($.row('产品与研发/轻舟日程', $.pane('middle')), $.menu()), extend: { top: 12, left: 12, right: 2, bottom: 12 } },
+    // The menu hangs from the page's body; the sidebar's tab bar above and the main area beside it are blanked.
+    blank: ['.workspace-split.mod-root', '.workspace-split.mod-left-split .workspace-tab-header-container'],
   },
   {
     id: 'project-view', title: '项目工作区', device: 'bob1',
@@ -45,8 +55,9 @@ export default [
       { target: S.review(15), text: '“请你审阅”表示有人请你审这个拉取请求。' },
       { target: S.row(15), text: '点一行打开详情，在 Obsidian 里评论、通过或要求修改；每次发出前会确认一次。' },
     ],
-    // The project switch, the tabs and filters above the steps, and the list.
+    // The project switch, the tabs and filters above the steps, and the list; the ribbon at its left edge is blanked.
     clip: { extend: { top: 118, left: 16, right: 16, bottom: 20 } },
+    blank: ['.workspace-ribbon.mod-primary'],
   },
   {
     id: 'project-connect', title: '连接 GitHub', device: 'bob1',
@@ -69,6 +80,6 @@ export default [
       { target: S.setting('使用 GitHub CLI'), text: '电脑上用 gh auth login 登录过 GitHub CLI 时，可以直接用它。' },
       { target: S.setting('使用 Git 凭据'), text: '也可以用同步这个库时 Git 已经保存的 github.com 凭据，不会弹出密码框。' },
     ],
-    clip: S.connect,
+    clip: S.connect, alone: true,
   },
 ];
