@@ -286,6 +286,8 @@ const STRINGS = {
     accessOnly: (who) => `${who} ${who.includes(',') ? 'are' : 'is'} in charge here; please contact ${who}`,
     accessNotice: (who) => `${who} ${who.includes(',') ? 'are' : 'is'} in charge here. The team's permissions only remind for now.`,
     ownersTip: (who, duty) => `Owners: ${who}${duty ? ` · ${duty}` : ''}`,
+    ownersFrom: (who, folder) => `${who} (inherited from ${folder})`,
+    ownersSeparator: '; ',
     accessMenu: 'Owners and permissions…',
     projectMenu: 'Open the project workspace',
     sortOrder: {
@@ -594,6 +596,8 @@ const STRINGS = {
     accessOnly: (who) => `这里由 ${who} 负责，请联系 ${who}`,
     accessNotice: (who) => `这里由 ${who} 负责（当前仅提示）。`,
     ownersTip: (who, duty) => `负责人：${who}${duty ? ` · ${duty}` : ''}`,
+    ownersFrom: (who, folder) => `${who}（继承自 ${folder}）`,
+    ownersSeparator: '；',
     accessMenu: '负责人与权限…',
     projectMenu: '打开项目工作区',
     sortOrder: {
@@ -2946,13 +2950,13 @@ class SplitExplorerPlugin extends Plugin {
       void this.refreshLogin().then(() => this.loadReviews());
       this.showMemberFolders();
       this.redrawSettings();
-      this.paintOwners();   // Identity may have just loaded its access rules
+      this.forgetOwners();   // Identity may have just loaded its access rules
     };
     for (const name of ['orbit-identity:preferences', 'orbit-language:changed', 'orbit-identity:loaded', 'orbit-identity:changed', 'orbit-sync:team-settings']) {
       this.registerEvent(workspace.on(name, suite));
     }
-    // Identity's folder owners and permissions changed: the folder rows' tooltips follow.
-    this.registerEvent(workspace.on('orbit-access:changed', () => this.paintOwners()));
+    // Identity's folder owners and permissions changed: the folder rows' tooltips follow when they show next.
+    this.registerEvent(workspace.on('orbit-access:changed', () => this.forgetOwners()));
     // Identity's review event names the page of a review step, whose front matter arrives here anyway; one without a page
     // says that every review may have changed (which pages Identity reviews), and every note is asked about again.
     this.registerEvent(workspace.on('orbit-reviews:changed', (path) => { if (!path) this.loadReviews({ all: true }); }));
@@ -3707,6 +3711,12 @@ class SplitExplorerPlugin extends Plugin {
     };
     this.registerDomEvent(container, 'click', choose, true);
     this.registerDomEvent(container, 'contextmenu', choose, true);
+    // A folder row's tooltip says who is in charge there: set as the pointer comes to the row, before the body's handler
+    // that shows tooltips sees the event.
+    this.registerDomEvent(container, 'pointerover', (event) => {
+      const row = event.target instanceof Element ? event.target.closest('.nav-folder-title[data-path]') : null;
+      if (row && view.navFileContainerEl?.contains(row)) this.paintOwner(row);
+    }, true);
     // Capturing runs before Obsidian's own handlers on the rows and the list: what is decided here wins, and a
     // dragover marked as handled (preventDefault) is skipped by Obsidian's drag manager.
     const over = (event) => {
@@ -4183,11 +4193,7 @@ class SplitExplorerPlugin extends Plugin {
       const items = original.call(this, scope && root ? scope : folder);
       const shown = items.filter((item) => !plugin.hidesExtension(item.file) && plugin.listed(this, item.file, section, scope));
       // Records and audits listed in place are quieter, so they are easy to tell apart from the folder's other items.
-      // A folder with an owners rule of its own says who is in charge in its tooltip.
-      for (const item of shown) {
-        plugin.markKind(item, section);
-        if (item.file instanceof TFolder) plugin.paintOwner(item);
-      }
+      for (const item of shown) plugin.markKind(item, section);
       if (section === AGENT && root) {
         plugin.containerOf(this)?.toggleClass('split-explorer-is-empty', shown.length === 0 && !this.tree?.filter);
       }
@@ -5342,28 +5348,51 @@ class SplitExplorerPlugin extends Plugin {
     return this.owners;
   }
 
-  // A folder row's tooltip names its owners and duty when the folder has a rule of its own: once per row and rules.
-  paintOwner(item) {
-    const el = item?.selfEl ?? item?.el?.querySelector?.(':scope > .tree-item-self');
-    const rules = this.ownerRules();
-    if (!el || (!rules && !el.dataset.ownersTip)) return;
-    const rule = rules?.get(item.file.path.toLowerCase());
-    const tip = rule ? T.ownersTip(this.handles(rule.owners), rule.duty) : '';
+  // Who is in charge of a folder, for its row's tooltip: the owners of Identity's effective rule there (the union along
+  // the folder's chain of rules, api.access.effective), grouped by the folder whose rule names them, the folder's own
+  // first and those of a folder above with 继承自 <folder>, each owner once; then the nearest duty. Worked out once per
+  // folder and change of the rules (forgetOwners).
+  ownerTip(folder) {
+    this.ownerTips = this.ownerTips ?? new Map();
+    const key = folder.path.toLowerCase();
+    if (this.ownerTips.has(key)) return this.ownerTips.get(key);
+    let tip = '';
+    try {
+      const rule = this.accessApi()?.effective?.(folder.path), rules = this.ownerRules();
+      if (rule && rules) {
+        const named = new Set(), groups = [];
+        for (const source of [...(rule.sources?.owners ?? [])].reverse()) {
+          const path = String(source).replace(/\/$/, '');
+          const logins = (rules.get(path.toLowerCase())?.owners ?? []).filter((login) => !named.has(login));
+          for (const login of logins) named.add(login);
+          if (logins.length) groups.push(path.toLowerCase() === key ? this.handles(logins) : T.ownersFrom(this.handles(logins), path));
+        }
+        const duty = typeof rule.duty === 'string' ? rule.duty.trim().slice(0, 200) : '';
+        if (groups.length || duty) tip = T.ownersTip(groups.join(T.ownersSeparator), duty);
+      }
+    } catch (error) {
+      this.report('warn', 'access.effective', undefined, { path: folder.path, error: errorInfo(error) });
+    }
+    this.ownerTips.set(key, tip);
+    return tip;
+  }
+
+  // A folder row's tooltip names who is in charge there (ownerTip). It is set when the pointer comes to the row, before
+  // Obsidian shows the row's tooltip a moment later; nothing is asked while the rows are drawn.
+  paintOwner(el) {
+    const folder = this.vaultItem(el.dataset.path);
+    const tip = folder instanceof TFolder ? this.ownerTip(folder) : '';
     if ((el.dataset.ownersTip ?? '') === tip) return;
     el.dataset.ownersTip = tip;
     if (tip) setTooltip?.(el, tip, { placement: 'right' });
-    else {
-      el.removeAttribute('aria-label');
-      setTooltip?.(el, '');
-    }
+    else el.removeAttribute('aria-label');
   }
 
-  // The access rules changed: every folder row of every list says the new owners.
-  paintOwners() {
+  // The access rules, the admins or the member changed (orbit-access:changed), or Identity loaded: the owners are worked
+  // out again when a row's tooltip is about to show.
+  forgetOwners() {
     this.owners = undefined;
-    for (const view of this.explorerViews()) {
-      for (const item of Object.values(view.fileItems ?? {})) if (item?.file instanceof TFolder) this.paintOwner(item);
-    }
+    this.ownerTips = null;
   }
 
   // Marks a listed row that is a record or an audit item (or a folder of them), and unmarks an ordinary one.

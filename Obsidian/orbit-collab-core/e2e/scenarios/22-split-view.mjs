@@ -1,7 +1,8 @@
 // Orbit Split View, rounds Feature 11 (0.1.0-dev.5) and Feature 12 (0.1.0-dev.6): new items land in the folder chosen last
 // in a pane, members never create at the vault root or in a protected path (through the panes and through Obsidian's New
 // folder command), the Agent pane starts folded without changing a stored pane size, the history is written in the
-// collaboration store, and the 待审阅 switch counts and lists exactly the pages that wait for the member's review, as
+// collaboration store, a folder row's tooltip names its owners also when they come from a folder above, and the 待审阅
+// switch counts and lists exactly the pages that wait for the member's review, as
 // Orbit Board's Reviews tab decides, following review steps, moves and sync within a second or two. Background hosts
 // show no menus or modal dialogs, so the scenario calls the functions that the row's buttons and the menus call
 // (createItem, createAbstractFile, saveSnapshot) and clicks rows and buttons with synthetic events on the real lists.
@@ -252,7 +253,35 @@ export default {
     ctx.check('no .split-explorer-history/ folder was written', !(await exists(ctx.device('maint'), '.split-explorer-history')));
     ctx.check('no list shows the history file', await maint.eval((types, path) => !types.some(type => window.app.workspace.getLeavesOfType(type)[0]?.view?.containerEl.querySelector(`[data-path="${CSS.escape(path)}"]`)), [UPPER, MIDDLE, AGENT], file));
 
-    // 6. 待审阅. maint commits pages for review into both Human panes; bob1 receives them by sync. The switch counts the
+    // 6. A folder row's tooltip names who is in charge there, also owners that a folder above names, as the pointer comes
+    //    to the row. maint sets a rule on 产品与研发/ and one on its subfolder 设计/, reads the tooltips, and removes both.
+    const tips = await maint.eval(async (type, parent, own, rows) => {
+      const access = window.app.plugins.plugins['orbit-identity']?.api?.access;
+      if (typeof access?.set !== 'function' || typeof access.effective !== 'function') return { missing: true };
+      const view = window.app.workspace.getLeavesOfType(type)[0].view;
+      const tip = path => {
+        const row = view.containerEl.querySelector(`.nav-folder-title[data-path="${CSS.escape(path)}"]`);
+        if (!row) return 'no row';
+        row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+        return row.getAttribute('aria-label');
+      };
+      await access.set(parent, { owners: ['maint'], editors: ['*'], duty: '示例职责' });
+      await access.set(own, { owners: ['bob'], editors: ['*'] });
+      await view.fileItems?.[rows[0]]?.setCollapsed?.(false);
+      await new Promise(r => setTimeout(r, 800));
+      const out = { inherited: tip(rows[0]), own: tip(rows[1]) };
+      await access.remove(parent); await access.remove(own);
+      await new Promise(r => setTimeout(r, 800));
+      out.after = tip(rows[0]);
+      return out;
+    }, MIDDLE, '产品与研发/', `${CHOSEN}/`, [PROJECT, CHOSEN]);
+    ctx.require(!tips.missing, 'Orbit Identity lacks api.access.set or api.access.effective');
+    ctx.check('a folder without a rule of its own names the owners of the folder above, 继承自 that folder, and the duty',
+      typeof tips.inherited === 'string' && tips.inherited.includes('@maint（继承自 产品与研发）') && tips.inherited.includes('示例职责'), tips);
+    ctx.check('a folder with its own rule names its owners first, then those it inherits', typeof tips.own === 'string' && /^负责人：@bob；@maint（继承自 产品与研发）/.test(tips.own), tips);
+    ctx.check('once the rules are gone the tooltip says nothing', tips.after === null, tips);
+
+    // 7. 待审阅. maint commits pages for review into both Human panes; bob1 receives them by sync. The switch counts the
     //    pages that wait for the member, as Orbit Board's Reviews tab decides, whatever kind of page they are and wherever
     //    they lie in the pane's folders.
     await commitOld(maint, ctx.device('maint'), REVIEW_FILES, 'docs: synthetic pages for the 待审阅 switch', 10 * 60000);
