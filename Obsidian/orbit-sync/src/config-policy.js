@@ -17,6 +17,10 @@ const SHARED_PLUGINS = `${SHARED_ROOT}/plugins`;
 const LAYOUT_FILE = `${SHARED_ROOT}/layout.json`;
 // Protected paths on members' devices (protection.js); old builds never read it.
 const PROTECTION_FILE = `${SHARED_ROOT}/protection.json`;
+// The folder owners and edit rules (orbit-collab-core/access.js, Identity writes it). From 0.1.0-dev.6 it is managed like
+// protection.json: only the version a maintainer committed counts, and a maintainer's device puts a member's commit of
+// it back, so a member's change never becomes the rules on any device (engine-access.js reads it on every commit).
+const ACCESS_FILE = `${SHARED_ROOT}/access.json`;
 // Whether two vault paths name the same file, with the first segment compared without regard to case.
 const samePath = (a, b) => typeof a === "string" && typeof b === "string" && a.length === b.length && inFolder(a, b);
 const DEFAULT_MAINTAINERS = Object.freeze(["yhyfhgs"]);
@@ -40,6 +44,7 @@ function classify(path, configDir = ".obsidian") {
   if (samePath(path, SYNC_FILE)) return { kind: "managed", file: "sync" };
   if (samePath(path, LAYOUT_FILE)) return { kind: "managed", file: "layout" };
   if (samePath(path, PROTECTION_FILE)) return { kind: "managed", file: "protection" };
+  if (samePath(path, ACCESS_FILE)) return { kind: "managed", file: "access" };
   if (path.length > SHARED_PLUGINS.length + 1 && inFolder(path, SHARED_PLUGINS)) {
     const name = path.slice(SHARED_PLUGINS.length + 1);
     return /^[^/]+\.json$/.test(name) && PLUGIN_ID.test(name.slice(0, -5)) ? { kind: "managed", file: "plugin", id: name.slice(0, -5) } : null;
@@ -343,7 +348,7 @@ function applyAppearance(team, overrides) {
 
 module.exports = {
   appearanceOverrides, normalizeAppearance, applyAppearance,
-  SCHEMA, SHARED_ROOT, SYNC_FILE, SHARED_PLUGINS, LAYOUT_FILE, PROTECTION_FILE, samePath, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
+  SCHEMA, SHARED_ROOT, SYNC_FILE, SHARED_PLUGINS, LAYOUT_FILE, PROTECTION_FILE, ACCESS_FILE, samePath, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
   gitignoreBlock, splitGitignore, withGitignoreBlock, GITIGNORE_BEGIN, GITIGNORE_END,
   classify, parseSync, policyOf, project, merge, threeWay, stable, same, formatJson, scrub, filterPaths,
   compareVersions, resolveStartup, clone,

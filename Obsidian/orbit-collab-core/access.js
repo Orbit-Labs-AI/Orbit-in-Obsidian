@@ -2,7 +2,8 @@
 // Folder owners and edit permissions (Orbit Collab 0.1.0): the rules of `<Tools>/obsidian/access.json`, which only the
 // maintainers change, and one answer to "may this member edit here". Pure functions, no Obsidian imports: Identity loads
 // the file and serves the answers as `api.access`; Orbit Split View asks them before it creates, moves, renames or
-// deletes. A collaboration guard in the interface, not access control: every member's device holds the whole vault.
+// deletes; from 0.1.0-dev.6 Orbit Sync asks them before it commits a member's change (orbit-sync/src/engine-access.js).
+// A collaboration guard, not access control: every member's device holds the whole vault.
 //
 //   { "schema": 1, "enforce": false,
 //     "rules": { "产品与研发/Orbit/": { "owners": ["yhyfhgs"], "editors": ["alphainfix"], "duty": "Orbit 产品文档" } } }
@@ -10,7 +11,7 @@
 // A rule key is a vault folder ending in "/" or one file, compared by whole segments with ASCII letters in either case.
 // `owners` are the people in charge (they may edit); `editors` who else may edit (["*"]: every member; [] owners only;
 // absent: the nearest ancestor rule's, and with none every member); `duty` what the owners are responsible for there.
-// `enforce: false` only shows who is in charge; `true` makes the interface refuse.
+// `enforce: false` only shows who is in charge; `true` makes the interface refuse and Orbit Sync hold a refused change.
 
 const SCHEMA = 1, MAX_RULES = 200, MAX_BYTES = 65536, MAX_DUTY = 200, MAX_PATH = 512;
 const ACTIONS = Object.freeze(["edit", "create", "rename", "move", "delete", "manage"]);
@@ -101,6 +102,14 @@ function effective(rules, path) {
   return { owners, editors, duty, sources: { owners: ownerSources, editors: editorSource, duty: dutySource } };
 }
 
+// Whether the rules keep some members from editing at `path`: the nearest rule that names editors does not let every
+// member in. Orbit Sync asks this while it does not know the device's account yet, and holds a change there until it
+// does (orbit-sync/src/engine-access.js); with no such rule every member may edit, as without rules.
+function restricts(rules, path) {
+  const { editors } = effective(rules, path);
+  return editors !== null && !editors.includes("*");
+}
+
 // protection.json's paths and allow entries (Orbit Sync's format): a folder entry ends in "/", `{login}` in an allow
 // entry is the actor. Letter case is ignored, as Orbit Sync does.
 function protectedFor(protection, actor, path) {
@@ -147,4 +156,4 @@ function renamedKey(key, from, to) {
   return null;
 }
 
-module.exports = { SCHEMA, ACTIONS, parseAccess, serializeAccess, effective, can, ruleKey, ruleOf, renamedKey, covers };
+module.exports = { SCHEMA, ACTIONS, parseAccess, serializeAccess, effective, can, restricts, ruleKey, ruleOf, renamedKey, covers };

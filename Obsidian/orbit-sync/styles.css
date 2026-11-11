@@ -46,6 +46,13 @@ body.orbit-sync-active .status-bar-item.plugin-obsidian-git { display: none !imp
 .orbit-sync-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .orbit-sync-list li { display: flex; flex-wrap: wrap; gap: 4px 10px; overflow-wrap: anywhere; font-size: var(--font-ui-small); }
 .orbit-sync-list-reason { color: var(--text-muted); }
+/* The changes the edit rules hold and the commits that crossed them: the kit's rows (Identity's stylesheet) under the
+   section's one-line explanation; a commit shows its short hash in the monospace font. */
+.orbit-sync-panel :is(.orbit-sync-held, .orbit-sync-crossed) { margin-top: 6px; }
+.orbit-sync-sha { font-family: var(--font-monospace); }
+.modal.orbit-ui-modal.orbit-sync-discard { --orbit-ui-modal-width: 480px; }
+.orbit-sync-discard .orbit-ui-modal-footer { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+.orbit-sync-discard .orbit-ui-spacer { flex: 1 1 auto; }
 .orbit-sync-panel-detail { margin-top: 20px; }
 .orbit-sync-panel-detail > summary { cursor: pointer; color: var(--text-muted); font-size: var(--font-ui-small); }
 .orbit-sync-error-text { margin: 8px 0 0; padding: 8px 10px; max-height: 12em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;

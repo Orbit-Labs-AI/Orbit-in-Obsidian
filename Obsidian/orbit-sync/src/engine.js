@@ -17,6 +17,7 @@ const { pathKey, PRIVATE_FALLBACK } = require("./private-sort");
 const { ProtectPart } = require("./engine-protect");
 const { PrivatePart } = require("./engine-private");
 const { LocalPart } = require("./engine-local");
+const { AccessPart } = require("./engine-access");
 const markerPath = () => (typeof layoutModule.markerPath === "function" ? layoutModule.markerPath() : layoutModule.MARKER);
 // The store root is collaboration/ in store layout 2 and becomes Collaboration/ in TeamHub (a case-only rename after every
 // device runs Orbit Collab 0.1.0); a device may keep either spelling on disk while Git has the other. Store rules compare
@@ -50,7 +51,7 @@ const IDLE_FETCH_MS = 60000, FULL_CHECK_MS = 120000, PAUSE_POLL_MS = 60000;
 // not coming back): [quiet for less than, factor]. Any activity brings it back to fetchMs at once.
 const QUIET_STEPS = [[2 * 60000, 1], [10 * 60000, 2], [30 * 60000, 3], [Infinity, 6]], MAX_ACTIVE_FETCH_MS = 60000, MAX_IDLE_FETCH_MS = 300000;
 // Phases slower than this are recorded on their own in the diagnostics; faster ones only count in the summary.
-const SLOW = { fetch: 5000, push: 5000, merge: 2000, commit: 2000, integrate: 3000, protect: 1000, private: 2000, cycle: 15000 };
+const SLOW = { fetch: 5000, push: 5000, merge: 2000, commit: 2000, integrate: 3000, protect: 1000, access: 1000, private: 2000, cycle: 15000 };
 const SUMMARY_MS = 30 * 60000;
 // Reasons that always run a full status; MANUAL ones also commit waiting store-state changes at once.
 const FORCED = new Set(["startup", "manual", "resume", "lock removed"]), MANUAL = new Set(["manual", "resume"]);
@@ -196,8 +197,10 @@ class SyncEngine {
     this.clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id), random: Math.random, ...clock };
     // conflictFolder may be a function: the folder of the store layout active when a record is written.
     this.settings = { fetchMs: 10000, conflictFolder: () => place("conflicts"), maxBytes: MAX_BYTES, derived: DERIVED, ...settings };
-    this.state = { state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], kept: null, heldDeletes: null, privateSort: null, paused: null, next: 0, branch: "", upstream: "", staleLock: false };
-    this.held = new Set();
+    // heldAccess: the changes the edit rules hold on this device (engine-access.js); crossed: on a maintainer's device,
+    // pulled commits that crossed the rules.
+    this.state = { state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], kept: null, heldDeletes: null, heldAccess: [], crossed: [], privateSort: null, paused: null, next: 0, branch: "", upstream: "", staleLock: false };
+    this.held = new Set(); this.accessHeld = new Map();
     // The private sort (sortPrivate): due at startup; `privateSeen` is the folder of the last run ("" while it is off).
     this.privateDue = true; this.privateSeen = ""; this.privateRetryAt = 0; this.privateFailures = 0; this.privateLogged = new Set();
     this.failures = 0; this.running = null; this.again = false; this.stopped = true; this.timer = null; this.touchTimer = null; this.firstTouch = 0;
@@ -218,7 +221,10 @@ class SyncEngine {
   }
   // Counts one Git process (the plugin's execFile wrapper calls it).
   countGit() { this.stats.git += 1; }
-  status() { return { ...this.state, skipped: [...this.state.skipped], setAside: [...this.state.setAside], running: Boolean(this.running) }; }
+  status() {
+    return { ...this.state, skipped: [...this.state.skipped], setAside: [...this.state.setAside], heldAccess: this.state.heldAccess.map(item => ({ ...item, owners: [...item.owners] })),
+      crossed: this.state.crossed.map(item => ({ ...item })), running: Boolean(this.running) };
+  }
   set(patch) {
     // A remote URL with a user or token in an error text never reaches the panel, sync.status or orbit-sync:changed.
     if (typeof patch.detail === "string" && patch.detail) patch = { ...patch, detail: scrubCredentials(patch.detail) };
@@ -560,6 +566,9 @@ class SyncEngine {
     return ERROR_RETRY;
   }
   // One diagnostics record per distinct failure (a device offline for an hour writes one line, not one per retry).
+  // A fetch or push that failed because the network is down (kind "offline": "SSL connection timeout", "Error in the
+  // HTTP2 framing layer", a host that does not resolve) is the normal state of a laptop on the move, not a failure that
+  // needs a person: it is kept at level info, with the same fields, so `level: "error"` lists only what needs someone.
   record(event, data, error = null) {
     if (!this.log) return;
     const key = `${event}:${data?.kind || data?.state || ""}:${data?.phase || ""}:${String(error?.message || data?.message || "").slice(0, 120)}`;
@@ -567,7 +576,10 @@ class SyncEngine {
     this.lastFailure = key;
     try {
       const roots = [[this.root, "<vault>"], [this.gitDir, "<git>"], [homeDir(), "~"]], scrub = value => scrubText(value, roots);
-      if (error) this.log.error?.(event, { name: String(error?.name || "Error"), message: scrub(error?.message || error), code: error?.code ?? undefined }, { ...data, args: scrub(data?.args || ""), stderr: scrub(error?.stderr || "").slice(0, 300) });
+      const fields = error ? { name: String(error?.name || "Error"), message: scrub(error?.message || error), code: error?.code ?? undefined } : null;
+      const details = error ? { ...data, args: scrub(data?.args || ""), stderr: scrub(error?.stderr || "").slice(0, 300) } : null;
+      if (error && data?.kind === "offline") this.log.info?.(event, { ...details, error: fields }, { keep: true });
+      else if (error) this.log.error?.(event, fields, details);
       else this.log.warn?.(event, { ...data, message: data?.message === undefined ? undefined : scrub(data.message) });
     } catch { /* Diagnostics only. */ }
   }
@@ -787,11 +799,14 @@ class SyncEngine {
     // Cleared before Git looks, so an event during the status marks the next cycle again.
     this.dirty = false; this.lastFull = this.clock.now();
     await this.readPrivateNames();
+    // A held file whose merge with a pull did not finish is merged first, before anything looks at it (engine-access.js).
+    await this.settlePending();
     const raw = await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
     const entries = parseStatus(raw);
     if (!entries.length) {
       if (this.state.skipped.length || this.state.heldDeletes) this.set({ skipped: [], heldDeletes: null });
       this.held = new Set(); this.heldDeletions = new Set(); this.deleteGrant = new Set(); this.deleteCheck = null; this.lazySince = 0;
+      this.settleAccess(new Map());
       return 0;
     }
     // Entries a merge or `git stash pop` left unmerged: Git refuses to commit and to fast-forward while they are there, so
@@ -890,6 +905,9 @@ class SyncEngine {
     if (unstage.length) await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], unstage);
     let stage = named(filtered?.stage).filter(path => !reverting.includes(path));
     stage = await this.holdDeletions(stage, candidates, tracked, raw);
+    // The edit rules (access.json) last: a change they refuse stays as it is on this device, out of the commit
+    // (engine-access.js holdAccess). Protected paths, team settings and mass deletions keep their own rules above.
+    stage = await this.step("access", () => this.holdAccess(stage, candidates, tracked, entries), () => ({ held: this.accessHeld?.size || 0 }));
     // Only store-state files changed: they wait (LAZY_MS at most) for a change worth a commit of its own.
     let deferred = new Set();
     if (stage.length && stage.every(lazyPath) && !revert.length && !flush) {
@@ -1050,12 +1068,22 @@ class SyncEngine {
     if (ahead) { target = await this.step("merge", () => this.mergeInMemory(repo, before), () => this.mergeTiming); this.stats.merges += 1; }
     await this.checkPause();
     await this.onBranch(repo);
+    // The paths this fast-forward changes, asked at most once and only when an open editor or a held change needs them.
+    let changing = null;
+    const list = () => (changing ||= this.git.fields(["diff", "--name-only", "--no-renames", "-z", before, target]));
     // Open editors of the notes this fast-forward rewrites are saved and remembered first (D1), and merged afterwards.
-    const session = await this.openEditors(before, target);
-    try { await this.git.run(["merge", "--ff-only", "--quiet", target]); }
+    const session = await this.openEditors(before, target, list);
+    // Held changes (the edit rules) that the pull changes too: the pulled version goes into the index so that the
+    // fast-forward leaves the member's files alone; they merge right after it (engine-access.js).
+    let held = null;
+    try { held = await this.stageHeldForPull(before, target, list); }
     catch (error) { try { session?.close?.(); } catch { /* Nothing was written. */ } throw error; }
+    try { await this.git.run(["merge", "--ff-only", "--quiet", target]); }
+    catch (error) { try { session?.close?.(); } catch { /* Nothing was written. */ } await this.unstageHeld(held); throw error; }
     this.stats.pulls += 1; this.activity();
-    await this.settleEditors(session, before);
+    // The held files first, while the editor session still records saves; settleEditors leaves them out.
+    await this.settleHeld(held, session);
+    await this.settleEditors(session, before, held);
     const changed = await this.git.fields(["diff", "--name-only", "-z", before, "HEAD"]);
     if (changed.length) {
       // A pull that deleted or moved tracked paths can leave folders that only ignored files keep: the private sort runs
@@ -1068,6 +1096,11 @@ class SyncEngine {
       }
       await this.hooks.afterIntegrate?.({ changed, before, git: this.git });
       if (changed.some(path => [1, 2].some(layout => within(path, storePath(layout, "conflicts"))))) this.hooks.onConflicts?.();
+      // New rules, or new maintainers, can publish what is held: the next cycle looks at the files again at once instead
+      // of after the two-minute safety net.
+      if (this.accessHeld?.size && changed.some(path => /(?:^|\/)obsidian\/(?:access|sync)\.json$/i.test(path))) this.dirty = true;
+      // On a maintainer's device: the pulled commits that crossed the rules (devices on older builds), listed.
+      try { await this.checkCrossed(before); } catch (error) { try { this.log?.warn?.("sync.access-audit-failed", { error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ } }
     }
     return changed;
   }
@@ -1080,10 +1113,10 @@ class SyncEngine {
   // end and from then on records every text it sees saved; text is null for a note closed meanwhile), and settleEditors
   // merges afterwards. `list` is called only when an editor is open, so a pull into a vault without open notes costs
   // nothing. The editors are not saved first: unsaved typing stays in the editor and is merged afterwards.
-  async openEditors(before, target) {
+  async openEditors(before, target, list = () => this.git.fields(["diff", "--name-only", "--no-renames", "-z", before, target])) {
     if (!this.hooks.editors) return null;
     try {
-      const session = await this.hooks.editors(() => this.git.fields(["diff", "--name-only", "--no-renames", "-z", before, target]));
+      const session = await this.hooks.editors(list);
       if (session?.paths?.length) return session;
       session?.close?.();
     } catch { /* Without a session the pull proceeds as it did before. */ }
@@ -1094,13 +1127,16 @@ class SyncEngine {
   // the same rules as a merge of two commits) is what the note must hold. It is written through the editor when the
   // editor or the file lacks part of it; when the editor only lacks the pulled text and the file has it, Obsidian reloads
   // the editor itself. Where the typing and the pulled change overlap, the typing stays and a conflict record keeps the
-  // other version, as in any merge. Never throws: a failure here leaves what Obsidian does on its own.
-  async settleEditors(session, before) {
+  // other version, as in any merge. Never throws: a failure here leaves what Obsidian does on its own. A held file
+  // (`held`, from stageHeldForPull) was merged by settleHeld: the fast-forward did not write it, so the rule here, which
+  // takes the file as the pulled version, does not apply to it.
+  async settleEditors(session, before, held = null) {
     if (!session) return;
     const lf = text => String(text).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n"), buffer = text => Buffer.from(text, "utf8");
     const at = this.clock.now(), records = [];
     try {
       for (const path of session.paths) {
+        if (held?.paths?.includes(path)) continue;
         try {
           const state = await session.read(path);
           if (!state) continue;
@@ -1387,9 +1423,9 @@ class SyncEngine {
   }
 }
 
-// The protection step, the private sort and the device-local housekeeping are methods of the engine kept in files of
-// their own; each method of a part class becomes a method of SyncEngine.
-for (const part of [ProtectPart, PrivatePart, LocalPart]) {
+// The protection step, the private sort, the device-local housekeeping and the edit rules are methods of the engine kept
+// in files of their own; each method of a part class becomes a method of SyncEngine.
+for (const part of [ProtectPart, PrivatePart, LocalPart, AccessPart]) {
   for (const name of Object.getOwnPropertyNames(part.prototype)) if (name !== "constructor") Object.defineProperty(SyncEngine.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
 }
 

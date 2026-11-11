@@ -16,6 +16,7 @@ const { place, storePath, followLayout } = require("../../orbit-collab-core/stor
 const { reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { rootNames, spellAs } = require("../../orbit-collab-core/vault-paths");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
+const kit = require("../../orbit-collab-core/ui-kit");
 // Conflict records go to the active store layout's conflicts folder; the resolver lists both while legacy ones remain.
 const CONFLICT_FOLDERS = () => [storePath(1, "conflicts"), storePath(2, "conflicts")], HOUR = 3600000, DAY = 24 * HOUR;
 // The store root may be spelled collaboration/ or Collaboration/ (vault-paths.js): compared without regard to case.
@@ -49,6 +50,31 @@ function node(parent, tag, text, className = "") {
 function button(parent, label, onClick, className = "") {
   const element = node(parent, "button", label, `orbit-ui-btn ${className}`.trim()); element.type = "button";
   element.addEventListener("click", event => { event.stopPropagation(); onClick(event); }); return element;
+}
+// What a held change did, in the status panel's list (engine-access.js entry.action).
+const HELD_ACTION = { edit: "Changed", create: "New file", delete: "Deleted file", move: "Moved" };
+
+// 「放弃我的修改」 asks first: the member's version is kept in .git/orbit-sync/kept/ before the team's version comes back.
+class DiscardModal extends Modal {
+  constructor(plugin, item, onDone) { super(plugin.app); this.plugin = plugin; this.item = item; this.onDone = onDone; }
+  onOpen() {
+    this.modalEl.classList.add("orbit-ui-modal", "orbit-sync-discard");
+    this.titleEl.setText(t("Discard your change?"));
+    const item = this.item, body = this.contentEl;
+    kit.el(body, "p", "", item.action === "move" ? t("{from} goes back to where it was and {path} goes away. Your version is saved in .git/orbit-sync/kept/ first.", { from: item.from, path: item.path })
+      : item.action === "create" ? t("{path} goes away. Your version is saved in .git/orbit-sync/kept/ first.", { path: item.path })
+        : t("The team's version of {path} comes back. Your version is saved in .git/orbit-sync/kept/ first.", { path: item.path }));
+    const error = kit.el(body, "p", "orbit-sync-error"); error.setAttribute("role", "alert");
+    const footer = kit.el(body, "div", "orbit-ui-modal-footer");
+    kit.el(footer, "span", "orbit-ui-spacer");
+    kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() });
+    const confirm = kit.button(footer, { label: t("Discard my change"), variant: "primary danger", onClick: async () => {
+      confirm.disabled = true; error.textContent = "";
+      try { await this.plugin.discardHeld(item.path); this.close(); this.onDone?.(); }
+      catch (failure) { error.textContent = t(failure?.message || "Sync failed"); confirm.disabled = false; }
+    } });
+  }
+  onClose() { this.contentEl.replaceChildren(); }
 }
 
 // Status details, calm and short: one headline with the state, one line of facts, the open conflicts as compact cards,
@@ -103,6 +129,8 @@ class SyncPanel extends Modal {
       button(actions, t("Restore the files"), act(() => plugin.deletions("restore")), "mod-small");
       button(actions, t("Confirm deletion"), act(() => plugin.deletions("confirm")), "mod-small mod-warning");
     }
+    if (info.heldAccess?.length) this.renderHeld(section(t("Not synced: no permission"), info.heldAccess.length), info.heldAccess, act);
+    if (info.crossed?.length) this.renderCrossed(section(t("Commits that crossed the edit rules"), info.crossed.length), info.crossed, act);
     if (info.skipped.length) {
       const box = section(t("Not synced"), info.skipped.length), list = node(box, "ul", undefined, "orbit-sync-list");
       for (const item of info.skipped.slice(0, 50)) { const row = node(list, "li"); node(row, "span", item.count > 1 ? t("{path} ({count} files)", { path: item.path, count: item.count }) : item.path, "orbit-sync-list-path"); node(row, "span", t(item.reason), "orbit-sync-list-reason"); }
@@ -142,6 +170,49 @@ class SyncPanel extends Modal {
     else button(footer, t("Pause 1 hour"), act(() => plugin.pause(HOUR)), "mod-quiet");
     const now = button(footer, t("Sync now"), act(() => plugin.syncNow()), "mod-primary");
     now.disabled = ["syncing", "busy", "off", "unsupported"].includes(info.state);
+  }
+  // The changes the edit rules hold on this device (engine-access.js), one row each: the note, who is in charge, what
+  // the change did, since when, and the two ways out on hover or focus.
+  renderHeld(box, held, act) {
+    const plugin = this.plugin, members = plugin.identity()?.getMembers?.() || [];
+    const name = login => `@${members.find(member => member.id === login)?.label || login}`;
+    kit.el(box, "p", "orbit-ui-meta", held.every(item => item.reason === "account") ? t("These changes wait until this device knows your account; then the edit rules decide.")
+      : t("These changes stay on this device and are not synced. They sync by themselves once an owner gives you the right or the team turns the rules off."));
+    const list = kit.rows(box, { cols: "minmax(0, 1fr) auto auto auto auto" });
+    list.classList.add("orbit-sync-held");
+    const ask = typeof plugin.app.plugins?.plugins?.["orbit-identity"]?.access?.askToEdit === "function";
+    for (const item of held) {
+      const row = kit.row(list), label = item.from ? `${item.from} → ${item.path}` : item.path;
+      kit.cell(row, "mod-title", label).setAttribute("title", label);
+      kit.cell(row, "mod-meta", item.reason === "account" ? t("account not known yet") : item.reason === "merge" ? t("merging the team's change")
+        : item.owners.length ? t("{owners} in charge", { owners: item.owners.map(name).join("、") }) : "");
+      kit.cell(row, "mod-meta", item.mixed ? t("{action} (held whole)", { action: t(HELD_ACTION[item.action] || "Changed") }) : t(HELD_ACTION[item.action] || "Changed"));
+      kit.cell(row, "mod-num", kit.relativeTime(item.since));
+      const actions = kit.cell(row, "mod-actions");
+      if (item.reason === "rules" && ask && item.owners.length) kit.button(actions, { label: t("Ask to edit"), variant: "quiet", size: "small", onClick: act(() => plugin.askToEdit(item.path)) });
+      if (item.reason === "merge") continue;
+      if (item.action === "delete") kit.button(actions, { label: t("Restore the file"), variant: "quiet", size: "small", onClick: act(() => plugin.discardHeld(item.path)) });
+      else kit.button(actions, { label: t("Discard my change"), variant: "quiet danger", size: "small", onClick: () => new DiscardModal(plugin, item, () => this.render()).open() });
+    }
+    if (held.some(item => item.mixed)) kit.el(box, "p", "orbit-ui-meta", t("A change marked “held whole” also holds a part that could sync on its own (a vote, a review step, a link update): a change goes out whole or not at all."));
+  }
+  // On a maintainer's device: pulled commits that crossed the rules (devices on older builds, or Git by hand). Nothing
+  // was undone; the maintainer decides, and 知道了 clears the list.
+  renderCrossed(box, crossed, act) {
+    kit.el(box, "p", "orbit-ui-meta", t("These commits came from devices that do not check the edit rules (older builds, or Git by hand). Nothing was undone; decide yourself what to do."));
+    const list = kit.rows(box, { cols: "auto auto minmax(0, 1fr) auto auto" });
+    list.classList.add("orbit-sync-crossed");
+    for (const item of crossed.slice(0, 20)) {
+      const row = kit.row(list);
+      kit.cell(row, "mod-meta orbit-sync-sha", item.commit.slice(0, 8));
+      kit.cell(row, "mod-meta", `@${item.author}`);
+      kit.cell(row, "mod-title", item.path).setAttribute("title", item.path);
+      kit.cell(row, "mod-meta", t(HELD_ACTION[item.action] || "Changed"));
+      kit.cell(row, "mod-num", kit.relativeTime(item.at));
+    }
+    if (crossed.length > 20) kit.el(box, "p", "orbit-ui-meta", t("and {count} more", { count: crossed.length - 20 }));
+    const actions = kit.el(box, "div", "orbit-sync-panel-actions");
+    kit.button(actions, { label: t("Got it"), variant: "quiet", size: "small", onClick: act(() => this.plugin.accessRequest({ action: "clear" })) });
   }
 }
 
@@ -373,6 +444,11 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         saveEditors: () => this.saveEditors(),
         editors: list => this.editorSession(list),
         onDeletionsHeld: report => { new Notice(t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.", { count: report.count }), 15000); },
+        // The edit rules (Tools/obsidian/access.json) for this device's commit, and on a maintainer's device for the list
+        // of pulled commits that crossed them (engine-access.js); config-sync.js reads the maintainers' version only.
+        access: () => this.configSync?.access?.() || null,
+        accessAudit: () => this.configSync?.accessAudit?.() || null,
+        onAccessHeld: report => this.onAccessHeld(report),
         afterIntegrate: input => this.afterIntegrate(input),
         filterCommit: paths => (this.configSync?.filterCommit ? this.configSync.filterCommit(paths) : { stage: paths, revert: [] }),
         afterRevert: paths => this.configSync?.afterRevert?.(paths),
@@ -402,6 +478,24 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const active = this.app.workspace.getActiveFile?.()?.path;
     if (active) paths.add(active);
     return [...paths];
+  }
+  // A change the edit rules hold: one notice per batch, at most one a minute; the status bar and the panel keep the list.
+  onAccessHeld(report) {
+    const now = Date.now();
+    if (now - (this.accessNoticeAt || 0) >= 60000) {
+      this.accessNoticeAt = now;
+      new Notice(t("{count} of your changes are not synced: you have no permission to change them there. See the sync status.", { count: report.count }), 12000);
+    }
+    this.render();
+  }
+  // Obsidian renamed or moved a file or folder: the engine remembers each file's old and new path, so the link updates
+  // that Obsidian then makes in other notes are recognized as such (engine-access.js). A folder lists its files.
+  noteRename(file, old) {
+    if (!this.engine || typeof old !== "string" || typeof file?.path !== "string") return;
+    const pairs = [];
+    const walk = folder => { for (const child of folder.children || []) { if (pairs.length >= 5000) return; if (Array.isArray(child.children)) walk(child); else pairs.push([`${old}${child.path.slice(file.path.length)}`, child.path]); } };
+    if (Array.isArray(file.children)) walk(file); else pairs.push([old, file.path]);
+    this.engine.noteRenames(pairs);
   }
   // One notice per private sort that moved or removed something, and one per session for credentials left in place.
   onPrivateSorted(report) {
@@ -554,7 +648,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     }));
     this.registerEvent(this.app.workspace.on("layout-change", () => { this.tracker.keepOpen(new Set(this.markdownViews().map(view => view.file.path)), Date.now()); this.renderPresence(); }));
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.renderPresence()));
-    this.registerEvent(this.app.vault.on("rename", (file, old) => { this.tracker.rename(old, file.path); this.presence.rename(old, file.path); }));
+    this.registerEvent(this.app.vault.on("rename", (file, old) => { this.tracker.rename(old, file.path); this.presence.rename(old, file.path); this.noteRename(file, old); }));
     // Presence pills age out; refreshed only while the window shows and someone is (or was just) editing.
     this.registerInterval(window.setInterval(() => { if (document.visibilityState === "visible" && (this.presence.size?.() !== 0 || this.pillsShown)) this.renderPresence(); }, 20000));
   }
@@ -668,13 +762,16 @@ module.exports = class OrbitSyncPlugin extends Plugin {
 
   // Status for the bar, the panel, Notify and agents.
   statusInfo() {
-    const engine = this.engine?.status() || { state: "off", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], heldDeletes: null, paused: null, branch: "", upstream: "" };
+    const engine = this.engine?.status() || { state: "off", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], heldDeletes: null, heldAccess: [], crossed: [], paused: null, branch: "", upstream: "" };
     const state = (!this.local.enabled || this.local.letObsidianGit) && engine.state !== "unsupported" ? (engine.paused ? "paused" : "off") : engine.state;
-    let config = null;
+    let config = null, access = { enforce: false, problem: "" };
     try { config = this.configSync?.status?.() || null; } catch { config = null; }
+    try { access = this.configSync?.accessStatus?.() || access; } catch { /* No rules known. */ }
     return { ...engine, state, unpushed: engine.ahead || 0, conflicts: this.store?.list().length || 0, config, detail: engine.detail || this.lastError || "",
       // A pulled tools/obsidian/layout.json waits for the next start or "Apply now".
-      teamLayoutPending: Boolean(this.layoutSync?.pendingTeam), teamLayoutBlocked: this.layoutSync?.blocked || "" };
+      teamLayoutPending: Boolean(this.layoutSync?.pendingTeam), teamLayoutBlocked: this.layoutSync?.blocked || "",
+      // The edit rules as this device believes them: whether the team enforces them, and why not when the file is unusable.
+      access };
   }
   statusText(info) {
     const [, label] = STATE[info.state] || STATE.idle;
@@ -682,6 +779,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (info.state === "offline" && info.unpushed) text = t("Offline · {count} unpushed", { count: info.unpushed });
     if (["blocked", "unsupported", "error", "auth"].includes(info.state) && info.message && info.message !== "Sync failed") text = t(info.message);
     if (info.heldDeletes?.count) text += ` · ${t("{count} deletions waiting", { count: info.heldDeletes.count })}`;
+    // Changes the edit rules hold on this device (never hidden: they show here until they sync or are discarded).
+    const held = info.heldAccess || [];
+    if (held.length) text += ` · ${held.every(item => item.reason === "account") ? t("{count} changes wait for this device's account", { count: held.length }) : t("{count} changes not synced: no permission", { count: held.length })}`;
+    if (info.crossed?.length) text += ` · ${t("{count} commits crossed the edit rules", { count: info.crossed.length })}`;
     if (info.skipped?.length) text += ` · ${t("{count} files not synced", { count: info.skipped.length })}`;
     if (info.conflicts) text += ` · ${t("{count} conflicts kept", { count: info.conflicts })}`;
     // Changes to maintainer-managed files kept aside in the last hour.
@@ -695,15 +796,16 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const info = this.statusInfo(), [icon] = STATE[info.state] || STATE.idle;
     const digest = JSON.stringify([info.state, info.message, info.detail, info.ahead, info.behind, info.conflicts, info.skipped?.length, info.setAside?.length,
       info.paused, info.staleLock, info.heldDeletes?.count, info.teamLayoutPending, info.teamLayoutBlocked, info.kept?.at, Math.floor((info.at || 0) / 60000), info.config?.state,
-      info.config?.problems?.length, info.config?.pending?.length, info.config?.message, this.lastError, language()]);
+      info.config?.problems?.length, info.config?.pending?.length, info.config?.message, this.lastError, language(),
+      (info.heldAccess || []).map(item => `${item.path}\0${item.reason}\0${item.mixed ? 1 : 0}`), (info.crossed || []).length, info.access?.problem]);
     if (digest === this.renderDigest) return;
     this.renderDigest = digest;
     this.statusIcon.replaceChildren();
     try { setIcon(this.statusIcon, info.conflicts ? "git-merge" : icon); } catch { /* Icons are decoration. */ }
     this.statusEl.classList.toggle("is-syncing", info.state === "syncing");
-    this.statusEl.classList.toggle("mod-warning", ["auth", "unavailable", "blocked", "error", "unsupported"].includes(info.state) || Boolean(info.conflicts) || Boolean(info.heldDeletes?.count));
+    this.statusEl.classList.toggle("mod-warning", ["auth", "unavailable", "blocked", "error", "unsupported"].includes(info.state) || Boolean(info.conflicts) || Boolean(info.heldDeletes?.count) || Boolean(info.heldAccess?.length));
     const full = this.statusText(info);
-    this.statusLabel.textContent = info.state === "synced" && !info.conflicts && !info.skipped?.length ? clock(info.at) : full;
+    this.statusLabel.textContent = info.state === "synced" && !info.conflicts && !info.skipped?.length && !info.heldAccess?.length ? clock(info.at) : full;
     this.statusEl.setAttribute("aria-label", full);
     this.markActive();
     this.app.workspace.trigger("orbit-sync:changed", info);
@@ -744,6 +846,52 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     else throw new Error("action must be confirm or restore.");
     return this.statusInfo();
   }
+  // The rules as this device believes them, read before a request answers: the commit step reads them only when there
+  // is something to commit, so without this `access.enforce` could still show the state before a pull. Parsed once per
+  // change of the file (config-sync.js accessFile), so this costs nothing in between.
+  async readAccess() { try { await this.configSync?.accessFile?.(); } catch { /* The status keeps the last state read. */ } }
+  // 放弃我的修改 / 恢复文件 for one change the edit rules hold (engine-access.js discardHeld): the member's version goes to
+  // .git/orbit-sync/kept/<time>/ first, then the team's version comes back. The panel asks for a confirmation first.
+  async discardHeld(path) {
+    if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
+    const result = await this.engine.discardHeld(path);
+    this.render();
+    return result;
+  }
+  // 申请编辑 from the sync status: Orbit Identity's request to the first owner (a Board task that links the note), the
+  // same one the bar above a note the member may not edit sends.
+  async askToEdit(path) {
+    const entry = this.engine?.heldEntry?.(path);
+    if (!entry) throw new Error(t("This change is no longer held."));
+    const host = this.app.plugins?.plugins?.["orbit-identity"]?.access;
+    if (typeof host?.askToEdit !== "function") throw new Error(t("Orbit Identity is needed to ask for edit access."));
+    const owner = entry.owners[0] || "";
+    await host.askToEdit(entry.ruled || entry.path, owner);
+    return { path: entry.ruled || entry.path, owner };
+  }
+  // sync.access: the held changes and, on a maintainer's device, the commits that crossed the rules (`list`, the
+  // default); `discard`, `restore` (a held deletion), `keep` (leave it held: it goes out by itself once the rules allow
+  // it) and `ask` (申请编辑) act on one held change by `path`; `clear` empties the maintainers' list.
+  async accessRequest({ action = "list", path } = {}) {
+    if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
+    await this.readAccess();
+    const list = () => { const info = this.statusInfo(); return { enforce: info.access.enforce, problem: info.access.problem, held: info.heldAccess || [], crossed: info.crossed || [] }; };
+    if (action === "list") return list();
+    if (action === "clear") {
+      if (this.configSync?.role !== "maintainer") throw new Error("Only a maintainer's device lists, and clears, the commits that crossed the edit rules.");
+      this.engine.clearCrossed();
+      return list();
+    }
+    if (!["discard", "restore", "keep", "ask"].includes(action)) throw new Error("action must be list, discard, restore, keep, ask or clear.");
+    if (typeof path !== "string" || !path) throw new Error(`sync.access ${action} needs the path of a held change.`);
+    const entry = this.engine.heldEntry(path);
+    if (!entry) throw new Error(`No change is held at ${path}.`);
+    if (action === "keep") return { ...list(), kept: path };
+    if (action === "ask") return { ...list(), asked: await this.askToEdit(path) };
+    if (action === "restore" && entry.action !== "delete") throw new Error("restore brings back a held deletion; use discard for other changes.");
+    const result = await this.discardHeld(path);
+    return { ...list(), result };
+  }
   // What Orbit Sync left on this device and no longer needs (engine-local.js cleanupLocal for the Git folder, config-sync.js
   // cleanup for the configuration folder): { dryRun, count, bytes, items: [{ kind, path, bytes }] }. A dry run only lists.
   async cleanup({ dryRun = true } = {}) {
@@ -780,7 +928,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
     const strip = ({ config, ...info }) => ({ ...info, config: config ? { state: config.state, message: config.message } : null });
     switch (input.operation) {
-      case "sync.status": return { ...strip(this.statusInfo()), conflicts: this.api.conflicts() };
+      case "sync.status": await this.readAccess(); return { ...strip(this.statusInfo()), conflicts: this.api.conflicts() };
       case "sync.pause": {
         const minutes = input.minutes === undefined ? 60 : Number(input.minutes);
         if (!Number.isFinite(minutes) || minutes < 0 || minutes > 7 * 24 * 60) throw new Error("minutes must be between 0 (until resumed) and 10080.");
@@ -791,7 +939,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       // dryRun is true unless the request says false: a cleanup never removes anything by accident.
       case "sync.cleanup": return this.cleanup({ dryRun: input.dryRun !== false });
       case "sync.deletions": return strip(await this.deletions(input.action));
-      default: throw new Error(`Unknown operation ${input.operation}. Use sync.status, sync.pause, sync.resume, sync.now, sync.cleanup or sync.deletions.`);
+      case "sync.access": return this.accessRequest({ action: input.action === undefined ? "list" : input.action, path: input.path });
+      default: throw new Error(`Unknown operation ${input.operation}. Use sync.status, sync.pause, sync.resume, sync.now, sync.cleanup, sync.deletions or sync.access.`);
     }
   }
 };
