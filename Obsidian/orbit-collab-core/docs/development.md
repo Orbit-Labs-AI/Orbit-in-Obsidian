@@ -84,13 +84,17 @@ are the authority for where a TeamHub page lives and what shape it has.
   rewrite. Derived files must never raise conflict to-dos. State that only one device needs stays on that device
   (Identity's index snapshot and history cache from 0.1.0, the journal cache from 0.1.0-dev.5, Orbit Cards' and Orbit
   Projects' caches, and from 0.1.0-dev.6 Orbit Sync's `.git/orbit-sync/held-merges.json`, `held-aside/`,
-  `held-conflicts/` and `access-audit.json`), never in Git.
+  `held-conflicts/`, `access-last.json` and `access-audit.json`), never in Git.
 - View choices belong to the device and the account, never to the team: a view's layout, grouping, sort, fields,
   density, filters and folded groups go to Obsidian's local storage under a key per account (`app.saveLocalStorage`,
   per vault; Board's `orbit-board-view:<login>`, Notify's `bulletin` in `orbit-notify-device`, the changes view's
   `orbit-changes-display`), never into the shared `data.json`, which Orbit Sync makes a team setting and would carry
   from one member's device to everyone's. A team default lives in `data.json` and is written only by an explicit
   maintainer action (Board's **Save as team default**); a device's choice falls back to it, then to the built-in value.
+- A view of an Orbit plugin never has a property `dirty`, a method `isDirty` or `semaphores.dirty` unless it holds
+  unsaved work: Orbit Sync reads these before it reloads a plugin after an update (`config-apply.js` `pluginBusy`) and
+  waits while one of them says so, and Orbit Sync reloads itself last, so a wrong flag keeps both on the previous build
+  until Obsidian restarts. Name a "draw again when shown" mark otherwise (Notify's inbox uses `redrawWhenShown`).
 - Notes that a member may not edit: while the team enforces the folder owners' rules, Orbit Sync holds a member's
   change that the rules refuse, whole, at commit time ([edit rules at commit time](../CONTRACT.md#edit-rules-at-commit-time)).
   A plugin that writes into notes for the member therefore asks Identity's `api.access.can("edit", path)` first and
