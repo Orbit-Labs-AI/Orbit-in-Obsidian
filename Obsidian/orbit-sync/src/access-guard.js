@@ -171,16 +171,19 @@ function keyExempt(key, before, after) {
 // pending) only by one of the page's reviewers, a reported revision only by an author or, on a page without a member
 // author, by the member who asked for the review (`requester`, review-state.js reviewRequester, which the engine reads
 // from the journal; a string, or a function of the page's review state). Who may move is review-state.js waitsFor for
-// the page's state, and a reviewer may also approve a page waiting for its authors or reopen an approved one (MOVES). A
-// verdict may name a new review decision (one the journal knows: `decisionOf`). review.request (ensureDecision) only sets
-// the decision, by an author or, without one, by the decision's own owner. → the state moved to, "request", or "".
-function reviewMove(before, after, { actor, requester = "", decisionOf = null }) {
+// the page's state, and a reviewer may also approve a page waiting for its authors or reopen an approved one (MOVES).
+// A page's review decision changes only as review.js decisionFor changes it: where the page has none, or its decision
+// is deleted or archived (replaceable), to the page's own review decision (pageDecision), by a verdict or by
+// review.request (ensureDecision), the latter by an author or, without one, by the new decision's owner. `path` is the
+// page's vault path. → the state moved to, "request", or "".
+function reviewMove(before, after, { actor, requester = "", decisionOf = null, path = "" }) {
   if (!actor) return "";
   const old = parsed(before), next = parsed(after);
   if (!old.span || old.refused || !next.span || next.refused) return "";
   const info = reviewState(old.frontmatter);
   if (!info) return "";
-  const known = id => typeof id === "string" && UUID.test(id) && decisionOf?.(id)?.exists === true && !decisionOf(id).deleted;
+  const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id) || null : null; } catch { return null; } };
+  const newDecision = id => replaceable(info.decisionId, ask) && pageDecision(ask(id), path);
   const nextDecision = next.frontmatter.orbit_review_decision, target = frontOf(after);
   const same = text => { const made = frontOf(text); return !made.refused && sameValues(made.values, target.values) && made.body === target.body; };
   let asked = "";
@@ -189,17 +192,33 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null })
   for (const to of MOVES[info.state] || []) {
     if (VERDICTS.includes(to) ? !info.reviewers.includes(actor) : !(author && waitsFor(info, actor, asked))) continue;
     const patch = { orbit_review: to, ...(to === "revised" || to === "pending" ? { orbit_review_round: info.round + 1 } : {}), status: to === "approved" ? undefined : "review" };
-    if (VERDICTS.includes(to) && nextDecision !== (info.decisionId || undefined)) { if (!known(nextDecision)) continue; patch.orbit_review_decision = nextDecision; }
+    if (VERDICTS.includes(to) && nextDecision !== (info.decisionId || undefined)) { if (!newDecision(nextDecision)) continue; patch.orbit_review_decision = nextDecision; }
     const planned = props.plan(before, { patch });
     if (planned.refused) continue;
     if (same(withBanner(planned.text, bannerLine(to, info.reviewers, actor)))) return to;
   }
-  // review.request: only orbit_review_decision changes, to a decision the journal knows.
-  if (nextDecision !== (info.decisionId || undefined) && known(nextDecision) && (info.authors.includes(actor) || (!info.authors.length && decisionOf(nextDecision).owner === actor))) {
+  // review.request: only orbit_review_decision changes, to the page's new review decision.
+  if (nextDecision !== (info.decisionId || undefined) && newDecision(nextDecision) && (info.authors.includes(actor) || (!info.authors.length && ask(nextDecision).owner === actor))) {
     const planned = props.plan(before, { patch: { orbit_review_decision: nextDecision } });
     if (!planned.refused && same(planned.text)) return "request";
   }
   return "";
+}
+
+// The page's own review decision, as review.js decisionFor creates it: a live decision whose rationale links the page
+// (`审阅 [[<path without .md>|<title>]]`) and whose options are the review's two (review-state.js OPTIONS: approve,
+// revise). `decision`: decisionOf's answer.
+function pageDecision(decision, path) {
+  if (!decision || decision.exists !== true || decision.deleted || decision.archived || typeof path !== "string" || !path) return false;
+  const link = path.replace(/\.md$/i, "");
+  return typeof decision.rationale === "string" && decision.rationale.startsWith(`审阅 [[${link}|`) && Array.isArray(decision.options) && decision.options.join(",") === "approve,revise";
+}
+// Whether the review service may give a page a new decision: it has none, or its decision is unknown to the journal,
+// deleted or archived. A journal that cannot tell (`ask` gives null) keeps the decision.
+function replaceable(id, ask) {
+  if (!id) return true;
+  const decision = ask(id);
+  return Boolean(decision) && (decision.exists !== true || decision.deleted === true || decision.archived === true);
 }
 
 // ---- Body: decision blocks, as Orbit Decisions writes them ----
@@ -346,11 +365,11 @@ function linkOnly(before, after, follows) {
 // Judges a change to a note the member may not edit. `before`: the committed version (HEAD); `after`: the member's
 // file; `actor`: the member's login ("" while the device's account is not known: then nothing that names the actor is
 // exempt); `follows`: renameIndex over the renames the member may make; `members`: a Set of the team's logins;
-// `decisionOf(id)`: { exists, owner } from the journal, or null when the device cannot know; `requester`: who asked for
-// this page's review. Returns { exempt, mixed, kinds }: `exempt` when every difference is exempt, `mixed` when some were
+// `decisionOf(id)`: { exists, deleted, archived, owner, deletedBy, rationale, options } from the journal, or null when
+// the device cannot know; `requester`: who asked for this page's review; `path`: the note's vault path. Returns { exempt, mixed, kinds }: `exempt` when every difference is exempt, `mixed` when some were
 // and something else was not (the change is held as a whole), `kinds` the exempt kinds found (links, review, properties,
 // decision).
-function judgeChange({ before, after, actor = "", follows = null, members = null, decisionOf = null, requester = "" }) {
+function judgeChange({ before, after, actor = "", follows = null, members = null, decisionOf = null, requester = "", path = "" }) {
   const a = textOf(before), b = textOf(after), kinds = new Set();
   if (a === null || b === null) return { exempt: false, mixed: false, kinds: [] };
   if (a === b) return { exempt: true, mixed: false, kinds: [] };
@@ -371,7 +390,7 @@ function judgeChange({ before, after, actor = "", follows = null, members = null
   const grants = doc => Boolean(doc && actor) && (doc.owner === actor || doc.editors.includes(actor));
   if (grants(notePolicy(c)) && !grants(notePolicy(a))) return { exempt: false, mixed: kinds.size > 0, kinds: [...kinds] };
   // 2. A whole review step (or a request for review) accounts for every remaining difference, or for none.
-  if (reviewMove(a, c, { actor, requester, decisionOf })) return { exempt: true, mixed: false, kinds: [...kinds, "review"] };
+  if (reviewMove(a, c, { actor, requester, decisionOf, path })) return { exempt: true, mixed: false, kinds: [...kinds, "review"] };
   // 3. Front matter, key by key in canonical form.
   const old = frontOf(a), next = frontOf(c);
   if (old.refused || next.refused) { if (old.raw !== next.raw) refused = true; }

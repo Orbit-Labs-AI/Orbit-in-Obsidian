@@ -33,7 +33,7 @@ const quietRaw = (path, configDir) => path === ".git" || path.startsWith(".git/"
 const DEFAULTS = { enabled: true, gitBinary: "", fetchSeconds: 10, letObsidianGit: false, obsidianGit: null, branch: "", upstream: "" };
 // A composition (an input method building a character) in an editor is waited for this long before a pull rewrites the
 // note or merged text is written into it; the section under the cursor is read again at most this often per note.
-const COMPOSE_WAIT_MS = 3000, SECTION_MS = 500;
+const SECTION_MS = 500;
 const bytesText = bytes => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`);
 const STATE = {
   idle: ["refresh-cw", "Sync starting"], syncing: ["refresh-cw", "Syncing…"], synced: ["check", "Synced {time}"], offline: ["wifi-off", "Offline"],
@@ -154,6 +154,18 @@ class SyncPanel extends Modal {
       button(actions, t("Confirm deletion"), act(() => plugin.deletions("confirm")), { variant: "primary danger", size: "small", hook: "confirm-deletions" });
     }
     if (info.heldAccess?.length || info.accessNotes?.length || info.accessError) this.renderHeld(section(t("Not synced: no permission"), info.heldTotal || info.heldAccess?.length || 0), info, act);
+    if (info.waitingMerge?.length) {
+      // Merges into an open note that have waited two minutes for a pause in typing (engine-access.js deferEditorMerge).
+      const box = section(t("Waiting to merge"), info.waitingMerge.length);
+      kit.el(box, "p", "orbit-ui-meta", t("The team changed these notes while you were typing. Your text stays as it is; the team's change goes in, and the note syncs, as soon as you pause typing for a moment."));
+      const list = kit.rows(box, { cols: "minmax(0, 1fr) auto auto" });
+      for (const item of info.waitingMerge) {
+        const row = kit.row(list);
+        kit.cell(row, "mod-title", item.path).setAttribute("title", item.path);
+        kit.cell(row, "mod-num", kit.relativeTime(item.since));
+        kit.button(kit.cell(row, "mod-actions"), { label: t("Merge now"), variant: "quiet", size: "small", onClick: act(() => plugin.mergeDeferred(item.path)) });
+      }
+    }
     if (info.crossed?.length) this.renderCrossed(section(t("Commits that crossed the edit rules"), info.crossed.length), info.crossed, act);
     if (info.skipped.length) {
       const box = section(t("Not synced"), info.skipped.length), list = node(box, "ul", undefined, "orbit-sync-list");
@@ -496,6 +508,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         // The edit rules (Tools/obsidian/access.json) for this device's commit, and on a maintainer's device for the list
         // of pulled commits that crossed them (engine-access.js); config-sync.js reads the maintainers' version only.
         access: () => this.configSync?.access?.() || null,
+        // The rules this device read last, without Git, for the error path of the commit step.
+        accessFallback: () => this.configSync?.accessFallback?.() || null,
         accessAudit: () => this.configSync?.accessAudit?.() || null,
         onAccessHeld: report => this.onAccessHeld(report),
         // What the exemptions need from the team: the member root, the roster, the journal's decisions, review requests.
@@ -544,7 +558,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       try {
         if (api.isCold?.("decision", id)) return null;
         const record = api.get("decision", id);
-        if (record) return { exists: true, deleted: false, owner: String(record.values?.owner || "") };
+        if (record) {
+          return { exists: true, deleted: false, archived: Boolean(record.archived), owner: String(record.values?.owner || ""), rationale: String(record.values?.rationale || ""),
+            options: Array.isArray(record.values?.options) ? record.values.options.map(option => String(option?.id || "")) : [] };
+        }
         const hidden = api.hidden?.("decision", id);
         return hidden ? { exists: true, deleted: true, owner: "", deletedBy: String(hidden.actor || "") } : { exists: false };
       } catch { return null; }
@@ -602,19 +619,13 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   // save can write the old text over the pulled note. editorSession and the engine's settleEditors close that gap.
   markdownViews() { return this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).filter(view => view instanceof MarkdownView && view.file && view.editor); }
   async saveEditors() { for (const view of this.markdownViews()) { try { await view.save(); } catch { /* A view that cannot save keeps its text; the next cycle retries. */ } } }
-  // Waits, for a bounded time, while an input method composes a character in one of the views: a file change or a
-  // replaced range under a composition breaks it.
-  async composed(views) {
-    const busy = () => views.some(view => { try { return view.editor?.cm?.composing === true; } catch { return false; } });
-    for (const until = Date.now() + COMPOSE_WAIT_MS; busy() && Date.now() < until;) await new Promise(resolve => window.setTimeout(resolve, 50));
-  }
   // The engine's hooks.editors (engine.js openEditors): the open editors of the notes a fast-forward is about to rewrite.
   // `list()` gives those paths and is asked only when a note is open. From here on every text that Obsidian saves for
   // these notes is remembered (its own two-second save cannot be cancelled from outside): a save that slips in between
   // Git's check and Git's write is the only copy of what was typed once the editor reloads Git's version. The editors are
   // not saved here: text typed since the commit stays in the editor and is merged after the pull, while a save would make
-  // Git refuse the fast-forward for every keystroke and turn steady typing into failed retries. A composition is waited
-  // for, for a bounded time. Returns null without such an editor, else { paths, read, write, close } for settleEditors.
+  // Git refuse the fast-forward for every keystroke and turn steady typing into failed retries. Returns null without such
+  // an editor, else { paths, read, write, close } for settleEditors.
   //
   // What the merge needs to know about each editor (Obsidian 1.14 and 1.15, TextFileView): a save sets lastSavedData to
   // the editor's text before it writes; taking in text from outside (loadFileInternal, after the file watcher reports a
@@ -628,8 +639,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const changing = new Set(await list()), open = new Map();
     for (const view of views) if (changing.has(view.file.path)) open.set(view.file.path, [...(open.get(view.file.path) || []), view]);
     if (!open.size) return null;
-    const all = [...open.values()].flat();
-    await this.composed(all);
+    // No wait for an input method here: this runs under the vault lock. A write never lands in a composition
+    // (writeThroughEditor answers "changed", and the merge waits for the next commit step).
     // saves: per note, the texts Obsidian saved during the pull, in order. state: per view, the disk text it held when
     // the pull began (`start`), the last lastSavedData this session accounted for (`seen`) and its last reload from
     // outside (`reload`: how many saves came before it, and the disk text it took in).
@@ -705,9 +716,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   // scroll where it is, as Obsidian's own reload does (its editor `set` dispatches a minimal range with userEvent "set"),
   // and as that reload, a composition elsewhere is not touched. Obsidian copies the change to other panes of the note
   // itself. A note in reading view has no cursor to keep and takes the text through setViewData, as before. Then the view
-  // saves. Returns true, or "changed".
+  // saves. Returns true, or "changed". It never waits for an input method (it runs under the vault lock): a composition
+  // gives up this try at once.
   async writeThroughEditor(view, text, from = null, views = [view]) {
-    await this.composed(views);
     // Compared as the engine reads the editor (engine-access.js lf): LF line breaks, no byte-order mark.
     const lf = value => String(value).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
     const composing = item => { try { return item.editor?.cm?.composing === true; } catch { return false; } };
@@ -904,7 +915,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
 
   // Status for the bar, the panel, Notify and agents.
   statusInfo() {
-    const engine = this.engine?.status() || { state: "off", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, crossed: [], paused: null, branch: "", upstream: "" };
+    const engine = this.engine?.status() || { state: "off", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, waitingMerge: [], crossed: [], paused: null, branch: "", upstream: "" };
     const state = (!this.local.enabled || this.local.letObsidianGit) && engine.state !== "unsupported" ? (engine.paused ? "paused" : "off") : engine.state;
     let config = null, access = { enforce: false, problem: "" };
     try { config = this.configSync?.status?.() || null; } catch { config = null; }
@@ -920,10 +931,13 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     let text = t(label, { time: info.at ? clock(info.at) : "" });
     if (info.state === "offline" && info.unpushed) text = t("Offline · {count} unpushed", { count: info.unpushed });
     if (["blocked", "unsupported", "error", "auth"].includes(info.state) && info.message && info.message !== "Sync failed") text = t(info.message);
+    // A pull that waits for a pause in typing says so (engine-access.js settleDeferredForPull).
+    if (info.state === "waiting" && info.message && info.message !== "Waiting for another Git process") text = t(info.message);
     if (info.heldDeletes?.count) text += ` · ${t("{count} deletions waiting", { count: info.heldDeletes.count })}`;
     // Changes the edit rules hold on this device (never hidden: they show here until they sync or are discarded).
     const held = info.heldAccess || [], total = info.heldTotal || held.length;
     if (held.length) text += ` · ${held.every(item => item.reason === "account") ? t("{count} changes wait for this device's account", { count: total }) : t("{count} changes not synced: no permission", { count: total })}`;
+    if (info.waitingMerge?.length) text += ` · ${t("{count} notes wait to merge the team's change: pause typing for a moment", { count: info.waitingMerge.length })}`;
     if (info.crossed?.length) text += ` · ${t("{count} commits crossed the edit rules", { count: info.crossed.length })}`;
     if (info.skipped?.length) text += ` · ${t("{count} files not synced", { count: info.skipped.length })}`;
     if (info.conflicts) text += ` · ${t("{count} conflicts kept", { count: info.conflicts })}`;
@@ -940,15 +954,15 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       info.paused, info.staleLock, info.heldDeletes?.count, info.teamLayoutPending, info.teamLayoutBlocked, info.kept?.at, Math.floor((info.at || 0) / 60000), info.config?.state,
       info.config?.problems?.length, info.config?.pending?.length, info.config?.message, this.lastError, language(),
       (info.heldAccess || []).map(item => `${item.path}\0${item.reason}\0${item.mixed ? 1 : 0}\0${item.conflicts || 0}\0${item.orphan ? 1 : 0}`), info.heldTotal, (info.accessNotes || []).length,
-      info.accessError?.at, (info.crossed || []).length, info.access?.problem]);
+      info.accessError?.at, (info.waitingMerge || []).map(item => item.path), (info.crossed || []).length, info.access?.problem]);
     if (digest === this.renderDigest) return;
     this.renderDigest = digest;
     this.statusIcon.replaceChildren();
     try { setIcon(this.statusIcon, info.conflicts ? "git-merge" : icon); } catch { /* Icons are decoration. */ }
     this.statusEl.classList.toggle("is-syncing", info.state === "syncing");
-    this.statusEl.classList.toggle("mod-warning", ["auth", "unavailable", "blocked", "error", "unsupported"].includes(info.state) || Boolean(info.conflicts) || Boolean(info.heldDeletes?.count) || Boolean(info.heldAccess?.length));
+    this.statusEl.classList.toggle("mod-warning", ["auth", "unavailable", "blocked", "error", "unsupported"].includes(info.state) || Boolean(info.conflicts) || Boolean(info.heldDeletes?.count) || Boolean(info.heldAccess?.length) || Boolean(info.waitingMerge?.length));
     const full = this.statusText(info);
-    this.statusLabel.textContent = info.state === "synced" && !info.conflicts && !info.skipped?.length && !info.heldAccess?.length ? clock(info.at) : full;
+    this.statusLabel.textContent = info.state === "synced" && !info.conflicts && !info.skipped?.length && !info.heldAccess?.length && !info.waitingMerge?.length ? clock(info.at) : full;
     this.statusEl.setAttribute("aria-label", full);
     this.markActive();
     this.app.workspace.trigger("orbit-sync:changed", info);
@@ -1002,6 +1016,13 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.render();
     return result;
   }
+  // 立即合并 for a note whose merge waits for a pause in typing (engine-access.js mergeDeferred).
+  async mergeDeferred(path) {
+    if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
+    const result = await this.engine.mergeDeferred(path);
+    this.render();
+    return result;
+  }
   // 申请编辑 from the sync status: Orbit Identity's request to the first owner (a Board task that links the note), the
   // same one the bar above a note the member may not edit sends.
   async askToEdit(path) {
@@ -1024,7 +1045,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const list = () => {
       const info = this.statusInfo();
       return { enforce: info.access.enforce, problem: info.access.problem, held: info.heldAccess || [], total: info.heldTotal || (info.heldAccess || []).length,
-        notes: info.accessNotes || [], error: info.accessError || null, crossed: info.crossed || [] };
+        notes: info.accessNotes || [], error: info.accessError || null, waiting: info.waitingMerge || [], crossed: info.crossed || [] };
     };
     if (action === "list") return list();
     if (action === "clear") {
@@ -1033,12 +1054,16 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       return list();
     }
     if (action === "dismiss") { this.engine.clearAccessNotes(); this.render(); return list(); }
+    if (action === "merge") {
+      if (typeof path !== "string" || !path) throw new Error("sync.access merge needs the path of a note that waits to merge.");
+      return { ...list(), result: await this.mergeDeferred(path) };
+    }
     if (action === "discard" && Array.isArray(paths)) {
       const wanted = paths.filter(item => typeof item === "string" && item);
       if (!wanted.length || wanted.some(item => !this.engine.heldEntry(item))) throw new Error("sync.access discard: every path must name a held change.");
       return { ...list(), result: await this.discardHeld(wanted) };
     }
-    if (!["discard", "restore", "keep", "ask"].includes(action)) throw new Error("action must be list, discard, restore, keep, ask, dismiss or clear.");
+    if (!["discard", "restore", "keep", "ask"].includes(action)) throw new Error("action must be list, discard, restore, keep, ask, merge, dismiss or clear.");
     if (typeof path !== "string" || !path) throw new Error(`sync.access ${action} needs the path of a held change.`);
     const entry = this.engine.heldEntry(path);
     if (!entry) throw new Error(`No change is held at ${path}.`);

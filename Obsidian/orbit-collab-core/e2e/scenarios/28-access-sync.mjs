@@ -13,8 +13,8 @@
 // another one, merges maint's other change in, keeps bob's paragraph and keeps one conflict record on bob's device only
 // (published with the note once the rules allow it, in 3); a pull that deletes a held note open in a tab leaves bob's
 // file where it is, as a new held file, without a conflict copy, and the status says so.
-// Background hosts show no modal dialogs, so the scenario calls the functions behind them (Orbit Sync's sync.access
-// request, Decisions' and Identity's requests, Identity's review service) with the values a person would confirm.
+// The scenario calls the functions behind the dialogs (Orbit Sync's sync.access request, Decisions' and Identity's
+// requests, Identity's review service) with the values a person would confirm.
 import { readFile, writeFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { syncNow, waitSynced, writeNote, readDisk, diskPath, git, sleep } from '../lib.mjs';
@@ -144,8 +144,10 @@ export default {
     const sameEntry = ((await access(bob1)).value?.held || []).find(item => item.path === SAME);
     ctx.check('one conflict record keeps maint\'s rewrite, counted in the held entry', sameEntry?.conflicts === 1, sameEntry);
     const localRecords = (await readdir(path.join(bd.vault, '.git', 'orbit-sync', 'held-conflicts')).catch(() => [])).filter(name => name.endsWith('.json'));
-    const record = localRecords.length ? JSON.parse(await readFile(path.join(bd.vault, '.git', 'orbit-sync', 'held-conflicts', localRecords[0]), 'utf8')) : null;
-    ctx.check('the record stays in .git/orbit-sync/held-conflicts/ on bob\'s device', localRecords.length === 1 && record?.path === SAME && (record.theirs || '').includes('maint 改写'), localRecords);
+    const records = await Promise.all(localRecords.map(async name => JSON.parse(await readFile(path.join(bd.vault, '.git', 'orbit-sync', 'held-conflicts', name), 'utf8'))));
+    const sameRecords = records.filter(item => item.path === SAME);
+    ctx.check('the record stays in .git/orbit-sync/held-conflicts/ on bob\'s device', sameRecords.length === 1 && (sameRecords[0].theirs || '').includes('maint 改写'), records.map(item => `${item.kind} ${item.path}`));
+    ctx.check('the team\'s deletion of the other note is kept there as a "deleted" record (published with bob\'s version)', records.some(item => item.kind === 'deleted' && item.path === GONE && item.deletedBy === 'theirs'), records.map(item => `${item.kind} ${item.path}`));
     const cards = (await ask(bob1, 'orbit-sync', { operation: 'sync.status' })).value?.conflicts || [];
     ctx.check('no conflict card in the store while the change is held', !cards.some(item => item.path === SAME), cards.map(item => item.path));
     ctx.check('the note the team deleted stays at its path with bob\'s text', ((await readDisk(bd, GONE)) || '').includes('bob 对将被删除的笔记的修改'));

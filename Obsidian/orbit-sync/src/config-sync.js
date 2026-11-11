@@ -35,6 +35,9 @@ const READ_FAILED = Symbol("protection read failed");
 // After Git could not read access.json the rules are asked for again this much later (meanwhile the rules read last in
 // this session stay in force; with none read yet, nothing is held for them).
 const ACCESS_RETRY_MS = 60000;
+// The rules this member's device read last, with the commit they came from (device-local, in the Git folder): a Git
+// failure at the first read of a session keeps them instead of holding nothing.
+const ACCESS_LAST = "orbit-sync/access-last.json";
 const { memberRootOf } = require("./access-guard");
 
 const STATE_FILE = "config-state.json";
@@ -522,7 +525,7 @@ class ConfigSync {
     try { text = await this.trustedText(path); }
     catch (error) {
       this.warnOnce("access.unreadable", { path, error: scrubText(messageOf(error), [[this.adapter?.getBasePath?.(), "<vault>"]]).slice(0, 200) });
-      const last = this.lastAccess;
+      const last = this.lastAccess || await this.lastAccessOnDevice();
       const problem = last ? t("The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.", { path })
         : t("The edit rules ({path}) could not be read; until they can, Orbit Sync holds no change for them.", { path });
       this.problems.set("access", problem);
@@ -544,11 +547,44 @@ class ConfigSync {
     if (problem) this.problems.set("access", problem); else this.problems.delete("access");
     const changed = cached?.value?.key !== value?.key || (cached?.problem || "") !== problem;
     this.accessCache = { stamp, value, problem };
-    // What a later Git failure in this session keeps (a missing or invalid file is kept as "no rules").
+    // What a later Git failure keeps, in this session and on this device (a missing or invalid file is kept as "no rules").
     this.lastAccess = { value };
+    if (!trusted) await this.keepAccessOnDevice(text);
     this.accessSeen = Boolean(value?.enforce);
     if (changed) this.plugin.render?.();
     return value;
+  }
+  // The rules text this member's device read last, with the maintainers' commit it came from, in
+  // .git/orbit-sync/access-last.json (written through the engine's atomic writer, only when it changed).
+  async keepAccessOnDevice(text) {
+    const engine = this.plugin.engine;
+    if (typeof engine?.writeJson !== "function") return;
+    const key = text == null ? "" : createHash("sha1").update(text).digest("hex");
+    if (this.accessKept === key) return;
+    let sha = "";
+    try { sha = (await this.authorship(this.teamPath("access.json")))?.sha || ""; } catch { sha = ""; }
+    try { await engine.writeJson(ACCESS_LAST, { schema: 1, sha, text: text ?? null, at: Date.now() }); this.accessKept = key; } catch { /* Kept at the next read. */ }
+  }
+  // The rules kept on this device by keepAccessOnDevice, parsed: { value, device: true }, or null without any.
+  async lastAccessOnDevice() {
+    const engine = this.plugin.engine;
+    if (typeof engine?.readJson !== "function") return null;
+    let kept = null;
+    try { kept = (await engine.readJson(ACCESS_LAST))?.value || null; } catch { kept = null; }
+    if (!kept || kept.schema !== 1 || !Object.hasOwn(kept, "text")) return null;
+    if (typeof kept.text !== "string") return { value: null, device: true };
+    const parsed = access.parseAccess(kept.text, { privateFolder: await this.privateFolder() });
+    if (parsed.errors.some(item => item.path === "")) return { value: null, device: true };
+    return { value: { enforce: parsed.enforce, rules: parsed.rules, key: createHash("sha1").update(kept.text).digest("hex") }, device: true };
+  }
+  // For the engine's error path (engine.js accessStep): the rules this device read last, in this session or kept on the
+  // device, without any Git process; null on a maintainer's device, while they are not enforced, or without any.
+  async accessFallback() {
+    this.resolveRole();
+    if (this.role === "maintainer") return null;
+    const last = this.lastAccess || await this.lastAccessOnDevice();
+    if (!last?.value?.enforce) return null;
+    return { rules: last.value.rules, admins: this.maintainerList(), actor: this.role === "member" && !this.roleAssumed && this.login ? String(this.login).toLowerCase() : "", key: last.value.key };
   }
   // For the status: whether the team enforces the rules as this device last read them (a pull that changes the file is
   // read at the next commit step), and why not when the file cannot be used.

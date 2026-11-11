@@ -34,11 +34,19 @@ const ID = "3f2b8c1e-5a6d-4e7f-9a1b-2c3d4e5f6a7b", ID2 = "11111111-2222-4333-844
 const ID3 = "22222222-3333-4444-8555-666666666666", ID4 = "33333333-4444-4555-8666-777777777777";
 const NOTE = "---\nadded: 2026-11-01\nupdated: 2026-11-01\nAuthor:\n  - maint\n---\n\n## 背景\n\n正文第一段。\n\n- 第一条\n";
 const MEMBERS = new Set(["maint", "bob", "alice"]);
-// The journal as decisionOf answers it: bob's vote (ID), alice's vote (ID3) and a vote bob deleted with its Undo (ID4);
-// any other ID is no decision.
-const DECISIONS = { [ID]: { exists: true, deleted: false, owner: "bob" }, [ID3]: { exists: true, deleted: false, owner: "alice" }, [ID4]: { exists: true, deleted: true, owner: "", deletedBy: "bob" } };
+// The review pages of the guard tests live here; their review decisions link this page, as review.js decisionFor writes
+// them (rationale "审阅 [[<path>|<title>]]", options approve and revise).
+const PAGE_PATH = "产品/规则/审阅页.md", PAGE_LINK = "审阅 [[产品/规则/审阅页|审阅页]]";
+const PAGE_ALICE = "55555555-6666-4777-8888-aaaaaaaaaaaa", PAGE_BOB = "66666666-7777-4888-9999-bbbbbbbbbbbb", PAGE_BAD = "77777777-8888-4999-aaaa-cccccccccccc";
+const ARCHIVED = "88888888-9999-4aaa-bbbb-dddddddddddd";
+const review = owner => ({ exists: true, deleted: false, archived: false, owner, rationale: PAGE_LINK, options: ["approve", "revise"] });
+// The journal as decisionOf answers it: bob's vote (ID), alice's vote (ID3), a vote bob deleted with its Undo (ID4),
+// the page's review decisions (PAGE_ALICE, PAGE_BOB), one that links the page with other options (PAGE_BAD) and an
+// archived decision (ARCHIVED); any other ID is no decision.
+const DECISIONS = { [ID]: { exists: true, deleted: false, owner: "bob" }, [ID3]: { exists: true, deleted: false, owner: "alice" }, [ID4]: { exists: true, deleted: true, owner: "", deletedBy: "bob" },
+  [PAGE_ALICE]: review("alice"), [PAGE_BOB]: review("bob"), [PAGE_BAD]: { ...review("bob"), options: ["yes", "no"] }, [ARCHIVED]: { exists: true, deleted: false, archived: true, owner: "maint" } };
 const decisionOf = id => DECISIONS[id] || { exists: false };
-const judge = (before, after, actor = "bob", follows = null, extra = {}) => guard.judgeChange({ before, after, actor, follows, members: MEMBERS, decisionOf, ...extra });
+const judge = (before, after, actor = "bob", follows = null, extra = {}) => guard.judgeChange({ before, after, actor, follows, members: MEMBERS, decisionOf, path: PAGE_PATH, ...extra });
 const block = id => blocks.decisionBlock(id);
 // Orbit Decisions' insertBlock through a minimal editor over a string (the API it uses: getLine, lineCount, getRange,
 // replaceRange, setCursor, focus).
@@ -72,7 +80,7 @@ test("guard: the suite's own writes into a note are exempt, recognized by their 
   // (properties.plan, then withBanner with bannerLine), also when the banner was missing and in the Agent section.
   const page = REVIEW_PAGE("bob");
   const step = (text, patch, state) => withBanner(plan(text, patch), bannerLine(state, ["bob"], "bob"));
-  assert.deepEqual(judge(page, step(page, { orbit_review: "approved", orbit_review_decision: ID, status: undefined }, "approved")), { exempt: true, mixed: false, kinds: ["review"] });
+  assert.deepEqual(judge(page, step(page, { orbit_review: "approved", orbit_review_decision: PAGE_BOB, status: undefined }, "approved")), { exempt: true, mixed: false, kinds: ["review"] });
   const plain = page.replace("> [!danger] Agent 撰写 · 待 bob 审阅\n\n", "");
   assert.equal(judge(plain, step(plain, { orbit_review: "changes-requested", status: "review" }, "changes-requested")).exempt, true);
   const agentSection = withBanner(plan(page, { orbit_review: "approved", status: undefined }, { section: "agent" }), bannerLine("approved", ["bob"], "bob"));
@@ -116,7 +124,7 @@ test("guard: front matter that no writer of the suite writes for this member is 
 
 test("guard: a review step is exempt only as the review service writes it, for a move the member may make (review S4)", () => {
   const page = REVIEW_PAGE("alice");
-  const approve = (text, banner, decision = ID) => withBanner(plan(text, { orbit_review: "approved", orbit_review_decision: decision, status: undefined }), banner);
+  const approve = (text, banner, decision = PAGE_ALICE) => withBanner(plan(text, { orbit_review: "approved", orbit_review_decision: decision, status: undefined }), banner);
   // The reviewer's verdict with the service's banner: exempt. The same bytes from someone who is not a reviewer: held.
   assert.equal(judge(page, approve(page, bannerLine("approved", ["alice"], "alice")), "alice").exempt, true);
   assert.equal(judge(page, approve(page, bannerLine("approved", ["alice"], "bob"))).exempt, false);
@@ -463,6 +471,9 @@ test("engine: a pull that deletes or moves away a held note leaves the member's 
     assert.deepEqual(s.git(s.bob, "status", "--porcelain", "--untracked-files=all").split("\n").filter(line => /conflict/i.test(line)), [], "nothing was set aside as a copy");
     assert.deepEqual(fs.readdirSync(path.join(s.bob, ".git/orbit-sync/held-aside")), [], "nothing left aside");
     assert.deepEqual(bob.status().accessNotes.map(note => [note.kind, note.path]).sort(), [["orphan", "产品/规则/丢弃页.md"], ["orphan", "产品/规则/说明.md"]]);
+    // Each carries a "deleted" conflict record, kept on the device with the held change (second review N8).
+    const deleted = heldRecords(s.bob).map(name => JSON.parse(fs.readFileSync(path.join(s.bob, ".git/orbit-sync/held-conflicts", name), "utf8")));
+    assert.deepEqual(deleted.map(item => [item.kind, item.deletedBy, item.path, item.theirsLogin]).sort(), [["deleted", "theirs", "产品/规则/丢弃页.md", "maint"], ["deleted", "theirs", "产品/规则/说明.md", "maint"]]);
     await bob.cycle("manual");
     assert.deepEqual(bob.status().heldAccess.map(item => [item.path, item.action, Boolean(item.orphan)]).sort(), [["产品/规则/丢弃页.md", "create", true], ["产品/规则/说明.md", "create", true]]);
     assert.equal(s.remoteText("产品/规则/说明.md"), null, "nothing of it published");
@@ -473,6 +484,7 @@ test("engine: a pull that deletes or moves away a held note leaves the member's 
     assert.equal(again.status().heldAccess.every(item => item.orphan), true);
     await again.discardHeld(["产品/规则/说明.md", "产品/规则/丢弃页.md"]);
     assert.equal(s.read(s.bob, "产品/规则/说明.md"), null);
+    assert.deepEqual(heldRecords(s.bob), [], "the records go with the discarded change");
     assert.equal(fs.existsSync(path.join(s.bob, ".git/orbit-sync/held-merges.json")), false);
   } finally { s.cleanup(); }
 });
@@ -657,10 +669,12 @@ test("engine: a maintainer's device audits every pulled commit from a kept curso
 
 // config-sync.js on a stand-in: the methods under test with only the fields they read (`git` is the engine's, through
 // the plugin; the vault adapter is never reached on a member's device).
-function rulesReader({ git = null, ...over } = {}) {
+function rulesReader({ git = null, engine: device = {}, ...over } = {}) {
   return Object.assign(Object.create(ConfigSync.prototype), { app: { vault: { adapter: {} } }, headTops: ["Tools"], teamPath: file => `Tools/obsidian/${file}`, deviceTrusted: () => false,
-    accessCache: undefined, warnOnce() {}, problems: new Map(), plugin: { render() {}, engine: { git } }, privateFolder: async () => "", trustCache: new Map(), trustedMaintainers: () => ["maint"], members: () => [] }, over);
+    accessCache: undefined, warnOnce() {}, problems: new Map(), plugin: { render() {}, engine: { git, ...device } }, privateFolder: async () => "", trustCache: new Map(), trustedMaintainers: () => ["maint"], members: () => [] }, over);
 }
+// The engine's device files (writeJson, readJson) in memory.
+const deviceFiles = () => { const files = new Map(); return { files, writeJson: async (rel, value) => { files.set(rel, JSON.parse(JSON.stringify(value))); }, readJson: async rel => (files.has(rel) ? { value: files.get(rel) } : { missing: true }) }; };
 const ACCESS_TEXT = JSON.stringify({ schema: 1, enforce: true, rules: RULES });
 
 test("engine: the audit judges each pulled commit by the rules it was made under, not the rules of the day (review S11)", async () => {
@@ -1047,6 +1061,7 @@ function paneHost(root) {
     modified(file) { for (const fn of handlers) fn(file); },
   });
   host.open = (file, text) => { const pane = new PaneStandIn(host, root, file, text); panes.push(pane); return pane; };
+  host.listeners = () => handlers.size;
   // hooks.editors with a hook after each read of the session (`after(path, state)`), as typing at that moment would come.
   host.editors = (after = null) => async list => {
     const session = await SyncPlugin.prototype.editorSession.call(host, list);
@@ -1079,13 +1094,15 @@ test("editor write: typing since the merge's read is never replaced; the change 
     pane.text = pane.lastSavedData = "a😀b";
     await write(pane, "a😁b", "a😀b");
     assert.deepEqual(pane.log, [{ how: "dispatch", from: 1, to: 3, insert: "😁", scroll: false }], "a surrogate pair is never split");
-    // An input method is composing: nothing is written (the engine merges again).
+    // An input method is composing: nothing is written (the engine merges again), and nothing waits for it either: the
+    // write runs under the vault lock (second review R6).
     const composing = host.open("c.md", "x\n");
     composing.editor.cm.composing = true;
-    host.composed = async () => {};
+    globalThis.window ??= { setTimeout, clearTimeout };
+    const started = Date.now();
     assert.equal(await write(composing, "x\ny\n", "x\n"), "changed");
+    assert.ok(Date.now() - started < 300, `waited ${Date.now() - started} ms`);
     assert.equal(composing.text, "x\n");
-    delete host.composed;
     // The note in two panes, the other one with typing Obsidian has not copied over yet: nothing is written. Once both
     // hold the same text, the change goes to one pane, and Obsidian copies it to the other.
     fs.writeFileSync(path.join(root, "two.md"), B0);
@@ -1195,6 +1212,256 @@ test("editor merge: text typed during the merge of a held note survives too, and
     assert.equal(left.log.filter(entry => entry.how === "dispatch").length, 1);
     assert.equal(right.log.filter(entry => entry.how === "dispatch").length, 0);
     assert.doesNotMatch(s.remoteText("产品/规则/说明.md"), /bob 改写/, "still held");
+  } finally { s.cleanup(); }
+});
+
+// ---- The second review (R1–R7, notes) ----
+
+test("guard: a page's review decision is set only where the review service would set it (second review R3)", () => {
+  const page = REVIEW_PAGE("alice"), withLive = plan(page, { orbit_review_decision: ID3 });
+  const request = (text, id, actor = "bob") => judge(text, plan(text, { orbit_review_decision: id }), actor);
+  // review.request on a page without a member author and without a decision, to the page's own review decision, by the
+  // decision's owner: exempt.
+  assert.equal(request(page, PAGE_BOB).exempt, true);
+  // Any other decision of the member's, another member's page decision, a decision with the page's link but other
+  // options: held.
+  assert.equal(request(page, ID).exempt, false, "an unrelated decision of bob's");
+  assert.equal(request(page, PAGE_ALICE).exempt, false, "alice's page decision, set by bob");
+  assert.equal(request(page, PAGE_BAD).exempt, false, "the page's link with other options");
+  // A page whose decision is live keeps it; one whose decision is deleted, archived or unknown to the journal takes the new one.
+  assert.equal(request(withLive, PAGE_BOB).exempt, false);
+  for (const old of [ID4, ARCHIVED, ID2]) assert.equal(request(plan(page, { orbit_review_decision: old }), PAGE_BOB).exempt, true, old);
+  // While the journal cannot tell about the page's decision, it is kept.
+  assert.equal(judge(withLive, plan(withLive, { orbit_review_decision: PAGE_BOB }), "bob", null, { decisionOf: id => (id === ID3 ? null : decisionOf(id)) }).exempt, false);
+  // A verdict that names a new decision follows the same rule.
+  const approve = (text, id) => withBanner(plan(text, { orbit_review: "approved", orbit_review_decision: id, status: undefined }), bannerLine("approved", ["alice"], "alice"));
+  assert.equal(judge(page, approve(page, PAGE_ALICE), "alice").exempt, true);
+  assert.equal(judge(withLive, approve(withLive, PAGE_ALICE), "alice").exempt, false, "the page's live decision stays");
+  assert.equal(judge(page, approve(page, ID3), "alice").exempt, false, "a decision that is not the page's");
+  // Without the page's path nothing can be the page's own decision.
+  assert.equal(judge(page, plan(page, { orbit_review_decision: PAGE_BOB }), "bob", null, { path: "" }).exempt, false);
+});
+
+test("editor merge: a copy from another pane that had not taken in the pull does not drop the pulled change (second review N1)", () => {
+  const { AccessPart } = require("../src/engine-access");
+  const B0 = "甲。\n\n乙。\n", pulled = "甲。maint 补充。\n\n乙。\n", copy = "甲。\n\n乙。右边输入。\n";
+  const merge = input => AccessPart.prototype.mergeOpen.call({}, { path: "n.md", baseText: B0, theirsText: pulled, saves: [], at: Date.now(), ...input });
+  // This pane took in the pulled text (its baseline), then the copy of the other pane, made before that pane took in the
+  // pull, landed: the pulled change stays, with the other pane's typing.
+  assert.equal(merge({ editor: copy, editorBase: pulled }).text, "甲。maint 补充。\n\n乙。右边输入。\n");
+  // An undo after a save (the baseline holds the member's own text, not the pulled change) stays an undo.
+  assert.equal(merge({ editor: B0, editorBase: "甲。\n\n乙。刚输入。\n" }).text, pulled);
+});
+
+test("rules reader: the rules read last are kept on the device, so a Git failure at a session's first read keeps them (second review R1)", async () => {
+  const device = deviceFiles();
+  const first = await rulesReader({ trustedText: async () => ACCESS_TEXT, authorship: async () => ({ sha: "a".repeat(40) }), engine: device }).accessFile();
+  assert.equal(first.enforce, true);
+  assert.deepEqual([device.files.get("orbit-sync/access-last.json").sha, device.files.get("orbit-sync/access-last.json").text], ["a".repeat(40), ACCESS_TEXT]);
+  // Obsidian restarts; the first read of the new session fails: the rules kept on this device stay in force.
+  const next = rulesReader({ trustedText: async () => { throw new Error("git log timed out"); }, engine: device });
+  assert.deepEqual((await next.accessFile()).rules, first.rules);
+  assert.match(next.problems.get("access"), /keeps the rules it read last|沿用上次读到的规则/);
+  // The engine's error path gets them without any Git process.
+  const fallback = await rulesReader({ engine: device, role: "member", login: "bob", resolveRole() {}, sync: { maintainers: ["maint"] } }).accessFallback();
+  assert.deepEqual([fallback.actor, fallback.admins, fallback.rules], ["bob", ["maint"], first.rules]);
+  // A missing rules file is kept as "no rules": a later failure holds nothing.
+  const none = deviceFiles();
+  await rulesReader({ trustedText: async () => null, authorship: async () => ({ untracked: true }), engine: none }).accessFile();
+  assert.equal(await rulesReader({ trustedText: async () => { throw new Error("no"); }, engine: none }).accessFile(), null);
+});
+
+test("engine: an error in the edit rules' step holds what the path rules refuse, also with the rules kept from before a restart (second review R2)", async () => {
+  const s = scratch();
+  try {
+    const bob = engine(s.env, s.bob, { access: rulesOf(RULES) });
+    s.write(s.bob, "公开/随手记.md", "第一次同步。\n");
+    await bob.cycle("manual");
+    // A refused change made since the last good step, and an error inside the step after the rules were read.
+    s.write(s.bob, "产品/规则/说明.md", "出错时的修改。\n");
+    s.write(s.bob, "公开/随手记.md", "照常同步。\n");
+    bob.judgeRefused = async () => { throw new TypeError("broken"); };
+    await bob.cycle("manual");
+    assert.equal(s.remoteText("公开/随手记.md"), "照常同步。\n");
+    assert.equal(s.remoteText("产品/规则/说明.md"), SAID, "held, not published");
+    assert.deepEqual(bob.status().heldAccess.map(item => [item.path, item.reason]), [["产品/规则/说明.md", "rules"]]);
+    assert.deepEqual([bob.status().accessError.kind, bob.status().accessError.kept], ["step", true]);
+    // After a restart the hook fails before any rules of the session: the rules this device read last decide.
+    const fresh = engine(s.env, s.bob, { access: () => { throw new TypeError("broken"); }, accessFallback: rulesOf(RULES) });
+    s.write(s.bob, "产品/规则/丢弃页.md", "重启后出错时的修改。\n");
+    await fresh.cycle("manual");
+    assert.equal(s.remoteText("产品/规则/丢弃页.md"), "原文。\n");
+    assert.equal(s.remoteText("产品/规则/说明.md"), SAID);
+    assert.equal(fresh.status().accessError.kept, true);
+  } finally { s.cleanup(); }
+});
+
+test("engine: a held move stays one change after a restart, with different names and an edited new file (second review R4)", async () => {
+  const s = scratch();
+  try {
+    const bob = engine(s.env, s.bob, { access: rulesOf(RULES) });
+    // Into a ruled folder, and out of one.
+    fs.renameSync(path.join(s.bob, "公开/可移动.md"), path.join(s.bob, "产品/规则/定稿.md"));
+    fs.renameSync(path.join(s.bob, "产品/规则/投票页.md"), path.join(s.bob, "公开/投票副本.md"));
+    await bob.cycle("manual");
+    const moves = () => bob.status().heldAccess.map(item => [item.action, item.from, item.path]).sort();
+    const expected = [["move", "产品/规则/投票页.md", "公开/投票副本.md"], ["move", "公开/可移动.md", "产品/规则/定稿.md"]].sort();
+    assert.deepEqual(moves(), expected);
+    // Obsidian restarts (its rename list is gone) and both new files are edited: neither content nor name pairs them.
+    const again = engine(s.env, s.bob, { access: rulesOf(RULES) });
+    s.write(s.bob, "产品/规则/定稿.md", "要移动的笔记，改过了。\n");
+    s.write(s.bob, "公开/投票副本.md", `${NOTE}改过的副本。\n`);
+    await again.cycle("manual");
+    assert.equal(s.remoteText("公开/可移动.md"), "要移动的笔记。\n", "the source's deletion is not published");
+    assert.equal(s.remoteText("公开/投票副本.md"), null, "and no copy is published");
+    assert.deepEqual(again.status().heldAccess.map(item => [item.action, item.from, item.path]).sort(), expected);
+  } finally { s.cleanup(); }
+});
+
+test("engine: a held change that a pull cannot pass goes to kept/ with a note, and the device keeps pulling (second review R5)", async () => {
+  const s = scratch();
+  try {
+    const bob = engine(s.env, s.bob, { access: rulesOf(RULES) });
+    s.write(s.bob, "产品/规则/说明.md", "bob 的修改。\n");
+    s.write(s.bob, "产品/规则/目录", "bob 的新文件。\n");
+    await bob.cycle("manual");
+    assert.equal(bob.status().heldAccess.length, 2);
+    // maint turns the note into a symbolic link and adds a folder where bob's held new file sits.
+    fs.rmSync(path.join(s.maint, "产品/规则/说明.md"));
+    fs.symlinkSync("投票页.md", path.join(s.maint, "产品/规则/说明.md"));
+    s.write(s.maint, "产品/规则/目录/a.md", "团队的文件夹。\n");
+    s.git(s.maint, "add", "-A"); s.git(s.maint, "commit", "-q", "-m", "link and folder"); s.git(s.maint, "push", "-q", "origin", "collab");
+    await bob.cycle("manual");
+    assert.equal(s.git(s.bob, "rev-parse", "HEAD").trim(), s.git(s.remote, "rev-parse", "collab").trim(), "the pull went through");
+    const kept = bob.status().accessNotes.filter(note => note.kind === "kept").sort((a, b) => a.path.localeCompare(b.path));
+    assert.deepEqual(kept.map(note => note.path), ["产品/规则/目录", "产品/规则/说明.md"]);
+    assert.equal(fs.readFileSync(path.join(s.bob, kept[0].kept, "产品/规则/目录"), "utf8"), "bob 的新文件。\n");
+    assert.equal(fs.readFileSync(path.join(s.bob, kept[1].kept, "产品/规则/说明.md"), "utf8"), "bob 的修改。\n");
+    assert.equal(fs.readlinkSync(path.join(s.bob, "产品/规则/说明.md")), "投票页.md");
+    assert.equal(s.read(s.bob, "产品/规则/目录/a.md"), "团队的文件夹。\n");
+    assert.deepEqual(bob.status().heldAccess, []);
+  } finally { s.cleanup(); }
+});
+
+test("engine: a merge that waits for typing is listed after two minutes, merges on request, and its pull waits rather than lose a side (second review R6)", async () => {
+  const s = scratch();
+  try {
+    const host = await typingCase(s), pane = host.open(TYPING, SAID);
+    pane.type("bob 打字一。\n");
+    let typing = true;
+    const bob = engine(s.env, s.bob, { editors: host.editors((rel, state) => { if (typing && rel === TYPING && typeof state.text === "string") pane.type("又一字。"); }) });
+    await bob.cycle("manual");
+    const file = path.join(s.bob, ".git/orbit-sync/held-merges.json");
+    const age = ms => { const value = JSON.parse(fs.readFileSync(file, "utf8")); value.paths[TYPING].at = Date.now() - ms; fs.writeFileSync(file, JSON.stringify(value)); bob.pendingHeld = null; };
+    await pane.save();
+    await bob.cycle("manual");
+    assert.deepEqual(bob.status().waitingMerge, [], "not listed in its first two minutes");
+    age(3 * 60000);
+    await bob.cycle("manual");
+    assert.deepEqual(bob.status().waitingMerge.map(item => item.path), [TYPING]);
+    assert.equal(s.remoteText(TYPING), TYPED_T, "never published without maint's change");
+    // 立即合并: the member is clicking, not typing: the merge goes through the editor, and the note syncs.
+    typing = false;
+    assert.equal((await bob.mergeDeferred(TYPING)).merged, true);
+    assert.match(pane.text, /maint 的补充/);
+    assert.match(pane.text, /bob 打字一/);
+    assert.equal(s.remoteText(TYPING), pane.text);
+    assert.deepEqual(bob.status().waitingMerge, []);
+  } finally { s.cleanup(); }
+});
+
+test("engine: after ten minutes a merge that waits for typing goes through the file, and the note syncs once the file holds the pulled change (second review R6)", async () => {
+  const s = scratch();
+  try {
+    const host = await typingCase(s), pane = host.open(TYPING, SAID);
+    pane.type("bob 打字一。\n");
+    const bob = engine(s.env, s.bob, { editors: host.editors((rel, state) => { if (rel === TYPING && typeof state.text === "string") pane.type("又一字。"); }) });
+    await bob.cycle("manual");
+    await pane.save();
+    const file = path.join(s.bob, ".git/orbit-sync/held-merges.json"), value = JSON.parse(fs.readFileSync(file, "utf8"));
+    value.paths[TYPING].at = Date.now() - 11 * 60000; fs.writeFileSync(file, JSON.stringify(value)); bob.pendingHeld = null;
+    const typed = pane.lastSavedData;
+    await bob.cycle("manual");
+    // The file now holds the member's saved text with maint's change; Obsidian takes that into the editor itself.
+    assert.equal(s.read(s.bob, TYPING), `${TYPED_T}bob 打字一。\n又一字。又一字。又一字。`);
+    assert.equal(typed.includes("maint"), false);
+    await bob.cycle("manual");
+    assert.equal(s.remoteText(TYPING), `${TYPED_T}bob 打字一。\n又一字。又一字。又一字。`, "published once the file held the pulled change");
+    assert.equal(fs.existsSync(file), false);
+  } finally { s.cleanup(); }
+});
+
+test("engine: a note whose editor merge waits is merged and committed before the next pull, which deletes it: never put aside (second review R7)", async () => {
+  const s = scratch();
+  try {
+    const host = await typingCase(s), pane = host.open(TYPING, SAID);
+    pane.type("bob 打字一。\n");
+    let budget = Infinity;
+    const asides = [];
+    const bob = engine(s.env, s.bob, { editors: host.editors((rel, state) => { if (rel === TYPING && typeof state.text === "string" && budget-- > 0) pane.type("又一字。"); }) });
+    bob.fs = { ...fs.promises, rename: async (from, to) => { if (String(to).includes("held-aside")) asides.push(to); return fs.promises.rename(from, to); } };
+    await bob.cycle("manual");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(s.bob, ".git/orbit-sync/held-merges.json"), "utf8")).paths[TYPING].kind, "editor");
+    await pane.save();
+    s.git(s.maint, "rm", "-q", TYPING); s.git(s.maint, "commit", "-q", "-m", "delete"); s.git(s.maint, "push", "-q", "origin", "collab");
+    // Still typing: the pull waits a few seconds; the note stays where it is.
+    await bob.cycle("manual");
+    assert.equal(bob.status().state, "waiting");
+    assert.notEqual(s.git(s.bob, "rev-parse", "HEAD").trim(), s.git(s.remote, "rev-parse", "collab").trim());
+    assert.ok(fs.existsSync(path.join(s.bob, TYPING)));
+    // The commit step's tries still meet typing, the one before the pull does not: the note is merged with maint's
+    // earlier change and committed, then the pull's deletion meets it as a conflict: the note stays, with a record.
+    budget = 3;
+    await bob.cycle("manual");
+    const text = s.read(s.bob, TYPING);
+    assert.match(text, /maint 的补充/);
+    assert.match(text, /bob 打字一/);
+    assert.equal(s.git(s.bob, "rev-parse", "HEAD").trim(), s.git(s.remote, "rev-parse", "collab").trim(), "pulled and pushed");
+    assert.equal(s.remoteText(TYPING), text, "the note stays for the team, with bob's text and maint's change");
+    const records = s.git(s.remote, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", "collab").split("\n").filter(name => /conflicts\/[^/]+\.json$/.test(name));
+    assert.ok(records.some(name => { const item = JSON.parse(s.git(s.remote, "show", `collab:${name}`)); return item.kind === "deleted" && item.path === TYPING; }), "a deleted record");
+    assert.deepEqual(asides, [], "never put aside");
+    assert.equal(pane.containerEl.isConnected, true);
+    assert.deepEqual(bob.status().accessNotes.filter(note => note.kind === "orphan"), []);
+  } finally { s.cleanup(); }
+});
+
+test("engine: the editor session closes even when the held merges fail (second review N2)", async () => {
+  const s = scratch();
+  try {
+    const host = await typingCase(s), pane = host.open(TYPING, SAID);
+    const bob = engine(s.env, s.bob, { editors: host.editors() });
+    bob.settleHeld = async () => { throw new Error("disk full"); };
+    await bob.cycle("manual");
+    assert.equal(Object.hasOwn(pane, "setViewData"), false, "the view's own method is back");
+    assert.equal(host.listeners(), 0, "the modify listener is gone");
+  } finally { s.cleanup(); }
+});
+
+test("editor merge: a write that throws defers the merge instead of dropping it (second review N3)", async () => {
+  const fake = Object.create(SyncEngine.prototype), deferred = [];
+  Object.assign(fake, { clock: { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms) }, stats: { editorMerges: 0 }, log: null, workFile: rel => rel,
+    blobAt: async spec => B(spec.startsWith("HEAD:") ? THEIRS : SAID), fs: { readFile: async () => OURS }, recordEditorConflicts: async () => {}, deferEditorMerge: async rel => { deferred.push(rel); } });
+  const session = { paths: ["n.md"], read: async () => ({ text: TYPED, seen: [], base: SAID }), write: async () => { throw new TypeError("not this editor"); }, close() {} };
+  await SyncEngine.prototype.settleEditors.call(fake, session, "BEFORE", null);
+  assert.deepEqual(deferred, ["n.md"]);
+});
+
+test("engine: a rule hold is never hidden behind a merge that waits for typing (second review N10)", async () => {
+  const s = scratch();
+  try {
+    const host = paneHost(s.bob), pane = host.open("产品/规则/说明.md", SAID);
+    // Unsaved typing before the pull, so the merge has text of the member's to write back; more typing at every read.
+    pane.type("先输入。\n");
+    const bob = engine(s.env, s.bob, { access: rulesOf(RULES), editors: host.editors((rel, state) => { if (typeof state.text === "string") pane.type("又一字。"); }) });
+    s.write(s.maint, "产品/规则/说明.md", SAID.replace("第三段原文。", "第三段原文。maint。"));
+    s.git(s.maint, "commit", "-q", "-am", "maint"); s.git(s.maint, "push", "-q", "origin", "collab");
+    await bob.cycle("manual");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(s.bob, ".git/orbit-sync/held-merges.json"), "utf8")).paths["产品/规则/说明.md"].kind, "editor", "the merge waits for typing");
+    await pane.save();
+    await bob.cycle("manual");
+    assert.deepEqual(bob.status().heldAccess.map(item => [item.path, item.reason]), [["产品/规则/说明.md", "rules"]]);
+    assert.doesNotMatch(s.remoteText("产品/规则/说明.md"), /又一字/);
   } finally { s.cleanup(); }
 });
 

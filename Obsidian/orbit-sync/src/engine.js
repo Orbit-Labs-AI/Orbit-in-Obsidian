@@ -17,7 +17,7 @@ const { pathKey, PRIVATE_FALLBACK } = require("./private-sort");
 const { ProtectPart } = require("./engine-protect");
 const { PrivatePart } = require("./engine-private");
 const { LocalPart } = require("./engine-local");
-const { AccessPart, EDITOR_TRIES, EDITOR_RETRY_MS } = require("./engine-access");
+const { AccessPart, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = require("./engine-access");
 const markerPath = () => (typeof layoutModule.markerPath === "function" ? layoutModule.markerPath() : layoutModule.MARKER);
 // The store root is collaboration/ in store layout 2 and becomes Collaboration/ in TeamHub (a case-only rename after every
 // device runs Orbit Collab 0.1.0); a device may keep either spelling on disk while Git has the other. Store rules compare
@@ -51,6 +51,8 @@ const IDLE_FETCH_MS = 60000, FULL_CHECK_MS = 120000, PAUSE_POLL_MS = 60000;
 // not coming back): [quiet for less than, factor]. Any activity brings it back to fetchMs at once.
 const QUIET_STEPS = [[2 * 60000, 1], [10 * 60000, 2], [30 * 60000, 3], [Infinity, 6]], MAX_ACTIVE_FETCH_MS = 60000, MAX_IDLE_FETCH_MS = 300000;
 // Phases slower than this are recorded on their own in the diagnostics; faster ones only count in the summary.
+// A pull that waits for a pause in typing is tried again this much later.
+const WAIT_RETRY = 3000;
 const SLOW = { fetch: 5000, push: 5000, merge: 2000, commit: 2000, integrate: 3000, protect: 1000, access: 1000, private: 2000, cycle: 15000 };
 const SUMMARY_MS = 30 * 60000;
 // Reasons that always run a full status; MANUAL ones also commit waiting store-state changes at once.
@@ -198,9 +200,10 @@ class SyncEngine {
     // conflictFolder may be a function: the folder of the store layout active when a record is written.
     this.settings = { fetchMs: 10000, conflictFolder: () => place("conflicts"), maxBytes: MAX_BYTES, derived: DERIVED, ...settings };
     // heldAccess: the changes the edit rules hold on this device (engine-access.js; the first 200, heldTotal all of them),
-    // accessNotes what that handling did by itself, accessError a failure of its last step; crossed: on a maintainer's
-    // device, pulled commits that crossed the rules.
-    this.state = { state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], kept: null, heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, crossed: [], privateSort: null, paused: null, next: 0, branch: "", upstream: "", staleLock: false };
+    // accessNotes what that handling did by itself, accessError a failure of its last step; waitingMerge: merges into an
+    // open note that have waited two minutes for a pause in typing; crossed: on a maintainer's device, pulled commits that
+    // crossed the rules.
+    this.state = { state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], kept: null, heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, waitingMerge: [], crossed: [], privateSort: null, paused: null, next: 0, branch: "", upstream: "", staleLock: false };
     this.held = new Set(); this.accessHeld = new Map();
     // The private sort (sortPrivate): due at startup; `privateSeen` is the folder of the last run ("" while it is off).
     this.privateDue = true; this.privateSeen = ""; this.privateRetryAt = 0; this.privateFailures = 0; this.privateLogged = new Set();
@@ -225,6 +228,7 @@ class SyncEngine {
   status() {
     return { ...this.state, skipped: [...this.state.skipped], setAside: [...this.state.setAside], heldAccess: this.state.heldAccess.map(item => ({ ...item, owners: [...item.owners] })),
       accessNotes: (this.state.accessNotes || []).map(item => ({ ...item })), accessError: this.state.accessError ? { ...this.state.accessError } : null,
+      waitingMerge: (this.state.waitingMerge || []).map(item => ({ ...item })),
       crossed: this.state.crossed.map(item => ({ ...item })), running: Boolean(this.running) };
   }
   set(patch) {
@@ -479,6 +483,12 @@ class SyncEngine {
         if (behind) {
           try { await this.step("integrate", () => this.integrate(repo, ahead)); }
           catch (error) {
+            // A note whose editor merge waited was merged before this pull (settleDeferredForPull): commit it, then
+            // integrate again, the pull merging with that commit as with any local change.
+            if (error?.commitFirst && dirty++ < 3) {
+              await this.hooks.saveEditors?.(); await this.onBranch(repo); await this.step("commit", () => this.commitLocal(repo, { flush: true }));
+              counts = await this.counts(repo); continue;
+            }
             // Text typed after the commit blocks the fast-forward: commit it too and try again, without another fetch
             // (what was fetched is still there to integrate, and the editor is exposed for a shorter time).
             // Files this device does not commit (held settings, skipped files) are set aside first, so they cannot block
@@ -541,6 +551,8 @@ class SyncEngine {
     this.resetStats();
   }
   async fail(error) {
+    // A pull that waits for a pause in typing (engine-access.js settleDeferredForPull): no error, back in a few seconds.
+    if (error?.wait) { this.set({ state: "waiting", message: error.message, detail: error.detail || "" }); return WAIT_RETRY; }
     if (error instanceof SyncStop) {
       this.set({ state: error.state, message: error.message, detail: error.detail });
       if (error.state !== "paused") this.record("sync.stopped", { state: error.state, message: error.message, phase: this.phase });
@@ -748,9 +760,20 @@ class SyncEngine {
   // an editor (engine-access.js stageHeldForPull keeps them out of the fast-forward's way); a pull they still block fails
   // and is tried again.
   async setAside(message) {
-    const access = new Set();
-    for (const entry of this.accessHeld?.values() || []) { access.add(entry.path); if (entry.from) access.add(entry.from); }
-    const paths = overwrittenPaths(message).filter(path => this.held.has(path) && !access.has(path));
+    // Paths the edit rules hold (by lowercase name too: Git names a pulled file that collides by letter case under its
+    // own spelling), and paths whose editor merge waits for typing (settled before the pull, never set aside here).
+    const access = new Map(), typing = new Set();
+    for (const entry of this.accessHeld?.values() || []) {
+      for (const path of [entry.path, entry.from].filter(Boolean)) { if (entry.reason === "typing") typing.add(path); else access.set(path.toLowerCase(), path); }
+    }
+    const named = overwrittenPaths(message);
+    // A change the edit rules hold that the pull still cannot pass (engine-access.js stageHeldForPull could not prepare
+    // it: a symbolic link or folder pulled at its path, a letter-case twin, a move aside that failed): the member's
+    // version goes to .git/orbit-sync/kept/ first, then the team's version comes back, and a status note says where, so
+    // the device keeps pulling (keepHeldForPull).
+    const blocked = [...new Set(named.map(path => access.get(path.toLowerCase())).filter(Boolean))];
+    if (blocked.length) await this.keepHeldForPull(blocked);
+    const paths = named.filter(path => this.held.has(path) && !access.has(path.toLowerCase()) && !typing.has(path));
     if (!paths.length) return [];
     const inHead = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...paths], { ok: [0, 128] }));
     const login = await this.localLogin(), now = new Date(this.clock.now()), moved = [];
@@ -979,9 +1002,11 @@ class SyncEngine {
     return value;
   }
   // The edit rules' step (engine-access.js holdAccess). An error there never stops the cycle: it is recorded, the status
-  // names it (accessError), and the commit goes on. With rules read earlier in this session the changes held so far stay
-  // held; without, nothing is held for the rules, as for an unreadable rules file. A file whose merge with a pull has not
-  // finished is never committed either way.
+  // names it (accessError), and the commit goes on, holding too much rather than publishing too much: what was held
+  // stays held, a file whose merge has not finished is never committed, and every staged path that the path rules
+  // refuse is held, without the exemptions (pure, no Git). The rules are this step's, else the last ones of this session,
+  // else the ones this device read last (hooks.accessFallback, kept in .git/orbit-sync/ by config-sync.js). Only a
+  // device that never read any rules holds nothing for them.
   async accessStep(stage, candidates, tracked, entries) {
     try {
       const out = await this.step("access", () => this.holdAccess(stage, candidates, tracked, entries), () => ({ held: this.accessHeld?.size || 0 }));
@@ -989,16 +1014,21 @@ class SyncEngine {
       return out;
     } catch (error) {
       try { this.log?.error?.("sync.access-failed", error, { phase: "access", rulesSeen: Boolean(this.accessRulesSeen) }); } catch { /* Diagnostics only. */ }
-      this.set({ accessError: { kind: "step", at: this.clock.now(), error: String(error?.name || "Error"), kept: Boolean(this.accessRulesSeen) } });
-      const keep = new Set(this.pendingHeld?.keys() || []);
-      if (this.accessRulesSeen) for (const entry of this.accessHeld?.values() || []) { keep.add(entry.path); if (entry.from) keep.add(entry.from); }
-      else {
-        const now = this.clock.now(), held = new Map();
-        for (const path of stage) if (keep.has(path)) held.set(path, { path, action: tracked.has(path) ? "edit" : "create", owners: [], reason: "merge", mixed: false, since: now });
-        this.accessHeld = held;
-        try { this.showHeld(); } catch { /* The status catches up at the next step. */ }
+      let guard = this.accessGuardNow?.rules ? this.accessGuardNow : this.lastAccessGuard?.rules ? this.lastAccessGuard : null;
+      if (!guard) { try { guard = (await this.hooks.accessFallback?.()) || null; } catch { guard = null; } }
+      const staging = new Set(stage), actionOf = this.actionOf(candidates, tracked), now = this.clock.now(), held = new Map();
+      for (const [path, item] of this.pendingHeld || []) if (staging.has(path)) held.set(path, { path, action: actionOf(path), owners: [], reason: item.kind === "editor" ? "typing" : "merge", mixed: false, since: now });
+      for (const entry of this.accessHeld?.values() || []) if (staging.has(entry.path) || (entry.from && staging.has(entry.from))) if (!held.has(entry.path)) held.set(entry.path, entry);
+      if (guard?.rules) {
+        try { for (const [path, entry] of this.pathRefusals(stage, actionOf, guard, held)) held.set(path, { ...entry, mixed: false, since: this.accessHeld?.get(path)?.since || now }); }
+        catch { for (const path of stage) if (!held.has(path)) held.set(path, { path, action: actionOf(path), owners: [], reason: "rules", mixed: false, since: now }); }
       }
-      return stage.filter(path => !keep.has(path));
+      this.set({ accessError: { kind: "step", at: now, error: String(error?.name || "Error"), kept: Boolean(guard?.rules) } });
+      this.accessHeld = held;
+      try { this.showHeld(); } catch { /* The status catches up at the next step. */ }
+      const skip = new Set();
+      for (const entry of held.values()) { skip.add(entry.path); if (entry.from) skip.add(entry.from); }
+      return stage.filter(path => !skip.has(path));
     }
   }
   // Mass deletions (D7). When a commit would delete more than MASS_DELETE tracked files whose content does not come back
@@ -1108,18 +1138,21 @@ class SyncEngine {
     // Open editors of the notes this fast-forward rewrites are saved and remembered first (D1), and merged afterwards;
     // with them the new file of a held move whose source the pull changes, which takes that change (engine-access.js).
     const session = await this.openEditors(before, target, async () => { const paths = await list(); return [...paths, ...this.heldMoveTargets(new Set(paths))]; });
+    // A note whose editor merge waits for a pause in typing and that this pull changes again is merged and committed
+    // first (engine-access.js settleDeferredForPull: it throws to have cycleLocked commit, or to wait), never put aside.
     // Held changes (the edit rules) that the pull changes too: the pulled version goes into the index so that the
     // fast-forward leaves the member's files alone; they merge right after it (engine-access.js).
     let held = null;
-    try { held = await this.stageHeldForPull(before, target, list); }
+    try { await this.settleDeferredForPull(list, session); held = await this.stageHeldForPull(before, target, list); }
     catch (error) { try { session?.close?.(); } catch { /* Nothing was written. */ } throw error; }
     // --no-autostash: a member's merge.autoStash must never stash and re-apply the files this device holds.
     try { await this.git.run(["merge", "--ff-only", "--no-autostash", "--quiet", target]); }
     catch (error) { try { session?.close?.(); } catch { /* Nothing was written. */ } await this.unstageHeld(held); throw error; }
     this.stats.pulls += 1; this.activity();
-    // The held files first, while the editor session still records saves; settleEditors leaves them out.
-    await this.settleHeld(held, session);
-    await this.settleEditors(session, before, held);
+    // The held files first, while the editor session still records saves; settleEditors leaves them out. settleEditors
+    // runs, and closes the session, also when the held merges fail.
+    try { await this.settleHeld(held, session); }
+    finally { await this.settleEditors(session, before, held); }
     const changed = await this.git.fields(["diff", "--name-only", "-z", before, "HEAD"]);
     if (changed.length) {
       // A pull that deleted or moved tracked paths can leave folders that only ignored files keep: the private sort runs
@@ -1173,7 +1206,7 @@ class SyncEngine {
   async settleEditors(session, before, held = null) {
     if (!session) return;
     const lf = text => String(text).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-    const at = this.clock.now(), records = [];
+    const at = this.clock.now(), deadline = at + EDITOR_BUDGET_MS, records = [];
     try {
       for (const path of session.paths) {
         if (held?.paths?.includes(path)) continue;
@@ -1188,7 +1221,8 @@ class SyncEngine {
           // text the merge was computed from (session.write answers "changed" otherwise, and nothing was written).
           let finished = false, changed = false, last = null;
           for (let attempt = 0; attempt < EDITOR_TRIES && !finished; attempt++) {
-            if (attempt) await this.sleep(EDITOR_RETRY_MS);
+            // Tries share a time budget per pull: past it, each note gets one try and then waits for the next commit step.
+            if (attempt) { if (this.clock.now() >= deadline) break; await this.sleep(EDITOR_RETRY_MS); }
             let disk = null;
             try { disk = lf(await this.fs.readFile(this.workFile(path), "utf8")); } catch { disk = null; }
             const state = await session.read(path);
@@ -1201,7 +1235,10 @@ class SyncEngine {
             if (!outcome) { finished = true; break; }
             last = outcome;
             if (disk === outcome.text && (editor === null || editor === outcome.text || outcome.text === theirsText)) { finished = true; break; }
-            const written = await session.write(path, outcome.text, editor);
+            // A write that throws (an editor of another shape) defers like typing: the merge then happens before the next
+            // commit, never after it.
+            let written;
+            try { written = await session.write(path, outcome.text, editor); } catch { written = "changed"; }
             if (written === "changed") { changed = true; continue; }
             finished = true;
             if (!written) break;
