@@ -11,6 +11,7 @@
     "orbit-sync": "0.0.8",
     "orbit-split-explorer": "0.0.7",
     "orbit-diagrams": "0.0.2",
-    "orbit-tweet-card": "0.0.5"
+    "orbit-tweet-card": "0.0.5",
+    "orbit-projects": "0.0.1"
   }
 }

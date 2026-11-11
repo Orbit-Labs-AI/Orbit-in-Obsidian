@@ -2,8 +2,10 @@
 // The team's project bindings: <Tools>/obsidian/projects.json (Orbit Projects 0.0.1, schema 1). A project id names a vault
 // folder and the GitHub repository it tracks:
 //
-//   { "schema": 1, "projects": { "orbit": { "name": "Orbit", "folder": "产品与研发/Orbit", "repo": "Orbit-Labs-AI/Orbit", "docs": "docs/human" } } }
+//   { "schema": 1, "projects": { "orbit": { "name": "Orbit", "folder": "产品与研发/Orbit", "repo": "Orbit-Labs-AI/Orbit" } } }
 //
+// `docs` (optional) is the repository folder for published pages; without it a page goes to docs/human/zh-CN/ or
+// docs/human/en-US/ by the language of its text, as the team's repositories keep pages for people (publish.js).
 // The projects are an object keyed by id, so two maintainers' edits merge key by key. Only maintainers write the file
 // (through the plugin, in the canonical text of serialize()), and Orbit Sync protects <Tools>/ on members' devices. A
 // file that breaks any rule binds nothing: parse() reports one problem and an empty set, never a partial one.
@@ -15,7 +17,6 @@ const SCHEMA = 1;
 const FILE = "projects.json";
 const MAX_PROJECTS = 50;
 const MAX_BYTES = 16 * 1024;
-const DEFAULT_DOCS = "docs";
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 // GitHub's own limits: an owner is 1–39 letters, digits and single hyphens; a repository name is letters, digits, ".", "-" and "_".
 const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
@@ -81,7 +82,7 @@ function parse(text) {
     return { projects: {}, problem: error instanceof SyntaxError ? t("The projects file is not valid JSON.") : error.message };
   }
 }
-// The project whose folder is the longest whole-segment prefix of `path`: { id, name, folder, repo, docs } or null.
+// The project whose folder is the longest whole-segment prefix of `path`: { id, name, folder, repo, docs? } or null.
 function projectOf(projects, path) {
   if (typeof path !== "string" || !plain(projects)) return null;
   let best = null;
@@ -89,7 +90,7 @@ function projectOf(projects, path) {
     if (path !== project.folder && !path.startsWith(`${project.folder}/`)) continue;
     if (!best || project.folder.length > best.folder.length) best = { id, ...project };
   }
-  return best ? { ...best, docs: best.docs || DEFAULT_DOCS } : null;
+  return best;
 }
 // The projects after a vault folder moved from `from` to `to`, or null when no binding names that folder or one inside it.
 function renameFolder(projects, from, to) {
@@ -104,4 +105,4 @@ function renameFolder(projects, from, to) {
   return changed ? next : null;
 }
 
-module.exports = { SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES, DEFAULT_DOCS, safeFolder, validate, serialize, parse, projectOf, renameFolder };
+module.exports = { SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES, safeFolder, validate, serialize, parse, projectOf, renameFolder };

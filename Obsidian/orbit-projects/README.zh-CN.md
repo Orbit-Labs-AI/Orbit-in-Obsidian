@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-> **开发构建，尚未在 Obsidian 中验证。** Orbit Projects 0.0.1 是 Orbit Collab 0.1.0 新增的插件。其纯逻辑模块已在离线环境中对照套件自带的本地 GitHub 模拟服务检查过；端到端场景 `20-projects` 尚未运行。
+> **开发构建。** Orbit Projects 0.0.1 是 Orbit Collab 0.1.0 新增的插件。端到端场景 `projects` 在真实的 Obsidian 中运行它，对接的是套件自带的本地 GitHub API 模拟服务，而不是 GitHub 本身。
 
 把团队库中的项目文件夹绑定到 GitHub 仓库，让库像开发跟踪工具一样使用：成员在 Obsidian 的项目视图中查看仓库的议题和拉取请求（按 GitHub 自己的渲染结果显示），用自己的 GitHub 账号审阅拉取请求，并把库中的最终页面以拉取请求的形式发布到仓库。工作文档和流程仍留在库中。
 
@@ -20,10 +20,10 @@ Orbit Projects 是套件中唯一与 GitHub 通信的插件。**从 GitHub 读�
 
 ```json
 { "schema": 1,
-  "projects": { "orbit": { "name": "Orbit", "folder": "产品与研发/Orbit", "repo": "Orbit-Labs-AI/Orbit", "docs": "docs/human" } } }
+  "projects": { "orbit": { "name": "Orbit", "folder": "产品与研发/Orbit", "repo": "Orbit-Labs-AI/Orbit" } } }
 ```
 
-- 项目标识为 1 到 40 个小写字母、数字或连字符；`name` 为 1 到 60 个字符；`folder` 是库中的文件夹，末尾不带斜杠，不能在 `Archive/`、隐藏文件夹或协作存储中；`repo` 为 `owner/name`；`docs` 是发布页面所在的仓库文件夹（默认 `docs`）。最多 50 个项目、16 KiB。无效的文件不绑定任何项目，在设置页说明原因，并在诊断中记录一条 `projects.invalid` 警告。
+- 项目标识为 1 到 40 个小写字母、数字或连字符；`name` 为 1 到 60 个字符；`folder` 是库中的文件夹，末尾不带斜杠，不能在 `Archive/`、隐藏文件夹或协作存储中；`repo` 为 `owner/name`；`docs`（可选）是发布页面所在的仓库文件夹。没有 `docs` 时，页面放到团队仓库存放给人看的页面的位置：正文以中文为主时放在 `docs/human/zh-CN/`，否则放在 `docs/human/en-US/`。最多 50 个项目、16 KiB。无效的文件不绑定任何项目，在设置页说明原因，并在诊断中记录一条 `projects.invalid` 警告。
 - 维护者在 **设置 → Orbit Projects → 项目** 中添加和移除绑定，智能体可发送 `projects.set`。文件按标识排序写入，两处修改可以按键合并。
 - 在维护者的设备上，重命名或移动已绑定的文件夹会同步更新绑定。文件夹不存在的绑定在设置页和视图中显示为失效。
 - **GitHub API 地址** 是团队设置（默认 `https://api.github.com`；GitHub Enterprise 服务器使用自己的地址）。
@@ -52,16 +52,16 @@ GitHub CLI 和 Git 凭据只用于 `https://api.github.com`；其他服务器需
 
 **发布到仓库…**（命令，或已绑定文件夹中页面的文件菜单）：
 
-1. 页面带有 `status: review`、不在已绑定的文件夹中，或尚未连接时，拒绝发布。
-2. 对话框显示仓库和目标路径（`<docs>/<文件名>.md`，可修改；团队把给人看的页面放在 `docs/human/<语言>/` 下），可新建分支 `docs/<名称>-<YYYYMMDD>`（重名时加 `-2`、`-3`），或选择你尚未关闭、分支以 `docs/` 开头的拉取请求，让两种语言的页面进入同一个拉取请求。对话框列出会移除的内容：套件自己的属性、`%%…%%` 注释、`"card"`/`"nocard"` 链接标题；双链和指向库内页面的相对链接改为文字；嵌入改为一行“(attachment: 名称)”，不随页面发布。
+1. 页面带有 `status: review`、不在已绑定的文件夹中，或尚未连接时，拒绝发布；团队启用负责人规则（Orbit Identity）后，你没有编辑权限的页面也拒绝发布，因为发布会在页面上写入 `orbit_published`，提示中写明负责人。被拒绝的页面不会向 GitHub 发送任何请求。
+2. 对话框显示仓库和目标路径（可修改）：正文以中文为主的页面为 `docs/human/zh-CN/<文件名>.md`，否则为 `docs/human/en-US/<文件名>.md`（团队把给人看的页面放在 `docs/human/<语言>/` 下）；绑定指定了文件夹时为 `<docs>/<文件名>.md`。可新建分支 `docs/<名称>-<YYYYMMDD>`（重名时加 `-2`、`-3`），或选择你尚未关闭、分支以 `docs/` 开头的拉取请求，让两种语言的页面进入同一个拉取请求。对话框列出会移除的内容：套件自己的属性、`%%…%%` 注释、`"card"`/`"nocard"` 链接标题连同卡片宽度（`[文字|480](url "card")` 变为 `[文字](url)`；其他链接的文字不变）；双链和指向库内页面的相对链接改为文字；嵌入改为一行“(attachment: 名称)”，不随页面发布。
 3. 发布时：新分支从默认分支创建，写入文件，新建时打开拉取请求，然后在页面上写入 `orbit_published: "<owner>/<repo>:<路径>@<哈希>#<编号>"`。不会删除或合并任何内容；失败时说明停在哪一步、哪个分支。
 
 **已发布** 标签列出项目中带有 `orbit_published` 的页面：与发布一致、发布后已修改，以及拉取请求是否仍未关闭。
 
 ## 供其他插件和智能体使用
 
-`app.plugins.plugins["orbit-projects"].api`（`version: 1`）：`projects()`、`projectOf(path)`、`connected()`、`open({ project?, repo?, number? })`、`lookup(url)`（从本设备缓存返回议题或拉取请求的摘要，从不发请求）和 `fetchCard(url)`（已连接时每个地址每小时最多一次带令牌的请求；Orbit Cards 使用这两个接口，因此只有本插件持有令牌）。智能体请求：`projects.list`、`projects.set`（`{ projects }`，仅维护者）和 `projects.status`（连接方式、缓存大小和时长、各项目的数量，从不包含令牌）。发布、评论和审阅不向智能体开放。工作区事件 `orbit-projects:changed` 在绑定、连接或缓存列表变化后触发。
+`app.plugins.plugins["orbit-projects"].api`（`version: 1`）：`projects()`、`projectOf(path)`、`connected()`、`open({ project?, repo?, number? })`、`lookup(url)`（从本设备缓存返回一个 GitHub 地址的卡片，从不发请求）和 `fetchCard(url)`（已连接时每个地址每小时最多一次带令牌的请求；Orbit Cards 使用这两个接口，因此只有本插件持有令牌）。地址可以是议题、拉取请求或它的子页面（如 `/pull/12/files`）、仓库和提交（完整或缩短的 SHA）。卡片为 `{ repo, number, kind: "issue" | "pull", title, state, draft, updated }`、`{ repo, kind: "repo", title, text, stars, language }`（`text` 是仓库简介）和 `{ repo, kind: "commit", sha, title, author, updated }`（提交信息的第一行、作者的账号或姓名和日期）。智能体请求：`projects.list`、`projects.set`（`{ projects }`，仅维护者）和 `projects.status`（连接方式、缓存大小和时长、各项目的数量，从不包含令牌）。发布、评论和审阅不向智能体开放。工作区事件 `orbit-projects:changed` 在绑定、连接或缓存列表变化后触发。
 
 ## 设置与数据
 
-`data.json`：`{ apiBase, source, openIn, lastProject }`。只有 `apiBase` 是团队设置；TeamHub 的 `sync.json` 条目为 `"orbit-projects": { "policy": "shared", "local": ["source", "openIn", "lastProject"] }`。插件文件夹中的缓存 `cache.json` 最多保存 300 条回答、3 MiB，最多每 30 秒写入一次并在卸载时写入；**清除 GitHub 缓存** 会删除它。诊断：`projects.fetch`（耗时）、`projects.invalid` 和 `projects.fetch-failed`（只记录错误代码）。
+`data.json`：`{ apiBase, source, openIn, lastProject }`。只有 `apiBase` 是团队设置；TeamHub 的 `sync.json` 条目为 `"orbit-projects": { "policy": "shared", "local": ["source", "openIn", "lastProject"] }`。插件文件夹中的缓存 `cache.json` 最多保存 300 条回答、3 MiB（提交不含改动的文件列表），最多每 30 秒写入一次并在卸载时写入；**清除 GitHub 缓存** 会删除它。诊断：`projects.fetch`（耗时）、`projects.invalid` 和 `projects.fetch-failed`（只记录错误代码）。

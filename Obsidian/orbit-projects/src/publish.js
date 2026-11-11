@@ -1,10 +1,11 @@
 "use strict";
 // Publishing a final page from the vault to its project's repository as a pull request (Orbit Projects 0.0.1).
 //
-// The pure part (prepare, slug, branchCandidates, targetPath, publishedValue, parsePublished) turns a page into the text
-// the repository gets: the suite's own front matter keys go, `%%…%%` comments go, "card" and "nocard" link titles go,
-// wiki links and relative links to vault pages become their text, and embeds become a line "(attachment: name)" and are
-// listed as not published. Fenced code and inline code are left exactly as written.
+// The pure part (prepare, slug, branchCandidates, targetPath, pageLanguage, defaultTarget, publishedValue, parsePublished)
+// turns a page into the text the repository gets: the suite's own front matter keys go, `%%…%%` comments go, "card" and
+// "nocard" link titles go with a card's width, wiki links and relative links to vault pages become their text, and
+// embeds become a line "(attachment: name)" and are listed as not published. Fenced code and inline code are left exactly
+// as written. It also proposes where the page goes: the binding's folder, or docs/human/<language>/ by the page's text.
 //
 // The rest (publishPage, openPublishDialog) talks to GitHub and Obsidian: a new branch from the default branch's head,
 // or one of the member's open pull requests whose branch starts with docs/ (so the pages of two languages go into one pull
@@ -12,7 +13,7 @@
 // or merged, and a failure names the step and the branch.
 const { createHash } = require("crypto");
 const { ORDER, LEGACY_KEYS, reorder } = require("../../orbit-collab-core/properties");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-collab-core/i18n");
 
 const PROPERTY = "orbit_published";
 const BRANCH_PREFIX = "docs/";
@@ -76,7 +77,9 @@ function transformProse(text, report) {
   const attachment = name => { report.attachments.push(name); return `(attachment: ${name})`; };
   out = out.replace(/!\[\[([^\]\n]+)\]\]/g, (match, inner) => attachment(baseName(inner)));
   out = out.replace(/!\[([^\]\n]*)\]\(<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\)/g, (match, alt, target) => (SCHEME.test(target) ? match : attachment(baseName(target))));
-  out = out.replace(/(\]\(<?[^)\s>]+>?)\s+"(?:no)?card"\)/g, (match, head) => { report.cardTitles++; return `${head})`; });
+  // "card" and "nocard" titles go, and with them a card's width at the end of the link text (`[text|480](url "card")`;
+  // as Orbit Cards reads it, two to four digits after a pipe that no backslash escapes). Other links keep their text.
+  out = out.replace(/(?:(?<!\\)\|\d{2,4})?(\]\(<?[^)\s>]+>?)\s+"(?:no)?card"\)/g, (match, head) => { report.cardTitles++; return `${head})`; });
   out = out.replace(/\[\[([^\]\n]+)\]\]/g, (match, inner) => { report.links++; return wikiText(inner); });
   out = out.replace(/(^|[^!\\])\[([^\]\n]*)\]\(<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\)/g, (match, before, label, target) => {
     if (SCHEME.test(target) || target.startsWith("#")) return match;
@@ -117,7 +120,18 @@ function targetPath(value) {
   if (!path || path.length > 255 || /[\\\u0000-\u001f\u007f]/.test(path) || !/\.md$/i.test(path)) return null;
   return path.split("/").every(part => part && part === part.trim() && part !== "." && part !== "..") ? path : null;
 }
-const defaultTarget = (docs, fileName) => targetPath(`${String(docs || "docs").replace(/\/+$/, "")}/${String(fileName).replace(/\.md$/i, "")}.md`);
+// "zh-CN" when the page's prose (without front matter, code, comments and link targets) has more Han characters than
+// Latin words, else "en-US": a Chinese sentence with a few English names stays Chinese, and the other way round.
+function pageLanguage(raw) {
+  const source = String(raw || "").replace(/\r\n/g, "\n"), front = FRONT.exec(source);
+  const prose = segments(front ? source.slice(front[0].length) : source).filter(part => !part.code).map(part => part.text).join("\n")
+    .replace(/`[^`\n]*`/g, " ").replace(/%%[\s\S]*?%%/g, " ").replace(/\]\([^)\n]*\)/g, "]").replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, " ");
+  const han = (prose.match(/\p{Script=Han}/gu) || []).length, words = (prose.match(/\p{Script=Latin}+/gu) || []).length;
+  return han > words ? "zh-CN" : "en-US";
+}
+// The path the dialog proposes: <docs>/<file name>.md when the binding names a folder for published pages, else
+// docs/human/<language>/<file name>.md by the page's text (`raw`), where the team's repositories keep pages for people.
+const defaultTarget = (docs, fileName, raw = "") => targetPath(`${docs ? String(docs).replace(/\/+$/, "") : `docs/human/${pageLanguage(raw)}`}/${String(fileName).replace(/\.md$/i, "")}.md`);
 const publishedValue = ({ repo, path, text, pr }) => `${repo}:${path}@${textHash(text)}#${pr}`;
 function parsePublished(value) {
   const match = /^([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}):(.+)@([0-9a-f]{12})#(\d+)$/.exec(String(value || ""));
@@ -132,11 +146,18 @@ async function openDocsPulls(client, repo, viewer) {
   return pulls.filter(pull => pull?.user?.login?.toLowerCase() === String(viewer).toLowerCase() && String(pull?.head?.ref || "").startsWith(BRANCH_PREFIX)
     && (!pull.head.repo || pull.head.repo.full_name === repo));
 }
-// Why a page cannot be published now, or null. `plugin` gives projectOf, frontmatterOf and connected.
+// Why a page cannot be published now, or null. `plugin` gives projectOf, frontmatterOf, editRefusal and connected. Every
+// reason is known on this device, so a refused page sends nothing to GitHub.
 function refusal(plugin, file) {
   if (!file || file.extension !== "md") return t("Only Markdown pages can be published.");
   if (!plugin.projectOf(file.path)) return t("This page is not inside a project folder bound to a repository.");
   if (String(plugin.frontmatterOf(file)?.status || "").toLowerCase() === "review") return t("This page is waiting for review. Publish it after the review.");
+  // Publishing writes orbit_published into the page: a member who may not edit it while the rules are enforced may not.
+  const denied = plugin.editRefusal?.(file.path);
+  if (denied) {
+    const owners = denied.owners.map(login => `@${login}`).join(language() === "en" ? ", " : "、");
+    return owners ? t("You cannot edit this page, so you cannot publish it. In charge: {owners}.", { owners }) : t("You cannot edit this page, so you cannot publish it.");
+  }
   if (!plugin.connected()) return t("Connect GitHub first.");
   return null;
 }
@@ -189,7 +210,7 @@ async function openPublishDialog(plugin, file) {
   if (problem) { new Notice(problem); return null; }
   const project = plugin.projectOf(file.path), client = await plugin.client();
   if (!client) { new Notice(t("Connect GitHub first.")); return null; }
-  const { removed } = prepare(await plugin.app.vault.read(file));
+  const raw = await plugin.app.vault.read(file), { removed } = prepare(raw);
   let pulls = [];
   try { pulls = await openDocsPulls(client, project.repo, plugin.connection.state().login); } catch { pulls = []; }
   class PublishModal extends Modal {
@@ -197,7 +218,7 @@ async function openPublishDialog(plugin, file) {
       this.modalEl.classList.add("orbit-ui-modal", "mod-narrow", "orbit-projects-publish");
       this.titleEl.setText(t("Publish to the repository"));
       const el = this.contentEl;
-      let target = defaultTarget(project.docs, file.basename) || "", choice = "";
+      let target = defaultTarget(project.docs, file.basename, raw) || "", choice = "";
       new Setting(el).setName(t("Repository")).setDesc(project.repo);
       new Setting(el).setName(t("Path in the repository")).setDesc(t("The team's repositories keep pages for people under docs/human/<language>/."))
         .addText(text => text.setValue(target).onChange(value => { target = value; }));
@@ -236,5 +257,5 @@ async function openPublishDialog(plugin, file) {
   return modal;
 }
 
-module.exports = { PROPERTY, BRANCH_PREFIX, prepare, textHash, slug, branchCandidates, targetPath, defaultTarget, publishedValue, parsePublished,
+module.exports = { PROPERTY, BRANCH_PREFIX, prepare, textHash, slug, branchCandidates, targetPath, pageLanguage, defaultTarget, publishedValue, parsePublished,
   openDocsPulls, refusal, publishPage, openPublishDialog };

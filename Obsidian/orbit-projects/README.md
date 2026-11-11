@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> **Development build, not verified in Obsidian yet.** Orbit Projects 0.0.1 is new in Orbit Collab 0.1.0. Its pure modules were checked offline against the suite's local GitHub stand-in; the end-to-end scenario `20-projects` has not run yet.
+> **Development build.** Orbit Projects 0.0.1 is new in Orbit Collab 0.1.0. The end-to-end scenario `projects` runs it in real Obsidian against the suite's local stand-in for the GitHub API, not against GitHub itself.
 
 Binds a project folder of the team vault to a GitHub repository, so the vault works like a development tracker. Members see the repository's issues and pull requests in the project's view inside Obsidian, rendered from GitHub's own HTML, review a pull request with their own GitHub account, and publish a final page from the vault to the repository as a pull request. Working documents and the process stay in the vault.
 
@@ -20,10 +20,10 @@ The bindings are the team's file `Tools/obsidian/projects.json` (any letter case
 
 ```json
 { "schema": 1,
-  "projects": { "orbit": { "name": "Orbit", "folder": "产品与研发/Orbit", "repo": "Orbit-Labs-AI/Orbit", "docs": "docs/human" } } }
+  "projects": { "orbit": { "name": "Orbit", "folder": "产品与研发/Orbit", "repo": "Orbit-Labs-AI/Orbit" } } }
 ```
 
-- A project id has 1 to 40 lowercase letters, digits and hyphens; `name` 1 to 60 characters; `folder` a vault folder without a trailing slash, never in `Archive/`, a hidden folder or the collaboration store; `repo` `owner/name`; `docs` the repository folder for published pages (default `docs`). At most 50 projects and 16 KiB. An invalid file binds nothing, says why in the settings tab and raises one `projects.invalid` warning in diagnostics.
+- A project id has 1 to 40 lowercase letters, digits and hyphens; `name` 1 to 60 characters; `folder` a vault folder without a trailing slash, never in `Archive/`, a hidden folder or the collaboration store; `repo` `owner/name`; `docs` (optional) the repository folder for published pages. Without `docs` a page goes where the team's repositories keep pages for people: `docs/human/zh-CN/` when its text is mostly Chinese, `docs/human/en-US/` otherwise. At most 50 projects and 16 KiB. An invalid file binds nothing, says why in the settings tab and raises one `projects.invalid` warning in diagnostics.
 - Maintainers add and remove bindings in **Settings → Orbit Projects → Projects**, or agents send `projects.set`. The file is written with sorted ids, so two edits merge key by key.
 - On a maintainer's device, renaming or moving a bound folder rewrites its binding. A binding whose folder is missing shows as broken in the settings tab and the view.
 - The **GitHub API address** is the team's setting (`https://api.github.com` by default; a GitHub Enterprise server has its own).
@@ -52,16 +52,16 @@ Command **Open projects** (icon `git-pull-request`, 「项目」). The header ha
 
 **Publish to the repository…** (command, or the file menu of a page inside a bound folder):
 
-1. Refused while the page has `status: review`, lies outside a bound folder, or you are not connected.
-2. The dialog shows the repository and the target path (`<docs>/<file name>.md`, editable; the team keeps pages for people under `docs/human/<language>/`) and offers a new branch `docs/<name>-<YYYYMMDD>` (then `-2`, `-3`) or one of your open pull requests whose branch starts with `docs/`, so the pages of two languages go into one pull request. It lists what is removed: the suite's own front matter keys, `%%…%%` comments and `"card"`/`"nocard"` link titles; wiki links and relative links to vault pages become their text; embeds become a line "(attachment: name)" and are not published.
+1. Refused while the page has `status: review`, lies outside a bound folder, or you are not connected; and, while the team enforces the folder owners' rules (Orbit Identity), when you may not edit the page, because publishing writes `orbit_published` into it. That refusal names who is in charge. A refused page sends nothing to GitHub.
+2. The dialog shows the repository and the target path, editable: `docs/human/zh-CN/<file name>.md` for a page whose text is mostly Chinese and `docs/human/en-US/<file name>.md` otherwise (the team keeps pages for people under `docs/human/<language>/`), or `<docs>/<file name>.md` when the binding names a folder. It offers a new branch `docs/<name>-<YYYYMMDD>` (then `-2`, `-3`) or one of your open pull requests whose branch starts with `docs/`, so the pages of two languages go into one pull request. It lists what is removed: the suite's own front matter keys, `%%…%%` comments and `"card"`/`"nocard"` link titles together with a card's width (`[text|480](url "card")` becomes `[text](url)`; other links keep their text); wiki links and relative links to vault pages become their text; embeds become a line "(attachment: name)" and are not published.
 3. Publishing creates the branch from the default branch when new, puts the file, opens the pull request when new, and writes `orbit_published: "<owner>/<repo>:<path>@<hash>#<pr>"` to the page. Nothing is deleted or merged; a failure names the step and the branch.
 
 The **Published** tab lists the project's pages that carry `orbit_published`: in step, changed since publishing, and whether the pull request is still open.
 
 ## For other plugins and agents
 
-`app.plugins.plugins["orbit-projects"].api` (`version: 1`): `projects()`, `projectOf(path)`, `connected()`, `open({ project?, repo?, number? })`, `lookup(url)` (the device cache's summary of an issue or pull request, never a request) and `fetchCard(url)` (one authenticated request per address and hour while connected; Orbit Cards uses both, so only this plugin holds a token). Agent requests: `projects.list`, `projects.set` (`{ projects }`, maintainers) and `projects.status` (connection source, cache size and age, counts per project, never the token). Publishing, commenting and reviewing are not offered to agents. The workspace event `orbit-projects:changed` follows changes of the bindings, the connection and the cached lists.
+`app.plugins.plugins["orbit-projects"].api` (`version: 1`): `projects()`, `projectOf(path)`, `connected()`, `open({ project?, repo?, number? })`, `lookup(url)` (the device cache's card of a GitHub address, never a request) and `fetchCard(url)` (one authenticated request per address and hour while connected; Orbit Cards uses both, so only this plugin holds a token). The addresses are an issue, a pull request or one of its sub-pages such as `/pull/12/files`, a repository and a commit (a full or short SHA). The cards: `{ repo, number, kind: "issue" | "pull", title, state, draft, updated }`, `{ repo, kind: "repo", title, text, stars, language }` (`text` is the description) and `{ repo, kind: "commit", sha, title, author, updated }` (the first line of the message, the author's login or name and date). Agent requests: `projects.list`, `projects.set` (`{ projects }`, maintainers) and `projects.status` (connection source, cache size and age, counts per project, never the token). Publishing, commenting and reviewing are not offered to agents. The workspace event `orbit-projects:changed` follows changes of the bindings, the connection and the cached lists.
 
 ## Settings and data
 
-`data.json`: `{ apiBase, source, openIn, lastProject }`. Only `apiBase` is a team setting; TeamHub's `sync.json` entry is `"orbit-projects": { "policy": "shared", "local": ["source", "openIn", "lastProject"] }`. The cache `cache.json` in the plugin folder holds at most 300 answers and 3 MiB, is written at most every 30 seconds and on unload, and **Clear the GitHub cache** deletes it. Diagnostics: `projects.fetch` (timing), `projects.invalid` and `projects.fetch-failed` (the error code only).
+`data.json`: `{ apiBase, source, openIn, lastProject }`. Only `apiBase` is a team setting; TeamHub's `sync.json` entry is `"orbit-projects": { "policy": "shared", "local": ["source", "openIn", "lastProject"] }`. The cache `cache.json` in the plugin folder holds at most 300 answers and 3 MiB (a commit without its changed files), is written at most every 30 seconds and on unload, and **Clear the GitHub cache** deletes it. Diagnostics: `projects.fetch` (timing), `projects.invalid` and `projects.fetch-failed` (the error code only).

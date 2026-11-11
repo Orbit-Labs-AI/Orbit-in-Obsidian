@@ -10,7 +10,7 @@ const { t, configureI18n } = require("../../orbit-collab-core/i18n");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { teamConfigPath, rootNames, agentFolderOf, TEAM_CONFIG } = require("../../orbit-collab-core/vault-paths");
 const bindings = require("./bindings");
-const { createCache, summary, parseItemUrl, reviewState, checksState, normalizeBase } = require("./github");
+const { createCache, parseCardUrl, cardKey, cardSummary, reviewState, checksState, normalizeBase } = require("./github");
 const { createConnection, openConnectDialog } = require("./auth");
 const { settingsFrom, addSettingsTab } = require("./settings");
 const { VIEW_TYPE, ProjectsView } = require("./workspace-view");
@@ -85,7 +85,8 @@ class OrbitProjectsPlugin extends Plugin {
       projectOf: path => this.projectOf(path),
       connected: () => this.connected(),
       open: options => this.open(options),
-      // Cards: the device cache's answer for an issue or pull request address, never a request.
+      // Cards: the device cache's answer for the address of an issue, a pull request (or one of its sub-pages), a
+      // repository or a commit, never a request.
       lookup: url => this.lookup(url),
       // Cards: one authenticated request per address and hour while connected; null otherwise or on any failure.
       fetchCard: url => this.fetchCard(url),
@@ -117,12 +118,12 @@ class OrbitProjectsPlugin extends Plugin {
     this.projectsMap = projects; this.bindingsProblem = problem;
     if (!same) { this.changed(); if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display(); }
   }
+  // A binding without `docs` publishes pages to docs/human/<language>/ (publish.js defaultTarget).
   projects() {
-    return Object.entries(this.projectsMap).map(([id, project]) => ({ id, ...project, docs: project.docs || bindings.DEFAULT_DOCS,
-      broken: !(this.app.vault.getAbstractFileByPath(project.folder) instanceof TFolder) }));
+    return Object.entries(this.projectsMap).map(([id, project]) => ({ id, ...project, broken: !(this.app.vault.getAbstractFileByPath(project.folder) instanceof TFolder) }));
   }
   projectOf(path) { return bindings.projectOf(this.projectsMap, path); }
-  project(id) { const project = this.projectsMap[id]; return project ? { id, ...project, docs: project.docs || bindings.DEFAULT_DOCS } : null; }
+  project(id) { const project = this.projectsMap[id]; return project ? { id, ...project } : null; }
   // Writes the whole set (maintainers only), in the file's canonical text.
   async setProjects(projects) {
     if (!this.isMaintainer()) throw new Error(t("Only maintainers bind project folders."));
@@ -232,15 +233,15 @@ class OrbitProjectsPlugin extends Plugin {
     try { const adapter = this.app.vault.adapter; if (await adapter.exists(this.cachePath())) await adapter.remove(this.cachePath()); } catch { /* Nothing to remove. */ }
     this.changed();
   }
-  // Summaries of every item in the cache by "owner/name#number" (lowercase), built once per cache change.
+  // The cards of every issue, pull request, repository and commit in the cache by cardKey(), built once per cache change.
   summaries() {
     if (this.index) return this.index;
     const index = new Map();
-    const add = item => {
-      const at = parseItemUrl(item?.html_url), found = at && summary(item, at.repo);
+    const add = body => {
+      const found = cardSummary(body);
       if (!found) return;
-      const key = `${at.repo.toLowerCase()}#${found.number}`, old = index.get(key);
-      if (!old || found.updated >= old.updated) index.set(key, found);
+      const key = cardKey(found), old = index.get(key);
+      if (!old || (found.updated || "") >= (old.updated || "")) index.set(key, found);
     };
     for (const [, entry] of this.cache?.entries() || []) {
       if (Array.isArray(entry.body)) entry.body.forEach(add);
@@ -249,19 +250,25 @@ class OrbitProjectsPlugin extends Plugin {
     return (this.index = index);
   }
   lookup(url) {
-    const at = parseItemUrl(url);
-    return at && this.cache ? this.summaries().get(`${at.repo.toLowerCase()}#${at.number}`) || null : null;
+    const at = parseCardUrl(url);
+    if (!at || !this.cache) return null;
+    const index = this.summaries(), key = cardKey(at), found = index.get(key);
+    if (found || at.kind !== "commit" || at.sha.length === 40) return found || null;
+    // A short commit address: the cached commit whose full SHA starts with it.
+    for (const [other, card] of index) if (other.startsWith(key)) return card;
+    return null;
   }
   async fetchCard(url) {
-    const at = parseItemUrl(url);
+    const at = parseCardUrl(url);
     if (!at || !this.connected()) return null;
-    const key = `${at.repo.toLowerCase()}#${at.number}`;
+    const key = cardKey(at);
     if (Date.now() - (this.cardTimes.get(key) || 0) < CARD_MS) return this.lookup(url);
     this.cardTimes.set(key, Date.now());
     try {
       const client = await this.client();
       if (!client) return null;
-      return summary(await client.issue(at.repo, at.number), at.repo);
+      const body = at.kind === "repo" ? await client.repo(at.repo) : at.kind === "commit" ? await client.commit(at.repo, at.sha) : await client.issue(at.repo, at.number);
+      return cardSummary(body, at);
     } catch (error) { this.logger.warn("projects.fetch-failed", { code: errorCode(error) }); return null; }
   }
 
@@ -402,6 +409,19 @@ class OrbitProjectsPlugin extends Plugin {
     const result = await publish.publishPage(this, file, choices);
     this.changed();
     return result;
+  }
+  // The repository path the publish dialog proposes for a page, or null for a path that is not a page.
+  async publishTarget(path) {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    return file instanceof TFile ? publish.defaultTarget(this.projectOf(path)?.docs, file.basename, await this.app.vault.read(file)) : null;
+  }
+  // Publishing writes orbit_published into the page, so it needs the right to edit it while the team enforces the folder
+  // owners' rules: Identity's answer, as its editor lock reads it ({ owners } when refused, else null; without Identity's
+  // access API nothing is refused here).
+  editRefusal(path) {
+    let verdict = null;
+    try { verdict = this.identity()?.access?.can?.("edit", path) || null; } catch { verdict = null; }
+    return verdict && !verdict.ok && verdict.enforced && verdict.reason !== "unknown" ? { owners: Array.isArray(verdict.owners) ? verdict.owners : [] } : null;
   }
   // Row action: a Board task for the item, in the project, with the item's address in its description.
   async createTask(project, item) {

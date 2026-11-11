@@ -9,7 +9,10 @@ const json = value => JSON.stringify(value);
 const etagOf = body => `"${createHash('sha1').update(body).digest('hex').slice(0, 16)}"`;
 
 // state: { repo: 'owner/name', defaultBranch, private, items: [issue or pull], comments: {n: []}, reviews: {n: []},
-//          files: {n: []}, checks: {sha: {runs: [], state}}, contents: {path: {sha, text}}, refs: {name: sha}, viewer }
+//          files: {n: []}, checks: {sha: {runs: [], state}}, commits: {sha: {message, author, date, files}},
+//          contents: {path: {sha, text}}, refs: {name: sha}, viewer }
+// The commit that a card address names (also by its first seven digits).
+export const SAMPLE_COMMIT = '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b';
 export function sampleState(repo = 'acme/widgets') {
   const user = login => ({ login, avatar_url: '', html_url: `https://github.com/${login}` });
   const at = (days, hours = 0) => new Date(Date.UTC(2026, 10, 10, 12) - days * 86400000 - hours * 3600000).toISOString();
@@ -29,6 +32,8 @@ export function sampleState(repo = 'acme/widgets') {
     reviews: { 3: [] },
     files: { 3: [{ filename: 'docs/protocol.md', status: 'added', additions: 12, deletions: 0, changes: 12, patch: '@@ -0,0 +1,3 @@\n+# Protocol\n+\n+One page.' }] },
     checks: { ['a'.repeat(40)]: { state: 'success', runs: [{ name: 'test', status: 'completed', conclusion: 'success', html_url: '' }] } },
+    commits: { [SAMPLE_COMMIT]: { message: 'Fix the widget loader when the cache is cold\n\nThe registry was read before it was filled.', author: 'maint', date: at(3),
+      files: [{ filename: 'src/loader.js', status: 'modified', additions: 4, deletions: 1, changes: 5, patch: '@@ -1,2 +1,5 @@\n-load();\n+await registry.ready;\n+load();' }] } },
     contents: {}, refs: { main: 'c'.repeat(40) },
   };
 }
@@ -86,6 +91,15 @@ export async function startMockGitHub({ state = sampleState(), token = null } = 
       if ((m = path.match(new RegExp(`^${base}/pulls/(\\d+)/files$`))) && req.method === 'GET') return send(200, state.files[m[1]] || []);
       if ((m = path.match(new RegExp(`^${base}/commits/([0-9a-f]{40})/check-runs$`))) && req.method === 'GET') { const runs = state.checks[m[1]]?.runs || []; return send(200, { total_count: runs.length, check_runs: runs }); }
       if ((m = path.match(new RegExp(`^${base}/commits/([0-9a-f]{40})/status$`))) && req.method === 'GET') return send(200, { state: state.checks[m[1]]?.state || 'pending', statuses: [] });
+      if ((m = path.match(new RegExp(`^${base}/commits/([0-9a-f]{7,40})$`))) && req.method === 'GET') {
+        // A full or short SHA, as GitHub resolves it; the answer carries the files, which a card does not need.
+        const sha = Object.keys(state.commits || {}).find(key => key.startsWith(m[1])), commit = sha && state.commits[sha];
+        if (!commit) return send(404, { message: 'No commit found for SHA' });
+        const person = { name: commit.author, email: `${commit.author}@users.noreply.github.com`, date: commit.date };
+        const account = { login: commit.author, avatar_url: '', html_url: `https://github.com/${commit.author}` };
+        return send(200, { sha, html_url: `https://github.com/${state.repo}/commit/${sha}`, commit: { message: commit.message, author: person, committer: person },
+          author: account, committer: account, parents: [{ sha: 'c'.repeat(40) }], stats: { additions: 4, deletions: 1, total: 5 }, files: commit.files || [] });
+      }
       if ((m = path.match(new RegExp(`^${base}/git/ref/heads/(.+)$`))) && req.method === 'GET') { const sha = state.refs[decodeURIComponent(m[1])]; return sha ? send(200, { ref: `refs/heads/${decodeURIComponent(m[1])}`, object: { sha } }) : send(404, { message: 'Not Found' }); }
       if (path === `${base}/git/refs` && req.method === 'POST') { if (needToken()) return; const branch = String(body?.ref || '').replace(/^refs\/heads\//, ''); if (!branch || state.refs[branch]) return send(422, { message: 'Reference already exists' }); state.refs[branch] = body.sha; return send(201, { ref: body.ref, object: { sha: body.sha } }); }
       if ((m = path.match(new RegExp(`^${base}/contents/(.+)$`)))) {

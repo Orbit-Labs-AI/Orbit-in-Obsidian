@@ -117,13 +117,39 @@ function summary(item, repo) {
   return { repo, number: item.number, kind: pull ? "pull" : "issue", title: String(item.title || ""), state: merged ? "merged" : item.state === "closed" ? "closed" : "open",
     draft: Boolean(item.draft), updated: String(item.updated_at || "") };
 }
-// A web address of an issue or a pull request → { repo, number, kind }, or null. github.com only (www. allowed).
-function parseItemUrl(url) {
+// A github.com address that a card shows (www. allowed, no port), as Orbit Cards reads it: { kind: "repo", repo },
+// { kind: "commit", repo, sha } (7 to 40 hex digits, lower case) or { kind: "issue" | "pull", repo, number }, where a
+// pull request's sub-page (/pull/12/files) is the pull request; null for any other page. GitHub's own html_url of an
+// answer reads the same way.
+function parseCardUrl(url) {
   let parsed;
   try { parsed = new URL(String(url || "")); } catch { return null; }
-  if (parsed.protocol !== "https:" || !["github.com", "www.github.com"].includes(parsed.hostname)) return null;
-  const match = /^\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/(issues|pull)\/(\d{1,9})\/?$/.exec(parsed.pathname);
-  return match ? { repo: `${match[1]}/${match[2]}`, number: Number(match[4]), kind: match[3] === "pull" ? "pull" : "issue" } : null;
+  if (!["https:", "http:"].includes(parsed.protocol) || parsed.port || !["github.com", "www.github.com"].includes(parsed.hostname)) return null;
+  const [owner = "", name = "", kind, ref = "", ...rest] = parsed.pathname.split("/").filter(Boolean), base = name.replace(/\.git$/i, "");
+  if (!/^[A-Za-z0-9-]{1,39}$/.test(owner) || !/^[A-Za-z0-9._-]{1,100}$/.test(base) || /^\.{1,2}$/.test(base)) return null;
+  const repo = `${owner}/${base}`;
+  if (!kind) return { kind: "repo", repo };
+  if (kind === "commit" && /^[0-9a-f]{7,40}$/i.test(ref) && !rest.length) return { kind: "commit", repo, sha: ref.toLowerCase() };
+  if ((kind === "issues" || kind === "pull") && /^\d{1,9}$/.test(ref) && (kind === "pull" || !rest.length)) return { kind: kind === "pull" ? "pull" : "issue", repo, number: Number(ref) };
+  return null;
+}
+// One key per card in the device cache's index: "owner/name" in lower case, then "#<number>" or "@<sha>".
+const cardKey = card => `${card.repo.toLowerCase()}${card.kind === "repo" ? "" : card.kind === "commit" ? `@${card.sha}` : `#${card.number}`}`;
+// What a card shows of an answer, read as the address `at` (by default the answer's own html_url): summary()'s facts for
+// an issue or a pull request; { repo, kind: "repo", title, text, stars, language } for a repository and { repo, kind:
+// "commit", sha, title, author, updated } for a commit (the first line of the message, the author's login or name and
+// date), which are the fields Orbit Cards draws for them. null for any other answer.
+function cardSummary(body, at = parseCardUrl(body?.html_url)) {
+  if (!at || !body || typeof body !== "object" || Array.isArray(body)) return null;
+  if (at.kind === "repo") {
+    return typeof body.full_name === "string" ? { repo: body.full_name, kind: "repo", title: body.full_name, text: String(body.description || ""),
+      stars: Number(body.stargazers_count) || 0, language: String(body.language || "") } : null;
+  }
+  if (at.kind === "commit") {
+    return /^[0-9a-f]{40}$/.test(String(body.sha)) ? { repo: at.repo, kind: "commit", sha: body.sha, title: String(body.commit?.message || "").split("\n")[0],
+      author: String(body.author?.login || body.commit?.author?.name || ""), updated: String(body.commit?.author?.date || "") } : null;
+  }
+  return summary(body, at.repo);
 }
 // The latest review state per reviewer → "changes requested", "approved" or null. Comments and dismissed reviews do not count.
 function reviewState(reviews) {
@@ -154,11 +180,13 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
   const own = url => { try { const parsed = new URL(url); return parsed.origin === origin && (!prefix || parsed.pathname === prefix || parsed.pathname.startsWith(`${prefix}/`)); } catch { return false; } };
   const headersFor = (accept, etag) => ({ Accept: accept, "X-GitHub-Api-Version": API_VERSION, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(etag ? { "If-None-Match": etag } : {}) });
 
-  // One request to an URL on the base's origin. GET answers come from or go to the cache unless `fresh`.
-  async function send(method, url, { accept = JSON_TYPE, body, fresh = false } = {}) {
+  // One request to an URL on the base's origin. GET answers come from or go to the cache unless `fresh`. `pick` reduces
+  // an answer to the part that is used before it is kept (the ETag still stands for the whole answer, so a 304 keeps
+  // that part valid), under a key of its own.
+  async function send(method, url, { accept = JSON_TYPE, body, fresh = false, pick = null } = {}) {
     if (!own(url)) throw new GitHubError("invalid");
     if (method !== "GET" && !token) throw new GitHubError("auth", 401);
-    const key = `${accept === FULL_TYPE ? "full " : ""}${url}`, cached = method === "GET" && !fresh && cache ? cache.get(key) : null;
+    const key = `${accept === FULL_TYPE ? "full " : ""}${pick ? "part " : ""}${url}`, cached = method === "GET" && !fresh && cache ? cache.get(key) : null;
     let answer;
     try {
       answer = await request({ url, method, headers: { ...headersFor(accept, cached?.etag), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
@@ -172,6 +200,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
     if (status >= 200 && status < 300) {
       let parsed = null;
       try { parsed = answer.text ? JSON.parse(answer.text) : null; } catch { throw new GitHubError("failed", status); }
+      if (pick && parsed && typeof parsed === "object") parsed = pick(parsed);
       if (method === "GET" && cache && headers.etag && !fresh) cache.set(key, { etag: headers.etag, body: parsed, at: Date.now() });
       return { body: parsed, headers };
     }
@@ -220,6 +249,12 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
     reviews: (repo, n) => list(`${repoPath(repo)}/pulls/${number(n)}/reviews`, {}, { accept: FULL_TYPE }),
     files: (repo, n) => list(`${repoPath(repo)}/pulls/${number(n)}/files`),
     checks: (repo, sha) => { if (!/^[0-9a-f]{40}$/.test(String(sha))) throw new GitHubError("invalid"); return get(`${repoPath(repo)}/commits/${sha}/check-runs`); },
+    // A commit (a full or short SHA) without its changed files: a card needs the message, the author and the date, and
+    // a large diff would crowd the cache.
+    commit: async (repo, sha) => {
+      if (!/^[0-9a-f]{7,40}$/.test(String(sha))) throw new GitHubError("invalid");
+      return get(`${repoPath(repo)}/commits/${sha}`, {}, { pick: ({ files, ...commit }) => commit });
+    },
     addComment: async (repo, n, body) => (await send("POST", url(`${repoPath(repo)}/issues/${number(n)}/comments`), { accept: FULL_TYPE, body: { body: String(body) } })).body,
     review: async (repo, n, { event, body = "" }) => {
       if (!["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(event)) throw new GitHubError("invalid");
@@ -246,4 +281,4 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
 }
 
 module.exports = { DEFAULT_BASE, JSON_TYPE, FULL_TYPE, MAX_PAGES, CACHE_ENTRIES, CACHE_BYTES, GitHubError, normalizeBase, isGitHubCom, splitRepo,
-  createCache, createClient, summary, parseItemUrl, reviewState, checksState };
+  createCache, createClient, summary, parseCardUrl, cardKey, cardSummary, reviewState, checksState };

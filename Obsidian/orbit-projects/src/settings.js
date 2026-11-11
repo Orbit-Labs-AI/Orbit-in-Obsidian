@@ -1,7 +1,6 @@
 "use strict";
 const { t } = require("../../orbit-collab-core/i18n");
 const { DEFAULT_BASE, normalizeBase } = require("./github");
-const { DEFAULT_DOCS } = require("./bindings");
 // data.json: { apiBase, source, openIn, lastProject }. apiBase is the only team setting (TeamHub's sync.json keeps
 // source, openIn and lastProject local); `source` is how this device connects ("token", "gh", "git" or "" before the
 // first connection), never the token itself.
@@ -64,19 +63,20 @@ function addSettingsTab(plugin) {
       if (plugin.bindingsProblem) el.createDiv({ cls: "orbit-ui-banner", attr: { "data-tone": "error" }, text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) });
       if (!projects.length) el.createEl("p", { cls: "setting-item-description", text: t("No project folder is bound to a repository yet.") });
       for (const project of projects) {
-        const row = new Setting(el).setName(project.name).setDesc(`${project.folder} → ${project.repo}${project.docs !== DEFAULT_DOCS ? ` · ${project.docs}` : ""}${project.broken ? ` · ${t("The folder does not exist.")}` : ""}`);
+        const row = new Setting(el).setName(project.name).setDesc(`${project.folder} → ${project.repo}${project.docs ? ` · ${project.docs}` : ""}${project.broken ? ` · ${t("The folder does not exist.")}` : ""}`);
         if (project.broken) row.settingEl.classList.add("is-broken");
         if (maintainer) row.addExtraButton(button => button.setIcon("trash-2").setTooltip(t("Remove")).onClick(() => this.save(projects.filter(item => item.id !== project.id))));
       }
       if (!maintainer) { el.createEl("p", { cls: "setting-item-description", text: t("Only maintainers bind project folders.") }); return; }
       const draft = { id: "", name: "", folder: "", repo: "", docs: "" };
       const add = new Setting(el).setName(t("Bind a folder")).setDesc(t("Id (lowercase letters, digits and hyphens), name, vault folder, repository as owner/name, and optionally the repository folder for published pages."));
-      for (const [key, placeholder] of [["id", "orbit"], ["name", t("Name")], ["folder", t("Vault folder")], ["repo", "owner/name"], ["docs", DEFAULT_DOCS]]) add.addText(text => text.setPlaceholder(placeholder).onChange(value => { draft[key] = value.trim(); }));
+      // An empty folder for published pages means docs/human/<language>/ by each page's language.
+      for (const [key, placeholder] of [["id", "orbit"], ["name", t("Name")], ["folder", t("Vault folder")], ["repo", "owner/name"], ["docs", t("docs/human/<language>")]]) add.addText(text => text.setPlaceholder(placeholder).onChange(value => { draft[key] = value.trim(); }));
       add.addButton(button => button.setButtonText(t("Add")).onClick(() => this.save([...projects, { ...draft, docs: draft.docs || undefined }])));
     }
     async save(list) {
       const projects = {};
-      for (const { id, name, folder, repo, docs } of list) projects[id] = { name, folder, repo, ...(docs && docs !== DEFAULT_DOCS ? { docs } : {}) };
+      for (const { id, name, folder, repo, docs } of list) projects[id] = { name, folder, repo, ...(docs ? { docs } : {}) };
       try { await plugin.setProjects(projects); this.display(); }
       catch (error) { new Notice(error?.message || String(error)); }
     }
