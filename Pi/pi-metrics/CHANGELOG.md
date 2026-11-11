@@ -4,6 +4,21 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
 
+## 0.0.9 — 2026-11-10
+
+### Changed
+
+- Document how metric records relate to Pi 1.5 usage. Pi 1.5 adds the optional boolean `cost.totalFromProvider`: it is true when `cost.total` is the provider's billed cost, and false or absent when `cost.total` is a catalog estimate. Records keep allowlisted numeric usage only and do not copy this flag; read it from the assistant entry that `messageEntryId` names.
+
+### Fixed
+
+- Make the test suite pass on Pi 1.5. The real-SDK integration test required a record's usage to equal Pi's usage exactly, so the new flag made it fail and its three subtests (disk resume, provider error and SDK disposal) did not run. It now compares every field except that flag, and a unit regression pins that the flag is not retained.
+- Stop the fullscreen terminal test from failing intermittently on Pi 1.5.1. The footer ignores a click that lands between the host's `invalidate()` and its next render, when its click area is empty for a few milliseconds; the test sent one click right after startup and sometimes hit that gap. It now repeats that first click once if the toggle still shows the same label a second later. Later clicks stay single, and footer behavior is unchanged.
+
+### Notes
+
+- Runtime code, measurement schemas and settings are unchanged; upgrading from 0.0.8 is optional. On the unmodified official Pi 1.5.1 and 1.5.0 SDKs, the unfiltered 95-test suite and the strict typecheck passed on each host, zero failures/skips. The suite was not rerun on Pi 1.4.0, which was not installed.
+
 ## 0.0.8 — 2026-10-29
 
 ### Changed
