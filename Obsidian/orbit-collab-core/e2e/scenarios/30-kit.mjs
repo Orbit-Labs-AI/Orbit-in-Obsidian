@@ -82,7 +82,16 @@ function gallery() {
     .orbit-kit-gallery .kg-pane { min-width: 0; margin: 8px 0; padding: 0 10px 8px; border: 1px solid var(--background-modifier-border); border-radius: 10px; }
     .orbit-kit-gallery .kg-pane.mod-side { width: 360px; max-width: 100%; box-sizing: border-box; background: var(--background-secondary); }
     .orbit-kit-gallery .kg-note { color: var(--text-faint); font-size: 12px; }
-    .orbit-kit-gallery .kg-sentence { max-width: 340px; margin: 0; font-size: 14px; line-height: 1.6; }`;
+    .orbit-kit-gallery .kg-sentence { max-width: 340px; margin: 0; font-size: 14px; line-height: 1.6; }
+    .orbit-kit-gallery .kg-meta-narrow { width: 200px; }
+    .orbit-kit-gallery .kg-meta-one { width: max-content; }
+    .orbit-kit-gallery .kg-meta-card { width: 260px; box-sizing: border-box; padding: 8px 10px; }
+    .orbit-kit-gallery .kg-meta-card > .kg-meta-title { margin-bottom: 4px; font: 600 13px/1.4 var(--font-interface); }
+    /* The kit's separator rule before 0.1.0-dev.6, for the comparison of the single-line look only. */
+    .orbit-kit-gallery .kg-old-meta.orbit-ui-meta > *::after { content: none !important; }
+    .orbit-kit-gallery .kg-old-meta.orbit-ui-meta > * { margin-inline-end: 0 !important; }
+    .orbit-kit-gallery .kg-old-meta.orbit-ui-meta > * + *::before { content: "·"; margin-inline-end: 8px; color: var(--text-faint); }
+    .orbit-kit-gallery .kg-old-meta.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain)::before { content: none; }`;
   const host = view.contentEl;
   host.replaceChildren(); host.classList.add('orbit-kit-host');
   const g = kit.el(host, 'div', 'orbit-kit-gallery');
@@ -297,6 +306,26 @@ function gallery() {
   ids.avatars = kit.avatarFilter(line(added, 'Members'), { logins: ['maint', 'bob', 'alice', 'carol', 'dave', 'erin', 'frank', 'grace'], selected: ['bob'], title: '成员',
     label: login => `只看 ${login} 的修改`, renderPerson: (to, login, options) => window.app.plugins.plugins['orbit-identity']?.api?.renderPerson?.(to, login, options) });
 
+  // Meta lines: an avatar, three items and a chip on one line, the same with the rule before 0.1.0-dev.6 (for the gaps),
+  // the same wrapped in 200 px, and a card's meta line with a plain item in 260 px. A separator ends its line.
+  h('元信息行 · Meta lines');
+  const metas = kit.el(g, 'div', 'kg-meta');
+  const metaItems = (meta, plain) => {
+    window.app.plugins.plugins['orbit-identity']?.api?.renderPerson?.(meta, 'alice');
+    if (plain) kit.el(meta, 'span', 'orbit-ui-meta-plain', 'alice 提出');
+    kit.el(meta, 'span', '', 'alphainfix 评论了 分析模块规划');
+    kit.el(meta, 'span', 'orbit-ui-chip', '进行中').dataset.tone = 'yellow';
+    kit.el(meta, 'span', '', '11月13日 23:59 截止');
+    kit.el(meta, 'span', '', '+4 −1');
+    return meta;
+  };
+  ids.metaWide = metaItems(kit.el(line(metas, 'One line'), 'div', 'orbit-ui-meta kg-meta-one'));
+  ids.metaOld = metaItems(kit.el(line(metas, 'Before'), 'div', 'orbit-ui-meta kg-meta-one kg-old-meta'));
+  metaItems(kit.el(line(metas, '200 px'), 'div', 'orbit-ui-meta kg-meta-narrow'));
+  const card = kit.el(line(metas, 'Card'), 'div', 'kg-pane kg-meta-card');
+  kit.el(card, 'div', 'kg-meta-title', '审阅：新手指南第二版');
+  metaItems(kit.el(card, 'div', 'orbit-ui-meta'), true);
+
   // Older markup with the kit's classes and no helper.
   h('旧标记 · Older markup');
   const old = kit.el(g, 'div', 'orbit-ui-toolbar');
@@ -375,6 +404,44 @@ async function size(host, width, height = 900) {
   await host.cdp.send('Emulation.setDeviceMetricsOverride', { width: width + extra, height, deviceScaleFactor: 1, mobile: false });
   await sleep(400);
   return host.eval(() => window.__orbitKit.view.contentEl.clientWidth);
+}
+// Page: every meta line of the gallery by its visual lines. A separator ("·") ends the line of the item before it:
+// no item draws one before it, no line after the first begins with one, and an inline separator never sits alone on a
+// line of its own item. With the one-line copy drawn by the rule before 0.1.0-dev.6, the place of each item's first glyph
+// (a chip's or an avatar's box) and of the line's last glyph, relative to the line's start.
+function metaLines() {
+  const glyph = (text, index) => { const range = document.createRange(); range.setStart(text, index); range.setEnd(text, index + 1); return range.getBoundingClientRect(); };
+  const texts = item => [...item.childNodes].filter(node => node.nodeType === 3 && node.textContent.trim());
+  const boxes = '.orbit-ui-chip, .orbit-person, .orbit-ui-btn', dot = (item, part) => /·/.test(getComputedStyle(item, part).content);
+  const out = { metas: 0, wrapped: 0, befores: [], starts: [], alone: [] };
+  for (const meta of document.querySelectorAll('.orbit-kit-gallery .orbit-ui-meta:not(.kg-old-meta)')) {
+    const items = [...meta.children].filter(child => child.getClientRects().length);
+    if (items.length < 2) continue;
+    out.metas++;
+    let bottom = -Infinity, lines = 0;
+    for (const item of items) {
+      const rect = item.getBoundingClientRect(), own = texts(item), boxed = item.matches(boxes);
+      if (dot(item, '::before')) out.befores.push(item.textContent.slice(0, 16));
+      if ((rect.top + rect.bottom) / 2 > bottom) {
+        lines++; bottom = rect.bottom;
+        if (lines > 1 && own.length && !boxed && glyph(own[0], 0).left - rect.left > 1.5) out.starts.push(item.textContent.slice(0, 16));
+      } else bottom = Math.max(bottom, rect.bottom);
+      if (own.length && !boxed && dot(item, '::after')) {
+        const last = own.at(-1), end = glyph(last, last.textContent.trimEnd().length - 1);
+        if (rect.bottom - end.bottom > 4) out.alone.push(item.textContent.slice(0, 16));
+      }
+    }
+    if (lines > 1) out.wrapped++;
+  }
+  const places = meta => {
+    const base = meta.getBoundingClientRect().left, items = [...meta.children];
+    const at = item => { const own = texts(item); return own.length && !item.matches(boxes) ? glyph(own[0], 0).left : item.getBoundingClientRect().left; };
+    const last = items.at(-1), own = texts(last), end = own.length ? glyph(own.at(-1), own.at(-1).textContent.trimEnd().length - 1).right : last.getBoundingClientRect().right;
+    return [...items.map(at), end].map(x => Math.round((x - base) * 10) / 10);
+  };
+  const { ids } = window.__orbitKit, now = places(ids.metaWide), before = places(ids.metaOld);
+  out.oneLine = { now, before, worst: Math.max(...now.map((x, index) => Math.abs(x - before[index]))), height: [ids.metaWide, ids.metaOld].map(meta => Math.round(meta.getBoundingClientRect().height)) };
+  return out;
 }
 const scrollGallery = (host, top) => host.eval(top => { const g = document.querySelector('.orbit-kit-gallery'); g.scrollTop = top; return { top: g.scrollTop, height: g.scrollHeight, view: g.clientHeight }; }, top);
 const settle = host => host.eval(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
@@ -541,11 +608,13 @@ export default {
       ctx.check('in a real dialog, Escape closes only the popover and gives focus back to its anchor; the next Escape closes the dialog',
         dialog.ok && dialog.popover && !inDialog.popover && inDialog.modal && inDialog.focus && !afterDialog.modal, { dialog, inDialog, afterDialog });
 
-      // The gallery in the light and the dark theme at 1,000 and 600 px.
+      // The gallery in the light and the dark theme at 1,000 and 600 px; the meta lines are measured at each.
+      const metaRuns = [];
       for (const dark of [false, true]) {
         await theme(host, dark);
         for (const width of [1000, 600]) {
           const got = await size(host, width);
+          metaRuns.push({ theme: dark ? 'dark' : 'light', width, ...await host.eval(metaLines) });
           await host.eval(() => { window.__orbitKit.ids.focus.focus({ preventScroll: true, focusVisible: true }); return true; });
           await park(host);
           let page = 0, at = { top: 0, height: 1, view: 1 };
@@ -562,10 +631,16 @@ export default {
           }
         }
       }
+      const metaFaults = metaRuns.filter(run => run.befores.length || run.starts.length || run.alone.length || run.wrapped < 2);
+      ctx.check('a meta line that wraps never starts a line with its separator, and the separator stays on its item\'s last line (light and dark, 1,000 and 600 px)',
+        metaRuns.length === 4 && !metaFaults.length, metaFaults.length ? metaFaults : metaRuns.map(({ theme, width, metas, wrapped }) => ({ theme, width, metas, wrapped })));
+      const oneLine = metaRuns.map(run => ({ theme: run.theme, width: run.width, ...run.oneLine }));
+      ctx.check('a meta line on one line looks as before: each item and the line\'s end within 1 px of the old separator rule',
+        oneLine.every(run => run.worst <= 1 && run.height[0] === run.height[1]), oneLine.find(run => run.worst > 1 || run.height[0] !== run.height[1]) || oneLine[0]);
       await theme(host, false);
       await size(host, 1000);
       await scrollGallery(host, 0);
-      for (const [name, selector] of [['buttons-2x', '.orbit-kit-gallery .kg-buttons'], ['toolbar-2x', '.kg-pane:not(.mod-side) .orbit-ui-toolbar:not(.mod-sub)'], ['rows-2x', '.kg-pane:not(.mod-side) .orbit-ui-rows']]) {
+      for (const [name, selector] of [['buttons-2x', '.orbit-kit-gallery .kg-buttons'], ['toolbar-2x', '.kg-pane:not(.mod-side) .orbit-ui-toolbar:not(.mod-sub)'], ['rows-2x', '.kg-pane:not(.mod-side) .orbit-ui-rows'], ['meta-2x', '.orbit-kit-gallery .kg-meta']]) {
         const file = await zoom(ctx, host, name, selector);
         if (file) ctx.note(`zoom ${name}: ${file}`);
       }

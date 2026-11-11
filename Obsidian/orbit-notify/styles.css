@@ -127,17 +127,11 @@ body .orbit-notify-todo-actions button.orbit-ui-btn.is-current { border-color: v
   }
 }
 .orbit-notify-row.is-card .orbit-notify-meta { flex-wrap: wrap; row-gap: 4px; }
-/* A separator belongs to the item before it, so a meta line that wraps starts its next line with text (0.1.0-dev.6). The
-   kit draws "·" before an item; in the inbox's rows (Orbit Sync's conflict card in a To-do row too) it is drawn after the
-   item before, unless the next item takes none (a chip, a person, a plain item, as in the kit). After a chip it sits
-   outside the pill, in the chip's end margin. */
-.orbit-notify-row .orbit-ui-meta > * + *::before { content: none; }
-.orbit-notify-row .orbit-ui-meta > :has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain))::after { content: "·"; margin-inline-start: 8px; color: var(--text-faint); }
-.orbit-notify-row .orbit-ui-meta > :is(.orbit-notify-size, .orbit-notify-topic):has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain))::after { margin-inline-start: 4px; }
-.orbit-notify-row .orbit-ui-meta > .orbit-ui-chip:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain)) { position: relative; margin-inline-end: 12px; }
-.orbit-notify-row .orbit-ui-meta > .orbit-ui-chip:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain))::after {
-  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%); font: 400 var(--orbit-ui-meta-size, 12px) / 1 var(--font-interface);
-}
+/* The kit draws a meta line's separator after the item before it, so a wrapped line never starts with "·" (0.1.0-dev.6).
+   Two of the inbox's items need a word: the size and the topic are inline flex boxes with a 4px gap of their own, which
+   would widen the separator's 8px, and a section that truncates keeps its separator at the end of its box. */
+.orbit-notify-row .orbit-ui-meta > :is(.orbit-notify-size, .orbit-notify-topic)::after { margin-inline-start: 4px; }
+.orbit-notify-row .orbit-ui-meta > .orbit-notify-fluid::after { float: inline-end; }
 /* Cards (To-do and Activity): the kind chip and the title on line 1 (the overflow button at its end), one meta line, one
    action. Read activity cards step back like read to-dos. */
 .orbit-notify-lead.is-slim { flex-basis: 0; }
