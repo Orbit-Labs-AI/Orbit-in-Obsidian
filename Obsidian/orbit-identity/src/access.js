@@ -14,6 +14,8 @@ const { parseTrailers } = require("../../orbit-collab-core/editing");
 const { openChanges } = require("../../orbit-collab-core/changes");
 const { sentinel, nextCount } = require("../../orbit-collab-core/windowed-list");
 const { t } = require("../../orbit-collab-core/i18n");
+const kit = require("../../orbit-collab-core/ui-kit");
+const { button } = require("./ui");
 
 const RELOAD_MS = 300, SESSION_GAP_MS = 30 * 60000, PAGE = 20, MAX_HISTORY_ACCESS = 40;
 const MARK = "ORBIT-COMMIT";
@@ -216,10 +218,12 @@ class AccessHost {
         bar.createSpan({ cls: "orbit-access-bar-text", text: verdict.owners.length ? t("{owners} in charge · you cannot edit this note", { owners: names }) : t("You cannot edit this note") });
         if (!locked) bar.createSpan({ cls: "orbit-access-bar-note", text: t("A notice only for now") });
         const path = view.file.path;
-        const ask = bar.createEl("button", { cls: "orbit-ui-btn mod-quiet", text: t("Ask to edit") }); ask.type = "button";
-        ask.addEventListener("click", () => { ask.disabled = true; void this.askToEdit(path, verdict.owners[0]).finally(() => { ask.disabled = false; }); });
-        const more = bar.createEl("button", { cls: "orbit-ui-btn mod-quiet", text: t("Owners and permissions") }); more.type = "button";
-        more.addEventListener("click", () => this.openDialog(path));
+        // Two quiet kit buttons (hooks: data-action="ask" and "permissions").
+        const ask = button(bar, t("Ask to edit"), () => {
+          ask.disabled = true; ask.classList.add("is-loading"); ask.setAttribute("aria-busy", "true");
+          void this.askToEdit(path, verdict.owners[0]).finally(() => { ask.disabled = false; ask.classList.remove("is-loading"); ask.removeAttribute("aria-busy"); });
+        }, { quiet: true, hook: "ask" });
+        button(bar, t("Owners and permissions"), () => this.openDialog(path), { quiet: true, hook: "permissions" });
       }
     }
     // The properties panel and the inline title take no input while the note is locked.
@@ -367,29 +371,34 @@ class AccessModal extends Modal {
     for (const end of this.ends.splice(0)) end.disconnect();
     this.contentEl.empty();
     this.contentEl.createDiv({ cls: "orbit-ui-path", text: this.key });
-    const tabs = this.contentEl.createDiv({ cls: "orbit-ui-segmented", attr: { role: "tablist" } });
-    for (const [id, label] of [["rules", t("Owners and permissions")], ["history", t("Edit history")]]) {
-      const button = tabs.createEl("button", { text: label, attr: { role: "tab", "aria-selected": String(this.tab === id) } }); button.type = "button";
-      if (this.tab === id) button.addClass("is-active");
-      button.addEventListener("click", () => { this.tab = id; this.render(); });
-    }
+    // The two pages are the kit's segmented control (arrows move between them); data-tab names each one. A switch
+    // redraws the dialog, so the chosen tab takes the focus back.
+    const tabs = kit.segmented(this.contentEl, { label: t("Owners and permissions"), value: this.tab,
+      options: [{ id: "rules", label: t("Owners and permissions") }, { id: "history", label: t("Edit history") }],
+      onChange: id => {
+        const refocus = tabs.el.contains(tabs.el.ownerDocument.activeElement);
+        this.tab = id; this.render();
+        if (refocus) this.contentEl.querySelector(`[data-tab="${id}"]`)?.focus();
+      } });
+    tabs.el.dataset.group = "tab";
+    for (const item of tabs.el.querySelectorAll("button[data-id]")) item.dataset.tab = item.dataset.id;
     if (this.tab === "rules") this.renderRules(); else void this.renderHistory();
   }
   renderRules() {
     const host = this.host, members = this.plugin.getMembers(), found = host.effective(this.key), own = host.state.rules[Object.keys(host.state.rules).find(key => lower(key) === lower(this.key))] || null;
     const label = login => members.find(member => member.id === login)?.label || login;
     const section = this.contentEl.createDiv({ cls: "orbit-ui-modal-section" });
-    const line = (name, value, source) => {
-      const row = section.createDiv({ cls: "orbit-access-line" });
+    const line = (name, value, source, field) => {
+      const row = section.createDiv({ cls: "orbit-access-line", attr: { "data-field": field } });
       row.createSpan({ cls: "orbit-ui-field-label", text: name });
       const body = row.createSpan({ cls: "orbit-access-value" });
       if (Array.isArray(value)) { if (!value.length) body.createSpan({ text: t("Nobody") }); for (const login of value) { const tag = body.createSpan({ cls: "orbit-identity-person" }); renderPerson(tag, login, { label: label(login), members }); tag.createSpan({ text: label(login) }); } }
       else body.createSpan({ text: value });
       if (source) row.createSpan({ cls: "orbit-ui-meta", text: t("from {path}", { path: source }) });
     };
-    line(t("Owners"), found.owners, found.sources.owners.filter(key => lower(key) !== lower(this.key)).join("、"));
-    line(t("Editors"), found.editors === null ? t("Every member") : found.editors.includes("*") ? t("Every member") : found.editors.length ? found.editors : t("Owners only"), found.sources.editors && lower(found.sources.editors) !== lower(this.key) ? found.sources.editors : "");
-    line(t("Duty"), found.duty || "—", found.sources.duty && lower(found.sources.duty) !== lower(this.key) ? found.sources.duty : "");
+    line(t("Owners"), found.owners, found.sources.owners.filter(key => lower(key) !== lower(this.key)).join("、"), "owners");
+    line(t("Editors"), found.editors === null ? t("Every member") : found.editors.includes("*") ? t("Every member") : found.editors.length ? found.editors : t("Owners only"), found.sources.editors && lower(found.sources.editors) !== lower(this.key) ? found.sources.editors : "", "editors");
+    line(t("Duty"), found.duty || "—", found.sources.duty && lower(found.sources.duty) !== lower(this.key) ? found.sources.duty : "", "duty");
     const verdict = host.can("edit", this.folder ? `${this.key}x.md` : this.key);
     section.createDiv({ cls: "orbit-ui-meta", text: verdict.ok ? t("You may edit here.") : verdict.enforced ? t("You cannot edit here.") : t("You could not edit here once the team enforces the rules; for now it is a notice.") });
     section.createDiv({ cls: "orbit-ui-meta", text: host.state.enforce ? t("The team enforces these rules.") : t("The rules are shown, not enforced.") });
@@ -401,47 +410,46 @@ class AccessModal extends Modal {
         policy.createEl("h3", { cls: "orbit-ui-modal-section-title", text: t("This note's own policy") });
         policy.createDiv({ cls: "orbit-ui-meta", text: t("Owner: {owner} · Permission: {permission}", { owner: doc.owner ? `@${label(doc.owner)}` : "—", permission: doc.permission }) });
         const file = this.app.vault.getAbstractFileByPath(this.key);
-        if (file) { const open = policy.createEl("button", { cls: "orbit-ui-btn", text: t("Set priority and permission") }); open.type = "button"; open.addEventListener("click", () => { this.close(); this.plugin.openDocumentPolicy(file); }); }
+        if (file) button(policy, t("Set priority and permission"), () => { this.close(); this.plugin.openDocumentPolicy(file); }, { hook: "policy" });
       }
     }
     if (host.can("manage", this.key).ok) this.renderEditor(own, members, label);
     this.contentEl.createDiv({ cls: "orbit-ui-field-help orbit-access-honest", text: t("This is a collaboration guard, not confidentiality: every member's device holds the whole vault. Keep confidential material in the private folder.") });
+    // The rule editor's sticky footer comes last, so it never covers the note above it.
+    const footer = this.contentEl.querySelector(":scope > .orbit-ui-modal-footer");
+    if (footer) this.contentEl.appendChild(footer);
   }
   renderEditor(own, members, label) {
     const box = this.contentEl.createDiv({ cls: "orbit-ui-modal-section" });
     box.createEl("h3", { cls: "orbit-ui-modal-section-title", text: own ? t("Rule for this place") : t("Add a rule for this place") });
     const draft = { owners: [...(own?.owners || [])], editors: own?.editors ? [...own.editors] : undefined, duty: own?.duty || "" };
     const people = (parent, list) => { parent.empty(); if (!list.length) parent.createSpan({ cls: "orbit-ui-meta", text: t("Nobody") }); for (const login of list) { const tag = parent.createSpan({ cls: "orbit-identity-person" }); renderPerson(tag, login, { label: label(login), members }); tag.createSpan({ text: label(login) }); } };
-    const ownersRow = box.createDiv({ cls: "orbit-access-line" }); ownersRow.createSpan({ cls: "orbit-ui-field-label", text: t("Owners") });
+    const ownersRow = box.createDiv({ cls: "orbit-access-line", attr: { "data-field": "rule-owners" } }); ownersRow.createSpan({ cls: "orbit-ui-field-label", text: t("Owners") });
     const ownersEl = ownersRow.createSpan({ cls: "orbit-access-value" }); people(ownersEl, draft.owners);
-    const pickOwners = ownersRow.createEl("button", { cls: "orbit-ui-btn mod-quiet", text: t("Choose") }); pickOwners.type = "button";
-    pickOwners.addEventListener("click", () => pickMembers(this.app, draft.owners, selected => { draft.owners = [...selected]; people(ownersEl, draft.owners); }));
-    const editorsRow = box.createDiv({ cls: "orbit-access-line" }); editorsRow.createSpan({ cls: "orbit-ui-field-label", text: t("Editors") });
-    const modes = editorsRow.createDiv({ cls: "orbit-ui-segmented" }), editorsEl = box.createDiv({ cls: "orbit-access-value" });
+    button(ownersRow, t("Choose"), () => pickMembers(this.app, draft.owners, selected => { draft.owners = [...selected]; people(ownersEl, draft.owners); }), { quiet: true, hook: "choose-owners" });
+    const editorsRow = box.createDiv({ cls: "orbit-access-line", attr: { "data-field": "rule-editors" } }); editorsRow.createSpan({ cls: "orbit-ui-field-label", text: t("Editors") });
+    const editorsEl = box.createDiv({ cls: "orbit-access-value" });
     const mode = () => draft.editors === undefined ? "inherit" : draft.editors.includes("*") ? "all" : draft.editors.length ? "people" : "owners";
-    const drawModes = () => {
-      modes.empty();
-      for (const [id, text] of [["inherit", t("Inherited")], ["all", t("Every member")], ["owners", t("Owners only")], ["people", t("Chosen people")]]) {
-        const button = modes.createEl("button", { text }); button.type = "button";
-        if (mode() === id) button.addClass("is-active");
-        button.addEventListener("click", () => {
-          if (id === "inherit") draft.editors = undefined; else if (id === "all") draft.editors = ["*"]; else if (id === "owners") draft.editors = [];
-          else { pickMembers(this.app, (draft.editors || []).filter(login => login !== "*"), selected => { draft.editors = [...selected]; drawModes(); }); return; }
-          drawModes();
-        });
-      }
-      editorsEl.empty(); if (mode() === "people") people(editorsEl, draft.editors);
-    };
-    drawModes();
-    const dutyRow = box.createDiv({ cls: "orbit-access-line" }); dutyRow.createSpan({ cls: "orbit-ui-field-label", text: t("Duty") });
+    const showPeople = () => { editorsEl.empty(); if (mode() === "people") people(editorsEl, draft.editors); };
+    // Who may edit: the kit's segmented control. Chosen people opens the member picker; the choice moves there only
+    // once members are chosen.
+    const modes = kit.segmented(editorsRow, { label: t("Editors"), value: mode(),
+      options: [{ id: "inherit", label: t("Inherited") }, { id: "all", label: t("Every member") }, { id: "owners", label: t("Owners only") }, { id: "people", label: t("Chosen people") }],
+      onChange: id => {
+        if (id === "inherit") draft.editors = undefined; else if (id === "all") draft.editors = ["*"]; else if (id === "owners") draft.editors = [];
+        else { pickMembers(this.app, (draft.editors || []).filter(login => login !== "*"), selected => { draft.editors = [...selected]; modes.set(mode()); showPeople(); }); modes.set(mode()); return; }
+        showPeople();
+      } });
+    showPeople();
+    const dutyRow = box.createDiv({ cls: "orbit-access-line", attr: { "data-field": "rule-duty" } }); dutyRow.createSpan({ cls: "orbit-ui-field-label", text: t("Duty") });
     const duty = dutyRow.createEl("input", { cls: "orbit-access-duty", attr: { type: "text", maxlength: "200", placeholder: t("What the owners are responsible for here") } });
     duty.value = draft.duty; duty.addEventListener("input", () => { draft.duty = duty.value; });
     const error = box.createDiv({ cls: "orbit-identity-inline-error", attr: { role: "alert" } });
     const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
     const act = async work => { error.setText(""); try { await work(); } catch (failure) { error.setText(t(failure.message)); } };
-    if (own) { const remove = footer.createEl("button", { cls: "orbit-ui-btn mod-quiet", text: t("Remove rule") }); remove.type = "button"; remove.addEventListener("click", () => void act(() => this.host.remove(this.key))); }
-    const save = footer.createEl("button", { cls: "orbit-ui-btn mod-primary", text: t("Save rule") }); save.type = "button";
-    save.addEventListener("click", () => void act(() => this.host.set(this.key, { owners: draft.owners, ...(draft.editors ? { editors: draft.editors } : {}), ...(draft.duty.trim() ? { duty: draft.duty.trim() } : {}) })));
+    if (own) button(footer, t("Remove rule"), () => void act(() => this.host.remove(this.key)), { quiet: true, danger: true, hook: "remove-rule" });
+    footer.createDiv({ cls: "orbit-ui-spacer" });
+    button(footer, t("Save rule"), () => void act(() => this.host.set(this.key, { owners: draft.owners, ...(draft.editors ? { editors: draft.editors } : {}), ...(draft.duty.trim() ? { duty: draft.duty.trim() } : {}) })), { primary: true, hook: "save-rule" });
   }
   async renderHistory() {
     const body = this.contentEl.createDiv({ cls: "orbit-ui-modal-section" });

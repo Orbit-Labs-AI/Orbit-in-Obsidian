@@ -23,15 +23,21 @@ function hasConflicts(record) {
   return !!record && Object.keys(record.conflicts || {}).length > 0;
 }
 
-// Kit text button (.orbit-ui-btn); callers pass translated text. A dialog footer holds at most one primary action.
-function button(parent, text, action, { primary = false, quiet = false, icon = "" } = {}) {
-  const element = parent.createEl("button", { cls: `orbit-ui-btn${primary ? " mod-primary" : quiet ? " mod-quiet" : ""}` });
+// A kit button: the markup of ui-kit.js button() (variant and size classes, the icon, the label in
+// .orbit-ui-btn-label), built with createEl, which Identity's offline tests provide. Callers pass translated text; a
+// dialog footer holds at most one primary action (secondary and quiet actions on the left, then a spacer, Cancel and
+// the primary action on the right). `hook` becomes data-action; setLabel() changes the label later.
+function button(parent, text, action, { primary = false, quiet = false, danger = false, small = false, icon = "", hook = "" } = {}) {
+  const cls = ["orbit-ui-btn", primary && "mod-primary", quiet && "mod-quiet", danger && "mod-danger", small && "mod-small", !text && "mod-icon"].filter(Boolean).join(" ");
+  const element = parent.createEl("button", { cls });
   element.type = "button";
-  if (icon) { setIcon(element, icon); element.createSpan({ text }); }
-  else element.setText(text);
+  if (icon) setIcon(element, icon);
+  if (text) element.labelEl = element.createSpan({ cls: "orbit-ui-btn-label", text });
+  if (hook) element.dataset.action = hook;
   element.addEventListener("click", action);
   return element;
 }
+function setLabel(element, text) { if (element?.labelEl) element.labelEl.setText(text); else element?.setText(text); }
 
 // Tinted kit pill for states such as "Recognized", "You" or "Not joined".
 function chip(parent, text, tone = "gray", icon = "") {
@@ -85,4 +91,4 @@ function diagnosticText(diagnostic) {
   return `${t(message)}${typeof diagnostic?.path === "string" ? ` (${diagnostic.path})` : ""}`;
 }
 
-module.exports = { PRIORITY_LABELS, PERMISSION_LABELS, teamSettings, messageOf, hasConflicts, button, chip, banner, personTag, arrowKeys, diagnosticText };
+module.exports = { PRIORITY_LABELS, PERMISSION_LABELS, teamSettings, messageOf, hasConflicts, button, setLabel, chip, banner, personTag, arrowKeys, diagnosticText };

@@ -1,11 +1,11 @@
 "use strict";
 
-const { Plugin, MarkdownView, MarkdownRenderChild, Notice, setIcon } = require("obsidian");
+const { Plugin, MarkdownView, MarkdownRenderChild, Notice } = require("obsidian");
 const { digest, archivedPath } = require("../../orbit-collab-core/markdown");
 const { normalized } = require("../../orbit-collab-core/comment-anchor");
 const { documentOf } = require("../../orbit-collab-core/comment-ranges");
 const { CommentsService } = require("../../orbit-collab-core/comments");
-const { renderDiscussion, openDiscussion, node } = require("../../orbit-collab-core/discussion");
+const { renderDiscussion, openDiscussion } = require("../../orbit-collab-core/discussion");
 const { quoteMarkdown } = require("../../orbit-collab-core/excerpt");
 const { revealInNote, flashElement } = require("../../orbit-collab-core/reveal");
 const { SelectionToolbar } = require("../../orbit-collab-core/comment-selection");
@@ -19,6 +19,7 @@ const { CommentPopover } = require("./popover");
 const { settingsFrom, addSettingsTab, deviceSettings, saveDeviceSettings, teamValues } = require("./settings");
 const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
 const { followLayout } = require("../../orbit-collab-core/store-layout");
+const kit = require("../../orbit-collab-core/ui-kit");
 // Admins (Identity 0.0.9) pass the bundle's edit checks; builds of the core before 0.0.9 have no resolver to configure.
 const permissions = require("../../orbit-collab-core/permissions");
 // The retired comments sidebar's view type: leaves a saved layout still holds are closed on start (R5).
@@ -32,17 +33,18 @@ const VIEWS_DELAY = 80;
 // How api.reveal may open a note: a new tab, a split beside the current pane, a new window, or the current pane.
 const LEAVES = Object.freeze(["tab", "split", "window", "current"]);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-function button(parent, label, action, className = "") {
-  const el = node(parent, "button", className, label); el.type = "button"; el.addEventListener("click", action); return el;
-}
+// A kit button's visible label (ui-kit.js keeps it in .orbit-ui-btn-label).
+function setLabel(button, text) { const label = button.querySelector(".orbit-ui-btn-label"); if (label) label.textContent = text; else button.textContent = text; }
 
 class PassageBubble extends MarkdownRenderChild {
   constructor(container, plugin, path, info) { super(container); this.plugin = plugin; this.path = path; this.info = info; this.file = plugin.app.vault.getAbstractFileByPath?.(path); }
   onload() {
-    // CSS reveals the action only while its section is hovered or focused.
+    // A small kit icon button in the section's top right corner, outside the flow (the section is its containing
+    // block), so the blocks that follow keep their place; CSS reveals it while its section is hovered or focused.
     this.containerEl.classList.add("orbit-comments-section");
-    this.control = button(this.containerEl, "Comment on this passage", () => { void this.plugin.run(() => this.plugin.capturePassage(this.path, this.info, this.containerEl, this.file)); });
-    this.control.className = "orbit-comments-passage clickable-icon"; this.control.title = t("Comment on this passage"); this.control.setAttribute("aria-label", this.control.title); setIcon(this.control, "message-square-plus");
+    this.control = kit.iconButton(this.containerEl, { icon: "message-square-plus", label: t("Comment on this passage"), size: "small",
+      onClick: () => { void this.plugin.run(() => this.plugin.capturePassage(this.path, this.info, this.containerEl, this.file)); } });
+    this.control.classList.add("orbit-comments-passage");
     this.entry = { el: this.containerEl, info: this.info, path: this.path };
     this.plugin.addSection?.(this.entry);
     if (this.containerEl.ownerDocument.defaultView) trackReadingSelection(this.containerEl, this.plugin, this.path, this.info, this, this.file);
@@ -677,12 +679,13 @@ class OrbitCommentsPlugin extends Plugin {
         const path = view.file.path, host = view.contentEl || view.containerEl;
         host.classList.add("orbit-comments-source");
         // Without a margin, the note's threads are listed in Board's Posts.
-        const control = button(host, "Document comments", () => { void this.run(() => this.openBoard(path)); });
-        control.className = "orbit-comments-bubble"; entry = { path, host, button: control, counted: false }; this.bubbles.set(view, entry);
+        // A kit button floating at the note's top right (secondary, with the comment icon and the count).
+        const control = kit.button(host, { label: t("Comments ({count})", { count: 0 }), icon: "message-square", onClick: () => { void this.run(() => this.openBoard(path)); } });
+        control.classList.add("orbit-comments-bubble"); entry = { path, host, button: control, counted: false }; this.bubbles.set(view, entry);
       }
       if (!entry.counted || dirty.has(entry.path)) {
         const count = api.comments.query({ path: entry.path }).filter(topic => topic.kind === "document" && !topic.resolved).length;
-        entry.counted = true; entry.button.textContent = t("Comments ({count})", { count }); entry.button.setAttribute("aria-label", entry.button.textContent);
+        entry.counted = true; setLabel(entry.button, t("Comments ({count})", { count }));
       }
       entry.button.hidden = this.railShown(view);
     }

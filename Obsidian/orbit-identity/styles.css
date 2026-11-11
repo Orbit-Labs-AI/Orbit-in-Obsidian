@@ -962,10 +962,44 @@ body button.orbit-ui-th:focus-visible { outline: 2px solid var(--orbit-ui-focus-
 }
 @keyframes orbit-ui-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
+/* Added by the kit sweep (0.1.0-dev.6): a trailing icon, the open look of a disclosure, a link inside a sentence, a
+   value chip and an avatar filter. */
+/* A trailing icon (a menu trigger's chevron) follows the label: 12px, muted unless the button is filled or pressed. */
+body button.orbit-ui-btn > svg.orbit-ui-btn-trail { width: 12px; height: 12px; margin-inline-end: -2px; color: var(--text-muted); transition: transform var(--orbit-ui-fast) ease; }
+body button.orbit-ui-btn:is(.mod-primary, .mod-soft, .mod-danger, .mod-link, [aria-pressed="true"]) > svg.orbit-ui-btn-trail { color: inherit; }
+/* A labelled button that discloses something (a section, a thread, a menu) keeps a pressed surface while it is open
+   (aria-expanded="true"), and its trailing chevron turns over. */
+body button.orbit-ui-btn[aria-expanded="true"]:not(.mod-primary, .mod-soft, .mod-link, [aria-pressed="true"]) { background-color: var(--orbit-ui-raised-active); border-color: var(--orbit-ui-border-strong); }
+body button.orbit-ui-btn.mod-quiet[aria-expanded="true"]:not([aria-pressed="true"]) { background-color: var(--orbit-ui-press); border-color: transparent; color: var(--text-normal); }
+body button.orbit-ui-btn[aria-expanded="true"] > svg.orbit-ui-btn-chevron { transform: rotate(180deg); }
+/* A link inside a sentence (inlineLink): the sentence's font and line in the accent color at 500; it wraps with the
+   text, and its underline and focus ring follow each line. */
+.orbit-ui-link { color: var(--text-accent); font-weight: 500; cursor: pointer; border-radius: 2px; overflow-wrap: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.orbit-ui-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+.orbit-ui-link:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }
+.orbit-ui-link[aria-disabled="true"] { opacity: .5; cursor: not-allowed; text-decoration: none; }
+/* A value chip (valueChip): no field name; a value that opens nothing is text without a hover, and a chip without ×
+   keeps its end padding. */
+.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 100%; padding: 0 2px 0 8px; }
+.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }
+.orbit-ui-filter-chip > .orbit-ui-filter-chip-open:last-child { padding-inline-end: 8px; }
+.orbit-ui-filter-chip.is-static:hover { background: var(--orbit-ui-well); }
+/* Avatar filter (avatarFilter): 24px avatars 3px apart; a chosen one wears an accent ring, and while any is chosen the
+   others dim. +n and Clear are quiet small buttons. */
+.orbit-ui-avatar-filter { display: inline-flex; flex: none; align-items: center; gap: 3px; }
+body .orbit-ui-avatar-filter > .orbit-person { width: 24px; height: 24px; min-width: 24px; font-size: 9px; transition: opacity var(--orbit-ui-fast) ease, box-shadow var(--orbit-ui-fast) ease; }
+body .orbit-ui-avatar-filter > .orbit-person.orbit-person-cjk { font-size: 10.5px; }
+.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed="true"]) { opacity: .4; }
+.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed="true"]):hover { opacity: .75; }
+body .orbit-ui-avatar-filter > .orbit-person[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)), 0 0 0 3.5px var(--interactive-accent); }
+body .orbit-ui-avatar-filter > .orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }
+.orbit-ui-avatar-filter > button.orbit-ui-btn { margin-inline-start: 2px; }
+
 /* The kit's display rules must not defeat the hidden attribute (last, so it outranks every rule above of equal weight). */
 body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, button.orbit-ui-more, .orbit-ui-chip, .orbit-ui-count, .orbit-ui-banner, .orbit-ui-segmented,
   .orbit-ui-segmented > button, .orbit-ui-btn-group, .orbit-ui-search, .orbit-ui-filter-chip, .orbit-ui-toolbar, .orbit-ui-row, .orbit-ui-group, .orbit-ui-thead,
   button.orbit-ui-switch, .orbit-ui-avatars, .orbit-ui-empty, .orbit-ui-pop-row, .orbit-ui-pop-section, .orbit-ui-spinner, .orbit-ui-kbd)[hidden] { display: none; }
+body :is(.orbit-ui-avatar-filter, .orbit-ui-link)[hidden] { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   body button.orbit-ui-btn, body button.orbit-ui-icon-btn, body button.orbit-ui-icon-btn.mod-expand, body button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label,
@@ -977,6 +1011,9 @@ body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, button.orbit-ui-more, .o
   body button.orbit-ui-btn:active:not(:disabled, [aria-disabled="true"]) { transform: none; }
   .orbit-ui-popover { animation: none; }
   .orbit-ui-spinner, body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before { animation-duration: 1.6s; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body button.orbit-ui-btn > svg.orbit-ui-btn-trail, body .orbit-ui-avatar-filter > .orbit-person { transition: none; }
 }
 
 /* ==========================================================================
@@ -1028,21 +1065,8 @@ body .orbit-ui-date-picker input.orbit-ui-date-picker-input:focus { box-shadow: 
 .orbit-ui-date-picker-preview-hint { margin-inline-start: auto; color: var(--text-faint); }
 .orbit-ui-date-picker-preview[data-state="error"] { color: var(--text-error); }
 .orbit-ui-date-picker-body { display: flex; min-height: 0; }
+/* The quick choices are the kit's popover rows (popRow) since 0.1.0-dev.6; their private option rules are gone. */
 .orbit-ui-date-picker-quick { display: flex; flex: 0 0 200px; flex-direction: column; gap: 1px; padding: 8px; border-inline-end: 1px solid var(--orbit-ui-border); }
-body button.orbit-ui-date-picker-option {
-  display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 var(--orbit-ui-inset); margin: 0;
-  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;
-  color: var(--text-normal); font: 400 13px / 1 var(--font-interface); text-align: start; cursor: pointer;
-}
-body button.orbit-ui-date-picker-option:hover { background: var(--orbit-ui-hover); }
-body button.orbit-ui-date-picker-option:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
-.orbit-ui-date-picker-option-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-ui-date-picker-option-date { flex: 0 0 auto; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }
-body button.orbit-ui-date-picker-option.is-selected { color: var(--text-accent); font-weight: 500; }
-body button.orbit-ui-date-picker-option.is-selected .orbit-ui-date-picker-option-date { color: var(--text-accent); }
-body button.orbit-ui-date-picker-option.mod-clear { color: var(--text-muted); }
-.orbit-ui-date-picker-option-icon { display: inline-flex; color: var(--text-faint); }
-.orbit-ui-date-picker-option-icon svg { width: 14px; height: 14px; }
 .orbit-ui-date-picker-divider { height: 1px; margin: 4px 2px; background: var(--orbit-ui-border); }
 .orbit-ui-date-picker-calendar { flex: 1 1 auto; min-width: 0; padding: 8px; }
 .orbit-ui-date-picker-month { display: flex; align-items: center; justify-content: space-between; gap: 4px; height: 28px; margin-bottom: 4px; }
@@ -1341,7 +1365,7 @@ body button.orbit-ui-sentinel-more:focus-visible { outline: none; box-shadow: va
 .orbit-access-bar-icon svg { width: 14px; height: 14px; }
 .orbit-access-bar-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .orbit-access-bar-note { color: var(--text-faint); }
-.orbit-access-dialog .orbit-ui-segmented { margin: 8px 0 12px; }
+.orbit-access-dialog .orbit-ui-segmented[data-group="tab"] { margin: 8px 0 12px; }
 .orbit-access-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 30px; }
 .orbit-access-line > .orbit-ui-field-label { flex: 0 0 5em; }
 .orbit-access-value { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }

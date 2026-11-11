@@ -8,7 +8,7 @@ const { splitFrontmatter, digest } = require("../../orbit-collab-core/markdown")
 const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
 const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy } = require("../../orbit-collab-core/permissions");
 const { folderPaths } = require("../../orbit-collab-core/member-folders");
-const { PRIORITY_LABELS, PERMISSION_LABELS, messageOf, hasConflicts, button, chip, banner, personTag, arrowKeys, diagnosticText } = require("./ui");
+const { PRIORITY_LABELS, PERMISSION_LABELS, messageOf, hasConflicts, button, setLabel, chip, banner, personTag, arrowKeys, diagnosticText } = require("./ui");
 
 class IdentityModal extends Modal {
   constructor(plugin) {
@@ -153,9 +153,10 @@ class IdentityOverviewModal extends IdentityModal {
       ? t("Last checked {time}", { time: plugin.lastChecked.toLocaleTimeString(plugin.settings.language) }) : t("Waiting for the first journal check…"));
     this.refreshButton.disabled = !!this.refreshing;
     this.refreshButton.setAttribute("aria-busy", String(!!this.refreshing));
-    this.refreshButton.setText(this.refreshing ? t("Refreshing…") : t("Refresh identity"));
+    this.refreshButton.classList?.toggle("is-loading", !!this.refreshing);
+    setLabel(this.refreshButton, this.refreshing ? t("Refreshing…") : t("Refresh identity"));
     this.cardButton.hidden = !actor;
-    this.cardButton.setText(state === "unpublished" ? t("Publish member card") : state === "conflict" ? t("Resolve card conflict") : t("Edit my alias"));
+    setLabel(this.cardButton, state === "unpublished" ? t("Publish member card") : state === "conflict" ? t("Resolve card conflict") : t("Edit my alias"));
   }
 
   renderBanners(state, problems, diagnostics) {
@@ -211,7 +212,7 @@ class MemberCardModal extends IdentityModal {
     this.preview = this.contentEl.createDiv({ cls: "orbit-ui-modal-hero orbit-identity-hero" });
     const field = this.contentEl.createDiv({ cls: "orbit-ui-field orbit-identity-field" });
     field.createEl("label", { cls: "orbit-ui-field-label", text: t("Alias"), attr: { for: "orbit-identity-alias" } });
-    this.inputEl = field.createEl("input", { type: "text", attr: { id: "orbit-identity-alias", autocomplete: "off", spellcheck: "false", placeholder: t("Your public alias"), "aria-describedby": "orbit-identity-alias-hint" } });
+    this.inputEl = field.createEl("input", { type: "text", attr: { id: "orbit-identity-alias", autocomplete: "off", spellcheck: "false", placeholder: t("Your public alias"), "aria-describedby": "orbit-identity-alias-hint", "data-field": "alias" } });
     this.inputEl.value = this.label;
     this.inputEl.maxLength = MAX_ALIAS_LENGTH;
     this.inputEl.addEventListener("input", () => { this.label = this.inputEl.value; this.render(); });
@@ -254,7 +255,8 @@ class MemberCardModal extends IdentityModal {
     const conflicted = hasConflicts(member), changed = !member || conflicted || member.values.label !== alias;
     this.saveButton.disabled = this.busy || !!problem || !changed || (conflicted && !this.resolve);
     this.saveButton.setAttribute("aria-busy", String(this.busy));
-    this.saveButton.setText(this.busy ? t("Saving…") : t("Save"));
+    this.saveButton.classList?.toggle("is-loading", !!this.busy);
+    setLabel(this.saveButton, this.busy ? t("Saving…") : t("Save"));
   }
 
   // Earlier aliases keep resolving to this member, so old @-mentions still work; they are shown, not removable.
@@ -354,25 +356,24 @@ class NewNoteModal extends IdentityModal {
     const form = this.contentEl.createDiv({ cls: "orbit-identity-form" });
     const titleField = form.createDiv({ cls: "orbit-ui-field" });
     titleField.createEl("label", { cls: "orbit-ui-field-label", text: t("Title"), attr: { for: "orbit-identity-note-title" } });
-    this.titleInput = titleField.createEl("input", { type: "text", attr: { id: "orbit-identity-note-title", autocomplete: "off", placeholder: t("Untitled") } });
+    this.titleInput = titleField.createEl("input", { type: "text", attr: { id: "orbit-identity-note-title", autocomplete: "off", placeholder: t("Untitled"), "data-field": "title" } });
     this.titleInput.value = this.noteTitle;
     this.titleInput.addEventListener("input", () => { this.noteTitle = this.titleInput.value; this.render(); });
     this.titleInput.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); if (!this.problem) void this.submit(); } });
     const folderField = form.createDiv({ cls: "orbit-ui-field" });
     folderField.createEl("label", { cls: "orbit-ui-field-label", text: t("Folder"), attr: { for: "orbit-identity-note-folder" } });
-    this.folderInput = folderField.createEl("input", { type: "text", attr: { id: "orbit-identity-note-folder", autocomplete: "off", spellcheck: "false", placeholder: t("Vault root") } });
+    this.folderInput = folderField.createEl("input", { type: "text", attr: { id: "orbit-identity-note-folder", autocomplete: "off", spellcheck: "false", placeholder: t("Vault root"), "data-field": "folder" } });
     this.folderInput.value = this.folder;
     this.folderInput.addEventListener("input", () => { this.folder = this.folderInput.value; this.render(); });
     if (FolderSuggest) new FolderSuggest(this.app, this.folderInput, () => this.folders(), (folder) => { this.folder = folder; this.render(); });
     folderField.createDiv({ cls: "orbit-ui-field-help", text: t("An existing folder. Leave it empty for the vault root.") });
     const authorsField = form.createDiv({ cls: "orbit-ui-field" });
     authorsField.createDiv({ cls: "orbit-ui-field-label", text: t("Authors") });
-    const people = authorsField.createDiv({ cls: "orbit-identity-people" });
+    const people = authorsField.createDiv({ cls: "orbit-identity-people", attr: { "data-field": "authors" } });
     this.authorsEl = people.createDiv({ cls: "orbit-identity-people-list" });
     this.addButton = button(people, t("Add"), () => {
       pickMembers(this.app, this.authors, (selected) => { this.authors = selected.filter(login => login !== this.plugin.getActor()); this.render(); });
-    }, { quiet: true, icon: "user-plus" });
-    this.addButton.addClass("mod-small");
+    }, { quiet: true, small: true, icon: "user-plus" });
     this.addButton.setAttribute("aria-label", t("Add authors"));
     this.pathEl = this.contentEl.createDiv({ cls: "orbit-identity-path-preview", attr: { "aria-live": "polite" } });
     this.errorEl = this.errorArea();
@@ -419,7 +420,8 @@ class NewNoteModal extends IdentityModal {
     }
     this.createButton.disabled = this.busy || !!problem;
     this.createButton.setAttribute("aria-busy", String(this.busy));
-    this.createButton.setText(this.busy ? t("Creating…") : t("Create"));
+    this.createButton.classList?.toggle("is-loading", !!this.busy);
+    setLabel(this.createButton, this.busy ? t("Creating…") : t("Create"));
   }
 
   renderAuthors(actor, members) {
@@ -524,9 +526,9 @@ class MemberProfileModal extends IdentityModal {
     const tasks = this.plugin.memberTaskFile?.(this.login) ?? this.app.vault.getAbstractFileByPath(folderPaths(this.login, label, this.plugin.settings).tasksPath);
     if (this.changedSince("actions", [typeof board?.openForMember, tasks?.path || "", actor])) {
       this.footerEl.empty();
-      this.footerEl.createDiv({ cls: "orbit-ui-spacer" });
       if (tasks?.extension === "md") button(this.footerEl, t("Open task list"), () => { this.close(); void this.app.workspace.getLeaf(false).openFile(tasks).catch(error => this.plugin.notifyError(error)); }, { quiet: true, icon: "file-text" });
       if (this.login === actor) button(this.footerEl, t("Edit my alias"), () => { this.close(); this.plugin.openMemberCard(); }, { quiet: true });
+      this.footerEl.createDiv({ cls: "orbit-ui-spacer" });
       this.primaryButton = null;
       if (typeof board?.openForMember === "function") {
         this.primaryButton = button(this.footerEl, t("View on the board"), () => { this.close(); Promise.resolve().then(() => board.openForMember(this.login)).catch(error => this.plugin.notifyError(error)); }, { primary: true, icon: "kanban-square" });
@@ -593,7 +595,7 @@ class DocumentPolicyModal extends IdentityModal {
     if (owner) personTag(ownerCell, owner, members, { note: owner === actor ? t("You") : "" });
     else ownerCell.createSpan({ cls: "orbit-identity-muted", text: t("Not recorded") });
 
-    const priorities = row(t("Priority")).createDiv({ cls: "orbit-ui-segmented orbit-identity-priority", attr: { role: "group", "aria-label": t("Priority") } });
+    const priorities = row(t("Priority")).createDiv({ cls: "orbit-ui-segmented orbit-identity-priority", attr: { role: "group", "aria-label": t("Priority"), "data-field": "priority" } });
     this.priorityButtons = PRIORITIES.map((priority) => {
       const option = priorities.createEl("button", { text: t(PRIORITY_LABELS[priority]), attr: { "data-priority": priority, "aria-pressed": String(this.draft.priority === priority) } });
       option.type = "button";
@@ -606,7 +608,7 @@ class DocumentPolicyModal extends IdentityModal {
       return option;
     });
 
-    const choices = row(t("Permissions")).createDiv({ cls: "orbit-identity-choices", attr: { role: "radiogroup", "aria-label": t("Permissions") } });
+    const choices = row(t("Permissions")).createDiv({ cls: "orbit-identity-choices", attr: { role: "radiogroup", "aria-label": t("Permissions"), "data-field": "permission" } });
     for (const permission of PERMISSIONS) {
       const option = choices.createEl("label", { cls: "orbit-identity-choice" });
       const radio = option.createEl("input", { type: "radio", attr: { name: "orbit-identity-permission" } });
@@ -621,10 +623,9 @@ class DocumentPolicyModal extends IdentityModal {
     if (owner && editable && !policy) choices.createDiv({ cls: "orbit-ui-field-help", text: t("Only the owner can change who may edit.") });
     this.editorsLabel = this.form.createEl("dt", { text: t("Editors") });
     this.editorsCell = this.form.createEl("dd");
-    const people = this.editorsCell.createDiv({ cls: "orbit-identity-people" });
+    const people = this.editorsCell.createDiv({ cls: "orbit-identity-people", attr: { "data-field": "editors" } });
     this.editorsList = people.createDiv({ cls: "orbit-identity-people-list" });
-    this.chooseButton = policy ? button(people, t("Choose members"), () => pickMembers(this.app, this.draft.editors, (selected) => { this.draft.editors = selected; this.renderEditors(policy, members); this.update(); }), { quiet: true, icon: "user-plus" }) : null;
-    this.chooseButton?.addClass("mod-small");
+    this.chooseButton = policy ? button(people, t("Choose members"), () => pickMembers(this.app, this.draft.editors, (selected) => { this.draft.editors = selected; this.renderEditors(policy, members); this.update(); }), { quiet: true, small: true, icon: "user-plus" }) : null;
     this.renderEditors(policy, members);
     this.update();
   }
@@ -653,7 +654,7 @@ class DocumentPolicyModal extends IdentityModal {
   update() {
     if (!this.saveButton) return;
     this.saveButton.disabled = this.busy || !Object.keys(this.patch()).length;
-    this.saveButton.setAttribute("aria-busy", String(this.busy));
+    this.saveButton.setAttribute("aria-busy", String(this.busy)); this.saveButton.classList?.toggle("is-loading", !!this.busy);
   }
 
   async submit() {

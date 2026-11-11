@@ -15,6 +15,7 @@ const { forgetPhysicalPaths } = require("../../orbit-collab-core/markdown");
 const { t } = require("../../orbit-collab-core/i18n");
 const { REFUSALS } = require("../../orbit-collab-core/properties");
 const { sentinel, nextCount } = require("../../orbit-collab-core/windowed-list");
+const { button } = require("./ui");
 
 const DAY = 86400000;
 // Install leftovers next to the plugins (a plugin's install.sh --replace keeps the previous build and stages the new one).
@@ -190,11 +191,10 @@ const WHAT = Object.freeze({
 const CHANGE = Object.freeze({ legacy: "legacy key", value: "changed value", removed: "empty, removed", format: "property format", patch: "changed value", fill: "filled",
   order: "property order", bom: "byte order mark", blank: "blank lines" });
 
-function kitButton(parent, text, action, { primary = false, quiet = false } = {}) {
-  const element = parent.createEl("button", { cls: `orbit-ui-btn${primary ? " mod-primary" : quiet ? " mod-quiet" : ""}`, text });
-  element.type = "button"; element.addEventListener("click", action);
-  return element;
-}
+// A kit button (ui.js button(), the markup of ui-kit.js button()).
+function kitButton(parent, text, action, options = {}) { return button(parent, text, action, options); }
+// A dialog footer in the kit's order: a note on the left, then a spacer, Close (quiet) and the primary action.
+function footerOf(parent) { const footer = parent.createDiv({ cls: "orbit-ui-modal-footer" }); return footer; }
 function kitBanner(parent, tone, message) {
   const element = parent.createDiv({ cls: "orbit-ui-banner", attr: { "data-tone": tone } });
   setIcon(element, tone === "error" ? "alert-circle" : tone === "warning" ? "alert-triangle" : tone === "success" ? "check-circle" : "info");
@@ -237,7 +237,7 @@ class ReportModal extends Modal {
     this.clear();
     this.section().createDiv({ cls: "orbit-ui-empty", text: t("Working…") });
     try { await work(); }
-    catch (error) { this.clear(); kitBanner(this.section(), "error", t(error.message)); kitButton(this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" }), t("Close"), () => this.close()); }
+    catch (error) { this.clear(); kitBanner(this.section(), "error", t(error.message)); const footer = footerOf(this.contentEl); footer.createDiv({ cls: "orbit-ui-spacer" }); kitButton(footer, t("Close"), () => this.close()); }
   }
   onClose() { this.clear(); this.plugin.dialogs.delete(this); }
 }
@@ -266,12 +266,14 @@ class NormalizeReportModal extends ReportModal {
       const element = row(parent, item.path, parts.join(" · "));
       element.addEventListener("click", () => { const file = this.app.vault.getAbstractFileByPath(item.path); if (file) void this.app.workspace.getLeaf(false).openFile(file); });
     }, this.modalEl));
-    const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
+    const footer = footerOf(this.contentEl), apply = report.dryRun && totals.changed && this.plugin.isAdmin(this.plugin.getActor());
+    if (report.dryRun && totals.changed && !apply) footer.createSpan({ cls: "orbit-ui-meta", text: t("A maintainer applies these changes.") });
+    footer.createDiv({ cls: "orbit-ui-spacer" });
     kitButton(footer, t("Close"), () => this.close(), { quiet: true });
-    if (report.dryRun && totals.changed && this.plugin.isAdmin(this.plugin.getActor())) {
+    if (apply) {
       const expected = Object.fromEntries(rows.map(item => [item.path, item.hash]));
       kitButton(footer, t("Apply to {count} documents", { count: totals.changed }), () => this.run(async () => this.show(await this.plugin.extension.normalizeAll({ dryRun: false, expected }))), { primary: true });
-    } else if (report.dryRun && totals.changed) footer.createSpan({ cls: "orbit-ui-meta", text: t("A maintainer applies these changes.") });
+    }
   }
 }
 
@@ -293,7 +295,7 @@ class MaintenanceModal extends ReportModal {
     this.ends.push(windowed(device, local, (parent, item) => row(parent, describe(item), item.path || (item.action === "rebuild" ? t("Rebuilt") : ""))));
     for (const item of offers) {
       const element = row(device, describe(item), t("Empty it yourself when you no longer need what it holds."));
-      if (typeof this.app.showInFolder === "function") kitButton(element, t("Show in folder"), () => this.app.showInFolder(item.path), { quiet: true });
+      if (typeof this.app.showInFolder === "function") kitButton(element, t("Show in folder"), () => this.app.showInFolder(item.path), { quiet: true, small: true });
     }
     if (state.admin) {
       const shared = this.section(t("Shared files (maintainers)"));
@@ -302,9 +304,10 @@ class MaintenanceModal extends ReportModal {
       if (!removals.length && !waits.length) shared.createDiv({ cls: "orbit-ui-empty", text: t("Nothing to remove.") });
       this.ends.push(windowed(shared, removals, (parent, item) => row(parent, describe(item), item.path)));
       if (removals.length) kitButton(shared.createDiv({ cls: "orbit-ui-list-actions" }), t("Remove {count} shared file(s) in one commit", { count: removals.length }),
-        () => this.run(async () => { await clean(this.plugin, { dryRun: false, shared: true }); this.show(await status(this.plugin)); }));
+        () => this.run(async () => { await clean(this.plugin, { dryRun: false, shared: true }); this.show(await status(this.plugin)); }), { danger: true });
     }
-    const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
+    const footer = footerOf(this.contentEl);
+    footer.createDiv({ cls: "orbit-ui-spacer" });
     kitButton(footer, t("Close"), () => this.close(), { quiet: true });
     if (!state.blocked && !result) kitButton(footer, t("Clean up this device"), () => this.run(async () => { const done = await clean(this.plugin, { dryRun: false }); this.show(await status(this.plugin), done); }), { primary: true });
   }

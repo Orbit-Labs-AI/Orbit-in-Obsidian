@@ -10,15 +10,16 @@ class SelectionToolbar {
     // The owner may name the action differently for a while (Orbit Comments: "Use as the new range" while a thread waits
     // for its new passage) and may offer a second action (Orbit Comments: "Change range" while a thread is open).
     this.doc = doc; this.owner = owner; this.control = doc.createElement("button");
-    this.control.type = "button"; this.control.className = "orbit-comment-selection"; this.control.hidden = true;
-    // A small accent pill beside the selection: icon and a short label; the shortcut is in its tooltip.
+    // The UI kit's primary button beside the selection (the markup of ui-kit.js button(), written here because offline
+    // tests load this module without the host): icon and a short label; the shortcut is in its tooltip.
+    this.control.type = "button"; this.control.className = "orbit-ui-btn mod-primary orbit-comment-selection"; this.control.hidden = true;
     const glyph = doc.createElement("span"); glyph.className = "orbit-comment-selection-icon"; this.control.appendChild(glyph); icon(glyph, "message-square-plus");
-    this.label = doc.createElement("span"); this.label.textContent = t("Comment on selection"); this.control.appendChild(this.label);
+    this.label = doc.createElement("span"); this.label.className = "orbit-ui-btn-label"; this.label.textContent = t("Comment on selection"); this.control.appendChild(this.label);
     this.control.setAttribute("aria-label", t("Comment on selection (Mod+Shift+M)")); doc.body.appendChild(this.control);
-    // The second action: a separate small pill right of the first, hidden unless the owner offers one.
-    this.extra = doc.createElement("button"); this.extra.type = "button"; this.extra.className = "orbit-comment-selection is-extra"; this.extra.hidden = true;
+    // The second action: a secondary kit button right of the first, hidden unless the owner offers one.
+    this.extra = doc.createElement("button"); this.extra.type = "button"; this.extra.className = "orbit-ui-btn orbit-comment-selection is-extra"; this.extra.hidden = true;
     const extraGlyph = doc.createElement("span"); extraGlyph.className = "orbit-comment-selection-icon"; this.extra.appendChild(extraGlyph); icon(extraGlyph, "text-cursor-input");
-    this.extraLabel = doc.createElement("span"); this.extra.appendChild(this.extraLabel); doc.body.appendChild(this.extra);
+    this.extraLabel = doc.createElement("span"); this.extraLabel.className = "orbit-ui-btn-label"; this.extra.appendChild(this.extraLabel); doc.body.appendChild(this.extra);
     for (const type of ["pointerdown", "mousedown"]) this.extra.addEventListener(type, event => event.preventDefault());
     this.extra.addEventListener("click", () => { const action = this.extraAction; if (!action || !this.snapshot || this.disposed) return; action.activate(); this.activate(); });
     this.control.addEventListener("pointerdown", event => event.preventDefault());
@@ -48,7 +49,8 @@ class SelectionToolbar {
     if (this.disposed) return;
     this.snapshot = snapshot; this.control.hidden = false;
     this.label.textContent = t(snapshot.refused ? "Use source mode for exact selection" : this.owner?.selectionLabel?.(snapshot) || "Comment on selection");
-    this.control.classList.toggle("is-refused", Boolean(snapshot.refused));
+    // A refused selection (Reading view cannot map it exactly) says why on a secondary button.
+    this.control.classList.toggle("is-refused", Boolean(snapshot.refused)); this.control.classList.toggle("mod-primary", !snapshot.refused);
     let extra = null;
     try { extra = snapshot.refused ? null : this.owner?.selectionExtra?.(snapshot) || null; } catch { extra = null; }
     this.extraAction = extra; this.extraLabel.textContent = extra ? t(extra.label) : "";

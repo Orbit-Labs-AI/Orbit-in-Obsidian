@@ -24,7 +24,7 @@ const { createLogger, sinkOf, diagnosticsFile, fileWriter } = require("../../orb
 const { watchHead, useGitLogger } = require("../../orbit-collab-core/git-history");
 const { catalogOf, catalogText } = require("../../orbit-collab-core/store-catalog");
 const maintenance = require("./maintenance");
-const { PRIORITY_LABELS, PERMISSION_LABELS, teamSettings, messageOf, hasConflicts } = require("./ui");
+const { PRIORITY_LABELS, PERMISSION_LABELS, teamSettings, messageOf, hasConflicts, button } = require("./ui");
 const { IdentityOverviewModal, MemberCardModal, NewNoteModal, MemberProfileModal, DocumentPolicyModal } = require("./dialogs");
 const { IdentitySettingsTab } = require("./settings-tab");
 const { AccessHost } = require("./access");
@@ -1296,19 +1296,20 @@ class OrbitIdentityPlugin extends Plugin {
     this.setIssue("sync-bootstrap", new Error(text));
     const fragment = document.createDocumentFragment();
     fragment.createSpan({ text });
-    const action = fragment.createEl("button", { text: t("Let Obsidian Git sync"), cls: "orbit-ui-btn mod-primary" });
-    const notice = new Notice(fragment, 0);
-    action.addEventListener("click", async () => {
-      action.disabled = true;
+    // The notice's one action: the kit's primary button (ui.js button()), with the kit's loading look while it works.
+    const busy = on => { action.disabled = on; action.classList.toggle("is-loading", on); if (on) action.setAttribute("aria-busy", "true"); else action.removeAttribute("aria-busy"); };
+    const action = button(fragment, t("Let Obsidian Git sync"), async () => {
+      busy(true);
       try {
         await require("../../orbit-sync/src/takeover").restoreObsidianGit(this.app);
         this.setIssue("sync-bootstrap", new Error(t("Orbit Sync did not load; Obsidian Git syncs this device.")));
         notice.hide();
       } catch (error) {
-        action.disabled = false;
+        busy(false);
         this.setIssue("sync-bootstrap", new Error(t("Orbit could not turn on Obsidian Git's sync: {error}", { error: messageOf(error) })));
       }
-    });
+    }, { primary: true, hook: "obsidian-git" });
+    const notice = new Notice(fragment, 0);
   }
 
   // api.documentLifecycle never throws: a failure answers like an unknown document.

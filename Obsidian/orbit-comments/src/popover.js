@@ -8,6 +8,9 @@ const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/l
 const { renderDiscussion, node } = require("../../orbit-collab-core/discussion");
 const { liveMarkdown } = require("../../orbit-collab-core/comment-render");
 const { t } = require("../../orbit-collab-core/i18n");
+const kit = require("../../orbit-collab-core/ui-kit");
+// A kit button's visible label (ui-kit.js keeps it in .orbit-ui-btn-label).
+function setLabel(button, text) { const label = button.querySelector(".orbit-ui-btn-label"); if (label) label.textContent = text; else button.textContent = text; }
 
 const POST_ERRORS = ["Identity or view changed. Recapture the passage; your text is kept.", "Enter a comment first."];
 function documentOf(anchor) {
@@ -47,14 +50,14 @@ class CommentPopover {
       onChange: text => kept.set(path, text), onSubmit: () => { void post(); }, onEscape: () => this.close() });
     const actions = node(content, "div", "orbit-discussion-submit orbit-comments-popover-actions");
     node(actions, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
-    const cancel = node(actions, "button", "orbit-ui-btn mod-quiet mod-small", "Cancel"); cancel.type = "button"; cancel.addEventListener("click", () => this.close());
-    const send = node(actions, "button", "orbit-ui-btn mod-primary mod-small", "Send"); send.type = "button";
+    kit.button(actions, { label: t("Cancel"), variant: "quiet", size: "small", onClick: () => this.close() });
+    const send = kit.button(actions, { label: t("Send"), variant: "primary", size: "small" });
     send.setAttribute("aria-label", t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
     const error = node(content, "p", "orbit-discussion-error"); error.setAttribute("role", "alert"); error.hidden = true;
     let busy = false;
     const post = async () => {
       if (busy || this.current !== current) return;
-      busy = true; send.disabled = true; error.hidden = true;
+      busy = true; send.disabled = true; send.classList.add("is-loading"); send.setAttribute("aria-busy", "true"); error.hidden = true;
       try {
         const result = await plugin.postCapture(capture, current.editor.getValue());
         if (this.current !== current) return;
@@ -65,7 +68,7 @@ class CommentPopover {
         const message = failure instanceof Error ? failure.message : "";
         error.textContent = t(POST_ERRORS.includes(message) ? message : "Not saved. Your draft is kept; review identity, source and thread revisions before retrying.");
         error.hidden = false;
-      } finally { busy = false; send.disabled = false; }
+      } finally { busy = false; send.disabled = false; send.classList.remove("is-loading"); send.removeAttribute("aria-busy"); }
     };
     send.addEventListener("click", () => { void post(); });
     current.panel.show(false); current.editor.refreshPreview?.(); current.editor.layout?.(); current.editor.focus();
@@ -87,8 +90,7 @@ class CommentPopover {
     if (!whole) {
       const row = current.rangeRow = node(content, "div", "orbit-comments-popover-range");
       current.rangeText = node(row, "span", "");
-      current.rangeButton = node(row, "button", "orbit-ui-btn mod-quiet mod-small"); current.rangeButton.type = "button";
-      current.rangeButton.addEventListener("click", () => { void plugin.run(async () => { plugin.startRangeChange(topicId, path); }); });
+      current.rangeButton = kit.button(row, { label: t("Change range"), variant: "quiet", size: "small", onClick: () => { void plugin.run(async () => { plugin.startRangeChange(topicId, path); }); } });
       this.refreshRange();
     }
     const slot = node(content, "div", "orbit-comments-popover-thread");
@@ -108,7 +110,7 @@ class CommentPopover {
     current.rangeRow.hidden = !able && !waiting;
     current.rangeText.textContent = waiting ? t("Select the new passage in the document, then click “Use as the new range”.") : "";
     current.rangeText.hidden = !waiting;
-    current.rangeButton.textContent = t(waiting ? "Cancel" : "Change range");
+    setLabel(current.rangeButton, t(waiting ? "Cancel" : "Change range"));
   }
   close() {
     const current = this.current; if (!current) return;

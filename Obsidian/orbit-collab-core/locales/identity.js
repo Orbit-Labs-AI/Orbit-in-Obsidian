@@ -497,6 +497,8 @@ module.exports = {
   "The team activity board lists what changed since your last visit.": "团队动态列出你上次查看之后的变化。",
   "Getting started": "新手指南",
   "Full guide": "完整指南",
+  // The guide's closing button has a key of its own: "Done" is the Board's task status (已完成) in the shared catalogs.
+  "Close the guide": "关闭指南",
   "New members": "新成员",
   "Full guide page": "完整指南页面",
   "The vault note that “Full guide” in the getting started guide opens, for example 知识与指南/使用说明.md. Empty: no link.": "新手指南中“完整指南”打开的库内笔记，例如 知识与指南/使用说明.md。留空则不显示链接。",

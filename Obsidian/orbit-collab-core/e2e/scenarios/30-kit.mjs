@@ -5,6 +5,8 @@
 // the segmented thumb moves to the chosen option, a popover closes on Escape and gives focus back (inside a dialog
 // too, which stays open), a closed popover leaves no document or window listener behind, a narrow toolbar folds
 // controls into More and stays one 36 px row, a folded group's body is 0 px high, and the sizes are 24, 28 and 32 px.
+// The kit sweep's additions (0.1.0-dev.6) have a section and checks of their own: a trailing chevron that turns over
+// while its button is expanded, a link that wraps inside its sentence, value chips, and an avatar filter with +n.
 // No plugin bundles the kit yet, so the scenario evaluates the module and its relative requires in the page (as
 // build.mjs bundles them), with Obsidian's own setIcon (through a view's addAction) and Scope (app.scope's class).
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -79,7 +81,8 @@ function gallery() {
     .orbit-kit-gallery .kg-label { flex: 0 0 72px; color: var(--text-faint); font-size: 12px; }
     .orbit-kit-gallery .kg-pane { min-width: 0; margin: 8px 0; padding: 0 10px 8px; border: 1px solid var(--background-modifier-border); border-radius: 10px; }
     .orbit-kit-gallery .kg-pane.mod-side { width: 360px; max-width: 100%; box-sizing: border-box; background: var(--background-secondary); }
-    .orbit-kit-gallery .kg-note { color: var(--text-faint); font-size: 12px; }`;
+    .orbit-kit-gallery .kg-note { color: var(--text-faint); font-size: 12px; }
+    .orbit-kit-gallery .kg-sentence { max-width: 340px; margin: 0; font-size: 14px; line-height: 1.6; }`;
   const host = view.contentEl;
   host.replaceChildren(); host.classList.add('orbit-kit-host');
   const g = kit.el(host, 'div', 'orbit-kit-gallery');
@@ -265,6 +268,35 @@ function gallery() {
   kit.el(misc, 'span', 'kg-note', [now - 9000, now - 300000, now - 7200000, now - 86400000 - 3600000, now - 3 * 86400000].map(at => kit.relativeTime(at, now)).join(' · '));
   kit.empty(g, { icon: 'inbox', text: '没有符合筛选的任务。清除筛选，或新建一个任务。', action: { label: '新建任务', icon: 'plus', variant: 'primary', size: 'small' } });
 
+  // The kit sweep's additions: menu triggers with a trailing chevron, disclosures closed and open, a link inside a
+  // sentence, value chips and an avatar filter.
+  h('触发器、展开、句中链接、值标签与成员筛选 · Triggers, disclosures, inline links, value chips, avatar filter');
+  const added = kit.el(g, 'div', 'kg-additions');
+  const triggers = line(added, 'Trigger');
+  kit.button(triggers, { label: '排序：截止日期', trailingIcon: 'chevron-down' });
+  ids.trigger = kit.button(triggers, { label: '分组', icon: 'layers', trailingIcon: 'chevron-down', variant: 'quiet' });
+  ids.trigger.setAttribute('aria-expanded', 'true');
+  kit.button(triggers, { label: '新建', icon: 'plus', trailingIcon: 'chevron-down', variant: 'primary', size: 'small' });
+  kit.el(triggers, 'span', 'kg-note', '收起 · 展开 · 主要');
+  const disclosure = line(added, 'Disclosure');
+  for (const open of [false, true]) kit.button(disclosure, { label: '3', icon: 'message-square', variant: 'quiet', size: 'small' }).setAttribute('aria-expanded', String(open));
+  for (const open of [false, true]) kit.button(disclosure, { label: '更多设置', trailingIcon: 'chevron-down', variant: 'quiet' }).setAttribute('aria-expanded', String(open));
+  kit.el(disclosure, 'span', 'kg-note', '收起 · 展开');
+  const sentence = kit.el(line(added, 'Inline'), 'p', 'kg-sentence');
+  sentence.append('这项决策已被');
+  ids.inline = kit.inlineLink(sentence, { label: '《新版首页先上线方案乙，下一个版本再试按项目分组的方案丙》', onClick() {} });
+  sentence.append('取代，原来的结果不再生效。也可以');
+  kit.inlineLink(sentence, { label: '撤销', action: true, onClick() {} });
+  sentence.append('。');
+  const chips = line(added, 'Chips');
+  kit.valueChip(chips, { icon: 'tag', value: '设计', title: '标签：设计', onOpen() {}, onRemove() {} });
+  kit.valueChip(chips, { value: '@maint', title: '负责人：maint', onRemove() {} });
+  kit.valueChip(chips, { icon: 'folder', value: '产品与研发', title: '文件夹', onOpen() {} });
+  kit.valueChip(chips, { icon: 'lock', value: '只读', title: '权限' });
+  kit.el(chips, 'span', 'kg-note', '打开与移除 · 只移除 · 只打开 · 只显示');
+  ids.avatars = kit.avatarFilter(line(added, 'Members'), { logins: ['maint', 'bob', 'alice', 'carol', 'dave', 'erin', 'frank', 'grace'], selected: ['bob'], title: '成员',
+    label: login => `只看 ${login} 的修改`, renderPerson: (to, login, options) => window.app.plugins.plugins['orbit-identity']?.api?.renderPerson?.(to, login, options) });
+
   // Older markup with the kit's classes and no helper.
   h('旧标记 · Older markup');
   const old = kit.el(g, 'div', 'orbit-ui-toolbar');
@@ -435,6 +467,40 @@ export default {
       await ctx.shot(host, 'group-folded');
       await click(host, '.orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle');
       await sleep(300);
+
+      // The kit sweep's additions: the trailing chevron turns over while its button is expanded, the inline link wraps
+      // with its sentence, value chips have no field name and only the parts they need, and the avatar filter's avatars
+      // and +n popover toggle members (the popover stays open while choosing), dim the others, and Clear ends it.
+      const additions = await host.eval(async () => {
+        const { ids } = window.__orbitKit, wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        ids.inline.scrollIntoView({ block: 'center' });
+        const trail = ids.trigger.querySelector('svg.orbit-ui-btn-trail');
+        const order = [...ids.trigger.children].map(node => node.classList.contains('orbit-ui-btn-label') ? 'label' : node.classList.contains('orbit-ui-btn-trail') ? 'trail' : 'icon');
+        const chips = [...document.querySelectorAll('.orbit-kit-gallery .orbit-ui-filter-chip.mod-value')].map(chip => ({ field: Boolean(chip.querySelector('.orbit-ui-filter-chip-field')),
+          open: chip.querySelector('.orbit-ui-filter-chip-open').tagName.toLowerCase(), remove: Boolean(chip.querySelector('.orbit-ui-filter-chip-remove')) }));
+        const filter = ids.avatars.el, avatars = [...filter.querySelectorAll('.orbit-person')], more = filter.querySelector('.orbit-ui-avatar-filter-more');
+        const start = { chosen: ids.avatars.get(), avatars: avatars.length, more: more?.textContent.trim() };
+        avatars[2].click(); await wait(250);
+        const picked = { chosen: ids.avatars.get(), filtered: filter.classList.contains('is-filtered'), pressed: avatars[2].getAttribute('aria-pressed'), dim: Number(getComputedStyle(avatars[3]).opacity) };
+        more.click(); await wait(250);
+        const rows = [...document.querySelectorAll('.orbit-ui-popover .orbit-ui-pop-row')];
+        rows[0]?.click(); await wait(100);
+        const popup = { rows: rows.length, open: Boolean(document.querySelector('.orbit-ui-popover')), row: rows[0]?.getAttribute('aria-pressed'), more: more.getAttribute('aria-pressed'), chosen: ids.avatars.get() };
+        return { order, turned: getComputedStyle(trail).transform, lines: ids.inline.getClientRects().length, chips, start, picked, popup };
+      });
+      await sleep(200);
+      await zoom(ctx, host, 'additions-2x', '.orbit-kit-gallery .kg-additions');
+      await host.key('Escape', 'Escape', 27); await sleep(200);
+      const cleared = await host.eval(() => { const { ids } = window.__orbitKit; ids.avatars.el.querySelector('button.orbit-ui-btn:not(.orbit-ui-avatar-filter-more)')?.click();
+        return { chosen: ids.avatars.get(), filtered: ids.avatars.el.classList.contains('is-filtered'), popover: Boolean(document.querySelector('.orbit-ui-popover')) }; });
+      ctx.check('a trailing icon follows the label and a chevron turns over while its button is expanded', additions.order.join() === 'icon,label,trail' && /matrix\(-1, 0, 0, -1|matrix\(-1, 1\.2|rotate/.test(additions.turned), { order: additions.order, turned: additions.turned });
+      ctx.check('a link inside a sentence wraps with it (more than one line box)', additions.lines >= 2, additions.lines);
+      ctx.check('value chips have no field name, open only with onOpen and have × only with onRemove',
+        JSON.stringify(additions.chips) === JSON.stringify([{ field: false, open: 'button', remove: true }, { field: false, open: 'span', remove: true }, { field: false, open: 'button', remove: false }, { field: false, open: 'span', remove: false }]), additions.chips);
+      ctx.check('the avatar filter toggles members by avatar and in the +n popover (which stays open), dims the others, and Clear ends it',
+        additions.start.avatars === 5 && additions.start.more === '+3' && additions.picked.chosen.join() === 'bob,alice' && additions.picked.filtered && additions.picked.pressed === 'true' && additions.picked.dim < 0.6
+        && additions.popup.rows === 3 && additions.popup.open && additions.popup.row === 'true' && additions.popup.more === 'true' && additions.popup.chosen.length === 3 && cleared.chosen.length === 0 && !cleared.filtered,
+        { ...additions.start, picked: additions.picked, popup: additions.popup, cleared });
 
       // Inside a real dialog (Identity's member picker), Escape closes the kit's popover and leaves the dialog open.
       const dialog = await host.eval(async () => {

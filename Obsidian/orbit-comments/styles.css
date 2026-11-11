@@ -3,20 +3,11 @@
    Built on the Orbit UI kit (orbit-identity/styles.css): only theme variables, no remote assets. */
 
 /* ==== Selection action and passage marks ==== */
-body button.orbit-comment-selection {
-  display: inline-flex; align-items: center; gap: 6px; height: 28px; max-width: min(280px, calc(100vw - 16px)); padding: 0 11px 0 9px; margin: 0;
-  border: 0; border-radius: 999px; background: var(--interactive-accent); color: var(--text-on-accent); box-shadow: var(--shadow-s);
-  font: 600 12.5px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;
-}
-body button.orbit-comment-selection:hover { background: var(--interactive-accent-hover); }
-body button.orbit-comment-selection.is-refused { background: var(--background-primary); color: var(--text-muted); box-shadow: var(--shadow-s), inset 0 0 0 1px var(--background-modifier-border); }
+/* The selection action is the UI kit's primary button (secondary while it explains a refused selection, and for the
+   second action, Change range), raised above the text it floats over; comment-selection.js places it. */
+body button.orbit-ui-btn.orbit-comment-selection { max-width: min(280px, calc(100vw - 16px)); box-shadow: var(--shadow-s); }
 .orbit-comment-selection-icon { display: inline-flex; }
-.orbit-comment-selection-icon svg { width: 14px; height: 14px; }
-/* The second action (Change range while a thread is open): a quiet pill beside the main one. */
-body button.orbit-comment-selection.is-extra { background: var(--background-primary); color: var(--text-normal); box-shadow: var(--shadow-s), inset 0 0 0 1px var(--background-modifier-border); }
-body button.orbit-comment-selection.is-extra:hover { background: var(--background-modifier-hover); }
 .orbit-comment-selection[hidden] { display: none !important; }
-.orbit-comment-selection:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
 .cm-content .orbit-comment-underline { box-decoration-break: clone; -webkit-box-decoration-break: clone; cursor: pointer; }
 .cm-content .orbit-comment-underline.is-hovered { border-radius: 2px; background-color: rgba(var(--color-yellow-rgb), .28); }
 .orbit-comment-reading-marks { pointer-events: none; position: fixed; inset: 0; z-index: 2; overflow: hidden; }
@@ -29,26 +20,21 @@ body button.orbit-comment-selection.is-extra:hover { background: var(--backgroun
 .orbit-comment-reading-line.is-flash { height: 3px; animation: orbit-comment-flash-line 1.6s ease-out; }
 
 /* ==== Source bubble and Reading passage action ==== */
+/* The note's comment count without a margin: a kit button floating at the note's top right, raised above the text. */
 .orbit-comments-source { position: relative; }
-body button.orbit-comments-bubble {
-  position: absolute; inset-inline-end: 20px; top: 48px; z-index: 3; display: inline-flex; align-items: center; height: 28px; max-width: 180px;
-  padding: 0 12px; margin: 0; border: 1px solid var(--background-modifier-border); border-radius: 999px; background: var(--background-primary);
-  box-shadow: var(--shadow-s); color: var(--text-muted); font: 500 12.5px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;
-}
-body button.orbit-comments-bubble:hover { color: var(--text-normal); border-color: var(--background-modifier-border-hover); }
+body button.orbit-ui-btn.orbit-comments-bubble { position: absolute; inset-inline-end: 20px; top: 48px; z-index: 3; max-width: 180px; box-shadow: var(--shadow-s); }
 /* A visible margin header replaces the bubble. */
 .orbit-comments-bubble[hidden] { display: none !important; }
-/* Reading view: the passage action shows only while its section is hovered or focused. */
-.orbit-comments-passage { float: inline-end; opacity: 0; margin: 2px; transition: opacity 120ms ease; }
+/* Reading view: the passage action, a small kit icon button on its section's last line at the right edge. It is
+   positioned in the section (its containing block), not floated: a float after the section's content hung into the
+   next section and pushed blocks that form their own formatting context (tables, code blocks, cards) down by its
+   height. It shows while its section is hovered or focused, on the page's background so the text under it never shows
+   through. */
+.orbit-comments-section { position: relative; }
+body button.orbit-ui-icon-btn.orbit-comments-passage { position: absolute; bottom: 0; inset-inline-end: 0; z-index: 1; background-color: var(--background-primary); opacity: 0; transition: opacity 120ms ease, background-color var(--orbit-ui-fast, 120ms) ease; }
 .orbit-comments-section:is(:hover, :focus-within) > .orbit-comments-passage { opacity: .65; }
 .orbit-comments-passage:hover, .orbit-comments-passage:focus-visible { opacity: 1; }
 @media (hover: none) { .orbit-comments-passage { opacity: .65; } }
-.orbit-comments-bubble:focus-visible, .orbit-comments-passage:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
-
-/* Older resolved threads (packed away) load from one quiet row that follows the last note of the open margin. */
-.orbit-comments-older-icon { display: inline-flex; }
-.orbit-comments-older-icon svg { width: 13px; height: 13px; }
-body .orbit-comments-margin-older button.orbit-ui-btn[aria-busy="true"] { cursor: progress; opacity: .7; }
 
 /* ==== Deleted passages: a small marker where the text was ==== */
 .cm-content .orbit-comment-point {
@@ -105,9 +91,10 @@ body .orbit-comments-margin-older button.orbit-ui-btn[aria-busy="true"] { cursor
   border: 1px solid var(--background-modifier-border); border-radius: 10px; background: var(--background-primary); box-shadow: var(--shadow-s); pointer-events: auto;
 }
 .orbit-comments-margin-title { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: auto; font: 650 13px / 1.2 var(--font-interface); white-space: nowrap; }
-.orbit-comments-margin-filter.orbit-ui-segmented > button { height: 22px; padding: 0 8px; font-size: 12px; }
 .orbit-comments-margin-tools { display: inline-flex; align-items: center; gap: 0; }
-body .orbit-comments-margin .orbit-comments-margin-attention { flex: 1 0 100%; justify-content: flex-start; height: 20px; padding: 0 8px; margin: 0; border: 0; box-shadow: none; cursor: pointer; }
+/* Threads that need attention: a quiet small kit button across the header, its warning icon orange. */
+body .orbit-comments-margin button.orbit-ui-btn.orbit-comments-margin-attention { flex: 1 0 100%; justify-content: flex-start; }
+.orbit-comments-margin-attention > svg { color: rgb(var(--color-orange-rgb)); }
 /* A note: a compact card; the active one gets an accent edge. */
 .orbit-comments-note {
   position: absolute; inset-inline: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; padding: 7px calc(var(--orbit-ui-inset, 12px) - 1px);
@@ -143,9 +130,8 @@ body .orbit-comments-margin .orbit-comments-margin-attention { flex: 1 0 100%; j
 /* A passage that was deleted, changed beyond recognition or appears twice: one muted line, Reattach for its owner. */
 .orbit-comments-note.is-lost { border-style: dashed; }
 .orbit-comments-note-passage { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding-inline-start: 6px; border-inline-start: 2px solid var(--color-orange); color: var(--text-muted); font-size: 11.5px; line-height: 1.45; }
-.orbit-comments-note-passage .orbit-ui-btn { height: 22px; }
 .orbit-comments-note.is-reselecting .orbit-comments-note-passage { border-inline-start-color: var(--interactive-accent); }
-.orbit-comments-note-range { flex: 0 0 auto; height: 22px; }
+.orbit-comments-note-range { flex: 0 0 auto; }
 .orbit-comments-note-range[hidden], .orbit-comments-popover-range[hidden], .orbit-comments-popover-range > [hidden] { display: none !important; }
 .orbit-comments-popover-range { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; margin-block: 4px; color: var(--text-muted); font-size: 11.5px; line-height: 1.45; }
 .orbit-comments-popover-range > span { flex: 1 1 12em; }
@@ -182,7 +168,8 @@ body .orbit-comments-margin .orbit-comments-margin-attention { flex: 1 0 100%; j
 .orbit-comments-margin:is(.is-compact, .is-folded) .orbit-comments-note > :not(.orbit-comments-note-marker) { display: none; }
 .orbit-comments-margin:is(.is-compact, .is-folded) .orbit-comments-note-marker { display: flex; align-items: center; justify-content: center; width: 22px; height: 18px; border-radius: 9px 9px 9px 2px; background: var(--orbit-comments-ink); color: var(--text-on-accent, #fff); font-size: 10px; font-weight: var(--font-semibold); }
 .orbit-comments-margin.is-folded .orbit-comments-note.is-resolved .orbit-comments-note-marker { opacity: .6; }
-.orbit-comments-margin :is(button, input):focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+/* Kit buttons keep the kit's focus ring; the marker strip's own buttons and the fields use this one. */
+.orbit-comments-margin :is(input, button.orbit-comments-margin-chip, button.orbit-comments-margin-changes):focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
 /* Folded: the count chip heads the marker strip, one marker wide (icon over the unresolved count), so it never
    reaches into the text. Resting on it or clicking it opens the rail. */
 body .orbit-comments-margin button.orbit-comments-margin-chip {
@@ -244,17 +231,10 @@ body .orbit-comments-margin button.orbit-comments-margin-changes.has-unseen { co
   min-width: 0; color: var(--text-normal); font-size: 13px;
 }
 .orbit-discussion[hidden], .orbit-discussion [hidden], .orbit-discussion-host:empty { display: none !important; }
-/* Host toggle (icon + count); hosts may move it into their own action row. */
-body button.orbit-discussion-toggle {
-  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 24px; min-width: 24px; padding: 0 5px; margin: 0;
-  border: 0; border-radius: var(--orbit-ui-radius-s, 6px); background: transparent; box-shadow: none; color: var(--text-muted);
-  font: 500 12px / 1 var(--font-interface); font-variant-numeric: tabular-nums; cursor: pointer;
-}
-body button.orbit-discussion-toggle:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
-body button.orbit-discussion-toggle:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
-.orbit-discussion-toggle svg { width: 15px; height: 15px; }
+/* Host toggle: the kit's quiet small button (icon + count, square without comments; open, the kit's expanded look).
+   Hosts may move it into their own action row. A dot marks a kept draft. */
+.orbit-discussion-toggle { font-variant-numeric: tabular-nums; }
 .orbit-discussion > .orbit-discussion-toggle { display: flex; margin-inline-start: auto; }
-body button.orbit-discussion-toggle[aria-expanded="true"] { color: var(--text-accent); }
 .orbit-discussion-toggle.has-draft::after { content: ""; position: absolute; top: 2px; inset-inline-end: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--interactive-accent); }
 .orbit-discussion-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--background-modifier-border); }
 .orbit-discussion-status, .orbit-discussion-note { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.45; }
@@ -263,15 +243,15 @@ body button.orbit-discussion-toggle[aria-expanded="true"] { color: var(--text-ac
 .orbit-discussion-status, .orbit-discussion-empty { padding-inline-start: var(--orbit-discussion-column); }
 .orbit-discussion-empty { margin: 0; padding-block: 4px; color: var(--text-muted); font-size: 13px; line-height: 1.5; }
 /* Folded thread: one summary line with the chevron in the avatar column and avatars, count, first words and last time
-   where bodies start; the "link" style is a quiet text link aligned with the bodies. */
-body button.orbit-discussion-fold {
+   where bodies start; the "link" style is the kit's link, aligned with the bodies. */
+body button.orbit-discussion-fold:not(.is-link) {
   display: grid; grid-template-columns: var(--orbit-discussion-avatar) minmax(0, 1fr); column-gap: var(--orbit-discussion-gap); align-items: center;
   width: calc(100% + 6px); min-width: 0; height: auto; min-height: 30px; padding: 3px 8px 3px 6px; margin: 0 0 0 -6px;
   border: 0; border-radius: var(--orbit-ui-radius-s, 6px); background: transparent; box-shadow: none; color: var(--text-muted);
   font: 500 12px / 1.35 var(--font-interface); text-align: start; cursor: pointer;
 }
-body button.orbit-discussion-fold:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
-body button.orbit-discussion-fold:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+body button.orbit-discussion-fold:not(.is-link):hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+body button.orbit-discussion-fold:not(.is-link):focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
 /* The kit's disclosure chevron, inked on the column edge open or closed, like the group headers in lists. */
 .orbit-discussion-fold-icon { display: inline-flex; justify-self: start; color: var(--text-faint); }
 .orbit-discussion-fold-icon > svg { display: none; }
@@ -287,8 +267,7 @@ body button.orbit-discussion-fold:focus-visible { outline: none; box-shadow: var
 .orbit-discussion-fold-count { flex: 0 0 auto; color: var(--text-normal); font-weight: 600; white-space: nowrap; }
 .orbit-discussion-excerpt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orbit-discussion-fold-main > .orbit-discussion-time { flex: 0 0 auto; }
-body button.orbit-discussion-fold.is-link { display: inline-flex; align-self: flex-start; width: auto; min-height: 24px; padding: 0 6px; margin-inline-start: calc(var(--orbit-discussion-column) - 6px); color: var(--text-accent); }
-body button.orbit-discussion-fold.is-link:hover { background: hsla(var(--interactive-accent-hsl), .1); }
+.orbit-discussion-fold.is-link { align-self: flex-start; margin-block: 3px; margin-inline-start: var(--orbit-discussion-column); }
 /* Comments: rows of the grid; --discussion-depth is the capped nesting depth. */
 .orbit-discussion-thread { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .orbit-discussion-comment {
@@ -327,12 +306,6 @@ body button.orbit-discussion-more-text { align-self: flex-start; margin-top: 0; 
 }
 .orbit-discussion-meta.orbit-discussion-deleted { gap: 0 6px; color: var(--text-muted); font-size: 12.5px; }
 .orbit-discussion-separator { color: var(--text-faint); }
-body button.orbit-discussion-undo {
-  display: inline-flex; align-items: center; height: 22px; padding: 0 6px; margin: 0 0 0 -6px; border: 0; border-radius: var(--orbit-ui-radius-s, 6px);
-  background: transparent; box-shadow: none; color: var(--text-accent); font: 600 12.5px / 1 var(--font-interface); cursor: pointer;
-}
-body button.orbit-discussion-undo:hover { background: hsla(var(--interactive-accent-hsl), .1); }
-body button.orbit-discussion-undo:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
 /* Delete permanently: an inline confirmation in the body column says what disappears; Cancel has the focus. */
 .orbit-discussion-confirm {
   display: flex; flex-direction: column; gap: 4px; margin-top: 6px; padding: 10px 12px;
@@ -341,18 +314,9 @@ body button.orbit-discussion-undo:focus-visible { outline: none; box-shadow: var
 .orbit-discussion-confirm-title { margin: 0; color: var(--text-normal); font: 600 13px / 1.45 var(--font-interface); }
 .orbit-discussion-confirm-text { margin: 0; color: var(--text-muted); font-size: 12.5px; line-height: 1.5; }
 .orbit-discussion-confirm > .orbit-discussion-submit { margin-top: 4px; }
-/* Reaction totals as small pills; the hover bar adds a reaction. */
+/* Reaction totals: the kit's small buttons (pressed on the member's own); the hover bar adds a reaction. */
 .orbit-discussion-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-body button.orbit-discussion-reaction {
-  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; margin: 0; border: 1px solid var(--background-modifier-border);
-  border-radius: 999px; background: var(--background-primary); box-shadow: none; color: var(--text-muted);
-  font: 600 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; cursor: pointer;
-}
-body button.orbit-discussion-reaction:hover { border-color: var(--background-modifier-border-hover); color: var(--text-normal); }
-body button.orbit-discussion-reaction.is-own { border-color: hsla(var(--interactive-accent-hsl), .4); background: hsla(var(--interactive-accent-hsl), .1); color: var(--text-accent); }
-body button.orbit-discussion-reaction:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
-.orbit-discussion-reaction-icon { display: inline-flex; }
-.orbit-discussion-reaction-icon svg { width: 12px; height: 12px; }
+.orbit-discussion-reaction { font-variant-numeric: tabular-nums; }
 /* Quiet actions at the row's top right: shown on hover or keyboard focus, always on touch screens. */
 .orbit-discussion-actions {
   position: absolute; top: 3px; inset-inline-end: 0; z-index: 2; display: flex; align-items: center; gap: 1px; padding: 2px;
@@ -360,23 +324,12 @@ body button.orbit-discussion-reaction:focus-visible { outline: none; box-shadow:
   opacity: 0; pointer-events: none; transition: opacity 120ms ease;
 }
 .orbit-discussion-comment:hover > .orbit-discussion-actions, .orbit-discussion-actions:focus-within { opacity: 1; pointer-events: auto; }
-body button.orbit-discussion-action[aria-pressed="true"] { color: var(--text-accent); }
-/* deleteButton (Orbit Decisions deletes decisions with it): a red trash that arms solid red on the first click. */
-body button.orbit-discussion-action.mod-delete:hover { background: rgba(var(--color-red-rgb), .12); color: var(--text-error); }
-body button.orbit-discussion-action.mod-delete.is-armed { gap: 5px; width: auto; max-width: 100%; padding: 0 8px; background: var(--color-red); color: #fff; font: 600 12px / 1.2 var(--font-interface); white-space: normal; text-align: start; }
-body button.orbit-discussion-action.mod-delete.is-armed:hover { background: var(--color-red); color: #fff; filter: brightness(1.06); }
-body button.orbit-discussion-action.mod-delete.is-armed svg { flex: 0 0 auto; }
 @media (hover: none) { .orbit-discussion-actions { position: static; justify-self: start; margin-top: 2px; border: 0; background: transparent; box-shadow: none; opacity: 1; pointer-events: auto; } }
-/* "Show N more replies" sits where the folded replies are, its icon in their avatar column. */
-body button.orbit-discussion-replies {
-  align-self: flex-start; display: grid; grid-template-columns: var(--orbit-discussion-avatar) auto; column-gap: var(--orbit-discussion-gap); align-items: center;
-  height: 26px; padding: 0 8px 0 6px; margin: 0 0 0 calc(var(--orbit-discussion-column) - 6px);
-  border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--text-accent); font: 500 12px / 1 var(--font-interface); cursor: pointer;
+/* "Show N more replies" (a kit link) sits where the folded replies are, its icon in their avatar column. */
+body button.orbit-ui-btn.orbit-discussion-replies {
+  display: grid; grid-template-columns: var(--orbit-discussion-avatar) auto; column-gap: var(--orbit-discussion-gap); align-items: center; justify-items: start;
+  align-self: flex-start; min-height: 24px; margin-inline-start: var(--orbit-discussion-column);
 }
-body button.orbit-discussion-replies:hover { background: hsla(var(--interactive-accent-hsl), .1); }
-body button.orbit-discussion-replies:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
-.orbit-discussion-replies-icon { display: inline-flex; justify-self: start; color: var(--text-faint); }
-.orbit-discussion-replies-icon svg { width: 14px; height: 14px; }
 /* "Write a comment" is a row of the grid: its icon in the avatar column, its label where bodies start. */
 /* "Write a comment" is a row of the grid: a ghost avatar in the avatar column (the composer shows the writer's own
    avatar in the same place), its label where bodies start. Its hover background hangs outside the column edge. */

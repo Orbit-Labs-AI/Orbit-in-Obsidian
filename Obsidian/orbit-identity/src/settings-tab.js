@@ -40,11 +40,12 @@ class IdentitySettingsTab extends PluginSettingTab {
     }
 
     heading(t("Identity"));
-    new Setting(container).setName(t("GitHub identity")).setDesc(t("Read from the GitHub noreply address in this vault's Git user.email. There is no manual login, role or token."))
-      .addButton(control => control.setButtonText(t("Refresh identity")).onClick(() => { void this.plugin.refreshFromCommand(); }))
-      .addButton(control => control.setButtonText(t("Identity and members")).onClick(() => this.plugin.openOverview()));
-    new Setting(container).setName(t("My alias")).setDesc(t("The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions."))
-      .addButton(control => control.setButtonText(t("Edit my alias")).onClick(() => this.plugin.openMemberCard()));
+    // The settings' buttons are kit buttons in the control column (ui.js button()), as in every Orbit settings tab.
+    const identity = new Setting(container).setName(t("GitHub identity")).setDesc(t("Read from the GitHub noreply address in this vault's Git user.email. There is no manual login, role or token."));
+    button(identity.controlEl, t("Refresh identity"), () => { void this.plugin.refreshFromCommand(); });
+    button(identity.controlEl, t("Identity and members"), () => this.plugin.openOverview());
+    const alias = new Setting(container).setName(t("My alias")).setDesc(t("The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions."));
+    button(alias.controlEl, t("Edit my alias"), () => this.plugin.openMemberCard());
     new Setting(container).setName(t("Language")).setDesc(t("Language of the Orbit collaboration plugins and Orbit Split View. Member aliases and note content are not translated."))
       .addDropdown(control => lock("language", control.addOption("zh-CN", t("Simplified Chinese")).addOption("en", t("English")).setValue(draft.language).onChange(value => { draft.language = value; edited(); })));
 
@@ -104,8 +105,8 @@ class IdentitySettingsTab extends PluginSettingTab {
     const save = new Setting(container).setName(t("Save settings"))
       .setDesc(t("Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own."));
     const allLocked = ["language", "autoAttributeNewNotes", "enableFolderAttribution", "defaultFolder", "remindersEnabled", "excludedFolders", "memberRoot", "weeklyFolder", "guidePage", ...textWidth.KEYS].every(lockedKey);
-    save.addButton((control) => control.setButtonText(t("Save")).setCta().setDisabled(allLocked).onClick(async () => {
-      control.setDisabled(true);
+    const saveButton = button(save.controlEl, t("Save"), async () => {
+      saveButton.disabled = true; saveButton.classList.add("is-loading"); saveButton.setAttribute("aria-busy", "true");
       statusEl.setText(""); delete statusEl.dataset.state;
       try {
         draft.excludedFolders = exclusions.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -113,8 +114,9 @@ class IdentitySettingsTab extends PluginSettingTab {
         if (!this.plugin.disposed) { this.saved = true; this.display(); }
       } catch (error) {
         statusEl.setText(messageOf(error)); statusEl.dataset.state = "error";
-      } finally { control.setDisabled(false); }
-    }));
+      } finally { saveButton.disabled = false; saveButton.classList.remove("is-loading"); saveButton.removeAttribute("aria-busy"); }
+    }, { primary: true, hook: "save" });
+    saveButton.disabled = allLocked;
     // Inline confirmation survives the re-render after saving; no toast.
     statusEl = save.infoEl.createDiv({ cls: "orbit-identity-settings-status", attr: { role: "status", "aria-live": "polite" } });
     this.saveStatusEl = statusEl;
@@ -210,8 +212,7 @@ class IdentitySettingsTab extends PluginSettingTab {
     const current = breaker.controlEl.createDiv({ cls: "orbit-identity-team-current" });
     if (team.tieBreaker) personTag(current, team.tieBreaker, members, { remove: locked ? null : () => { void this.saveTeam({ tieBreaker: "" }).catch(() => {}); } });
     else current.createSpan({ cls: "orbit-identity-team-none", text: t("Not chosen") });
-    breaker.addButton(control => control.setButtonText(t(team.tieBreaker ? "Change tie-breaker" : "Choose tie-breaker")).setDisabled(locked)
-      .onClick(() => pickMember(this.app, login => this.saveTeam({ tieBreaker: login }))));
+    button(breaker.controlEl, t(team.tieBreaker ? "Change tie-breaker" : "Choose tie-breaker"), () => pickMember(this.app, login => this.saveTeam({ tieBreaker: login }))).disabled = locked;
 
     const format = new Setting(box).setName(t("Decision format 2 (editing and links)"));
     format.settingEl.addClass("orbit-identity-team-format");
@@ -221,13 +222,13 @@ class IdentitySettingsTab extends PluginSettingTab {
       chip(format.controlEl, t("On"), "green", "check");
     } else {
       format.setDesc(t("Lets owners edit their votes in place (question, options, rules, voters and deadline) and link decisions to tasks, pages and other decisions, and lets the tie-breaker break ties on other members' votes. Once on, it stays on."));
-      format.addButton(control => {
-        // Switching needs known members: without them nobody is known to be ready (setTeam refuses it too).
-        control.setButtonText(t("Turn on")).setDisabled(locked || !roster.length || this.teamConfirm > 0).onClick(() => {
-          Object.assign(this, { teamConfirm: 1, teamChecked: false, teamError: "", teamNotice: "", teamFocus: true }); this.renderTeam();
-        });
-        control.buttonEl.setAttribute("aria-expanded", String(this.teamConfirm > 0));
+      // Switching needs known members: without them nobody is known to be ready (setTeam refuses it too). It opens the
+      // confirmation below, so it says whether that is open (the kit's open look).
+      const turnOn = button(format.controlEl, t("Turn on"), () => {
+        Object.assign(this, { teamConfirm: 1, teamChecked: false, teamError: "", teamNotice: "", teamFocus: true }); this.renderTeam();
       });
+      turnOn.disabled = locked || !roster.length || this.teamConfirm > 0;
+      turnOn.setAttribute("aria-expanded", String(this.teamConfirm > 0));
     }
 
     // Before switching: each member's devices that record a build reading format 2 (when each recorded itself with that
@@ -276,8 +277,8 @@ class IdentitySettingsTab extends PluginSettingTab {
       }
       const actions = panel.createDiv({ cls: "orbit-identity-team-actions" });
       button(actions, t("Cancel"), () => { this.teamConfirm = 0; this.renderTeam(); }, { quiet: true }).disabled = Boolean(this.teamBusy);
-      go = button(actions, t(label), run, { primary: tone === "primary" });
-      if (tone === "danger") go.addClass("mod-danger");
+      // The step that cannot be undone is a red fill (the kit's primary danger).
+      go = button(actions, t(label), run, { primary: tone === "primary" || tone === "danger", danger: tone === "danger" });
       go.disabled = locked || (last && !this.teamChecked);
       (tick || go).dataset.teamFocus = "true";
     }
@@ -344,12 +345,11 @@ class IdentitySettingsTab extends PluginSettingTab {
         if (this.storeConfirm && status.waiting.length) {
           banner(box, "warning", t("{members} still run an older Orbit build, which reads only {path}. Until they update, their Orbit shows none of the moved records and writes new ones into the old folder.", {
             members: status.waiting.map(label).join(", "), path: `${LEGACY_ROOT}/` }), t("Ask them to update Orbit first; each name turns ready once its device runs 0.0.6."));
-          move.addButton(control => control.setButtonText(t("Cancel")).onClick(() => { this.storeConfirm = false; this.renderStore(); }));
-          move.addButton(control => control.setButtonText(t("Move anyway")).setWarning().setDisabled(Boolean(this.storeBusy)).onClick(() => run(true)));
+          button(move.controlEl, t("Cancel"), () => { this.storeConfirm = false; this.renderStore(); }, { quiet: true });
+          button(move.controlEl, t("Move anyway"), () => run(true), { primary: true, danger: true }).disabled = Boolean(this.storeBusy);
         } else {
-          move.addButton(control => control.setButtonText(t(status.unfinished ? "Finish the move" : "Move the store")).setCta()
-            .setDisabled(!allowed || status.moving || Boolean(this.storeBusy))
-            .onClick(() => { if (status.waiting.length) { this.storeConfirm = true; this.renderStore(); } else run(false); }));
+          button(move.controlEl, t(status.unfinished ? "Finish the move" : "Move the store"), () => { if (status.waiting.length) { this.storeConfirm = true; this.renderStore(); } else run(false); },
+            { primary: true }).disabled = !allowed || status.moving || Boolean(this.storeBusy);
         }
       }
     }).catch(() => { /* Identity is unloading. */ });

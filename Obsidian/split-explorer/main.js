@@ -5051,7 +5051,7 @@ class SplitExplorerPlugin extends Plugin {
         });
         return el;
       };
-      const create = action('square-pen', T.actionNew, (event) => this.createItem(view, 'file', event));
+      const create = action('square-pen', T.actionNew, (event) => this.createItem(view, 'file', event)); create.dataset.action = 'new';
       create.addEventListener('contextmenu', (event) => {
         event.preventDefault();
         this.newMenu(view, event);

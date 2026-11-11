@@ -7,6 +7,7 @@
 // "existing". A dialog, not a sidebar leaf, so a maintainer's layout never carries it to the team.
 const { Modal, setIcon } = require("obsidian");
 const { t } = require("../../orbit-collab-core/i18n");
+const { button } = require("./ui");
 
 const KEY = "onboarding.v1", NEW_MS = 86400000, CHECK_MS = 5000, CHECK_FOR_MS = 10 * 60000;
 const pluginApi = (app, id) => { const api = app.plugins?.plugins?.[id]?.api; return api?.version === 1 ? api : null; };
@@ -102,24 +103,23 @@ class GuideModal extends Modal {
     this.contentEl.empty();
     const list = this.contentEl.createEl("ol", { cls: "orbit-guide-steps" });
     for (const step of steps) {
-      const item = list.createEl("li", { cls: "orbit-guide-step", attr: { "data-done": String(step.done === true) } });
+      const item = list.createEl("li", { cls: "orbit-guide-step", attr: { "data-done": String(step.done === true), "data-step": step.id } });
       const mark = item.createSpan({ cls: "orbit-guide-mark" }); setIcon(mark, step.done ? "check-circle" : step.done === false ? "circle" : "info");
       const body = item.createDiv({ cls: "orbit-guide-body" });
       body.createDiv({ cls: "orbit-guide-title", text: step.title });
       body.createDiv({ cls: "orbit-ui-meta", text: step.text });
+      // A step's action: a small secondary kit button, data-action naming the step.
       if (step.action && step.label) {
-        const button = body.createEl("button", { cls: "orbit-ui-btn mod-quiet", text: step.label }); button.type = "button";
-        button.addEventListener("click", () => { try { void Promise.resolve(step.action()).catch(error => this.plugin.notifyError(error)); } catch (error) { this.plugin.notifyError(error); } });
+        button(body, step.label, () => { try { void Promise.resolve(step.action()).catch(error => this.plugin.notifyError(error)); } catch (error) { this.plugin.notifyError(error); } }, { small: true, hook: step.id });
       }
     }
     const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
     const page = this.plugin.settings?.guidePage, file = page ? this.app.vault.getAbstractFileByPath(page) : null;
-    if (file) {
-      const link = footer.createEl("button", { cls: "orbit-ui-btn mod-quiet", text: t("Full guide") }); link.type = "button";
-      link.addEventListener("click", () => { this.close(); void this.app.workspace.getLeaf(false).openFile(file); });
-    }
-    const close = footer.createEl("button", { cls: "orbit-ui-btn mod-primary", text: t("Done") }); close.type = "button";
-    close.addEventListener("click", () => this.close());
+    // The footer: the full guide (quiet) on the left, closing on the right. Its own key: "Done" is the Board's task
+    // status (已完成) in the shared catalogs.
+    if (file) button(footer, t("Full guide"), () => { this.close(); void this.app.workspace.getLeaf(false).openFile(file); }, { quiet: true, hook: "full-guide" });
+    footer.createDiv({ cls: "orbit-ui-spacer" });
+    button(footer, t("Close the guide"), () => this.close(), { primary: true, hook: "close" });
   }
   onClose() {
     this.unsubscribe?.(); this.app.workspace.offref(this.ref); this.contentEl.empty();

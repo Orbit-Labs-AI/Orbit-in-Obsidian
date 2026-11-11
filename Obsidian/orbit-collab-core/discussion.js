@@ -580,7 +580,7 @@ function renderDiscussion(parent, options = {}) {
   // `order` holds the live comments only: deleted placeholders and undo rows are not part of the summary.
   function renderFold(folded, order, api, members) {
     // The "link" style is a kit link button; the summary is a row of the thread's grid (avatars, count, first words).
-    fold.replaceChildren(); fold.className = `orbit-discussion-fold is-${foldStyle}${foldStyle === "link" ? " orbit-ui-btn mod-link" : ""}`;
+    fold.replaceChildren(); fold.className = `orbit-discussion-fold is-${foldStyle}${foldStyle === "link" ? " orbit-ui-btn mod-link mod-small" : ""}`;
     fold.setAttribute("aria-expanded", String(!folded));
     if (foldStyle === "link") { node(fold, "span", "orbit-ui-btn-label").textContent = folded ? t("Show all {count} comments", { count: order.length }) : t("Show less"); return; }
     // The chevron sits in the avatar column; the summary starts where comment bodies start.
@@ -748,7 +748,7 @@ function renderDiscussion(parent, options = {}) {
         if (kind === "undo") {
           node(line, "span", "orbit-discussion-deleted-text", "Deleted");
           node(line, "span", "orbit-discussion-separator").textContent = "·";
-          const restore = kit.button(line, { label: t("Undo"), variant: "link", disabled: busy, onClick: () => restoreComment(record, undo.get(record.id)?.mode) });
+          const restore = kit.button(line, { label: t("Undo"), variant: "link", size: "small", disabled: busy, onClick: () => restoreComment(record, undo.get(record.id)?.mode) });
           restore.classList.add("orbit-discussion-undo");
           undoButtons.set(record.id, restore);
         } else node(line, "span", "orbit-discussion-deleted-text", "This comment was deleted");
@@ -854,7 +854,7 @@ function renderDiscussion(parent, options = {}) {
       if (rowError?.id === record.id) { const failure = node(main, "p", "orbit-discussion-error", rowError.message); failure.setAttribute("role", "alert"); }
       if (!foldedNow && moreAfter.has(record.id)) {
         const { root: rootId, count: hiddenCount } = moreAfter.get(record.id);
-        const more = kit.button(thread, { label: t("Show {count} more replies", { count: hiddenCount }), icon: "corner-down-right", variant: "link",
+        const more = kit.button(thread, { label: t("Show {count} more replies", { count: hiddenCount }), icon: "corner-down-right", variant: "link", size: "small",
           onClick: () => { draft.replies = [...new Set([...(draft.replies || []), rootId])]; refresh(); } });
         more.classList.add("orbit-discussion-replies");
       }

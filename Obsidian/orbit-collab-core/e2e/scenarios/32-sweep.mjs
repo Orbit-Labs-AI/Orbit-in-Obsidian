@@ -4,7 +4,12 @@
 // delete, the change history, New decision with the date picker, the member picker and the task picker, the quick
 // vote), the thread in a Board task, in a note's margin and in the comment popover, the reminders dialog, the Orbit Board
 // view of a Base, Orbit Projects (the list, an item, Connect GitHub, Publish and the settings) and Diagrams (the
-// full-size button, the full view and the settings). Mechanical checks: every
+// full-size button, the full view and the settings); in the sweep's second phase also Orbit Comments (the margin's
+// header, a note's hook, a new comment's draft, the folded chip, the selection action and the Reading-view passage
+// action, measured against the old float that pushed tables, code blocks and cards down), Orbit Identity (Identity and
+// members, the member card, a new note, a member's profile, a document's priority and permission, the owners dialog
+// and bar, the getting started guide, the two maintenance reports and the settings) and Orbit Split View's new
+// buttons. Mechanical checks: every
 // button inside those dialogs and views carries a kit class or is one of the listed exceptions, kit buttons have the
 // kit's heights (24, 28 or 32 px), and the hooks that tests and the guide's screenshots use are there (data-action,
 // data-option, data-source, data-scope, data-tab, data-field). Obsidian 1.15 opens Settings in its own window when
@@ -15,6 +20,9 @@ import { waitSynced, syncNow, sleep, writeNote } from '../lib.mjs';
 import { startMockGitHub, sampleState } from '../mock-github.mjs';
 
 const FOLDER = '产品与研发/界面扫查', VOTE = `${FOLDER}/首页方案.md`, THREAD_NOTE = `${FOLDER}/需求说明.md`, DIAGRAM = `${FOLDER}/流程图.md`, PAGE = `${FOLDER}/发布说明.md`;
+// A note in Reading view where each block that forms its own formatting context (a table, a code block, a card)
+// follows a paragraph, whose passage action must not push it down.
+const READING = `${FOLDER}/阅读视图.md`;
 const PASSAGE = '首页先展示最近打开的项目，再展示团队动态。';
 const TOKEN = 'e2e-test-token-maint-sweep-0123456789';
 
@@ -32,6 +40,9 @@ const EXCEPTIONS = {
   'orbit-ui-date-picker-day': 'a day of the calendar grid',
   'orbit-diagrams-icon-btn': 'Diagrams\' own icon button with the kit\'s measures (Diagrams runs without Identity)',
   'orbit-diagrams-btn': 'Diagrams\' own button with the kit\'s measures (Diagrams runs without Identity)',
+  'orbit-comments-margin-chip': 'the folded margin\'s count marker (icon over the count) at the top of its marker strip',
+  'orbit-comments-margin-changes': 'the marker strip\'s round changes button, as tall as the chip',
+  'orbit-identity-member': 'a member row in Identity and members (avatar, name, login and chips)',
 };
 
 const ask = (host, plugin, body) => host.eval(async (plugin, body) => {
@@ -104,17 +115,18 @@ const waitFor = (host, selector) => until(() => host.eval(selector => [...docume
 
 // Page: every button inside the roots, sorted into kit controls, listed exceptions and offenders; and the heights of the
 // visible kit buttons that are one line high.
-function audit(selectors, kit, exceptions) {
+function audit(selectors, kit, exceptions, board = false) {
   const roots = [...document.querySelectorAll(selectors)].filter((root, index, all) => !all.some((other, j) => j !== index && other.contains(root) && other !== root));
-  const out = { roots: roots.length, buttons: 0, kit: 0, excepted: {}, offenders: [], heights: {}, threadHeights: {} };
-  for (const root of roots) for (const button of root.querySelectorAll('button')) {
+  const out = { roots: roots.length, buttons: 0, kit: 0, excepted: {}, offenders: [], heights: {}, threadHeights: {}, boardHeights: {} };
+  // A root may be a button itself (the selection action, a Reading-view passage action).
+  for (const root of roots) for (const button of [...(root.matches('button') ? [root] : []), ...root.querySelectorAll('button')]) {
     out.buttons++;
     const classes = button.classList;
     if (kit.some(name => classes.contains(name)) || button.parentElement?.classList.contains('orbit-ui-segmented')) {
       out.kit++;
       if (classes.contains('orbit-ui-btn') && !classes.contains('mod-link') && button.getClientRects().length && getComputedStyle(button).whiteSpace === 'nowrap') {
-        // A thread's controls are sized by Orbit Comments' stylesheet until the sweep's second phase; they are counted apart.
-        const height = Math.round(button.getBoundingClientRect().height * 10) / 10, into = button.closest('.orbit-discussion') ? out.threadHeights : out.heights;
+        // A thread's controls are counted apart; in the Board's dialogs they stay apart (the Board's stylesheet is its own).
+        const height = Math.round(button.getBoundingClientRect().height * 10) / 10, into = button.closest('.orbit-discussion') ? (board ? out.boardHeights : out.threadHeights) : out.heights;
         into[height] = (into[height] || 0) + 1;
       }
       continue;
@@ -139,12 +151,12 @@ export default {
     });
     ctx.require(front, 'dialogs would open in another window (Settings stayed open)');
     const darkBefore = await host.eval(() => document.body.classList.contains('theme-dark'));
-    const totals = { roots: 0, buttons: 0, kit: 0, excepted: {}, offenders: [], heights: {}, threadHeights: {} };
-    const sweep = async (label, selectors) => {
-      const found = await host.eval(audit, selectors, KIT, EXCEPTIONS);
+    const totals = { roots: 0, buttons: 0, kit: 0, excepted: {}, offenders: [], heights: {}, threadHeights: {}, boardHeights: {} };
+    const sweep = async (label, selectors, { board = false } = {}) => {
+      const found = await host.eval(audit, selectors, KIT, EXCEPTIONS, board);
       totals.roots += found.roots; totals.buttons += found.buttons; totals.kit += found.kit;
       for (const [name, count] of Object.entries(found.excepted)) totals.excepted[name] = (totals.excepted[name] || 0) + count;
-      for (const key of ['heights', 'threadHeights']) for (const [height, count] of Object.entries(found[key])) totals[key][height] = (totals[key][height] || 0) + count;
+      for (const key of ['heights', 'threadHeights', 'boardHeights']) for (const [height, count] of Object.entries(found[key])) totals[key][height] = (totals[key][height] || 0) + count;
       totals.offenders.push(...found.offenders.map(text => `${label}: ${text}`));
       ctx.note(`${label}: ${found.buttons} buttons in ${found.roots} root(s), ${found.kit} kit${found.offenders.length ? `, offenders ${found.offenders.join('; ')}` : ''}`);
       return found;
@@ -158,6 +170,9 @@ export default {
       await writeNote(host, THREAD_NOTE, `---\norigin: human\n---\n\n## 首页\n\n${PASSAGE}\n\n## 范围\n\n本期只改首页。\n`);
       await writeNote(host, DIAGRAM, '---\norigin: human\n---\n\n## 发布流程\n\n```mermaid\nflowchart LR\n  A[写说明] --> B[审阅] --> C[发布]\n  B --> D[修改] --> B\n```\n');
       await writeNote(host, PAGE, '---\norigin: human\n---\n\n## 发布说明\n\n这一版修好了首页的加载顺序。\n');
+      await writeNote(host, READING, ['---', 'origin: human', '---', '', '## 阅读视图', '', '第一段：表格前面的一段话，评论按钮不能把表格往下推。', '',
+        '| 页面 | 状态 |', '| --- | --- |', '| 首页 | 进行中 |', '| 看板 | 已完成 |', '', '第二段：代码块前面的一段话。', '', '```js', 'console.log("orbit");', '```', '',
+        '第三段：卡片前面的一段话。', '', '[acme/widgets](https://github.com/acme/widgets "card")', ''].join('\n'));
       const vote = await ask(host, 'orbit-decisions', { operation: 'decision.create', values: { title: '新版首页先上线哪个方案？', options: ['方案甲：保留列表', '方案乙：卡片网格', '方案丙：按项目分组，项目多时先折叠'],
         context: '三个方案的设计稿都在需求说明里。', allowOther: true }, insert: { path: VOTE, heading: '待决定' } });
       ctx.require(vote.ok, `decision.create failed: ${vote.error}`);
@@ -307,7 +322,7 @@ export default {
       // ----- 7. The thread of a Board task (the task dialog) and of a note (the margin).
       if (task.ok) {
         await host.eval(id => { void window.app.plugins.plugins['orbit-board']?.api?.openTask?.(id); return true; }, task.value.id);
-        if (await waitFor(host, '.modal-container .orbit-discussion')) { await sleep(600); await shots(ctx, host, 'task-thread'); await sweep('task thread', '.modal-container .orbit-discussion'); }
+        if (await waitFor(host, '.modal-container .orbit-discussion')) { await sleep(600); await shots(ctx, host, 'task-thread'); await sweep('task thread', '.modal-container .orbit-discussion', { board: true }); }
         else ctx.note('the task dialog showed no thread');
         await closeAll(host);
       }
@@ -440,7 +455,7 @@ export default {
       await closeAll(host);
 
       // ----- 9. Settings tabs of Orbit Projects and Diagrams, drawn into the vault window (Settings is a window of its own).
-      for (const id of ['orbit-projects', 'orbit-diagrams']) {
+      for (const id of ['orbit-projects', 'orbit-diagrams', 'orbit-identity', 'orbit-comments']) {
         const shown = await host.eval(id => {
           const setting = window.app.setting, tab = [...(setting?.pluginTabs || []), ...(setting?.settingTabs || [])].find(item => item.id === id);
           if (!tab) return false;
@@ -470,12 +485,168 @@ export default {
       } else ctx.note('the diagram showed no full-size button');
       await closeAll(host);
 
+      // ===== Phase B: Orbit Comments, Orbit Identity, Orbit Split View.
+      // ----- 11. A note's margin: the header bar (forced to show), a note's data-topic-id, a new comment's draft and,
+      // once the pointer leaves, the folded rail's chip.
+      if (comments.thread) {
+        const opened = await sidebars(host);
+        await size(host, 1600);
+        await host.eval(async (path, id) => {
+          const leaf = window.app.workspace.getLeaf(false); await leaf.openFile(window.app.vault.getAbstractFileByPath(path), { state: { mode: 'source' } });
+          await new Promise(resolve => setTimeout(resolve, 500));
+          await window.app.plugins.plugins['orbit-comments'].api.reveal({ topicId: id }); return true;
+        }, THREAD_NOTE, comments.thread);
+        await sleep(500);
+        await host.eval(() => { document.querySelector('.workspace-leaf.mod-active .orbit-comments-margin.is-folded .orbit-comments-margin-chip')?.click(); return true; });
+        const MARGIN = '.workspace-leaf.mod-active .orbit-comments-margin';
+        if (await waitFor(host, `${MARGIN} .orbit-comments-note`)) {
+          const point = await host.eval(margin => { const box = document.querySelector(`${margin} .orbit-comments-note`).getBoundingClientRect(); return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + 20) }; }, MARGIN);
+          await host.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, button: 'none' });
+          await host.eval(margin => { document.querySelector(margin)?.classList.add('is-header-shown'); return true; }, MARGIN);
+          await sleep(400);
+          hooks.marginHeader = await host.eval(margin => { const header = document.querySelector(`${margin} .orbit-comments-margin-header`);
+            return { segmented: header?.querySelectorAll('.orbit-ui-segmented[data-group="resolved"] > button[role="radio"]').length || 0, tools: header?.querySelectorAll('button.orbit-ui-icon-btn').length || 0 }; }, MARGIN);
+          hooks.topic = await host.eval((margin, id) => Boolean(document.querySelector(`${margin} .orbit-comments-note[data-topic-id="${id}"]`)), MARGIN, comments.thread);
+          await shots(ctx, host, 'margin-header'); await zoom(ctx, host, 'margin-header', `${MARGIN} .orbit-comments-margin-header`, 12);
+          await sweep('margin', MARGIN);
+          await host.eval(margin => { document.querySelector(margin)?.classList.remove('is-header-shown'); return true; }, MARGIN);
+          // A new comment on the whole document: the draft card's Cancel and Send.
+          await host.eval(() => window.app.commands.executeCommandById('orbit-comments:comment-document'));
+          const DRAFT = `${MARGIN} .orbit-comments-note.is-draft, .orbit-comments-popover.orbit-comment-panel:not([hidden])`;
+          if (await waitFor(host, DRAFT)) {
+            await sleep(400);
+            hooks.draft = await host.eval(draft => [...document.querySelectorAll(draft)].flatMap(node => [...node.querySelectorAll('.orbit-discussion-submit button')].map(button => button.className)), DRAFT);
+            await shots(ctx, host, 'comment-draft'); await zoom(ctx, host, 'comment-draft', DRAFT);
+            await sweep('comment draft', DRAFT);
+            await host.key('Escape', 'Escape', 27); await sleep(400);
+          } else ctx.note('Comment on the whole document showed no draft');
+          // Folded: the focus goes back to the text and the pointer rests there, and the rail folds to its marker strip
+          // under the count chip.
+          await host.eval(() => { document.activeElement?.blur?.(); window.app.workspace.activeEditor?.editor?.focus(); return true; });
+          await host.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 300, y: 420, button: 'none' });
+          hooks.chip = await until(() => host.eval(margin => { const chip = document.querySelector(`${margin} .orbit-comments-margin-chip`); return chip && !chip.hidden && chip.getClientRects().length ? chip.getAttribute('aria-label') : null; }, MARGIN), 16, 300);
+          if (hooks.chip) { await sleep(300); await zoom(ctx, host, 'margin-chip', `${MARGIN} .orbit-comments-margin-chip`, 24); await sweep('margin chip', `${MARGIN} .orbit-comments-margin-top`); }
+        } else ctx.note('the margin showed no note');
+        // ----- 12. The selection action beside a selection in Source mode (comment-selection.js).
+        hooks.selection = await host.eval(async () => {
+          const editor = window.app.workspace.activeEditor?.editor;
+          if (!editor) return null;
+          editor.focus();
+          const text = editor.getValue(), from = text.indexOf('本期只改首页');
+          if (from < 0) return null;
+          editor.setSelection(editor.offsetToPos(from), editor.offsetToPos(from + 6));
+          for (let i = 0; i < 20; i++) {
+            const control = [...document.querySelectorAll('button.orbit-comment-selection')].find(node => !node.hidden && node.getClientRects().length);
+            if (control) return control.className;
+            await new Promise(resolve => setTimeout(resolve, 150));
+          }
+          return '';
+        });
+        if (hooks.selection) {
+          await sleep(300); await shots(ctx, host, 'selection'); await zoom(ctx, host, 'selection', 'button.orbit-comment-selection:not([hidden])', 16);
+          await sweep('selection action', 'button.orbit-comment-selection:not([hidden])');
+        } else ctx.note(`the selection action did not show (${hooks.selection})`);
+        await host.eval(() => { const editor = window.app.workspace.activeEditor?.editor; editor?.setCursor(editor.offsetToPos(0)); return true; });
+        await size(host, 1200);
+        await sidebars(host, opened);
+      }
+
+      // ----- 13. Reading view: the passage action sits in its section and moves nothing. The positions of the table, the
+      // code block and the card with the action, without it, and under the earlier rule that floated it.
+      await host.eval(async path => { const leaf = window.app.workspace.getLeaf(false); await leaf.openFile(window.app.vault.getAbstractFileByPath(path), { state: { mode: 'preview' } }); return true; }, READING);
+      const READ = '.workspace-leaf.mod-active .markdown-reading-view';
+      if (await waitFor(host, `${READ} .orbit-comments-passage`)) {
+        await until(() => host.eval(read => Boolean(document.querySelector(`${read} :is(.tweet-card-host, .link-card)`)), READ), 12, 400);
+        await sleep(400);
+        hooks.reading = await host.eval(read => {
+          const sizer = document.querySelector(`${read} .markdown-preview-sizer`), origin = () => sizer.getBoundingClientRect().top;
+          const find = { table: 'table', code: 'pre', card: ':is(.tweet-card-host, .link-card)' };
+          // The first visible match (Obsidian keeps the front matter as a hidden <pre>).
+          const tops = () => Object.fromEntries(Object.entries(find).map(([key, selector]) => { const node = [...sizer.querySelectorAll(selector)].find(item => item.getClientRects().length); return [key, node ? Math.round(node.getBoundingClientRect().top - origin()) : null]; }));
+          const section = [...sizer.querySelectorAll('.orbit-comments-section')].find(node => node.textContent.includes('第一段')), button = section?.querySelector(':scope > .orbit-comments-passage');
+          const place = () => { if (!section || !button) return null; const s = section.getBoundingClientRect(), b = button.getBoundingClientRect();
+            return { top: Math.round(b.top - s.top), bottom: Math.round(b.bottom - s.bottom), right: Math.round(s.right - b.right), height: Math.round(b.height), section: Math.round(s.height) }; };
+          const style = document.head.appendChild(document.createElement('style'));
+          const now = { tops: tops(), button: place() };
+          style.textContent = '.orbit-comments-passage { display: none !important; }';
+          const none = { tops: tops() };
+          style.textContent = '.orbit-comments-section { position: static !important; } .orbit-comments-section > .orbit-comments-passage { position: static !important; float: inline-end !important; margin: 2px !important; }';
+          const old = { tops: tops(), button: place() };
+          style.remove();
+          return { now, none, old, sections: sizer.querySelectorAll('.orbit-comments-section').length, kit: button?.className || '' };
+        }, READ);
+        ctx.note(`Reading view: ${JSON.stringify(hooks.reading)}`);
+        const point = await host.eval(read => { const node = [...document.querySelectorAll(`${read} .orbit-comments-section`)].find(item => item.textContent.includes('第一段')); const box = node.getBoundingClientRect(); return { x: Math.round(box.left + 60), y: Math.round(box.top + box.height / 2) }; }, READ);
+        await host.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, button: 'none' });
+        await sleep(400);
+        await shots(ctx, host, 'reading-passage'); await zoom(ctx, host, 'reading-passage', `${READ} .markdown-preview-sizer`, 0);
+        await sweep('reading passage actions', `${READ} .orbit-comments-passage`);
+        await host.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4, button: 'none' });
+      } else ctx.note('Reading view showed no passage action');
+
+      // ----- 14. Orbit Identity's dialogs, each alone in the vault window, with the order of its footer.
+      const footers = {};
+      const footerOrder = () => [...document.querySelectorAll('.modal-container .modal .orbit-ui-modal-footer')].map(footer => [...footer.children]
+        .filter(node => node.classList.contains('orbit-ui-spacer') || node.getClientRects().length)
+        .map(node => node.classList.contains('orbit-ui-spacer') ? 'spacer' : node.matches('button') ? (node.classList.contains('mod-primary') ? 'primary' : node.classList.contains('mod-quiet') ? 'quiet' : 'secondary') : 'text').join(' '));
+      const dialog = async (name, open, arg, ready = '.modal-container .modal', tries = 20) => {
+        await closeAll(host);
+        await host.eval(open, arg);
+        if (!await until(() => host.eval(selector => [...document.querySelectorAll(selector)].some(node => node.getClientRects().length), ready), tries, 300)) { ctx.note(`${name} did not open`); return false; }
+        await sleep(500);
+        await shots(ctx, host, name);
+        await sweep(name, '.modal-container .modal');
+        footers[name] = await host.eval(footerOrder);
+        return true;
+      };
+      const identity = 'orbit-identity';
+      await dialog('identity-overview', id => window.app.plugins.plugins[id].openOverview(), identity);
+      await dialog('member-card', id => window.app.plugins.plugins[id].openMemberCard(), identity);
+      if (await dialog('new-note', id => window.app.plugins.plugins[id].openNewNote(), identity)) hooks.newNote = await host.eval(() => [...document.querySelectorAll('.modal-container [data-field]')].map(node => node.dataset.field));
+      await dialog('member-profile', id => window.app.plugins.plugins[id].openMemberProfile('maint'), identity);
+      if (await dialog('document-policy', path => window.app.plugins.plugins['orbit-identity'].openDocumentPolicy(window.app.vault.getAbstractFileByPath(path)), THREAD_NOTE, '.modal-container .orbit-identity-priority')) {
+        hooks.policy = await host.eval(() => [...document.querySelectorAll('.modal-container [data-field]')].map(node => node.dataset.field));
+      }
+      if (await dialog('owners-dialog', path => window.app.plugins.plugins['orbit-identity'].access.openDialog(path), `${FOLDER}/`, '.modal-container .orbit-access-dialog [data-tab]')) {
+        hooks.owners = await host.eval(() => ({ tabs: [...document.querySelectorAll('.modal-container [data-tab]')].map(node => node.dataset.tab), fields: [...document.querySelectorAll('.modal-container [data-field]')].map(node => node.dataset.field) }));
+        await click(host, '.modal-container [data-tab="history"]');
+        await sleep(1200);
+        await shots(ctx, host, 'owners-history'); await sweep('owners history', '.modal-container .modal');
+        hooks.owners.history = await host.eval(() => document.querySelector('.modal-container [data-tab="history"]')?.getAttribute('aria-checked'));
+      }
+      if (await dialog('guide', () => window.app.commands.executeCommandById('orbit-identity:open-guide'), null, '.modal-container .orbit-guide-step')) {
+        hooks.guide = await host.eval(() => ({ steps: [...document.querySelectorAll('.modal-container .orbit-guide-step')].map(node => node.dataset.step),
+          actions: [...document.querySelectorAll('.modal-container .orbit-guide [data-action]')].map(node => node.dataset.action),
+          close: document.querySelector('.modal-container .orbit-guide [data-action="close"]')?.textContent.trim() || '' }));
+      }
+      await dialog('normalize-report', () => window.app.commands.executeCommandById('orbit-identity:normalize-all-document-properties'), null, '.modal-container .orbit-ui-modal-footer', 80);
+      await dialog('maintenance-report', () => window.app.commands.executeCommandById('orbit-identity:rebuild-caches'), null, '.modal-container .orbit-ui-modal-footer', 80);
+      await closeAll(host);
+      // The owners bar shows only to members who may not edit a note; maint may edit everything, so it is drawn once with a
+      // stand-in verdict (bob in charge, not enforced) and redrawn from the real rules afterwards.
+      await host.eval(async path => { const leaf = window.app.workspace.getLeaf(false); await leaf.openFile(window.app.vault.getAbstractFileByPath(path), { state: { mode: 'source' } }); return true; }, THREAD_NOTE);
+      await sleep(400);
+      hooks.bar = await host.eval(() => {
+        const plugin = window.app.plugins.plugins['orbit-identity'], view = window.app.workspace.getLeaf(false).view;
+        plugin.access.decorate(view, { ok: false, reason: 'folder', owners: ['bob'], enforced: false });
+        const bar = view.containerEl.querySelector('.orbit-access-bar');
+        return bar ? { ask: Boolean(bar.querySelector('button.orbit-ui-btn[data-action="ask"]')), permissions: Boolean(bar.querySelector('button.orbit-ui-btn[data-action="permissions"]')) } : null;
+      });
+      if (hooks.bar) { await shots(ctx, host, 'owners-bar'); await zoom(ctx, host, 'owners-bar', '.workspace-leaf.mod-active .orbit-access-bar', 0); await sweep('owners bar', '.workspace-leaf.mod-active .orbit-access-bar'); }
+      await host.eval(() => { window.app.plugins.plugins['orbit-identity'].access.refreshViews(); return true; });
+
+      // ----- 15. Orbit Split View: each pane's 新建 carries data-action="new".
+      hooks.splitNew = await host.eval(() => document.querySelectorAll('.split-explorer-action[data-action="new"]').length);
+
       // ----- Checks.
       ctx.check('every button in the swept dialogs and views carries a kit class or is a listed exception', totals.buttons > 0 && totals.offenders.length === 0,
         { buttons: totals.buttons, kit: totals.kit, excepted: totals.excepted, offenders: totals.offenders.slice(0, 12) });
       const heights = Object.keys(totals.heights).map(Number);
       ctx.check('one-line kit buttons outside threads are 24, 28 or 32 px high', heights.length > 0 && heights.every(height => [24, 28, 32].includes(height)), totals.heights);
-      ctx.note(`kit buttons in threads (sized by Orbit Comments' stylesheet until its private rules go): ${JSON.stringify(totals.threadHeights)}`);
+      const threadHeights = Object.keys(totals.threadHeights).map(Number);
+      ctx.check('one-line kit buttons in threads (a decision, a note\'s margin, the comment popover) are 24, 28 or 32 px high, now that Orbit Comments no longer resizes them',
+        threadHeights.length > 0 && threadHeights.every(height => [24, 28, 32].includes(height)), totals.threadHeights);
+      ctx.note(`kit buttons in the Board's task thread (the Board's own stylesheet): ${JSON.stringify(totals.boardHeights)}`);
       ctx.check('the decision card\'s vote button has data-action="vote"', hooks.vote === true, hooks.vote);
       ctx.check('the decision dialog\'s options have data-option', Array.isArray(hooks.options) && hooks.options.length >= 3 && hooks.options.includes('option-1'), hooks.options);
       ctx.check('the delete arms as a red fill on the first click and disarms when left', hooks.delete?.armed && hooks.delete.primary && hooks.delete.danger && hooks.disarmed === true, { ...hooks.delete, disarmed: hooks.disarmed });
@@ -491,7 +662,30 @@ export default {
       ctx.check('the quick vote\'s primary button carries its shortcut as the kit\'s hint', hooks.kbd === true, hooks.kbd);
       ctx.check('Connect GitHub has data-source on its rows (token, gh, git)', JSON.stringify(hooks.sources) === JSON.stringify(['token', 'gh', 'git']), hooks.sources);
       ctx.check('the projects view has data-tab, data-scope and the filter field', hooks.projects?.tabs?.join() === 'pulls,issues,published' && hooks.projects?.scope?.join() === 'mine,everyone' && hooks.projects?.filter, hooks.projects);
-      const errors = host.consoleErrors.filter(text => /ui-kit|orbit-ui|orbit-decisions|orbit-projects|discussion|diagrams|reminder|bases|comment-panel|popover/i.test(text));
+      // Phase B.
+      ctx.check('the margin\'s header has the kit\'s segmented 未解决 / 全部 and kit icon buttons, and a note carries data-topic-id',
+        hooks.marginHeader?.segmented === 2 && hooks.marginHeader.tools >= 2 && hooks.topic === true, { ...hooks.marginHeader, topic: hooks.topic });
+      ctx.check('a new comment\'s draft has Cancel (quiet) and Send (primary) as small kit buttons', Array.isArray(hooks.draft) && hooks.draft.length === 2
+        && /\bmod-quiet\b/.test(hooks.draft[0]) && /\bmod-primary\b/.test(hooks.draft[1]) && hooks.draft.every(name => /\borbit-ui-btn\b/.test(name) && /\bmod-small\b/.test(name)), hooks.draft);
+      ctx.check('the folded margin\'s chip is named by aria-label', typeof hooks.chip === 'string' && hooks.chip.length > 0, hooks.chip);
+      ctx.check('the selection action is the kit\'s primary button', /\borbit-ui-btn\b/.test(hooks.selection || '') && /\bmod-primary\b/.test(hooks.selection || ''), hooks.selection);
+      const reading = hooks.reading, same = (a, b) => Object.keys(a || {}).every(key => a[key] === null || Math.abs(a[key] - b[key]) <= 1);
+      ctx.check('in Reading view the passage action moves nothing: the table, the code block and the card keep the places they have without it',
+        Boolean(reading?.now?.tops?.table !== null && reading?.now?.tops?.code !== null) && same(reading.now.tops, reading.none.tops), reading && { now: reading.now.tops, without: reading.none.tops });
+      ctx.check('the earlier float pushed them down (the fault this phase fixes), and the action is a small kit icon button inside its section',
+        Boolean(reading) && Object.keys(reading.none.tops).some(key => reading.none.tops[key] !== null && reading.old.tops[key] - reading.none.tops[key] >= 20) && /\borbit-ui-icon-btn\b/.test(reading.kit) && reading.now.button?.bottom === 0,
+        reading && { float: reading.old.tops, without: reading.none.tops, button: { now: reading.now.button, float: reading.old.button } });
+      const footerRule = /^((text|quiet|secondary) )*spacer( (quiet|secondary))*( primary)?$/;
+      ctx.check('Identity\'s dialog footers: quiet and secondary actions on the left, then a spacer, Cancel or Close and the primary action on the right',
+        Object.keys(footers).length >= 8 && Object.values(footers).every(list => list.length && list.every(order => footerRule.test(order))), footers);
+      ctx.check('New note and the document dialog name their fields with data-field', ['title', 'folder', 'authors'].every(name => hooks.newNote?.includes(name)) && ['priority', 'permission', 'editors'].every(name => hooks.policy?.includes(name)), { newNote: hooks.newNote, policy: hooks.policy });
+      ctx.check('the owners dialog has data-tab on its two tabs, which switch, and data-field on its lines',
+        hooks.owners?.tabs?.join() === 'rules,history' && hooks.owners.history === 'true' && ['owners', 'editors', 'duty'].every(name => hooks.owners.fields.includes(name)), hooks.owners);
+      ctx.check('the owners bar\'s 申请编辑 and 负责人与权限 carry data-action', hooks.bar?.ask === true && hooks.bar.permissions === true, hooks.bar);
+      ctx.check('the getting started guide has data-step on its steps and data-action on its buttons, and its closing button reads 关闭指南',
+        (hooks.guide?.steps || []).includes('identity') && (hooks.guide.actions || []).includes('close') && hooks.guide.actions.includes('identity') && hooks.guide.close === '关闭指南', hooks.guide);
+      ctx.check('Orbit Split View\'s 新建 buttons carry data-action="new"', hooks.splitNew >= 1, hooks.splitNew);
+      const errors = host.consoleErrors.filter(text => /ui-kit|orbit-ui|orbit-decisions|orbit-projects|orbit-comments|orbit-identity|orbit-access|discussion|diagrams|reminder|bases|comment-panel|popover|guide/i.test(text));
       ctx.check('no console error from the swept surfaces', errors.length === 0, errors.slice(0, 3));
       ctx.note(`exceptions: ${Object.entries(totals.excepted).map(([name, count]) => `${name} ×${count} (${EXCEPTIONS[name]})`).join('; ')}`);
     } finally {

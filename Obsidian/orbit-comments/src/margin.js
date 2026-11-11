@@ -20,6 +20,7 @@ const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/l
 const { renderDiscussion, relativeTime, node, memberList, labelOf, conflicted, createdAt } = require("../../orbit-collab-core/discussion");
 const { personColor } = require("../../orbit-collab-core/person-style");
 const { t, language } = require("../../orbit-collab-core/i18n");
+const kit = require("../../orbit-collab-core/ui-kit");
 const { readingThreadsAt } = require("./reading-selection");
 
 const GAP = 8, GUTTER = 16, COMPACT_BELOW = 640, MARKER = 24, ESTIMATE = 96, DRAFT = "orbit-comments-draft";
@@ -38,14 +39,18 @@ const IN_USE = ".orbit-discussion-editor:not([hidden]), .orbit-discussion-edit, 
 const PASSAGE_STATES = Object.freeze({ deleted: "The commented text was deleted.", ambiguous: "This passage appears more than once in the document.", detached: "The commented text was changed or removed." });
 const passageState = topic => topic.record?.values.anchor?.kind !== "range" ? "" : topic.source?.status === "attached" ? (topic.source.deleted ? "deleted" : "")
   : ["ambiguous", "detached"].includes(topic.source?.status) ? topic.source.status : "";
-// Icon-only buttons are named by aria-label, which Obsidian shows as their tooltip.
+// Icon-only buttons are the UI kit's small icon buttons, named by aria-label (Obsidian shows it as their tooltip).
 function iconButton(parent, icon, label, callback, className = "") {
-  const el = node(parent, "button", `orbit-ui-icon-btn mod-small ${className}`.trim()); el.type = "button";
-  el.setAttribute("aria-label", t(label)); setIcon(el, icon);
-  el.addEventListener("click", event => { event.preventDefault(); callback(event); });
+  const el = kit.iconButton(parent, { icon, label: t(label), size: "small", onClick: event => { event.preventDefault(); callback(event); } });
+  if (className) el.classList.add(...className.split(/\s+/).filter(Boolean));
   return el;
 }
 function relabel(el, label) { el.setAttribute("aria-label", t(label)); }
+// A kit button's visible label (ui-kit.js keeps it in .orbit-ui-btn-label).
+function setLabel(button, text) {
+  const label = button.querySelector(".orbit-ui-btn-label") || node(button, "span", "orbit-ui-btn-label");
+  label.textContent = text; button.classList.remove("mod-icon");
+}
 
 // Pure layout. Items {id, anchor, height, document?, created?} come back sorted (anchor top, then
 // whole-document notes, then creation time) with `top`. Without an active note each one sits at its
@@ -78,7 +83,7 @@ class NoteCard {
     this.rail = rail; this.id = id; this.expanded = false; this.document = false; this.created = "";
     this.owner = rail.owner.addChild(new Component());
     const el = this.el = node(rail.list, "article", "orbit-comments-note");
-    el.tabIndex = 0; el.setAttribute("aria-expanded", "false");
+    el.tabIndex = 0; el.setAttribute("aria-expanded", "false"); el.dataset.topicId = id;
     // Compact and folded rails show only this marker: comment count in the author's color.
     this.marker = node(el, "span", "orbit-comments-note-marker"); this.marker.setAttribute("aria-hidden", "true");
     // Collapsed: author and time, two lines of the first comment, then replies, reactions and state.
@@ -92,23 +97,23 @@ class NoteCard {
     this.passage = node(el, "div", "orbit-comments-note-passage"); this.passage.hidden = true;
     this.passageText = node(this.passage, "span", "");
     const changeRange = event => { event.stopPropagation?.(); void rail.plugin.run(async () => { rail.plugin.startRangeChange(id, rail.path); }); };
-    this.reattach = node(this.passage, "button", "orbit-ui-btn mod-small orbit-comments-note-reattach"); this.reattach.type = "button";
-    this.reattach.addEventListener("click", changeRange);
+    this.reattach = kit.button(this.passage, { label: t("Change range"), size: "small", onClick: changeRange }); this.reattach.classList.add("orbit-comments-note-reattach");
     this.foot = node(el, "div", "orbit-comments-note-foot");
     // Expanded: a slim bar (scope, collapse) above the whole thread, which shows every author itself.
     const bar = node(el, "div", "orbit-comments-note-bar");
     this.barLabel = node(bar, "span", "orbit-comments-note-bar-label");
     // The re-select tool on an open thread: the next selection in the note becomes its passage.
-    this.range = node(bar, "button", "orbit-ui-btn mod-quiet mod-small orbit-comments-note-range"); this.range.type = "button"; this.range.hidden = true;
-    this.range.addEventListener("click", changeRange);
+    this.range = kit.button(bar, { label: t("Change range"), variant: "quiet", size: "small", onClick: changeRange });
+    this.range.classList.add("orbit-comments-note-range"); this.range.hidden = true;
     this.fold = iconButton(bar, "chevron-up", "Collapse thread", () => rail.collapse(id, { focus: true }), "orbit-comments-note-fold");
     this.thread = node(el, "div", "orbit-comments-note-thread");
     // A thread the member deleted a moment ago: while collapsed, the note is one line, Deleted · Undo.
     this.undoLine = node(el, "div", "orbit-comments-note-undo"); this.undoLine.setAttribute("role", "status");
     this.undoText = node(this.undoLine, "span", "");
     node(this.undoLine, "span", "orbit-discussion-separator").textContent = "·";
-    this.undoButton = node(this.undoLine, "button", "orbit-discussion-undo"); this.undoButton.type = "button";
-    this.undoButton.addEventListener("click", event => { event.stopPropagation?.(); rail.undo(this); });
+    // Undo is a kit link, as in a thread's own "Deleted · Undo" line.
+    this.undoButton = kit.button(this.undoLine, { label: t("Undo"), variant: "link", onClick: event => { event.stopPropagation?.(); rail.undo(this); } });
+    this.undoButton.classList.add("orbit-discussion-undo");
     this.undoError = node(this.undoLine, "span", "orbit-discussion-error"); this.undoError.setAttribute("role", "alert");
     this.preview = liveMarkdown(rail.app, this.owner, this.body, () => rail.path);
     el.addEventListener("click", event => {
@@ -142,7 +147,7 @@ class NoteCard {
     this.el.classList.toggle("is-resolved", Boolean(topic.resolved)); this.el.classList.toggle("is-document", this.document);
     this.topic = topic; this.pending = undo; this.ghost = Boolean(undo?.gone);
     this.el.classList.toggle("is-ghost", this.ghost);
-    this.undoText.textContent = t("Deleted"); this.undoButton.textContent = t("Undo"); this.undoButton.disabled = Boolean(this.busy);
+    this.undoText.textContent = t("Deleted"); setLabel(this.undoButton, t("Undo")); this.undoButton.disabled = Boolean(this.busy);
     this.undoError.textContent = this.failure || ""; this.undoError.hidden = !this.failure;
     if (this.login !== login || this.label !== label) {
       this.login = login; this.label = label; this.author.replaceChildren();
@@ -186,8 +191,8 @@ class NoteCard {
     try { able = !this.document && Boolean(api?.comments?.canChangeRange?.(this.id)); } catch { able = false; }
     this.el.classList.toggle("is-lost", Boolean(lost)); this.el.classList.toggle("is-reselecting", reattaching); this.passage.hidden = !lost && !reattaching;
     this.passageText.textContent = reattaching ? t("Select the new passage in the document, then click “Use as the new range”.") : lost ? t(PASSAGE_STATES[lost]) : "";
-    this.reattach.hidden = !able && !reattaching; this.reattach.textContent = t(reattaching ? "Cancel" : "Change range");
-    this.range.hidden = !able || Boolean(lost) || reattaching; this.range.textContent = t("Change range");
+    this.reattach.hidden = !able && !reattaching; setLabel(this.reattach, t(reattaching ? "Cancel" : "Change range"));
+    this.range.hidden = !able || Boolean(lost) || reattaching; setLabel(this.range, t("Change range"));
     this.time.dateTime = at; this.time.textContent = at ? relativeTime(at) : "";
     this.time.title = at && Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString(language()) : "";
   }
@@ -225,10 +230,9 @@ class DraftCard {
       onChange: text => kept.set(path, text), onSubmit: () => { void this.post(); }, onEscape: () => rail.cancelDraft() });
     const actions = node(el, "div", "orbit-discussion-submit orbit-comments-note-actions");
     node(actions, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
-    const cancel = node(actions, "button", "orbit-ui-btn mod-quiet mod-small", "Cancel"); cancel.type = "button"; cancel.addEventListener("click", () => rail.cancelDraft());
-    this.postButton = node(actions, "button", "orbit-ui-btn mod-primary mod-small", "Send"); this.postButton.type = "button";
+    kit.button(actions, { label: t("Cancel"), variant: "quiet", size: "small", onClick: () => rail.cancelDraft() });
+    this.postButton = kit.button(actions, { label: t("Send"), variant: "primary", size: "small", onClick: () => { void this.post(); } });
     this.postButton.setAttribute("aria-label", t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
-    this.postButton.addEventListener("click", () => { void this.post(); });
     this.error = node(el, "p", "orbit-discussion-error"); this.error.setAttribute("role", "alert"); this.error.hidden = true;
     el.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); rail.cancelDraft(); } });
     rail.observe(el);
@@ -236,7 +240,8 @@ class DraftCard {
   async post() {
     const rail = this.rail;
     if (this.busy || !rail.alive || rail.draft !== this) return;
-    const text = this.editor.getValue(); this.busy = true; this.postButton.disabled = true; this.error.hidden = true;
+    const text = this.editor.getValue(); this.busy = true; this.error.hidden = true;
+    this.postButton.disabled = true; this.postButton.classList.add("is-loading"); this.postButton.setAttribute("aria-busy", "true");
     try {
       const result = await rail.plugin.postCapture(this.capture, text);
       if (rail.alive && rail.draft === this) rail.posted(this, result);
@@ -245,7 +250,7 @@ class DraftCard {
       const message = failure instanceof Error ? failure.message : "";
       this.error.textContent = t(POST_ERRORS.includes(message) ? message : "Not saved. Your draft is kept; review identity, source and thread revisions before retrying.");
       this.error.hidden = false;
-    } finally { this.busy = false; this.postButton.disabled = false; }
+    } finally { this.busy = false; this.postButton.disabled = false; this.postButton.classList.remove("is-loading"); this.postButton.removeAttribute("aria-busy"); }
   }
   destroy() { this.rail.unobserve(this.el); this.rail.owner.removeChild(this.owner); this.el.remove(); }
 }
@@ -279,12 +284,11 @@ class MarginRail {
     const header = this.header = node(cap, "header", "orbit-comments-margin-header");
     this.title = node(header, "span", "orbit-comments-margin-title");
     this.titleText = node(this.title, "span", ""); this.count = node(this.title, "span", "orbit-ui-count");
-    this.filter = node(header, "div", "orbit-ui-segmented orbit-comments-margin-filter"); this.filter.setAttribute("role", "group");
-    this.segments = [[false, "Unresolved"], [true, "All"]].map(([value, label]) => {
-      const segment = node(this.filter, "button", "", label); segment.type = "button";
-      segment.addEventListener("click", () => { if (Boolean(plugin.settings?.showResolved) !== value) void plugin.updateSettings({ showResolved: value }); });
-      return [value, label, segment];
-    });
+    // 未解决 / 全部: the kit's segmented control (arrows move between the two).
+    this.filter = kit.segmented(header, { label: t("Filter"), value: plugin.settings?.showResolved ? "all" : "unresolved",
+      options: [{ id: "unresolved", label: t("Unresolved") }, { id: "all", label: t("All") }],
+      onChange: id => { const value = id === "all"; if (Boolean(plugin.settings?.showResolved) !== value) void plugin.updateSettings({ showResolved: value }); } });
+    this.filter.el.classList.add("orbit-comments-margin-filter"); this.filter.el.dataset.group = "resolved";
     const tools = node(header, "div", "orbit-comments-margin-tools");
     this.add = iconButton(tools, "message-square-plus", "Comment on the selection or the whole document", () => { void plugin.run(() => adapter.captureNew()); });
     this.board = iconButton(tools, "kanban-square", "Show all comments on the Board", () => { void plugin.run(() => plugin.openBoard(this.path)); });
@@ -292,10 +296,13 @@ class MarginRail {
     this.changesTool = iconButton(tools, "git-compare", "Show changes by other members", () => this.openChanges(), "orbit-comments-changes-tool");
     this.changesTool.hidden = true; node(this.changesTool, "span", "orbit-comments-changes-dot").setAttribute("aria-hidden", "true");
     // Threads whose passage was lost: the chip opens the first one, whose note offers Reattach.
-    this.attention = node(header, "button", "orbit-ui-chip orbit-comments-margin-attention"); this.attention.type = "button"; this.attention.hidden = true;
-    this.attention.dataset.tone = "orange"; this.attention.addEventListener("click", () => this.showLost());
+    // A quiet small kit button across the header with an orange warning icon.
+    this.attention = kit.button(header, { label: t("{count} need attention", { count: 0 }), icon: "triangle-alert", variant: "quiet", size: "small", onClick: () => this.showLost() });
+    this.attention.classList.add("orbit-comments-margin-attention"); this.attention.hidden = true;
     // Folded: a count chip at the top of the marker strip; resting the pointer on it or clicking it opens the rail.
+    // The marker strip's own control (with the round changes button below): not a kit button, named by aria-label.
     this.chip = node(cap, "button", "orbit-ui-chip orbit-comments-margin-chip"); this.chip.type = "button"; this.chip.hidden = true; this.chip.setAttribute("aria-expanded", "false");
+    this.chip.setAttribute("aria-label", t("Show comments ({count})", { count: 0 }));
     setIcon(node(this.chip, "span", "orbit-comments-margin-chip-icon"), "message-square"); this.chipCount = node(this.chip, "span", "");
     this.chip.addEventListener("click", event => { if (this.unfold() && event.detail === 0) this.focusInside(); });
     // Folded (or compact): a round changes button directly left of the chip and as tall as it; alone at the chip's place
@@ -311,9 +318,8 @@ class MarginRail {
     this.coldCount = 0; this.thawing = false;
     this.older = node(el, "div", "orbit-comments-margin-older"); this.older.hidden = true;
     // A quiet button, like the comments page's row: the rail sits beside the text, never over it.
-    this.olderButton = node(this.older, "button", "orbit-ui-btn mod-quiet mod-small"); this.olderButton.type = "button";
-    setIcon(node(this.olderButton, "span", "orbit-comments-older-icon"), "history"); this.olderLabel = node(this.olderButton, "span", "");
-    this.olderButton.addEventListener("click", () => this.showOlder());
+    this.olderButton = kit.button(this.older, { label: t("Show {count} older resolved threads", { count: 0 }), icon: "history", variant: "quiet", size: "small", onClick: () => this.showOlder() });
+    this.olderLabel = this.olderButton.querySelector(".orbit-ui-btn-label");
     this.olderError = node(this.older, "p", "orbit-discussion-error"); this.olderError.setAttribute("role", "alert"); this.olderError.hidden = true;
     this.observer = this.win?.ResizeObserver ? new this.win.ResizeObserver(() => this.schedule()) : null;
     // Pointer tracking for folding: at most one check per frame, from cached geometry.
@@ -363,9 +369,10 @@ class MarginRail {
     }
     const open = topics.filter(topic => !topic.resolved && !undo.get(topic.id)?.gone), attention = open.filter(topic => passageState(topic)).length;
     this.titleText.textContent = t("Comments"); this.count.textContent = String(open.length); this.count.hidden = !open.length;
-    this.attention.hidden = !attention; this.attention.textContent = t("{count} need attention", { count: attention });
-    for (const [value, label, segment] of this.segments) { segment.textContent = t(label); segment.setAttribute("aria-pressed", String(showResolved === value)); }
-    this.filter.setAttribute("aria-label", t("Filter")); this.add.disabled = !api;
+    this.attention.hidden = !attention; setLabel(this.attention, t("{count} need attention", { count: attention }));
+    for (const item of this.filter.el.querySelectorAll("button[data-id]")) { const label = item.querySelector(".orbit-ui-segmented-label"); if (label) label.textContent = t(item.dataset.id === "all" ? "All" : "Unresolved"); }
+    this.filter.set(showResolved ? "all" : "unresolved");
+    this.filter.el.setAttribute("aria-label", t("Filter")); this.add.disabled = !api;
     relabel(this.add, "Comment on the selection or the whole document"); relabel(this.board, "Show all comments on the Board");
     this.el.setAttribute("aria-label", t("Comments"));
     // The folded chip counts unresolved threads (orange while some need attention); the header opens their list.
@@ -375,7 +382,7 @@ class MarginRail {
     this.coldCount = showResolved ? plugin.coldThreads?.(path) || 0 : 0;
     if (!this.coldCount && !this.thawing) this.olderError.hidden = true;
     this.olderLabel.textContent = this.thawing ? t("Loading older threads…") : t("Show {count} older resolved threads", { count: this.coldCount });
-    this.olderButton.disabled = this.thawing; this.olderButton.setAttribute("aria-busy", String(this.thawing));
+    this.olderButton.disabled = this.thawing; this.olderButton.setAttribute("aria-busy", String(this.thawing)); this.olderButton.classList.toggle("is-loading", this.thawing);
     // Detached and ambiguous threads keep a note where their passage was last seen (it says so); the header counts them.
     this.topics = topics.filter(topic => (showResolved || !topic.resolved) && ["attached", "pending", "detached", "ambiguous"].includes(topic.source?.status));
     const members = memberList(api), keep = new Set();
