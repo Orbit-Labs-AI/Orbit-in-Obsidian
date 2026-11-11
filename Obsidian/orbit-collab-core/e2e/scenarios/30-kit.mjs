@@ -7,8 +7,10 @@
 // controls into More and stays one 36 px row, a folded group's body is 0 px high, and the sizes are 24, 28 and 32 px.
 // The kit sweep's additions (0.1.0-dev.6) have a section and checks of their own: a trailing chevron that turns over
 // while its button is expanded, a link that wraps inside its sentence, value chips, and an avatar filter with +n.
-// No plugin bundles the kit yet, so the scenario evaluates the module and its relative requires in the page (as
-// build.mjs bundles them), with Obsidian's own setIcon (through a view's addAction) and Scope (app.scope's class).
+// A meta-line section checks that a wrapped line never starts with the separator and that one line looks as before.
+// The gallery needs the kit module itself, apart from any plugin's bundle, so the scenario evaluates the module and its
+// relative requires in the page (as build.mjs bundles them), with Obsidian's own setIcon (through a view's addAction)
+// and Scope (app.scope's class).
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
