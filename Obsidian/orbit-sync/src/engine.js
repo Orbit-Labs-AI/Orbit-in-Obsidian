@@ -197,9 +197,10 @@ class SyncEngine {
     this.clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id), random: Math.random, ...clock };
     // conflictFolder may be a function: the folder of the store layout active when a record is written.
     this.settings = { fetchMs: 10000, conflictFolder: () => place("conflicts"), maxBytes: MAX_BYTES, derived: DERIVED, ...settings };
-    // heldAccess: the changes the edit rules hold on this device (engine-access.js); crossed: on a maintainer's device,
-    // pulled commits that crossed the rules.
-    this.state = { state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], kept: null, heldDeletes: null, heldAccess: [], crossed: [], privateSort: null, paused: null, next: 0, branch: "", upstream: "", staleLock: false };
+    // heldAccess: the changes the edit rules hold on this device (engine-access.js; the first 200, heldTotal all of them),
+    // accessNotes what that handling did by itself, accessError a failure of its last step; crossed: on a maintainer's
+    // device, pulled commits that crossed the rules.
+    this.state = { state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], kept: null, heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, crossed: [], privateSort: null, paused: null, next: 0, branch: "", upstream: "", staleLock: false };
     this.held = new Set(); this.accessHeld = new Map();
     // The private sort (sortPrivate): due at startup; `privateSeen` is the folder of the last run ("" while it is off).
     this.privateDue = true; this.privateSeen = ""; this.privateRetryAt = 0; this.privateFailures = 0; this.privateLogged = new Set();
@@ -223,6 +224,7 @@ class SyncEngine {
   countGit() { this.stats.git += 1; }
   status() {
     return { ...this.state, skipped: [...this.state.skipped], setAside: [...this.state.setAside], heldAccess: this.state.heldAccess.map(item => ({ ...item, owners: [...item.owners] })),
+      accessNotes: (this.state.accessNotes || []).map(item => ({ ...item })), accessError: this.state.accessError ? { ...this.state.accessError } : null,
       crossed: this.state.crossed.map(item => ({ ...item })), running: Boolean(this.running) };
   }
   set(patch) {
@@ -508,6 +510,8 @@ class SyncEngine {
       }
       if (pushed) { counts = await this.counts(repo); await this.guardRemote(repo, this.lastTips.remote); }
       if (reason !== "hot") await this.sortPrivateStep(reason, repo);
+      // The audit of pulled commits, once its delay is over and the device's role is known (engine-access.js checkCrossed).
+      if (this.auditDue && this.clock.now() >= (this.auditAfter || 0)) { try { await this.checkCrossed(""); } catch (error) { try { this.log?.warn?.("sync.access-audit-failed", { error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ } } }
       this.failures = 0; this.lastFailure = "";
       this.set({ state: "synced", message: "", detail: "", at: this.clock.now(), ...counts });
       return this.settings.fetchMs;
@@ -740,8 +744,13 @@ class SyncEngine {
   // file returns to the committed version so the pull can proceed. Nothing of the member's is lost.
   // hooks.keepsLocal(path) === true: the hook's owner already keeps this device's version elsewhere (a member's
   // appearance overrides) and writes it again after the pull, so a tracked path only returns to HEAD, without a copy.
+  // Changes the edit rules hold are never set aside: nothing may write the team's version over a note that may be open in
+  // an editor (engine-access.js stageHeldForPull keeps them out of the fast-forward's way); a pull they still block fails
+  // and is tried again.
   async setAside(message) {
-    const paths = overwrittenPaths(message).filter(path => this.held.has(path));
+    const access = new Set();
+    for (const entry of this.accessHeld?.values() || []) { access.add(entry.path); if (entry.from) access.add(entry.from); }
+    const paths = overwrittenPaths(message).filter(path => this.held.has(path) && !access.has(path));
     if (!paths.length) return [];
     const inHead = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...paths], { ok: [0, 128] }));
     const login = await this.localLogin(), now = new Date(this.clock.now()), moved = [];
@@ -801,12 +810,14 @@ class SyncEngine {
     await this.readPrivateNames();
     // A held file whose merge with a pull did not finish is merged first, before anything looks at it (engine-access.js).
     await this.settlePending();
+    if (!this.auditState) await this.loadAudit();
     const raw = await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
     const entries = parseStatus(raw);
     if (!entries.length) {
       if (this.state.skipped.length || this.state.heldDeletes) this.set({ skipped: [], heldDeletes: null });
       this.held = new Set(); this.heldDeletions = new Set(); this.deleteGrant = new Set(); this.deleteCheck = null; this.lazySince = 0;
-      this.settleAccess(new Map());
+      await this.settleAccess(new Map());
+      await this.releaseHeldConflicts(new Set(), new Set());
       return 0;
     }
     // Entries a merge or `git stash pop` left unmerged: Git refuses to commit and to fast-forward while they are there, so
@@ -907,7 +918,7 @@ class SyncEngine {
     stage = await this.holdDeletions(stage, candidates, tracked, raw);
     // The edit rules (access.json) last: a change they refuse stays as it is on this device, out of the commit
     // (engine-access.js holdAccess). Protected paths, team settings and mass deletions keep their own rules above.
-    stage = await this.step("access", () => this.holdAccess(stage, candidates, tracked, entries), () => ({ held: this.accessHeld?.size || 0 }));
+    stage = await this.accessStep(stage, candidates, tracked, entries);
     // Only store-state files changed: they wait (LAZY_MS at most) for a change worth a commit of its own.
     let deferred = new Set();
     if (stage.length && stage.every(lazyPath) && !revert.length && !flush) {
@@ -966,6 +977,29 @@ class SyncEngine {
     const value = { head, tracked, lower, dotFolders };
     this.trackedCache = head ? value : null;
     return value;
+  }
+  // The edit rules' step (engine-access.js holdAccess). An error there never stops the cycle: it is recorded, the status
+  // names it (accessError), and the commit goes on. With rules read earlier in this session the changes held so far stay
+  // held; without, nothing is held for the rules, as for an unreadable rules file. A file whose merge with a pull has not
+  // finished is never committed either way.
+  async accessStep(stage, candidates, tracked, entries) {
+    try {
+      const out = await this.step("access", () => this.holdAccess(stage, candidates, tracked, entries), () => ({ held: this.accessHeld?.size || 0 }));
+      if (this.state.accessError?.kind === "step") this.set({ accessError: null });
+      return out;
+    } catch (error) {
+      try { this.log?.error?.("sync.access-failed", error, { phase: "access", rulesSeen: Boolean(this.accessRulesSeen) }); } catch { /* Diagnostics only. */ }
+      this.set({ accessError: { kind: "step", at: this.clock.now(), error: String(error?.name || "Error"), kept: Boolean(this.accessRulesSeen) } });
+      const keep = new Set(this.pendingHeld?.keys() || []);
+      if (this.accessRulesSeen) for (const entry of this.accessHeld?.values() || []) { keep.add(entry.path); if (entry.from) keep.add(entry.from); }
+      else {
+        const now = this.clock.now(), held = new Map();
+        for (const path of stage) if (keep.has(path)) held.set(path, { path, action: tracked.has(path) ? "edit" : "create", owners: [], reason: "merge", mixed: false, since: now });
+        this.accessHeld = held;
+        try { this.showHeld(); } catch { /* The status catches up at the next step. */ }
+      }
+      return stage.filter(path => !keep.has(path));
+    }
   }
   // Mass deletions (D7). When a commit would delete more than MASS_DELETE tracked files whose content does not come back
   // among the files the same commit adds, those deletions are not staged: a folder removed by accident, a cloud drive
@@ -1071,14 +1105,16 @@ class SyncEngine {
     // The paths this fast-forward changes, asked at most once and only when an open editor or a held change needs them.
     let changing = null;
     const list = () => (changing ||= this.git.fields(["diff", "--name-only", "--no-renames", "-z", before, target]));
-    // Open editors of the notes this fast-forward rewrites are saved and remembered first (D1), and merged afterwards.
-    const session = await this.openEditors(before, target, list);
+    // Open editors of the notes this fast-forward rewrites are saved and remembered first (D1), and merged afterwards;
+    // with them the new file of a held move whose source the pull changes, which takes that change (engine-access.js).
+    const session = await this.openEditors(before, target, async () => { const paths = await list(); return [...paths, ...this.heldMoveTargets(new Set(paths))]; });
     // Held changes (the edit rules) that the pull changes too: the pulled version goes into the index so that the
     // fast-forward leaves the member's files alone; they merge right after it (engine-access.js).
     let held = null;
     try { held = await this.stageHeldForPull(before, target, list); }
     catch (error) { try { session?.close?.(); } catch { /* Nothing was written. */ } throw error; }
-    try { await this.git.run(["merge", "--ff-only", "--quiet", target]); }
+    // --no-autostash: a member's merge.autoStash must never stash and re-apply the files this device holds.
+    try { await this.git.run(["merge", "--ff-only", "--no-autostash", "--quiet", target]); }
     catch (error) { try { session?.close?.(); } catch { /* Nothing was written. */ } await this.unstageHeld(held); throw error; }
     this.stats.pulls += 1; this.activity();
     // The held files first, while the editor session still records saves; settleEditors leaves them out.
@@ -1099,8 +1135,9 @@ class SyncEngine {
       // New rules, or new maintainers, can publish what is held: the next cycle looks at the files again at once instead
       // of after the two-minute safety net.
       if (this.accessHeld?.size && changed.some(path => /(?:^|\/)obsidian\/(?:access|sync)\.json$/i.test(path))) this.dirty = true;
-      // On a maintainer's device: the pulled commits that crossed the rules (devices on older builds), listed.
-      try { await this.checkCrossed(before); } catch (error) { try { this.log?.warn?.("sync.access-audit-failed", { error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ } }
+      // On a maintainer's device: the pulled commits that crossed the rules (devices on older builds) are listed a few
+      // seconds later, from a kept cursor (engine-access.js noteAudit, checkCrossed).
+      try { await this.noteAudit(before); } catch (error) { try { this.log?.warn?.("sync.access-audit-failed", { error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ } }
     }
     return changed;
   }
@@ -1122,17 +1159,20 @@ class SyncEngine {
     } catch { /* Without a session the pull proceeds as it did before. */ }
     return null;
   }
-  // After the fast-forward, per open note: base = the version Git replaced, theirs = the pulled version, ours = each text
-  // the editor held or saved since the snapshot, in order, the editor's text now last. Their three-way merge (merge.js,
-  // the same rules as a merge of two commits) is what the note must hold. It is written through the editor when the
-  // editor or the file lacks part of it; when the editor only lacks the pulled text and the file has it, Obsidian reloads
-  // the editor itself. Where the typing and the pulled change overlap, the typing stays and a conflict record keeps the
-  // other version, as in any merge. Never throws: a failure here leaves what Obsidian does on its own. A held file
-  // (`held`, from stageHeldForPull) was merged by settleHeld: the fast-forward did not write it, so the rule here, which
-  // takes the file as the pulled version, does not apply to it.
+  // After the fast-forward, per open note: base = the version Git replaced, theirs = the pulled version. The session's
+  // read gives the editor's text, its baseline (the text it last took in from disk: when the pull began, or at its last
+  // reload from outside) and the texts Obsidian saved before that reload, which the reload may have taken out of the
+  // editor. engine-access.js mergeOpen merges those saves in, then the editor's own changes since its baseline, so text
+  // the member removed in the editor (an undo right after a save) stays removed and typing a reload replaced comes back;
+  // the same rules as a merge of two commits (merge.js). The result is written through the editor when the editor or the
+  // file lacks part of it; when the editor only lacks the pulled text and the file has it, Obsidian reloads the editor
+  // itself. Where the typing and the pulled change overlap, the typing stays and a conflict record keeps the other
+  // version, as in any merge. Never throws: a failure here leaves what Obsidian does on its own. A held file (`held`, from
+  // stageHeldForPull) was merged by settleHeld: the fast-forward did not write it, so the rule here, which takes the file
+  // as the pulled version, does not apply to it.
   async settleEditors(session, before, held = null) {
     if (!session) return;
-    const lf = text => String(text).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n"), buffer = text => Buffer.from(text, "utf8");
+    const lf = text => String(text).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
     const at = this.clock.now(), records = [];
     try {
       for (const path of session.paths) {
@@ -1140,22 +1180,17 @@ class SyncEngine {
         try {
           const state = await session.read(path);
           if (!state) continue;
-          const texts = [...(Array.isArray(state.seen) ? state.seen : []), ...(typeof state.text === "string" ? [state.text] : [])].map(lf);
-          if (!texts.length) continue;
+          const seen = Array.isArray(state.seen) ? state.seen : [], editor = typeof state.text === "string" ? lf(state.text) : null;
+          if (!seen.length && editor === null) continue;
           const base = await this.blobAt(`${before}:${path}`), theirs = await this.blobAt("HEAD:" + path);
           // Deleted or moved by the pull: Obsidian closes or follows the editor.
           if (theirs === null) continue;
+          const theirsText = lf(theirs.toString("utf8")), baseText = base === null ? null : lf(base.toString("utf8"));
           // editor: the open editor's text, or null when the note was closed (closing saved it; only the file counts).
-          const theirsText = lf(theirs.toString("utf8")), baseText = base === null ? null : lf(base.toString("utf8")), editor = typeof state.text === "string" ? lf(state.text) : null;
-          let merged = theirsText, conflicts = [];
-          for (const text of texts) {
-            if (text === merged || text === baseText) continue;
-            const result = mergeFile({ path, base: baseText === null ? null : buffer(baseText), ours: buffer(text), theirs: buffer(merged), now: new Date(at) });
-            // A drawing or a file that is not text is never merged in an editor.
-            if (result.copies.length || result.content === null) { merged = null; break; }
-            merged = lf(result.content.toString("utf8")); conflicts = result.conflicts;
-          }
-          if (merged === null) continue;
+          const outcome = this.mergeOpen({ path, baseText, theirsText, saves: seen, editor, editorBase: typeof state.base === "string" ? lf(state.base) : null, at });
+          // A drawing or a file that is not text is never merged in an editor.
+          if (!outcome) continue;
+          const merged = outcome.text, conflicts = outcome.conflicts;
           let disk = null;
           try { disk = lf(await this.fs.readFile(this.workFile(path), "utf8")); } catch { disk = null; }
           // The other version of an overlapping passage is recorded whether or not anything has to be written.
@@ -1164,7 +1199,7 @@ class SyncEngine {
           const raced = disk !== theirsText;
           if (!(await session.write(path, merged))) continue;
           this.stats.editorMerges += 1; this.dirty = true;
-          try { this.log?.info?.("sync.editor-merge", { path, raced, conflicts: conflicts.length }, { keep: raced }); } catch { /* Diagnostics only. */ }
+          try { this.log?.info?.("sync.editor-merge", { path, raced, conflicts: conflicts.length, saves: seen.length }, { keep: raced }); } catch { /* Diagnostics only. */ }
         } catch (error) {
           try { this.log?.warn?.("sync.editor-merge-failed", { path, error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ }
         }
@@ -1172,36 +1207,61 @@ class SyncEngine {
       if (records.length) await this.recordEditorConflicts(records, at);
     } finally { try { session.close?.(); } catch { /* The session only listened. */ } }
   }
-  // Conflict records for places where the open editor and the pulled change overlapped. No merge commit carries them:
-  // they are written into the conflicts folder of the working tree and go out with the next commit, like the note.
-  async recordEditorConflicts(list, at) {
+  // Conflict records for places where the open editor (or a held file) and the pulled change overlapped. No merge commit
+  // carries them: they are written into the conflicts folder of the working tree and go out with the next commit, like the
+  // note. `local`: the records of a held file stay in .git/orbit-sync/held-conflicts/ instead, since they quote the
+  // member's refused words, and go out with the held change (engine-access.js releaseHeldConflicts).
+  async recordEditorConflicts(list, at, { local = false } = {}) {
     try {
-      const members = (await this.hooks.members?.()) || [], oursLogin = await this.localLogin(), written = [];
-      let folder = typeof this.settings.conflictFolder === "function" ? this.settings.conflictFolder() : this.settings.conflictFolder;
-      folder = await this.spellIn("HEAD", folder);
-      await this.fs.mkdir(this.workFile(folder), { recursive: true });
-      for (const { path, conflict, theirs } of list.slice(0, 20)) {
-        const [email, name] = (await this.git.text(["log", "-1", "--format=%ae%x00%an", "HEAD", "--", path], { ok: [0, 128] })).trim().split("\0");
-        const item = { schema: 1, id: randomUUID(), path, kind: conflict.kind, at, line: conflict.line || 0, from: conflict.from || 0, to: conflict.to || 0,
-          quote: conflict.quote || "", prefix: conflict.prefix || "", suffix: conflict.suffix || "", base: conflict.base || "", ours: conflict.ours || "", theirs: conflict.theirs || "",
-          oursLogin, theirsLogin: loginOf(email, name, members), copyPath: "" };
-        if (conflict.pointer !== undefined) item.pointer = conflict.pointer;
-        // Long passages go to a copy of the other side's file, as in a merge of two commits.
-        if (["quote", "base", "ours", "theirs"].some(key => capText(item[key]) === null)) {
-          item.copyPath = copyPath(path, item.theirsLogin, new Date(at));
-          await this.fs.writeFile(this.workFile(item.copyPath), theirs);
-          for (const key of ["quote", "base", "ours", "theirs"]) item[key] = capText(item[key]) ?? "";
-        }
-        await this.fs.writeFile(this.workFile(`${folder}/${item.id}.json`), JSON.stringify(item, null, 2) + "\n");
-        written.push(item);
+      const items = await this.conflictItems(list, at);
+      if (!items.length) return;
+      if (local) {
+        await this.keepHeldConflicts(items);
+        try { this.log?.info?.("sync.conflict", { count: items.length, editor: true, held: "kept", items: items.map(entry => ({ path: entry.item.path, kind: entry.item.kind })) }, { keep: true }); } catch { /* Diagnostics only. */ }
+        return;
       }
-      if (!written.length) return;
-      this.stats.conflicts += written.length; this.dirty = true;
-      try { this.log?.info?.("sync.conflict", { count: written.length, editor: true, items: written.map(item => ({ path: item.path, kind: item.kind })) }, { keep: true }); } catch { /* Diagnostics only. */ }
-      this.hooks.onConflicts?.(written);
+      await this.writeConflicts(items);
+      this.stats.conflicts += items.length; this.dirty = true;
+      try { this.log?.info?.("sync.conflict", { count: items.length, editor: true, items: items.map(entry => ({ path: entry.item.path, kind: entry.item.kind })) }, { keep: true }); } catch { /* Diagnostics only. */ }
+      this.hooks.onConflicts?.(items.map(entry => entry.item));
     } catch (error) {
       try { this.log?.warn?.("sync.editor-conflict-failed", { error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ }
     }
+  }
+  // The records of a merge's conflicts ([{ path, conflict, theirs, theirsPath? }]) → [{ item, copy }]: `copy` is the other
+  // side's file when a passage is too long for the record (it goes to item.copyPath beside the note).
+  async conflictItems(list, at) {
+    const members = (await this.hooks.members?.()) || [], oursLogin = await this.localLogin(), items = [];
+    for (const { path, conflict, theirs, theirsPath } of list.slice(0, 20)) {
+      const [email, name] = (await this.git.text(["log", "-1", "--format=%ae%x00%an", "HEAD", "--", theirsPath || path], { ok: [0, 128] })).trim().split("\0");
+      const item = { schema: 1, id: randomUUID(), path, kind: conflict.kind, at, line: conflict.line || 0, from: conflict.from || 0, to: conflict.to || 0,
+        quote: conflict.quote || "", prefix: conflict.prefix || "", suffix: conflict.suffix || "", base: conflict.base || "", ours: conflict.ours || "", theirs: conflict.theirs || "",
+        oursLogin, theirsLogin: loginOf(email, name, members), copyPath: "" };
+      if (conflict.pointer !== undefined) item.pointer = conflict.pointer;
+      let copy = null;
+      // Long passages go to a copy of the other side's file, as in a merge of two commits.
+      if (["quote", "base", "ours", "theirs"].some(key => capText(item[key]) === null)) {
+        item.copyPath = copyPath(path, item.theirsLogin, new Date(at)); copy = theirs;
+        for (const key of ["quote", "base", "ours", "theirs"]) item[key] = capText(item[key]) ?? "";
+      }
+      items.push({ item, copy });
+    }
+    return items;
+  }
+  // Writes records into the store's conflicts folder of the working tree (and the copies beside their notes). Returns
+  // the vault paths written.
+  async writeConflicts(items) {
+    if (!items.length) return [];
+    let folder = typeof this.settings.conflictFolder === "function" ? this.settings.conflictFolder() : this.settings.conflictFolder;
+    folder = await this.spellIn("HEAD", folder);
+    await this.fs.mkdir(this.workFile(folder), { recursive: true });
+    const written = [];
+    for (const { item, copy } of items) {
+      if (item.copyPath && copy) { await this.fs.mkdir(nodePath.dirname(this.workFile(item.copyPath)), { recursive: true }); await this.fs.writeFile(this.workFile(item.copyPath), copy); written.push(item.copyPath); }
+      await this.fs.writeFile(this.workFile(`${folder}/${item.id}.json`), JSON.stringify(item, null, 2) + "\n");
+      written.push(`${folder}/${item.id}.json`);
+    }
+    return written;
   }
   // Returns the merge commit.
   async mergeInMemory(repo, before) {

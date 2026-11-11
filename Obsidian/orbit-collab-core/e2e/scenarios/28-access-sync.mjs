@@ -9,15 +9,20 @@
 // 5. A local edit of access.json on bob's device grants nothing; a commit made outside the check (an older build, or Git
 //    by hand) reaches maint's list of commits that crossed the rules and nothing is reverted.
 // 6. A broken rules file fails open with a status problem that names the file.
+// Between 2 and 3 (0.1.0-dev.6 review): a pull into a held note open in a tab, where maint changed the same paragraph and
+// another one, merges maint's other change in, keeps bob's paragraph and keeps one conflict record on bob's device only
+// (published with the note once the rules allow it, in 3); a pull that deletes a held note open in a tab leaves bob's
+// file where it is, as a new held file, without a conflict copy, and the status says so.
 // Background hosts show no modal dialogs, so the scenario calls the functions behind them (Orbit Sync's sync.access
 // request, Decisions' and Identity's requests, Identity's review service) with the values a person would confirm.
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { syncNow, waitSynced, writeNote, readDisk, diskPath, git, sleep } from '../lib.mjs';
 
 const FOLDER = '产品与研发/权限测试/';
 const N = name => `${FOLDER}${name}.md`;
 const HELD = N('规则说明'), VOTE = N('投票与评论'), REVIEW = N('审阅页'), LINKS = N('链接页'), OFF = N('关闭规则'), LOCAL = N('本地规则'), DISCARD = N('放弃修改'), CROSS = N('旧版本');
+const SAME = N('冲突合并'), GONE = N('团队删除');
 const RENAME_FROM = '市场与增长/可改名的笔记.md', RENAME_TO = '市场与增长/改名后的笔记.md', RULES = 'Tools/obsidian/access.json';
 const dated = 'added: 2026-11-01\nupdated: 2026-11-01';
 const note = (title, body) => `---\n${dated}\nAuthor:\n  - maint\n---\n\n## ${title}\n\n${body}\n`;
@@ -112,6 +117,50 @@ export default {
     ctx.check('bob\'s review step reached maint', /orbit_review: approved/.test(page) && page.includes('> [!danger] Agent 撰写 · bob 已审阅通过') && !/^status: review$/m.test(page), page.slice(0, 400));
     ctx.check('the rename and its link update reached maint', (await readDisk(md, LINKS) || '').includes('[[改名后的笔记]]') && Boolean(await readDisk(md, RENAME_TO)));
 
+    // ---------- 2b. Pulls into held notes open in tabs: both changed one paragraph (B1), the team deletes one (S9) ----------
+    await writeNote(maint, SAME, note('冲突合并', '第一段原文。\n\n第二段原文。\n\n第三段原文。'));
+    await writeNote(maint, GONE, note('团队删除', '团队的原文。'));
+    await sleep(2500); await syncNow(maint);
+    ctx.check('bob1 has both new notes', Boolean(await until(async () => { await syncNow(bob1); return Boolean(await readDisk(bd, SAME)) && Boolean(await readDisk(bd, GONE)); })));
+    await writeFile(diskPath(bd, SAME), (await readDisk(bd, SAME)).replace('第二段原文。', '第二段由 bob 改写。'));
+    await appendDisk(bd, GONE, '\nbob 对将被删除的笔记的修改。\n');
+    await sleep(2500); await syncNow(bob1);
+    const heldTwo = await heldPaths(bob1);
+    ctx.check('both edits are held', [SAME, GONE].every(rel => heldTwo.includes(rel)), heldTwo);
+    const opened = await bob1.eval(async (a, b) => {
+      for (const rel of [a, b]) { const file = window.app.vault.getAbstractFileByPath(rel); if (!file) return false; await window.app.workspace.getLeaf('tab').openFile(file); }
+      return window.app.workspace.getLeavesOfType('markdown').filter(leaf => [a, b].includes(leaf.view?.file?.path)).length;
+    }, SAME, GONE);
+    ctx.check('bob has both held notes open in tabs', opened === 2, opened);
+    await writeFile(diskPath(md, SAME), (await readDisk(md, SAME)).replace('第二段原文。', '第二段由 maint 改写。').replace('第三段原文。', '第三段原文。maint 的补充。'));
+    const deleted = await maint.eval(async rel => { const file = window.app.vault.getAbstractFileByPath(rel); if (!file) return false; await window.app.vault.delete(file); return true; }, GONE);
+    ctx.check('maint deletes the other note', deleted);
+    await sleep(2500); await syncNow(maint);
+    const pulled = await until(async () => { await syncNow(bob1); return ((await readDisk(bd, SAME)) || '').includes('maint 的补充'); });
+    const mergedText = (await readDisk(bd, SAME)) || '';
+    ctx.check('the open held note took maint\'s addition and kept bob\'s paragraph', Boolean(pulled) && mergedText.includes('第二段由 bob 改写') && !mergedText.includes('第二段由 maint 改写'), mergedText);
+    const editorText = await bob1.eval(rel => window.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view).find(view => view?.file?.path === rel)?.editor?.getValue() ?? null, SAME);
+    ctx.check('the open editor holds the merged text', editorText === mergedText, { editor: editorText?.slice(0, 200), disk: mergedText.slice(0, 200) });
+    const sameEntry = ((await access(bob1)).value?.held || []).find(item => item.path === SAME);
+    ctx.check('one conflict record keeps maint\'s rewrite, counted in the held entry', sameEntry?.conflicts === 1, sameEntry);
+    const localRecords = (await readdir(path.join(bd.vault, '.git', 'orbit-sync', 'held-conflicts')).catch(() => [])).filter(name => name.endsWith('.json'));
+    const record = localRecords.length ? JSON.parse(await readFile(path.join(bd.vault, '.git', 'orbit-sync', 'held-conflicts', localRecords[0]), 'utf8')) : null;
+    ctx.check('the record stays in .git/orbit-sync/held-conflicts/ on bob\'s device', localRecords.length === 1 && record?.path === SAME && (record.theirs || '').includes('maint 改写'), localRecords);
+    const cards = (await ask(bob1, 'orbit-sync', { operation: 'sync.status' })).value?.conflicts || [];
+    ctx.check('no conflict card in the store while the change is held', !cards.some(item => item.path === SAME), cards.map(item => item.path));
+    ctx.check('the note the team deleted stays at its path with bob\'s text', ((await readDisk(bd, GONE)) || '').includes('bob 对将被删除的笔记的修改'));
+    ctx.check('it is a new, untracked file now (the team\'s deletion arrived)', /^\?\? /.test(await git(bd, ['status', '--porcelain', '--untracked-files=all', '--', GONE])));
+    const copies = (await git(bd, ['status', '--porcelain', '--untracked-files=all', '--', FOLDER])).split('\n').filter(line => /conflict/.test(line));
+    ctx.check('no conflict copy was made', !copies.length, copies);
+    const orphan = await until(async () => {
+      await syncNow(bob1);
+      const value = (await access(bob1)).value, item = value?.held?.find(entry => entry.path === GONE);
+      return item?.orphan && item.action === 'create' && value.notes?.some(entry => entry.kind === 'orphan' && entry.path === GONE) ? item : null;
+    }, 5, 1500);
+    ctx.check('it is held as a new file, and the status says the team deleted the note', Boolean(orphan), (await access(bob1)).value?.notes);
+    await syncNow(maint);
+    ctx.check('maint does not get the deleted note back', !(await readDisk(md, GONE)) && !(await remoteText(md, GONE)));
+
     // ---------- 3. A grant publishes the held change by itself; so does enforce off ----------
     const grant = await identity(maint, { operation: 'access.set', path: HELD, rule: { owners: ['maint'], editors: ['bob'] } });
     ctx.check('maint lets bob edit that note', grant.ok, grant.error);
@@ -124,9 +173,14 @@ export default {
     ctx.check('a second edit is held', (await heldPaths(bob1)).includes(OFF));
     await maint.eval(async () => { await window.app.plugins.plugins['orbit-identity'].api.access.setEnforce(false); return true; });
     await sleep(1000); await syncNow(maint);
-    const released = await until(async () => { await syncNow(bob1); return !(await heldPaths(bob1)).includes(OFF); });
+    const released = await until(async () => { await syncNow(bob1); const paths = await heldPaths(bob1); return ![OFF, SAME, GONE].some(rel => paths.includes(rel)); });
     await syncNow(maint);
     ctx.check('turning enforce off published it', Boolean(released) && (await readDisk(md, OFF) || '').includes('bob 在规则开启时的修改'));
+    // The note held with a conflict went out with its record, which maint now sees as a conflict card.
+    ctx.check('the merged note reached maint with bob\'s paragraph', ((await readDisk(md, SAME)) || '').includes('第二段由 bob 改写') && ((await readDisk(md, SAME)) || '').includes('maint 的补充'));
+    const maintCards = await until(async () => { await syncNow(maint); const list = (await ask(maint, 'orbit-sync', { operation: 'sync.status' })).value?.conflicts || []; return list.some(item => item.path === SAME) ? list : null; }, 6, 1500);
+    ctx.check('its conflict record was published with it (maint has the card)', Boolean(maintCards), maintCards?.map?.(item => item.path));
+    ctx.check('nothing stays in bob\'s held-conflicts folder', !(await readdir(path.join(bd.vault, '.git', 'orbit-sync', 'held-conflicts')).catch(() => [])).some(name => name.endsWith('.json')));
     await maint.eval(async () => { await window.app.plugins.plugins['orbit-identity'].api.access.setEnforce(true); return true; });
     await sleep(1000); await syncNow(maint);
     ctx.check('enforce is on again on bob1', Boolean(await until(async () => { await syncNow(bob1); return (await access(bob1)).value?.enforce; })));
@@ -161,6 +215,8 @@ export default {
     await syncNow(bob1);
     const crossed = await until(async () => { await syncNow(maint); const list = (await access(maint)).value?.crossed || []; return list.find(item => item.path === CROSS) || null; }, 10, 1500);
     ctx.check('maint lists the commit that crossed the rules, with author and path', crossed?.author === 'bob' && /^[0-9a-f]{40}$/.test(crossed.commit || ''), crossed);
+    const listed = (await access(maint)).value?.crossed || [];
+    ctx.check('only that commit is listed: the others were exempt, or made while the rules were off', listed.length > 0 && listed.every(item => item.path === CROSS), listed.map(item => `${item.author} ${item.action} ${item.path}`));
     ctx.check('nothing was reverted on maint', (await readDisk(md, CROSS) || '').includes('旧版本设备推送的修改'));
     const mainBar = await maint.eval(() => document.querySelector('.orbit-sync-status')?.getAttribute('aria-label') || '');
     ctx.check('maint\'s status names the crossed commits', /个提交越过了编辑规则/.test(mainBar), mainBar);

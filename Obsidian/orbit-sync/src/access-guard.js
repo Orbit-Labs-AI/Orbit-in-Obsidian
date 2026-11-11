@@ -3,44 +3,83 @@
 // Commit-time edit rules, the pure part (Orbit Collab 0.1.0-dev.6). orbit-collab-core/access.js decides whether a member
 // may change a path; this file decides what the engine never judges (files Orbit itself manages), what a note's own
 // policy says in the committed version, and which changes to a note the member may not edit are still published because
-// the suite wrote them on the member's behalf. No Obsidian imports and no Git: engine-access.js applies these rules to a
-// commit, and the offline tests run them directly.
+// a writer of the suite wrote them on the member's behalf. No Obsidian imports and no Git: engine-access.js applies these
+// rules to a commit, and the offline tests run them directly.
 //
 // The one rule of this file: a change to a note the member may not edit is published only when every difference between
-// the committed text and the member's text is one of the exempt kinds below, each recognized by its bytes. A change with
-// an exempt part and any other part is held as a whole. A rule here can be wrong in two ways. Too narrow, it holds a
-// change that could have gone out: the member's text stays on the device, listed in the sync status, and goes out by
-// itself once the rules allow it (or the member discards it), so nothing is lost. Too wide, it publishes a change the
-// rules refuse, which is what a device on an older build does anyway. Each rule is therefore as narrow as the bytes the
-// suite writes.
+// the committed text and the member's text is one of the exempt kinds below, each recognized as the exact bytes a named
+// writer of the suite produces for an action the member may take. A change with an exempt part and any other part is
+// held as a whole. A rule here can be wrong in two ways. Too narrow, it holds a change that could have gone out: the
+// member's text stays on the device, listed in the sync status, and goes out by itself once the rules allow it (or the
+// member discards it), so nothing is lost. Too wide, it publishes a change the rules refuse. Each rule is therefore as
+// narrow as the bytes its writer produces, and everything the device cannot verify (an unknown decision, an unknown
+// member list, an unknown review requester) is held.
 const props = require("../../orbit-collab-core/properties");
 const { diffKeys } = require("../../orbit-collab-core/diff");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { isPersonalTaskPath, MEMBER_FILE } = require("../../orbit-collab-core/personal-tasks");
-const { documentOwner, documentLogins, documentAuthors } = require("../../orbit-collab-core/document-metadata");
-const { MARKER, STATES } = require("../../orbit-collab-core/review-state");
+const { documentOwner, documentLogins } = require("../../orbit-collab-core/document-metadata");
+const { reviewState, waitsFor, bannerLine, withBanner, MOVES, VERDICTS } = require("../../orbit-collab-core/review-state");
+// Decisions' own reader of fences, comments and front matter (placement.js layout), so a block is exempt only where
+// Decisions itself would put one.
+const { layout } = require("../../orbit-decisions/src/placement");
 
 // ---- Files the rules never judge ----
 
-// A member's Board page beside the task list: 个人看板.md in "<alias> (@<login>)/" (member-folders.js writes it).
-const BOARD_PAGE = MEMBER_FILE("个人看板\\.md");
 // The attachment index that TeamHub's `teamhub.py attachments` rebuilds (any spelling of the attachments folder).
 const ATTACHMENT_INDEX = /^attachments\/清单\.json$/i;
-// Why Orbit manages `path` itself ("store", "board" or "index"), or "" for a path the rules judge. The collaboration
-// store holds the journal (votes, comments, tasks, decisions), account and device state, conflict records and every
-// other record; the member Board pages and their period pages are task data that Board writes for any member who
-// assigns or moves a task; the attachment index is generated. Holding any of them would stop the suite's own writes.
+// Why Orbit manages `path` itself ("store" or "index"), or "" for a path the rules judge. The collaboration store holds
+// the journal (votes, comments, tasks, decisions), account and device state, conflict records and every other record;
+// the attachment index is generated. Holding either would stop the suite's own writes. Member Board pages are not here:
+// they are judged by boardPage with the team's member root and the committed page's kind (engine-access.js).
 function managedPath(path) {
   if (typeof path !== "string" || !path) return "";
   if (inStore(path)) return "store";
-  if (isPersonalTaskPath(path) || BOARD_PAGE.test(path)) return "board";
   if (ATTACHMENT_INDEX.test(path)) return "index";
   return "";
 }
+// A member's Board page exactly where the suite puts it (member-folders.js folderPaths, personal-tasks.js): a file
+// `任务与待办.md`, `个人看板.md` or `已完成任务 <YYYY> Q<n>.md` directly in a folder "<alias> (@<login>)" directly under the
+// team's member root (Identity's team setting `memberRoot`). → { login, folder, page } or null (`folder` is the folder's
+// name). The name alone never counts: a folder named like a member folder anywhere else is judged like any other folder,
+// and the engine also requires the folder to be the one folderPaths gives that member (memberFolderOk).
+const LOGIN_TAIL = / \(@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)\)$/i;
+function boardPage(path, memberRoot) {
+  if (typeof path !== "string" || typeof memberRoot !== "string" || !memberRoot) return null;
+  const root = memberRoot.replace(/\/+$/, "");
+  if (path.length <= root.length + 1 || path.slice(0, root.length).toLowerCase() !== root.toLowerCase() || path[root.length] !== "/") return null;
+  const rest = path.slice(root.length + 1).split("/");
+  if (rest.length !== 2) return null;
+  const login = LOGIN_TAIL.exec(rest[0])?.[1], page = rest[1];
+  if (!login || !(page === "任务与待办.md" || page === "个人看板.md" || /^已完成任务 \d{4} Q[1-4]\.md$/.test(page))) return null;
+  return { login: login.toLowerCase(), folder: rest[0], page };
+}
+// Whether a Board page's folder is a real member folder: the folder that member-folders.js folderPaths names for a member
+// of the team, "<label> (@<login>)" with the member's own label (compared as member-folders.js compares paths: NFKC,
+// without regard to case). `members`: Identity's roster ([{ id, label }]).
+const folderKey = value => String(value).normalize("NFKC").toLowerCase();
+function memberFolderOk(board, members) {
+  if (!board || !Array.isArray(members)) return false;
+  const member = members.find(item => item && item.id === board.login);
+  return Boolean(member && typeof member.label === "string" && member.label) && folderKey(board.folder) === folderKey(`${member.label} (@${member.id})`);
+}
+// The team's member root as Identity reads it (member-folders.js layoutOf, the same check of a safe folder path): the
+// shared `memberRoot` setting, else 团队/成员与分工. The engine passes the maintainers' committed shared settings, so a
+// member's own setting cannot move the root.
+const DEFAULT_MEMBER_ROOT = "团队/成员与分工";
+function memberRootOf(settings) {
+  const value = settings && typeof settings === "object" ? settings.memberRoot : undefined;
+  const safe = typeof value === "string" && value.length > 0 && value.length <= 512 && !/[\\:*?"<>|\u0000-\u001f]/.test(value)
+    && value.split("/").every(part => part && part === part.trim() && part !== "." && part !== ".." && !part.startsWith("."));
+  return safe ? value : DEFAULT_MEMBER_ROOT;
+}
+// The `orbit_kind` that the committed version of a Board page must carry for its edit to count as Board data:
+// personal-tasks for the task list and its period pages, personal-board for the board page (member-folders.js writes
+// both, personal-tasks.js keeps them).
+const boardKind = page => (page === "个人看板.md" ? "personal-board" : "personal-tasks");
 
 // ---- Text ----
 
-const MAX_TEXT = 2 * 1048576;
+const MAX_TEXT = 2 * 1048576, MAX_LINE = 4096;
 const decoder = new TextDecoder("utf-8", { fatal: true });
 // A file's text with LF line breaks and no byte-order mark, or null for a file that is not text (a NUL byte, invalid
 // UTF-8) or larger than 2 MiB: such a change is never exempt. Line endings and the mark are not content, so a change
@@ -53,21 +92,29 @@ function textOf(value) {
   try { text = decoder.decode(bytes); } catch { return null; }
   return text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
 }
+// properties.parse, only for a front matter block whose lines are all shorter than MAX_LINE: the reader's key pattern
+// takes time quadratic in a long line, and members' pulled notes reach it on a maintainer's device. A longer line makes
+// the block "refused", which compares it as raw text.
+function parsed(text) {
+  const span = props.span(text);
+  if (span && span.lines.some(line => line.length > MAX_LINE)) return { span, entries: [], frontmatter: {}, refused: "long" };
+  return props.parse(text);
+}
 
 // ---- Front matter ----
 
 const LEGACY_PEOPLE = ["orbit_author", "author", "authors"];
 // A note's front matter as canonical values (properties.js: legacy keys folded, values canonical), so formatting, key
 // order and the normalization Orbit's writer applies on every write are never a difference. { has, values: Map(key →
-// JSON text), raw, body }: `body` starts after the closing `---` line and its line break, so a front matter block that
-// Identity adds to a note without one leaves the body as it was. A block this reader refuses (a repeated key, a comment,
-// a line that is no key) is compared as raw text: any difference there is a refused change.
+// JSON text), raw, body, fm }: `body` starts after the closing `---` line and its line break, so a front matter block
+// added to a note without one leaves the body as it was. A block this reader refuses (a repeated key, a comment, a line
+// that is no key, a line too long) is compared as raw text: any difference there is a refused change.
 function frontOf(text) {
   const span = props.span(text);
-  if (!span) return { has: false, values: new Map(), raw: "", body: text, fm: {} };
-  const end = span.to + (text[span.to] === "\n" ? 1 : 0), raw = text.slice(0, end), body = text.slice(end);
-  const read = props.parse(text);
-  if (read.refused) return { has: true, refused: true, values: new Map(), raw, body, fm: {} };
+  if (!span) return { has: false, values: new Map(), raw: "", body: text, fm: {}, lines: 0 };
+  const end = span.to + (text[span.to] === "\n" ? 1 : 0), raw = text.slice(0, end), body = text.slice(end), lines = raw.split("\n").length - 1;
+  const read = parsed(text);
+  if (read.refused) return { has: true, refused: true, values: new Map(), raw, body, fm: {}, lines };
   const fm = props.normalizeValues(props.migrate(read.frontmatter).frontmatter).frontmatter;
   // `Author: []` and no Author say the same here: the canonical writer drops an empty Author on notes in the Agent
   // section (properties.migrate), so a review step there must not look like a change of contributors. Not when a legacy
@@ -76,82 +123,128 @@ function frontOf(text) {
   const values = new Map(Object.entries(fm).map(([key, value]) => [key, JSON.stringify(value)]));
   // A value this reader cannot read stays as written: its lines are its value.
   for (const entry of read.entries) if (!entry.known) values.set(entry.key, `raw:${entry.lines.join("\n")}`);
-  return { has: true, values, raw, body, fm };
+  return { has: true, values, raw, body, fm, lines };
 }
+const sameValues = (x, y) => x.size === y.size && [...x].every(([key, value]) => y.get(key) === value);
 // The committed note's own policy ({ owner, permission, editors, assignees }, as Identity's api.access reads it from
 // the metadata cache), or null without readable front matter. The engine passes HEAD's text, never the member's: a
 // member who adds themselves to `orbit_editors` in their own copy grants themselves nothing.
 function notePolicy(text) {
   const value = textOf(text);
   if (value === null) return null;
-  const read = props.parse(value);
+  const read = parsed(value);
   if (!read.span || read.refused) return null;
   const fm = read.frontmatter;
   return { owner: documentOwner(fm) || "", permission: typeof fm.orbit_permission === "string" && fm.orbit_permission ? fm.orbit_permission : "team",
     editors: documentLogins(fm.orbit_editors), assignees: documentLogins(fm.orbit_assignees) };
 }
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const listOf = text => { if (text === undefined) return []; const value = JSON.parse(text); return Array.isArray(value) ? value : value === null ? [] : [value]; };
-const valueOf = text => (text === undefined || text.startsWith("raw:") ? undefined : JSON.parse(text));
-// Whether one changed front matter key is a write the suite makes for the member's own action. `before` and `after` are
-// the canonical JSON texts (undefined when the key is absent). `reviewer`: the actor reviews or wrote this agent page
-// (the committed version says so), which is who the review service lets move a review.
-//   updated                   Identity's contribution and every Orbit writer set today's date: any date.
-//   Author                    Identity's contribution adds the member, and takes that back when the edit is undone:
-//                             exactly the actor added or removed, nobody else.
-//   orbit_notify_round        Notify's 再次发送提及 raises it by one: any higher whole number.
-//   orbit_notify_senders,     the other Notify keys of the page model.
-//   orbit_notify_rewrites
-//   orbit_review, orbit_review_round, orbit_review_decision, status
-//                             a review step (review.js): a known state, a round from 1, a decision UUID, and `status`
-//                             between `review` and absent; only on an agent page under review and only for its
-//                             reviewers and authors.
-function keyExempt(key, before, after, { actor, reviewer }) {
-  switch (key) {
-    case "updated": return typeof valueOf(after) === "string" && DAY.test(valueOf(after));
-    case "Author": {
-      if (!actor || (before !== undefined && before.startsWith("raw:")) || (after !== undefined && after.startsWith("raw:"))) return false;
-      const was = new Set(listOf(before)), now = new Set(listOf(after));
-      const added = [...now].filter(login => !was.has(login)), removed = [...was].filter(login => !now.has(login));
-      return (added.length === 1 && added[0] === actor && !removed.length) || (removed.length === 1 && removed[0] === actor && !added.length);
-    }
-    case "orbit_notify_round": { const now = valueOf(after), was = valueOf(before); return Number.isSafeInteger(now) && now > (Number.isSafeInteger(was) ? was : 0); }
-    case "orbit_notify_senders": case "orbit_notify_rewrites": return !(after || "").startsWith("raw:");
-    case "orbit_review": return reviewer && (after === undefined || STATES.includes(valueOf(after)));
-    case "orbit_review_round": return reviewer && Number.isSafeInteger(valueOf(after)) && valueOf(after) >= 1;
-    case "orbit_review_decision": return reviewer && typeof valueOf(after) === "string" && UUID.test(valueOf(after));
-    case "status": return reviewer && [undefined, "review"].includes(valueOf(before)) && [undefined, "review"].includes(valueOf(after));
-    default: return false;
-  }
+// The `orbit_kind` of a note's committed front matter, or "".
+function noteKind(text) {
+  const value = textOf(text);
+  if (value === null) return "";
+  const read = parsed(value);
+  return !read.span || read.refused || typeof read.frontmatter.orbit_kind !== "string" ? "" : read.frontmatter.orbit_kind;
 }
 
-// ---- Body: blocks the suite inserts ----
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const valueOf = text => (text === undefined || text.startsWith("raw:") ? undefined : JSON.parse(text));
+// The one front matter key that a writer of the suite changes alone on a note the member may not edit:
+//   orbit_notify_round   Orbit Notify's 再次发送提及 (orbit-notify/src/plugin.js resendMentions) raises it by exactly one
+//                        through processFrontMatter. Every receiving device checks again that the raiser may re-send the
+//                        page's mentions (orbit-collab-core/activity.js mayResend, on the page before the commit), so
+//                        a raise by anyone else announces nothing.
+// No other key qualifies. Identity's Author and `updated` contribution follows typed edits in an editor, which is
+// read-only on such a note, and is held with the edit anyway; nothing in the suite writes orbit_notify_senders or
+// orbit_notify_rewrites; review keys move only as a whole review step (reviewMove below).
+function keyExempt(key, before, after) {
+  if (key !== "orbit_notify_round") return false;
+  const now = valueOf(after), was = valueOf(before), round = Number.isSafeInteger(was) && was > 0 ? was : 0;
+  return Number.isSafeInteger(now) && now === round + 1;
+}
 
-// A decision block exactly as Orbit Decisions writes it (decisionBlock: the fence, `{"id":"<uuid>"}` from
-// JSON.stringify, the closing fence), optionally under the @ line that decision.create puts above it ("@所有人", or
-// "@alice @bob"). Votes and comments themselves live in the collaboration store and write nothing into the note.
+// ---- A review step, as the review service writes it ----
+
+// Whether `after` is exactly what Orbit's review service (orbit-collab-core/review.js step and ensureDecision) writes
+// into `before` for a move the actor may make. A step patches the front matter through the canonical writer
+// (properties.plan) and puts the banner (review-state.js bannerLine for the new state, the reviewers, the actor) on the
+// first body line (withBanner); the move must be in MOVES for the page's state, a verdict (approved, changes-requested,
+// pending) only by one of the page's reviewers, a reported revision only by an author or, on a page without a member
+// author, by the member who asked for the review (`requester`, review-state.js reviewRequester, which the engine reads
+// from the journal; a string, or a function of the page's review state). Who may move is review-state.js waitsFor for
+// the page's state, and a reviewer may also approve a page waiting for its authors or reopen an approved one (MOVES). A
+// verdict may name a new review decision (one the journal knows: `decisionOf`). review.request (ensureDecision) only sets
+// the decision, by an author or, without one, by the decision's own owner. → the state moved to, "request", or "".
+function reviewMove(before, after, { actor, requester = "", decisionOf = null }) {
+  if (!actor) return "";
+  const old = parsed(before), next = parsed(after);
+  if (!old.span || old.refused || !next.span || next.refused) return "";
+  const info = reviewState(old.frontmatter);
+  if (!info) return "";
+  const known = id => typeof id === "string" && UUID.test(id) && decisionOf?.(id)?.exists === true && !decisionOf(id).deleted;
+  const nextDecision = next.frontmatter.orbit_review_decision, target = frontOf(after);
+  const same = text => { const made = frontOf(text); return !made.refused && sameValues(made.values, target.values) && made.body === target.body; };
+  let asked = "";
+  try { asked = typeof requester === "function" ? String(requester(info) || "") : String(requester || ""); } catch { asked = ""; }
+  const author = info.authors.includes(actor) || (!info.authors.length && Boolean(asked) && asked === actor);
+  for (const to of MOVES[info.state] || []) {
+    if (VERDICTS.includes(to) ? !info.reviewers.includes(actor) : !(author && waitsFor(info, actor, asked))) continue;
+    const patch = { orbit_review: to, ...(to === "revised" || to === "pending" ? { orbit_review_round: info.round + 1 } : {}), status: to === "approved" ? undefined : "review" };
+    if (VERDICTS.includes(to) && nextDecision !== (info.decisionId || undefined)) { if (!known(nextDecision)) continue; patch.orbit_review_decision = nextDecision; }
+    const planned = props.plan(before, { patch });
+    if (planned.refused) continue;
+    if (same(withBanner(planned.text, bannerLine(to, info.reviewers, actor)))) return to;
+  }
+  // review.request: only orbit_review_decision changes, to a decision the journal knows.
+  if (nextDecision !== (info.decisionId || undefined) && known(nextDecision) && (info.authors.includes(actor) || (!info.authors.length && decisionOf(nextDecision).owner === actor))) {
+    const planned = props.plan(before, { patch: { orbit_review_decision: nextDecision } });
+    if (!planned.refused && same(planned.text)) return "request";
+  }
+  return "";
+}
+
+// ---- Body: decision blocks, as Orbit Decisions writes them ----
+
+// A decision block exactly as Orbit Decisions writes it (blocks.js decisionBlock: the fence, `{"id":"<uuid>"}` from
+// JSON.stringify, the closing fence), optionally under the @ line that decision.create puts above it (agent.js
+// mentionLine: "@所有人", or "@alice @bob"). Votes and comments themselves live in the collaboration store and write
+// nothing into the note.
 const FENCE = "```orbit-decision", CLOSE = "```", DECISION_ID = /^\{"id":"([0-9a-f-]{36})"\}$/;
 const MENTION = /^(?:@所有人|@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?(?: @[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)*)$/;
-// The decision blocks among `lines` (each optionally under its @ line) and the count of other lines that are not blank.
-// A stretch that holds nothing else is a decision put in (the blank lines placeBlock and insertBlock add around it
-// included) or taken out again by the vote's Undo.
+// The decision blocks among `lines` ({ id, mention }: the block's ID and its @ line or "") and the count of other lines
+// that are not blank.
 function decisionScan(lines) {
-  let blocks = 0, other = 0;
+  const blocks = [];
+  let other = 0;
   for (let index = 0; index < lines.length;) {
-    const at = MENTION.test(lines[index]) && lines[index + 1] === FENCE ? index + 1 : index;
-    const id = DECISION_ID.exec(lines[at + 1] || "")?.[1];
-    if (lines[at] === FENCE && id && UUID.test(id) && lines[at + 2] === CLOSE) { blocks++; index = at + 3; continue; }
+    const mention = lines[index].length <= 2000 && MENTION.test(lines[index]) && lines[index + 1] === FENCE ? lines[index] : "";
+    const at = mention ? index + 1 : index, id = DECISION_ID.exec(lines[at + 1] || "")?.[1];
+    if (lines[at] === FENCE && id && UUID.test(id) && lines[at + 2] === CLOSE) { blocks.push({ id, mention }); index = at + 3; continue; }
     if (lines[index].trim()) other++;
     index++;
   }
   return { blocks, other };
 }
-const decisionLines = lines => { const scan = decisionScan(lines); return scan.blocks > 0 && !scan.other; };
-// The review banner (review-state.js bannerLine): the first line of the body that is not blank.
-const bannerLine = line => typeof line === "string" && line.startsWith(`${MARKER} · `);
-const firstText = lines => lines.findIndex(line => line.trim());
+// An @ line names only "@所有人" or members of the team (`members`, the logins Identity lists): any other word on it would
+// be text the member may not write into the note.
+const mentionOk = (mention, members) => !mention || mention === "@所有人" || (members instanceof Set && members.size > 0 && mention.split(" ").every(word => members.has(word.slice(1))));
+// A stretch of lines put in (`added`) or taken out (`removed`) that holds nothing but decision blocks, at a line that
+// is not inside front matter, a code fence or a comment of the committed text (`blocked`, `at` the index of the line
+// before the stretch, -1 at the top). `decisionOf(id)` answers from the journal: { exists, deleted, owner, deletedBy },
+// or null while the device cannot tell (the journal is not ready, or the record is still packed). Put in: every block
+// names a live decision and its @ line names real members. Taken out: Decisions takes a block out only in the vote's
+// Undo (plugin.js undoStart → blocks.js removePlacement), which deletes the vote first and is offered to the member who
+// started it; so every block's decision is the actor's own, or was deleted by the actor. Anything else is held.
+function decisionStretch(lines, { added, blocked, at, actor, members, decisionOf }) {
+  const scan = decisionScan(lines);
+  if (!scan.blocks.length || scan.other || (at >= 0 && blocked[at])) return false;
+  return scan.blocks.every(block => {
+    let decision = null;
+    try { decision = decisionOf?.(block.id) || null; } catch { decision = null; }
+    if (!decision || decision.exists !== true) return false;
+    if (added) return !decision.deleted && mentionOk(block.mention, members);
+    return Boolean(actor) && (decision.owner === actor || (decision.deleted === true && decision.deletedBy === actor));
+  });
+}
 
 // ---- Links that follow a rename ----
 
@@ -203,33 +296,36 @@ function namesFile(dest, file) {
   const full = String(file).toLowerCase(), bare = full.replace(/\.md$/, "");
   return [full, bare].some(candidate => candidate === value || candidate.endsWith(`/${value}`));
 }
-// A lookup over renames [{ from, to }] (vault paths of files): follows(oldDest, newDest) → the rename that changed one
-// destination into the other, or null. Indexed by the old file name, so a line costs a few comparisons, not one per
-// rename of a moved folder.
-function renameIndex(pairs = []) {
+// A lookup over renames [{ from, to }] (vault paths of files, each one the member may make at both ends):
+// follows(oldDest, newDest) → the rename that changed one destination into the other, or null. A rename counts only when
+// its old name is a file of the committed tree (`tracked`, HEAD's paths) and the old destination resolved to that file
+// and to no other: every tracked file the destination can name (a bare stem names every file of that name) is that one.
+// So renaming a note of one's own never retargets a link that pointed to someone else's note of the same name.
+function renameIndex(pairs = [], { tracked = null } = {}) {
   const byName = new Map();
   for (const pair of pairs) {
-    if (!pair || typeof pair.from !== "string" || typeof pair.to !== "string" || pair.from === pair.to) continue;
+    if (!pair || typeof pair.from !== "string" || typeof pair.to !== "string" || pair.from === pair.to || !tracked?.has?.(pair.from)) continue;
     const key = stemOf(pair.from).toLowerCase();
     if (!byName.has(key)) byName.set(key, []);
     byName.get(key).push(pair);
   }
+  let byStem = null;
+  const named = dest => {
+    if (!byStem) { byStem = new Map(); for (const file of tracked) { const key = stemOf(file).toLowerCase(); if (!byStem.has(key)) byStem.set(key, []); byStem.get(key).push(file); } }
+    return (byStem.get(stemOf(dest).toLowerCase()) || []).filter(file => namesFile(dest, file));
+  };
   return (oldDest, newDest) => {
-    for (const pair of byName.get(stemOf(oldDest).toLowerCase()) || []) if (namesFile(oldDest, pair.from) && namesFile(newDest, pair.to)) return pair;
+    for (const pair of byName.get(stemOf(oldDest).toLowerCase()) || []) {
+      if (!namesFile(oldDest, pair.from) || !namesFile(newDest, pair.to)) continue;
+      const resolved = named(oldDest);
+      if (resolved.length === 1 && resolved[0] === pair.from) return pair;
+    }
     return null;
   };
 }
-// The text of a link may follow the rename too (Obsidian updates a display text that was the old name): unchanged, or
-// the old file's name (with or without .md) or old destination that became the new one in the same form.
-function textFollows(before, after, pair, oldDest, newDest) {
-  if (before === after) return true;
-  if (before === null || after === null) return false;
-  return (before === nameOf(pair.from) && after === nameOf(pair.to)) || (before === stemOf(pair.from) && after === stemOf(pair.to)) || (before === oldDest && after === newDest);
-}
-// Whether two versions of one line differ only in links whose destination follows a rename the member may make: every
-// text around the links is the same, each link keeps its kind, heading or block reference and title, and each changed
-// destination names the rename's old file before and its new file after. A link whose destination changed without such
-// a rename (a member pointing a link somewhere else) is no link update.
+// Whether two versions of one line differ only in link destinations that follow a rename (renameIndex): every text
+// around the links is the same, each link keeps its kind, heading or block reference, title, pipe and display text, and
+// each changed destination names the rename's old file before and its new file after.
 function linkOnly(before, after, follows) {
   if (before === after || typeof follows !== "function") return false;
   const x = tokens(before), y = tokens(after);
@@ -237,10 +333,9 @@ function linkOnly(before, after, follows) {
   let changed = false;
   for (let index = 0; index < x.links.length; index++) {
     const a = x.links[index], b = y.links[index];
-    if (a.kind !== b.kind || a.sub !== b.sub || a.title !== b.title || a.pipe !== b.pipe) return false;
-    if (a.dest === b.dest && a.text === b.text) continue;
-    const pair = follows(a.dest, b.dest);
-    if (!pair || !textFollows(a.text, b.text, pair, a.dest, b.dest)) return false;
+    if (a.kind !== b.kind || a.sub !== b.sub || a.title !== b.title || a.pipe !== b.pipe || a.text !== b.text) return false;
+    if (a.dest === b.dest) continue;
+    if (!follows(a.dest, b.dest)) return false;
     changed = true;
   }
   return changed;
@@ -250,10 +345,12 @@ function linkOnly(before, after, follows) {
 
 // Judges a change to a note the member may not edit. `before`: the committed version (HEAD); `after`: the member's
 // file; `actor`: the member's login ("" while the device's account is not known: then nothing that names the actor is
-// exempt); `follows`: renameIndex over the renames the member may make. Returns { exempt, mixed, kinds }: `exempt` when
-// every difference is exempt, `mixed` when some were and something else was not (the change is held as a whole), `kinds`
-// the exempt kinds found (links, properties, decision, review).
-function judgeChange({ before, after, actor = "", follows = null }) {
+// exempt); `follows`: renameIndex over the renames the member may make; `members`: a Set of the team's logins;
+// `decisionOf(id)`: { exists, owner } from the journal, or null when the device cannot know; `requester`: who asked for
+// this page's review. Returns { exempt, mixed, kinds }: `exempt` when every difference is exempt, `mixed` when some were
+// and something else was not (the change is held as a whole), `kinds` the exempt kinds found (links, review, properties,
+// decision).
+function judgeChange({ before, after, actor = "", follows = null, members = null, decisionOf = null, requester = "" }) {
   const a = textOf(before), b = textOf(after), kinds = new Set();
   if (a === null || b === null) return { exempt: false, mixed: false, kinds: [] };
   if (a === b) return { exempt: true, mixed: false, kinds: [] };
@@ -268,43 +365,38 @@ function judgeChange({ before, after, actor = "", follows = null }) {
     }
   }
   const c = relinked.join("\n");
+  if (c === a) return { exempt: true, mixed: false, kinds: [...kinds] };
   // Never a way to grant oneself the right: a change after which the note's own policy names the member as its owner or
-  // an editor, when the committed version did not, is refused whatever else it is (contributors never grant ownership,
-  // so Identity's Author update is not such a change).
+  // an editor, when the committed version did not, is refused whatever else it is.
   const grants = doc => Boolean(doc && actor) && (doc.owner === actor || doc.editors.includes(actor));
-  if (grants(notePolicy(c)) && !grants(notePolicy(a))) refused = true;
-  // 2. Front matter, key by key in canonical form.
+  if (grants(notePolicy(c)) && !grants(notePolicy(a))) return { exempt: false, mixed: kinds.size > 0, kinds: [...kinds] };
+  // 2. A whole review step (or a request for review) accounts for every remaining difference, or for none.
+  if (reviewMove(a, c, { actor, requester, decisionOf })) return { exempt: true, mixed: false, kinds: [...kinds, "review"] };
+  // 3. Front matter, key by key in canonical form.
   const old = frontOf(a), next = frontOf(c);
-  const reviewers = documentLogins(old.fm.orbit_reviewers), authors = documentAuthors(old.fm);
-  const reviewPage = old.fm.origin === "agent" && Object.hasOwn(old.fm, "orbit_reviewers") && reviewers.length > 0;
-  const reviewer = Boolean(actor) && reviewPage && (reviewers.includes(actor) || authors.includes(actor));
   if (old.refused || next.refused) { if (old.raw !== next.raw) refused = true; }
   else {
     for (const key of new Set([...old.values.keys(), ...next.values.keys()])) {
       const x = old.values.get(key), y = next.values.get(key);
       if (x === y) continue;
-      if (keyExempt(key, x, y, { actor, reviewer })) kinds.add(key.startsWith("orbit_review") || key === "status" ? "review" : "properties");
-      else refused = true;
+      if (keyExempt(key, x, y)) kinds.add("properties"); else refused = true;
     }
   }
-  // 3. The body, stretch by stretch: a decision block put in or taken out again, or the review banner.
+  // 4. The body, stretch by stretch: decision blocks put in, or taken out again by their owner.
   if (old.body !== next.body) {
-    const x = old.body.split("\n"), y = next.body.split("\n"), firstX = firstText(x), firstY = firstText(y);
+    const x = old.body.split("\n"), y = next.body.split("\n");
+    const blocked = layout(a.split("\n")).blocked, offset = old.has ? old.lines : 0;
     for (const hunk of diffKeys(x, y)) {
-      const gone = x.slice(hunk.a0, hunk.a1), added = y.slice(hunk.b0, hunk.b1);
-      if (!gone.length && decisionLines(added)) { kinds.add("decision"); continue; }
-      if (!added.length && decisionLines(gone)) { kinds.add("decision"); continue; }
-      const text = added.filter(line => line.trim()), removed = gone.filter(line => line.trim());
-      // The banner put in (with the blank lines around it) as the first line of the body.
-      if (reviewer && !removed.length && text.length === 1 && bannerLine(text[0]) && y.indexOf(text[0], hunk.b0) === firstY) { kinds.add("review"); continue; }
-      // The banner replaced in place.
-      if (reviewer && gone.length === 1 && added.length === 1 && bannerLine(gone[0]) && bannerLine(added[0]) && hunk.a0 === firstX && hunk.b0 === firstY) { kinds.add("review"); continue; }
+      const gone = x.slice(hunk.a0, hunk.a1), added = y.slice(hunk.b0, hunk.b1), at = offset + hunk.a0 - 1;
+      const context = { blocked, at, actor, members, decisionOf };
+      if (!gone.length && decisionStretch(added, { ...context, added: true })) { kinds.add("decision"); continue; }
+      if (!added.length && decisionStretch(gone, { ...context, added: false })) { kinds.add("decision"); continue; }
       // Held; a decision block inside the stretch still counts as the exempt part of a mixed change.
-      if (decisionScan(added).blocks || decisionScan(gone).blocks) kinds.add("decision");
+      if (decisionScan(added).blocks.length || decisionScan(gone).blocks.length) kinds.add("decision");
       refused = true;
     }
   }
   return { exempt: !refused, mixed: refused && kinds.size > 0, kinds: [...kinds] };
 }
 
-module.exports = { managedPath, textOf, frontOf, notePolicy, judgeChange, linkOnly, renameIndex, namesFile, decisionLines, keyExempt };
+module.exports = { managedPath, boardPage, boardKind, memberFolderOk, memberRootOf, DEFAULT_MEMBER_ROOT, noteKind, textOf, frontOf, notePolicy, judgeChange, reviewMove, linkOnly, renameIndex, namesFile, decisionScan, keyExempt };

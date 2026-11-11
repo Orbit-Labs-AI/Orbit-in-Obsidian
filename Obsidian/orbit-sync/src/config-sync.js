@@ -32,8 +32,10 @@ const PROTECTION_RETRY_MS = [60000, 300000, 900000];
 const { scrubText } = require("./engine");
 // protectionFile() when Git could not read protection.json (not the same as a missing file).
 const READ_FAILED = Symbol("protection read failed");
-// After Git could not read access.json the rules are asked for again this much later (they fail open meanwhile).
+// After Git could not read access.json the rules are asked for again this much later (meanwhile the rules read last in
+// this session stay in force; with none read yet, nothing is held for them).
 const ACCESS_RETRY_MS = 60000;
+const { memberRootOf } = require("./access-guard");
 
 const STATE_FILE = "config-state.json";
 const IDLE_MS = 5000, RETRY_MS = 3000, CAPTURE_MS = 2000, ROLE_POLL_MS = 2000, ROLE_WAIT_MS = 120000, GITIGNORE_EVERY_MS = 30000;
@@ -316,7 +318,7 @@ class ConfigSync {
     if (policy.stable(this.sync) !== policy.stable(parsed)) this.teamSettingsChanged();
     this.sync = parsed; this.syncError = null;
     // A maintainer-written description names the maintainers that later changes are checked against.
-    if (policy.stable(this.state.maintainers) !== policy.stable(parsed.maintainers)) { this.state.maintainers = parsed.maintainers; this.trustCache.clear(); this.protectionCache = undefined; this.accessCache = undefined; }
+    if (policy.stable(this.state.maintainers) !== policy.stable(parsed.maintainers)) { this.state.maintainers = parsed.maintainers; this.trustCache.clear(); this.protectionCache = undefined; this.accessCache = undefined; this.auditCache = undefined; this.memberRootCache = undefined; }
   }
 
   resolveRole() {
@@ -456,12 +458,50 @@ class ConfigSync {
     if (!state?.enforce) return null;
     return { rules: state.rules, admins: this.maintainerList(), actor: this.role === "member" && !this.roleAssumed && this.login ? String(this.login).toLowerCase() : "", key: state.key };
   }
-  // The same rules on a maintainer's device, for the list of pulled commits that crossed them (engine checkCrossed).
+  // For the audit of pulled commits on a maintainer's device (engine-access.js checkCrossed): null on a member's device
+  // (or one whose role is only assumed), { pending: true } while the role is not known yet or Git could not tell which
+  // version is the maintainers' (the audit waits and keeps its cursor), { enforce: false, admins } while no maintainer
+  // ever committed the file, else { path, admins, enforce, rules, key }: the engine judges each commit by the
+  // maintainers' version among its ancestors (rulesByCommit), and enforce/rules are the current one. Only maintainers'
+  // commits of access.json count (trust.js), as on members' devices: a member's version that a pull just wrote into this
+  // device's working copy never judges.
   async accessAudit() {
+    if (!this.sync && !this.syncError) await this.readSync();
     this.resolveRole();
-    if (this.role !== "maintainer") return null;
-    const state = await this.accessFile();
-    return state?.enforce ? { rules: state.rules, admins: this.maintainerList(), key: state.key } : null;
+    if (this.role === "unknown") return { pending: true };
+    if (this.role !== "maintainer" || this.roleAssumed) return null;
+    const path = this.teamPath("access.json");
+    let who;
+    try { who = await this.authorship(path); } catch { return { pending: true }; }
+    if (who.untracked || !who.sha) return { enforce: false, admins: this.maintainerList() };
+    const state = await this.auditFile();
+    if (state === READ_FAILED) return { pending: true };
+    return { path, admins: this.maintainerList(), enforce: Boolean(state?.enforce), rules: state?.rules || null, key: state?.key || "" };
+  }
+  async auditFile() {
+    if (!this.git) return null;
+    if (!this.headTops) await this.refreshHeadTops();
+    const path = this.teamPath("access.json");
+    let who;
+    try { who = await this.authorship(path); } catch { return READ_FAILED; }
+    if (who.untracked || !who.sha) return null;
+    if (this.auditCache?.sha === who.sha) return this.auditCache.value;
+    let text;
+    try { text = (await this.git.run(["show", `${who.sha}:${path}`], { ok: [0] })).stdout.toString("utf8"); } catch { return READ_FAILED; }
+    const parsed = access.parseAccess(text, { privateFolder: await this.privateFolder() });
+    const value = parsed.errors.some(item => item.path === "") ? null : { enforce: parsed.enforce, rules: parsed.rules, key: createHash("sha1").update(text).digest("hex") };
+    this.auditCache = { sha: who.sha, value };
+    return value;
+  }
+  // The team's member root for the Board's pages (access-guard.js boardPage): Identity's shared `memberRoot` setting as
+  // the maintainers last committed it (plugins/orbit-identity.json, read like every shared settings file), checked as
+  // member-folders.js layoutOf checks it; "" while Git cannot tell (the Board's pages are then judged like any note).
+  async memberRoot() {
+    if (this.memberRootCache !== undefined) return this.memberRootCache;
+    let shared;
+    try { shared = await this.trustedJson(this.teamPath("plugins/orbit-identity.json")); } catch { return ""; }
+    this.memberRootCache = memberRootOf(shared && typeof shared === "object" ? shared : null);
+    return this.memberRootCache;
   }
   maintainerList() { return [...(this.sync?.maintainers || this.trustedMaintainers())].map(login => String(login).toLowerCase()); }
   // access.json as this device may believe it, parsed once per change: { enforce, rules, key } or null. On a member's
@@ -469,6 +509,8 @@ class ConfigSync {
   // the working copy: editing the local file grants nothing, and a member's commit of it counts for nothing either. The
   // parse is kept until a pull changes the file or the maintainers change (afterIntegrate, readSync). A maintainer's
   // device reads its own working copy (what Identity just wrote there) and parses it again when its time or size changes.
+  // A Git failure says nothing about the file: the rules read last in this session stay in force (as protection()
+  // keeps its last rules), and only without any read yet does nothing get held; a missing or invalid file fails open.
   async accessFile() {
     if (!this.headTops) await this.refreshHeadTops();
     const path = this.teamPath("access.json"), trusted = this.deviceTrusted();
@@ -479,13 +521,15 @@ class ConfigSync {
     let text;
     try { text = await this.trustedText(path); }
     catch (error) {
-      // Git could not tell which version is the maintainers': no rules for now (fail open), asked again in a minute.
       this.warnOnce("access.unreadable", { path, error: scrubText(messageOf(error), [[this.adapter?.getBasePath?.(), "<vault>"]]).slice(0, 200) });
-      this.problems.set("access", t("The edit rules ({path}) could not be read; until they can, Orbit Sync holds no change for them.", { path }));
-      this.accessCache = { stamp, value: null, problem: this.problems.get("access"), retryAt: Date.now() + ACCESS_RETRY_MS };
-      this.accessSeen = false;
+      const last = this.lastAccess;
+      const problem = last ? t("The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.", { path })
+        : t("The edit rules ({path}) could not be read; until they can, Orbit Sync holds no change for them.", { path });
+      this.problems.set("access", problem);
+      this.accessCache = { stamp, value: last ? last.value : null, problem, retryAt: Date.now() + ACCESS_RETRY_MS };
+      this.accessSeen = Boolean(last?.value?.enforce);
       this.plugin.render?.();
-      return null;
+      return last ? last.value : null;
     }
     let value = null, problem = "";
     if (text != null) {
@@ -500,6 +544,8 @@ class ConfigSync {
     if (problem) this.problems.set("access", problem); else this.problems.delete("access");
     const changed = cached?.value?.key !== value?.key || (cached?.problem || "") !== problem;
     this.accessCache = { stamp, value, problem };
+    // What a later Git failure in this session keeps (a missing or invalid file is kept as "no rules").
+    this.lastAccess = { value };
     this.accessSeen = Boolean(value?.enforce);
     if (changed) this.plugin.render?.();
     return value;
@@ -664,6 +710,9 @@ class ConfigSync {
     // pulled access.json: the edit rules are parsed once per change of the file.
     if (paths.some(path => ["protection", "sync"].includes(policy.classify(path, this.configDir)?.file))) this.protectionCache = undefined;
     if (paths.some(path => ["access", "sync"].includes(policy.classify(path, this.configDir)?.file))) this.accessCache = undefined;
+    // The member root comes from Identity's shared settings (memberRoot); the audit's rules from the maintainers' last
+    // commit of access.json, keyed by that commit.
+    if (paths.some(path => /(?:^|\/)plugins\/orbit-identity\.json$/i.test(path) || policy.classify(path, this.configDir)?.file === "sync")) this.memberRootCache = undefined;
     // The commit that still had a plugin's previous build, should the new one not load (rollbackBuild).
     for (const path of paths) {
       const kind = policy.classify(path, this.configDir);
