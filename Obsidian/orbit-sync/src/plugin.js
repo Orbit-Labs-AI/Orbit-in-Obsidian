@@ -62,10 +62,15 @@ function node(parent, tag, text, className = "") {
   const element = parent.ownerDocument.createElement(tag); if (className) element.className = className;
   if (text !== undefined) element.textContent = text; parent.appendChild(element); return element;
 }
-function button(parent, label, onClick, className = "") {
-  const element = node(parent, "button", label, `orbit-ui-btn ${className}`.trim()); element.type = "button";
-  element.addEventListener("click", event => { event.stopPropagation(); onClick(event); }); return element;
+// A kit button (ui-kit.js button()): `variant` and `size` as the kit names them, `hook` becomes data-action (for tests
+// and the guide's screenshots). A click does not reach the row or card behind it.
+function button(parent, label, onClick, { variant = "", size, hook } = {}) {
+  const element = kit.button(parent, { label, variant, size, onClick: event => { event.stopPropagation(); onClick(event); } });
+  if (hook) element.dataset.action = hook;
+  return element;
 }
+// Gives a kit button a data-action hook and returns it.
+const hooked = (element, hook) => { element.dataset.action = hook; return element; };
 // What a held change did, in the status panel's list (engine-access.js entry.action).
 const HELD_ACTION = { edit: "Changed", create: "New file", delete: "Deleted file", move: "Moved" };
 
@@ -85,12 +90,13 @@ class DiscardModal extends Modal {
     const error = kit.el(body, "p", "orbit-sync-error"); error.setAttribute("role", "alert");
     const footer = kit.el(body, "div", "orbit-ui-modal-footer");
     kit.el(footer, "span", "orbit-ui-spacer");
-    kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() });
-    const confirm = kit.button(footer, { label: items.length > 1 ? t("Discard all") : t("Discard my change"), variant: "primary danger", onClick: async () => {
-      confirm.disabled = true; error.textContent = "";
+    hooked(kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() }), "keep");
+    const busy = on => { confirm.disabled = on; confirm.classList.toggle("is-loading", on); if (on) confirm.setAttribute("aria-busy", "true"); else confirm.removeAttribute("aria-busy"); };
+    const confirm = hooked(kit.button(footer, { label: items.length > 1 ? t("Discard all") : t("Discard my change"), variant: "primary danger", onClick: async () => {
+      busy(true); error.textContent = "";
       try { await this.plugin.discardHeld(items.length > 1 ? items.map(entry => entry.path) : item.path); this.close(); this.onDone?.(); }
-      catch (failure) { error.textContent = t(failure?.message || "Sync failed"); confirm.disabled = false; }
-    } });
+      catch (failure) { error.textContent = t(failure?.message || "Sync failed"); busy(false); }
+    } }), "confirm-discard");
   }
   onClose() { this.contentEl.replaceChildren(); }
 }
@@ -144,8 +150,8 @@ class SyncPanel extends Modal {
       for (const path of info.heldDeletes.paths || []) node(node(list, "li"), "span", path, "orbit-sync-list-path");
       if (info.heldDeletes.count > (info.heldDeletes.paths || []).length) node(box, "p", t("and {count} more", { count: info.heldDeletes.count - info.heldDeletes.paths.length }), "orbit-ui-meta");
       const actions = node(box, "div", undefined, "orbit-sync-panel-actions");
-      button(actions, t("Restore the files"), act(() => plugin.deletions("restore")), "mod-small");
-      button(actions, t("Confirm deletion"), act(() => plugin.deletions("confirm")), "mod-small mod-warning");
+      button(actions, t("Restore the files"), act(() => plugin.deletions("restore")), { size: "small", hook: "restore-deletions" });
+      button(actions, t("Confirm deletion"), act(() => plugin.deletions("confirm")), { variant: "primary danger", size: "small", hook: "confirm-deletions" });
     }
     if (info.heldAccess?.length || info.accessNotes?.length || info.accessError) this.renderHeld(section(t("Not synced: no permission"), info.heldTotal || info.heldAccess?.length || 0), info, act);
     if (info.crossed?.length) this.renderCrossed(section(t("Commits that crossed the edit rules"), info.crossed.length), info.crossed, act);
@@ -166,7 +172,7 @@ class SyncPanel extends Modal {
     if (plugin.layoutSync?.pendingTeam) {
       const line = node(root, "div", undefined, "orbit-sync-panel-notice");
       node(line, "span", plugin.layoutSync.blocked ? t(plugin.layoutSync.blocked) : t("Team layout updated · applies at the next start"), "orbit-ui-meta");
-      button(line, t("Apply now"), act(() => plugin.layoutSync.applyTeamNow()), "mod-small mod-quiet");
+      button(line, t("Apply now"), act(() => plugin.layoutSync.applyTeamNow()), { variant: "quiet", size: "small", hook: "apply-layout" });
     }
     const config = info.config;
     if (config && (config.problems?.length || config.pending?.length)) {
@@ -181,12 +187,14 @@ class SyncPanel extends Modal {
       node(details, "pre", info.detail.slice(0, 1200), "orbit-sync-error-text");
     }
     this.errorEl.textContent = ""; root.appendChild(this.errorEl);
+    // The kit's footer order: the other actions on the left (a stale lock's removal, pausing or resuming), then the
+    // spacer and the primary action, Sync now.
     const footer = node(root, "div", undefined, "orbit-ui-modal-footer");
+    if (info.staleLock) button(footer, t("Remove stale lock"), act(() => plugin.engine?.removeStaleLock()), { variant: "danger", hook: "remove-lock" });
+    if (info.paused) button(footer, t("Resume"), act(() => plugin.resume()), { hook: "resume" });
+    else button(footer, t("Pause 1 hour"), act(() => plugin.pause(HOUR)), { variant: "quiet", hook: "pause" });
     node(footer, "span", undefined, "orbit-ui-spacer");
-    if (info.staleLock) button(footer, t("Remove stale lock"), act(() => plugin.engine?.removeStaleLock()), "mod-warning");
-    if (info.paused) button(footer, t("Resume"), act(() => plugin.resume()));
-    else button(footer, t("Pause 1 hour"), act(() => plugin.pause(HOUR)), "mod-quiet");
-    const now = button(footer, t("Sync now"), act(() => plugin.syncNow()), "mod-primary");
+    const now = button(footer, t("Sync now"), act(() => plugin.syncNow()), { variant: "primary", hook: "sync-now" });
     now.disabled = ["syncing", "busy", "off", "unsupported"].includes(info.state);
   }
   // The changes the edit rules hold on this device (engine-access.js), one row each: the note, who is in charge, what
@@ -216,16 +224,16 @@ class SyncPanel extends Modal {
       kit.cell(row, "mod-meta", item.mixed ? t("{action} (held whole)", { action: t(HELD_ACTION[item.action] || "Changed") }) : t(HELD_ACTION[item.action] || "Changed"));
       kit.cell(row, "mod-num", kit.relativeTime(item.since));
       const actions = kit.cell(row, "mod-actions");
-      if (item.reason === "rules" && ask && item.owners.length) kit.button(actions, { label: t("Ask to edit"), variant: "quiet", size: "small", onClick: act(() => plugin.askToEdit(item.path)) });
+      if (item.reason === "rules" && ask && item.owners.length) hooked(kit.button(actions, { label: t("Ask to edit"), variant: "quiet", size: "small", onClick: act(() => plugin.askToEdit(item.path)) }), "ask");
       if (item.reason === "merge") continue;
-      if (item.action === "delete") kit.button(actions, { label: t("Restore the file"), variant: "quiet", size: "small", onClick: act(() => plugin.discardHeld(item.path)) });
-      else kit.button(actions, { label: t("Discard my change"), variant: "quiet danger", size: "small", onClick: () => new DiscardModal(plugin, item, () => this.render()).open() });
+      if (item.action === "delete") hooked(kit.button(actions, { label: t("Restore the file"), variant: "quiet", size: "small", onClick: act(() => plugin.discardHeld(item.path)) }), "restore");
+      else hooked(kit.button(actions, { label: t("Discard my change"), variant: "quiet danger", size: "small", onClick: () => new DiscardModal(plugin, item, () => this.render()).open() }), "discard");
     }
     if ((info.heldTotal || 0) > held.length) kit.el(box, "p", "orbit-ui-meta", t("and {count} more", { count: info.heldTotal - held.length }));
     if (held.some(item => item.mixed)) kit.el(box, "p", "orbit-ui-meta", t("A change marked “held whole” also holds a part that could sync on its own (a vote, a review step, a link update): a change goes out whole or not at all."));
     // 全部放弃: every listed change at once (one confirmation; each version is kept first).
     const all = held.filter(item => item.reason !== "merge");
-    if (all.length > 1) kit.button(kit.el(box, "div", "orbit-sync-panel-actions"), { label: t("Discard all {count}", { count: all.length }), variant: "quiet danger", size: "small", onClick: () => new DiscardModal(plugin, all, () => this.render()).open() });
+    if (all.length > 1) hooked(kit.button(kit.el(box, "div", "orbit-sync-panel-actions"), { label: t("Discard all {count}", { count: all.length }), variant: "quiet danger", size: "small", onClick: () => new DiscardModal(plugin, all, () => this.render()).open() }), "discard-all");
     const notes = info.accessNotes || [];
     if (notes.length) {
       const box2 = kit.el(box, "div", "orbit-sync-access-notes");
@@ -234,7 +242,7 @@ class SyncPanel extends Modal {
           : note.kind === "orphan" ? t("{path}: the team deleted or moved this note; your version stays here as a new file, still held.", { path: note.path })
             : t("{path}: a newer file took its place during a pull; your version was saved in {folder}.", { path: note.path, folder: note.kept || ".git/orbit-sync/kept/" }));
       }
-      kit.button(kit.el(box2, "div", "orbit-sync-panel-actions"), { label: t("Got it"), variant: "quiet", size: "small", onClick: act(() => plugin.accessRequest({ action: "dismiss" })) });
+      hooked(kit.button(kit.el(box2, "div", "orbit-sync-panel-actions"), { label: t("Got it"), variant: "quiet", size: "small", onClick: act(() => plugin.accessRequest({ action: "dismiss" })) }), "dismiss");
     }
   }
   // On a maintainer's device: pulled commits that crossed the rules (devices on older builds, or Git by hand). Nothing
@@ -253,7 +261,7 @@ class SyncPanel extends Modal {
     }
     if (crossed.length > 20) kit.el(box, "p", "orbit-ui-meta", t("and {count} more", { count: crossed.length - 20 }));
     const actions = kit.el(box, "div", "orbit-sync-panel-actions");
-    kit.button(actions, { label: t("Got it"), variant: "quiet", size: "small", onClick: act(() => this.plugin.accessRequest({ action: "clear" })) });
+    hooked(kit.button(actions, { label: t("Got it"), variant: "quiet", size: "small", onClick: act(() => this.plugin.accessRequest({ action: "clear" })) }), "clear");
   }
 }
 
@@ -280,8 +288,8 @@ class CleanupModal extends Modal {
     if (result.items.length > 50) node(root, "p", t("and {count} more", { count: result.items.length - 50 }), "orbit-ui-meta");
     const footer = node(root, "div", undefined, "orbit-ui-modal-footer");
     node(footer, "span", undefined, "orbit-ui-spacer");
-    if (dryRun && result.count) button(footer, t("Clean up"), () => { void this.show(false); }, "mod-primary");
-    else button(footer, t("Close"), () => this.close(), "mod-quiet");
+    if (dryRun && result.count) button(footer, t("Clean up"), () => { void this.show(false); }, { variant: "primary", hook: "clean-up" });
+    else button(footer, t("Close"), () => this.close(), { variant: "quiet", hook: "close" });
   }
 }
 
@@ -295,14 +303,14 @@ class SyncSettings extends PluginSettingTab {
     new Setting(container).setName(t("Git sync")).setHeading();
     new Setting(container).setName(t("Sync this vault with Git")).setDesc(t("Commits your changes, pulls and pushes every few seconds, and merges edits made at the same time. Turn off to stop all automatic Git work on this device."))
       .addToggle(control => control.setValue(local.enabled).onChange(value => save({ enabled: value })));
-    new Setting(container).setName(t("Status")).setDesc(plugin.statusText(plugin.statusInfo()))
-      .addButton(control => control.setButtonText(t("Details")).onClick(() => plugin.openPanel()));
+    const status = new Setting(container).setName(t("Status")).setDesc(plugin.statusText(plugin.statusInfo()));
+    button(status.controlEl, t("Details"), () => plugin.openPanel(), { hook: "details" });
     new Setting(container).setName(t("Check for changes every (seconds)")).setDesc(t("Your own edits sync three seconds after you stop typing, whatever this says."))
-      .addSlider(slider => slider.setLimits(5, 120, 5).setValue(local.fetchSeconds).setDynamicTooltip().onChange(value => { clearTimeout(this.fetchTimer); this.fetchTimer = setTimeout(() => save({ fetchSeconds: value }), 400); }));
+      .addSlider(slider => { slider.sliderEl.dataset.field = "fetch-seconds"; slider.setLimits(5, 120, 5).setValue(local.fetchSeconds).setDynamicTooltip().onChange(value => { clearTimeout(this.fetchTimer); this.fetchTimer = setTimeout(() => save({ fetchSeconds: value }), 400); }); });
     new Setting(container).setName(t("Git program")).setDesc(t("Leave empty to use git from the system path. On Windows, Git for Windows is found automatically."))
-      .addText(control => control.setPlaceholder("git").setValue(local.gitBinary).onChange(value => { clearTimeout(this.gitTimer); this.gitTimer = setTimeout(() => save({ gitBinary: value.trim() }), 800); }));
+      .addText(control => { control.inputEl.dataset.field = "git-binary"; control.setPlaceholder("git").setValue(local.gitBinary).onChange(value => { clearTimeout(this.gitTimer); this.gitTimer = setTimeout(() => save({ gitBinary: value.trim() }), 800); }); });
     new Setting(container).setName(t("Synced branch")).setDesc(t("Orbit Sync syncs only this branch on this device and stops while another branch is checked out. Set at the first sync; empty means the branch checked out then."))
-      .addText(control => control.setPlaceholder("collab").setValue(local.branch || "").onChange(value => { clearTimeout(this.branchTimer); this.branchTimer = setTimeout(() => save({ branch: value.trim(), upstream: "" }), 800); }));
+      .addText(control => { control.inputEl.dataset.field = "branch"; control.setPlaceholder("collab").setValue(local.branch || "").onChange(value => { clearTimeout(this.branchTimer); this.branchTimer = setTimeout(() => save({ branch: value.trim(), upstream: "" }), 800); }); });
     new Setting(container).setName(t("Let Obsidian Git sync this device")).setDesc(t("Off: Orbit Sync turns Obsidian Git's automatic commit, pull and push off on this device and keeps its views. On: Obsidian Git's previous timers come back and Orbit Sync stops."))
       .addToggle(control => control.setValue(local.letObsidianGit).onChange(value => save({ letObsidianGit: value })));
     try { plugin.configSync?.renderSettings?.(container); } catch (error) { node(container, "p", t(error?.message || "Team settings are unavailable."), "orbit-sync-error"); }

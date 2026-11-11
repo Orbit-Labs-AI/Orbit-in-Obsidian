@@ -265,22 +265,15 @@ function pickNotes(app, { exclude = [], selected = [], max, note, title, onApply
 
 // ---- Chips -------------------------------------------------------------------------------------------------------
 
-// The kit's filter chip anatomy for a value: its open part (a button when the chip opens something, else plain text) and
-// a × that removes it.
+// A value's chip: the kit's valueChip (ui-kit.js; its value is a button only when the chip opens something, × only when
+// it can be removed), with the pickers' focus keys, which bring the focus back after a redraw, and `title` as a tooltip
+// (the value stays the chip's name).
 function valueChip(parent, { label, icon: glyph, title, onOpen, onRemove, focusKey, removable = true }) {
-  const chip = node(parent, "span", "orbit-ui-filter-chip orbit-picker-chip");
-  const body = node(chip, onOpen ? "button" : "span", "orbit-ui-filter-chip-open");
-  if (onOpen) { body.type = "button"; body.addEventListener("click", onOpen); }
-  if (glyph) icon(body, glyph);
-  node(body, "span", "orbit-ui-filter-chip-value", label);
+  const chip = kit.valueChip(parent, { icon: glyph, value: label, onOpen: onOpen || undefined, onRemove: removable ? onRemove : undefined });
+  chip.classList.add("orbit-picker-chip");
+  const body = chip.querySelector(".orbit-ui-filter-chip-open"), remove = chip.querySelector(".orbit-ui-filter-chip-remove");
   if (title) body.title = title;
-  if (focusKey) body.dataset.focusKey = `${focusKey}-open`;
-  if (!removable) return chip;
-  const remove = node(chip, "button", "orbit-ui-filter-chip-remove"); remove.type = "button";
-  icon(remove, "x");
-  remove.setAttribute("aria-label", t("Remove {name}", { name: label }));
-  if (focusKey) remove.dataset.focusKey = `${focusKey}-remove`;
-  remove.addEventListener("click", event => { event.stopPropagation(); onRemove(); });
+  if (focusKey) { body.dataset.focusKey = `${focusKey}-open`; if (remove) remove.dataset.focusKey = `${focusKey}-remove`; }
   return chip;
 }
 function chipList(parent, { items = [], onRemove, empty = "", disabled = false, className = "" } = {}) {
@@ -559,12 +552,9 @@ const CSS = `
 .orbit-picker-count { color: var(--text-muted); font-size: 12px; }
 .orbit-picker-error:empty { display: none; }
 .orbit-picker-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 28px; }
-/* Value chips are the kit's filter chips (Identity's stylesheet). The kit draws a chip's open part as a button; a chip
-   that opens nothing shows its value as text with the same spacing, and one without × keeps the same end padding. */
+/* Value chips are the kit's value chips (kit.valueChip). In a field a long value may use the field's width; the kit
+   caps filter chips at 280 px for toolbars. */
 .orbit-ui-filter-chip.orbit-picker-chip { max-width: 100%; }
-.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 100%; padding: 0 2px 0 8px; }
-.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open svg { width: 13px; height: 13px; }
-.orbit-ui-filter-chip > .orbit-ui-filter-chip-open:last-child { padding-inline-end: 8px; }
 .orbit-picker-empty-inline { margin: 0; color: var(--text-faint); font-size: 13px; }
 .orbit-picker-add { align-self: flex-start; }
 .orbit-picker-tokens, .orbit-picker-combo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: 100%; min-height: 32px; padding: 2px 6px; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-s, 6px); background: var(--background-primary); cursor: text; }

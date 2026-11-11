@@ -43,6 +43,7 @@ const EXCEPTIONS = {
   'orbit-comments-margin-chip': 'the folded margin\'s count marker (icon over the count) at the top of its marker strip',
   'orbit-comments-margin-changes': 'the marker strip\'s round changes button, as tall as the chip',
   'orbit-identity-member': 'a member row in Identity and members (avatar, name, login and chips)',
+  'orbit-sweep-config-sync': 'a button of Orbit Sync\'s team settings, drawn by config-sync.js, which the sweep leaves as committed (it decides what is written)',
 };
 
 const ask = (host, plugin, body) => host.eval(async (plugin, body) => {
@@ -455,7 +456,7 @@ export default {
       await closeAll(host);
 
       // ----- 9. Settings tabs of Orbit Projects and Diagrams, drawn into the vault window (Settings is a window of its own).
-      for (const id of ['orbit-projects', 'orbit-diagrams', 'orbit-identity', 'orbit-comments']) {
+      for (const id of ['orbit-projects', 'orbit-diagrams', 'orbit-identity', 'orbit-comments', 'orbit-sync']) {
         const shown = await host.eval(id => {
           const setting = window.app.setting, tab = [...(setting?.pluginTabs || []), ...(setting?.settingTabs || [])].find(item => item.id === id);
           if (!tab) return false;
@@ -463,6 +464,9 @@ export default {
           box.id = 'orbit-sweep-settings'; box.className = 'vertical-tab-content-container';
           box.style.cssText = 'position:fixed;inset:32px 96px;z-index:60;overflow:auto;padding:24px 32px;background:var(--background-primary);border:1px solid var(--background-modifier-border);border-radius:12px;box-shadow:var(--shadow-l)';
           document.body.appendChild(box); box.appendChild(tab.containerEl); tab.display();
+          // In Orbit Sync's tab every button that is not the kit's is a team-settings button of config-sync.js (the tab's
+          // own Details is a kit button); the audit lists them as such.
+          if (id === 'orbit-sync') for (const node of box.querySelectorAll('button:not(.orbit-ui-btn)')) node.classList.add('orbit-sweep-config-sync');
           return true;
         }, id);
         if (!shown) { ctx.note(`no settings tab ${id}`); continue; }
@@ -638,6 +642,42 @@ export default {
       // ----- 15. Orbit Split View: each pane's 新建 carries data-action="new".
       hooks.splitNew = await host.eval(() => document.querySelectorAll('.split-explorer-action[data-action="new"]').length);
 
+      // ----- 16. Orbit Sync's status panel (its command). A maintainer has no held changes, so for this one drawing the
+      // panel's status gains two stand-in held changes and two held deletions (nothing is written; the real status comes
+      // back before anything else draws). Discard my change opens its confirmation, which Cancel leaves (nothing goes).
+      await closeAll(host);
+      const syncOpened = await host.eval(() => {
+        const plugin = window.app.plugins.plugins['orbit-sync'];
+        if (!plugin?.statusInfo) return false;
+        const real = plugin.statusInfo;
+        plugin.statusInfo = function () {
+          const info = real.call(this), since = Date.now() - 3600000;
+          return { ...info, heldTotal: 2, heldAccess: [{ path: '产品与研发/界面扫查/需求说明.md', action: 'edit', reason: 'rules', owners: ['bob'], since },
+            { path: '产品与研发/界面扫查/发布说明.md', action: 'delete', reason: 'rules', owners: ['bob'], since }], heldDeletes: { count: 2, paths: ['产品与研发/旧页面.md', '产品与研发/旧草稿.md'] } };
+        };
+        try { window.app.commands.executeCommandById('orbit-sync:open-status'); } finally { plugin.statusInfo = real; }
+        // The panel redraws on every sync event unless the focus is inside it: the focus keeps this drawing.
+        document.querySelector('.modal-container .orbit-sync-panel button')?.focus();
+        return true;
+      });
+      if (syncOpened && await waitFor(host, '.modal-container .orbit-sync-panel')) {
+        await sleep(400);
+        hooks.sync = await host.eval(() => { const panel = document.querySelector('.modal-container .orbit-sync-panel'), actions = [...panel.querySelectorAll('button[data-action]')].map(node => node.dataset.action);
+          return { actions, primary: panel.querySelector('.orbit-ui-modal-footer > button.mod-primary')?.dataset.action || '' }; });
+        await shots(ctx, host, 'sync-panel'); await sweep('sync panel', '.modal-container .orbit-sync-panel');
+        footers['sync-panel'] = await host.eval(footerOrder);
+        await click(host, '.modal-container .orbit-sync-panel button[data-action="discard"]');
+        if (await waitFor(host, '.modal-container .orbit-sync-discard')) {
+          await sleep(300);
+          hooks.discard = await host.eval(() => [...document.querySelectorAll('.modal-container .orbit-sync-discard button[data-action]')].map(node => node.dataset.action));
+          await shots(ctx, host, 'sync-discard'); await sweep('sync discard', '.modal-container .orbit-sync-discard');
+          footers['sync-discard'] = [await host.eval(() => [...document.querySelectorAll('.modal-container .orbit-sync-discard .orbit-ui-modal-footer > *')]
+            .map(node => node.classList.contains('orbit-ui-spacer') ? 'spacer' : node.classList.contains('mod-primary') ? 'primary' : node.classList.contains('mod-quiet') ? 'quiet' : 'secondary').join(' '))];
+          await click(host, '.modal-container .orbit-sync-discard button[data-action="keep"]'); await sleep(300);
+        } else ctx.note('Discard my change opened no confirmation');
+      } else ctx.note('the sync panel did not open');
+      await closeAll(host);
+
       // ----- Checks.
       ctx.check('every button in the swept dialogs and views carries a kit class or is a listed exception', totals.buttons > 0 && totals.offenders.length === 0,
         { buttons: totals.buttons, kit: totals.kit, excepted: totals.excepted, offenders: totals.offenders.slice(0, 12) });
@@ -676,7 +716,7 @@ export default {
         Boolean(reading) && Object.keys(reading.none.tops).some(key => reading.none.tops[key] !== null && reading.old.tops[key] - reading.none.tops[key] >= 20) && /\borbit-ui-icon-btn\b/.test(reading.kit) && reading.now.button?.bottom === 0,
         reading && { float: reading.old.tops, without: reading.none.tops, button: { now: reading.now.button, float: reading.old.button } });
       const footerRule = /^((text|quiet|secondary) )*spacer( (quiet|secondary))*( primary)?$/;
-      ctx.check('Identity\'s dialog footers: quiet and secondary actions on the left, then a spacer, Cancel or Close and the primary action on the right',
+      ctx.check('Identity\'s and Orbit Sync\'s dialog footers: quiet and secondary actions on the left, then a spacer, Cancel or Close and the primary action on the right',
         Object.keys(footers).length >= 8 && Object.values(footers).every(list => list.length && list.every(order => footerRule.test(order))), footers);
       ctx.check('New note and the document dialog name their fields with data-field', ['title', 'folder', 'authors'].every(name => hooks.newNote?.includes(name)) && ['priority', 'permission', 'editors'].every(name => hooks.policy?.includes(name)), { newNote: hooks.newNote, policy: hooks.policy });
       ctx.check('the owners dialog has data-tab on its two tabs, which switch, and data-field on its lines',
@@ -685,6 +725,10 @@ export default {
       ctx.check('the getting started guide has data-step on its steps and data-action on its buttons, and its closing button reads 关闭指南',
         (hooks.guide?.steps || []).includes('identity') && (hooks.guide.actions || []).includes('close') && hooks.guide.actions.includes('identity') && hooks.guide.close === '关闭指南', hooks.guide);
       ctx.check('Orbit Split View\'s 新建 buttons carry data-action="new"', hooks.splitNew >= 1, hooks.splitNew);
+      ctx.check('Orbit Sync\'s panel: 暂停 and 立即同步 carry data-action (pause, sync-now), Sync now is the primary action, and the held changes and deletions carry theirs',
+        hooks.sync?.primary === 'sync-now' && ['pause', 'sync-now', 'ask', 'restore', 'discard', 'discard-all', 'restore-deletions', 'confirm-deletions'].every(name => hooks.sync.actions.includes(name)), hooks.sync);
+      ctx.check('the discard confirmation keeps the change on Cancel (data-action="keep") and has its red confirmation on the right',
+        JSON.stringify(hooks.discard) === JSON.stringify(['keep', 'confirm-discard']) && footers['sync-discard']?.[0] === 'spacer quiet primary', { actions: hooks.discard, footer: footers['sync-discard'] });
       const errors = host.consoleErrors.filter(text => /ui-kit|orbit-ui|orbit-decisions|orbit-projects|orbit-comments|orbit-identity|orbit-access|discussion|diagrams|reminder|bases|comment-panel|popover|guide/i.test(text));
       ctx.check('no console error from the swept surfaces', errors.length === 0, errors.slice(0, 3));
       ctx.note(`exceptions: ${Object.entries(totals.excepted).map(([name, count]) => `${name} ×${count} (${EXCEPTIONS[name]})`).join('; ')}`);

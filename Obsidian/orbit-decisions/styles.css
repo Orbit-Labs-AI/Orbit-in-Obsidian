@@ -391,10 +391,6 @@ body .orbit-decisions-quick-footer > button.orbit-ui-date-field.mod-quiet { flex
 .orbit-decisions-superseded > .orbit-decisions-glyph { display: inline-flex; color: rgb(var(--orbit-ui-tone)); }
 .orbit-decisions-superseded > .orbit-decisions-glyph svg { width: 16px; height: 16px; }
 .orbit-decisions-superseded-text { min-width: 0; overflow-wrap: anywhere; }
-/* The newer decision's title is a kit link that flows with its sentence and wraps with it (the kit's link is a one-line
-   control). */
-body .orbit-decisions-superseded-text > button.orbit-ui-btn.mod-link { display: inline; font: inherit; font-weight: 500; white-space: normal; text-align: start; }
-body .orbit-decisions-superseded-text > button.orbit-ui-btn.mod-link > .orbit-ui-btn-label { overflow: visible; line-height: inherit; }
 .orbit-decisions-superseded-note { color: var(--text-muted); }
 
 /* Links: one row each, its kind or relation as a tinted pill, the title (opens it), where it is or its state, and ×. */

@@ -12,6 +12,7 @@ const { hasConflicts, revision, teamOf, EDITING_OFF, LINK_LABELS, REVERSE_LABELS
 const { queued, provider, followPage, followedLinks, boardProvider, freshIdentity } = require("../providers");
 const { checkTask } = require("../tasks");
 const { decisionChip } = require("../card");
+const kit = require("../../../orbit-collab-core/ui-kit");
 
 class DecisionLinks {
   // A decision that newer ones supersede says so first, with a link to the newer one.
@@ -25,9 +26,8 @@ class DecisionLinks {
     if (!first) return;
     if (typeof setIcon === "function") setIcon(element(this.supersededEl, "span", undefined, "orbit-decisions-glyph"), "replace");
     const text = element(this.supersededEl, "div", undefined, "orbit-decisions-superseded-text");
-    // The newer decision's title is a kit link inside the sentence.
-    const link = kitButton(text, "", () => this.plugin.guard(() => this.openOtherDecision(first.id), this.ownerStatus), { mods: ["link"] });
-    setLabel(link, plainLabel(first.values?.title || t("Untitled decision"), 80));
+    // The newer decision's title is the kit's link inside a sentence (kit.inlineLink), which wraps with the sentence.
+    const link = kit.inlineLink(text, { label: plainLabel(first.values?.title || t("Untitled decision"), 80), onClick: () => this.plugin.guard(() => this.openOtherDecision(first.id), this.ownerStatus) });
     link.classList.add("orbit-decisions-inline-link");
     sentence(text, by.length > 1 ? "Superseded by {title} and {count} more" : "Superseded by {title}", "title", link, { count: by.length - 1 });
   }

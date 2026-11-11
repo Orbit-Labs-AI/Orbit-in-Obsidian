@@ -563,6 +563,8 @@ function person(app, parent, login, options = {}) {
 }
 const membersOf = app => { try { return identityApi(app)?.getMembers?.() || []; } catch { return []; } };
 const nameOf = (members, login) => (login ? members.find(member => member?.id === login)?.label || login : t("Unknown"));
+// The avatar filter skips empty logins, so a change without a known editor takes part under this stand-in.
+const UNKNOWN_EDITOR = "\u0000unknown";
 function exactTime(at) {
   const time = timeOf(at);
   if (!time) return "";
@@ -651,8 +653,15 @@ function viewClass() {
       ensureStyle(doc);
       this.bar = kit.toolbar(kit.el(root, "div", "orbit-changes-head"));
       this.heading = kit.el(this.bar.start, "div", "orbit-ui-toolbar-title orbit-changes-title");
-      this.people = kit.el(this.bar.end, "div", "orbit-changes-people");
-      this.people.setAttribute("role", "group"); this.people.setAttribute("aria-label", t("Members"));
+      // The editors' filter is the kit's avatar filter (avatarFilter); renderPeople() gives it the editors. A change
+      // without a known editor (login "") has an avatar of its own under a stand-in login.
+      const editorOf = key => (key === UNKNOWN_EDITOR ? "" : key), keyOf = editor => (editor ? editor : UNKNOWN_EDITOR);
+      this.peopleIds = keyOf;
+      this.peopleFilter = kit.avatarFilter(this.bar.end, { title: t("Members"), max: 6,
+        renderPerson: (parent, key, options) => person(this.app, parent, editorOf(key), { members: membersOf(this.app), ...options }),
+        name: key => nameOf(membersOf(this.app), editorOf(key)), label: key => t("Only changes by {name}", { name: nameOf(membersOf(this.app), editorOf(key)) }),
+        onChange: chosen => { this.filter = new Set(chosen.map(editorOf)); this.applyFilter(); this.bar.fit(); } });
+      this.people = this.peopleFilter.el; this.people.classList.add("orbit-changes-people");
       this.rangeControl = kit.segmented(this.bar.end, { label: t("Range"), value: this.range, onChange: id => this.setRange(id),
         options: [{ id: "since", label: t("Since last look") }, { id: "week", label: t("Last 7 days") }, { id: "all", label: t("All") }] });
       this.contentControl = kit.segmented(this.bar.end, { label: t("Content"), value: this.display.props ? "props" : "text", onChange: id => this.setDisplay({ props: id === "props" }),
@@ -806,26 +815,11 @@ function viewClass() {
     // The editors as avatars: a click shows only that member's changes (several may be chosen), the others' nodes dim
     // and their hunks leave the diff. Six avatars at most; the rest are choices in a popover.
     renderPeople() {
-      const kit = ui(), members = membersOf(this.app), editors = [...new Set((this.all || []).map(change => change.editor || ""))];
+      const editors = [...new Set((this.all || []).map(change => change.editor || ""))];
       for (const login of [...this.filter]) if (!editors.includes(login)) this.filter.delete(login);
-      this.people.replaceChildren();
-      this.people.classList.toggle("is-filtered", this.filter.size > 0);
-      const toggle = login => { if (!this.filter.delete(login)) this.filter.add(login); this.renderPeople(); this.applyFilter(); };
-      const shown = editors.length > 6 ? editors.slice(0, 5) : editors, rest = editors.slice(shown.length);
-      for (const login of shown) {
-        const node = person(this.app, this.people, login, { members, onClick: () => toggle(login) });
-        node.removeAttribute("title"); node.dataset.login = login;
-        node.setAttribute("aria-label", t("Only changes by {name}", { name: nameOf(members, login) }));
-        node.setAttribute("aria-pressed", String(this.filter.has(login)));
-      }
-      if (rest.length) {
-        const more = kit.button(this.people, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: t("Members"), pressed: rest.some(login => this.filter.has(login)) });
-        more.addEventListener("click", () => kit.popover(more, panel => {
-          const section = kit.popSection(panel, t("Members"));
-          for (const login of rest) kit.popRow(section, { label: nameOf(members, login), checked: this.filter.has(login), onClick: () => toggle(login) });
-        }, { placement: "bottom-end" }));
-      }
-      if (this.filter.size) kit.button(this.people, { label: t("Clear"), size: "small", variant: "quiet", onClick: () => { this.filter.clear(); this.renderPeople(); this.applyFilter(); } });
+      // The kit draws the avatars (six at most, the rest behind +n), Clear and the dimming; the view keeps the choice.
+      this.peopleFilter.update(editors.map(this.peopleIds));
+      this.peopleFilter.set([...this.filter].map(this.peopleIds));
       this.people.hidden = editors.length < 2;
       this.bar.fit();
     }
@@ -1169,13 +1163,8 @@ const STYLE = `.orbit-changes-view.view-content { --orbit-changes-rail: 264px; d
 /* The title keeps its width (up to 40% of the view, then an ellipsis), so a narrow row folds controls into More before it
    cuts the note's name. */
 .orbit-ui-toolbar-title.orbit-changes-title { flex: none; max-width: 40cqi; }
-.orbit-changes-people { display: inline-flex; flex: none; align-items: center; gap: 3px; margin-inline-end: 6px; }
-.orbit-changes-people[hidden] { display: none; }
-body .orbit-changes-people > .orbit-person { width: 24px; height: 24px; min-width: 24px; font-size: 9px; transition: opacity var(--orbit-ui-fast, 120ms) ease, box-shadow var(--orbit-ui-fast, 120ms) ease; }
-body .orbit-changes-people > .orbit-person.orbit-person-cjk { font-size: 10.5px; }
-.orbit-changes-people.is-filtered > .orbit-person:not([aria-pressed="true"]) { opacity: .4; }
-body .orbit-changes-people > .orbit-person[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--background-primary), 0 0 0 3.5px var(--interactive-accent); }
-body .orbit-changes-people > .orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color, var(--interactive-accent)); outline-offset: 2px; }
+/* The editors' filter is the kit's avatar filter; in the toolbar it keeps a little room before the range. */
+.orbit-changes-people { margin-inline-end: 6px; }
 .orbit-changes-body { flex: 1 1 auto; display: grid; grid-template-columns: var(--orbit-changes-rail) minmax(0, 1fr); min-height: 0; }
 .orbit-changes-rail { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 24px; border-inline-end: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }
 .orbit-changes-rail > .orbit-ui-empty { padding-top: 32px; }
@@ -1262,7 +1251,7 @@ body button.orbit-changes-fold > svg { flex: none; width: 14px; height: 14px; }
   .orbit-changes-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(132px, 38%) minmax(0, 1fr); }
   .orbit-changes-rail { border-inline-end: 0; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }
 }
-@media (prefers-reduced-motion: reduce) { body .orbit-changes-people > .orbit-person, .orbit-changes-node, .orbit-changes-diff, body button.orbit-changes-fold { transition: none; } }`;
+@media (prefers-reduced-motion: reduce) { .orbit-changes-node, .orbit-changes-diff, body button.orbit-changes-fold { transition: none; } }`;
 
 module.exports = {
   revealChange, openChanges, registerChangesView, listChanges, movedPaths, readChange, changeSizes, lastSeen, markSeen, headMarks, lineMap, sizes, validChange,
