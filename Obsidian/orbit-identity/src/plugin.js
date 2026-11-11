@@ -326,7 +326,7 @@ class OrbitIdentityPlugin extends Plugin {
     // Review of agent pages: list, get, transition(path, to, {expected}) and timeline(path); see review.js.
     const reviews = Object.freeze({ version: 1, list: () => this.reviewService.list(), get: path => this.reviewService.get(path),
       transition: (path, to, options) => this.reviewService.transition(path, to, options), timeline: path => this.reviewService.timeline(path),
-      ensureDecision: path => this.reviewService.ensureDecision(path) });
+      ensureDecision: path => this.reviewService.ensureDecision(path), request: path => this.reviewService.request(path) });
     Object.defineProperty(api, "reviews", { enumerable: true, get: () => this.disposed ? null : reviews });
     // Folder owners and edit permissions (0.1.0): can(action, path, { actor, to }) → { ok, reason, owners, enforced } for
     // edit, create, rename, move, delete and manage; "orbit-access:changed" fires when the rules, the admins or the actor
@@ -1511,7 +1511,7 @@ class OrbitIdentityPlugin extends Plugin {
       case "review.list": return this.reviewService.list();
       case "review.timeline": return this.reviewService.timeline(args.path);
       case "review.revised": return this.reviewService.transition(args.path, "revised", { expected: "changes-requested" });
-      case "review.request": return this.reviewService.ensureDecision(args.path);
+      case "review.request": return this.reviewService.request(args.path);
       // Deletions only hide records; an agent lists them and restores its operator's own deletion (an admin's: anyone's)
       // on request. Packed
       // deletions are thawed first so their labels show; an unreadable pack leaves them unlabelled.

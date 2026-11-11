@@ -57,20 +57,29 @@ class ReviewService {
 
   // Moves a review one step. Verdicts first update the review decision (created on the first verdict) and the
   // reviewer's ballot; then the front matter and the banner change. expected guards against a stale screen.
-  transition(path, to, { expected } = {}) {
+  transition(path, to, { expected, request = false } = {}) {
     const previous = this.queues.get(path) || Promise.resolve();
-    const run = previous.catch(() => {}).then(() => this.step(path, to, expected));
+    const run = previous.catch(() => {}).then(() => this.step(path, to, expected, request));
     this.queues.set(path, run);
     return run;
   }
-  async step(path, to, expected) {
+  // A request for review (bridge `review.request`). The page's review decision exists afterwards. An approved page goes
+  // back to 待审阅 in a new round, because whoever asks again has changed it since: the reviewers get a new to-do, and
+  // the page shows in Board's 审阅 tab and in 待审阅 again. Open to the reviewers and to everyone who may edit the page.
+  async request(path) {
+    const info = await this.ensureDecision(path);
+    return info.state === "approved" ? this.transition(path, "pending", { expected: "approved", request: true }) : info;
+  }
+  async step(path, to, expected, request = false) {
     const actor = this.plugin.getActor();
     if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     const file = this.file(path), info = this.describe(file);
     if (!info) throw new Error(t("This page is not under review."));
     if (expected && info.state !== expected) throw new Error(t("This review changed. Review the page again before choosing."));
     if (!MOVES[info.state].includes(to)) throw new Error(t("This review step is not available now."));
-    if (!info.next.includes(to)) throw new Error(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."));
+    // Reopening is a reviewer's step, except as a new request for review: that needs only the right to edit the page.
+    const asked = request && to === "pending" && info.state === "approved" && info.canRevise;
+    if (!info.next.includes(to) && !asked) throw new Error(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."));
     const decisionId = VERDICTS.includes(to) ? await this.verdict(info, to, actor) : info.decisionId;
     // The front matter and the banner change in one write, from the text that write replaces: Orbit Sync never commits
     // one without the other, and a round that changed meanwhile is counted from what the page says now.

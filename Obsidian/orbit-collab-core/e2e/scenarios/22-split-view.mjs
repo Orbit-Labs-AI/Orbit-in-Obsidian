@@ -3,11 +3,12 @@
 // folder command), the Agent pane starts folded without changing a stored pane size, the history is written in the
 // collaboration store, a folder row's tooltip names its owners also when they come from a folder above, and the 待审阅
 // switch counts and lists exactly the pages that wait for the member's review, as
-// Orbit Board's Reviews tab decides, following review steps, moves and sync within a second or two. Background hosts
-// show no menus or modal dialogs, so the scenario calls the functions that the row's buttons and the menus call
-// (createItem, createAbstractFile, saveSnapshot) and clicks rows and buttons with synthetic events on the real lists.
+// Orbit Board's Reviews tab decides, following review steps, moves and sync within a second or two. A new request for
+// review puts an approved page back to 待审阅 in a new round when a member who may edit it asks, and refuses one who may
+// not. The scenario calls the functions that the row's buttons and the menus call (createItem, createAbstractFile,
+// saveSnapshot) and clicks rows and buttons with synthetic events on the real lists.
 // Internal methods are feature-detected: a renamed one makes the scenario BLOCKED, not a false pass.
-import { commitOld, exists, readDisk, sleep, syncNow, waitSynced } from '../lib.mjs';
+import { commitOld, exists, notifyList, notifyRefresh, readDisk, sleep, syncNow, waitSynced } from '../lib.mjs';
 
 const UPPER = 'file-explorer', MIDDLE = 'split-explorer-middle', AGENT = 'split-explorer-agent';
 const PROJECT = '产品与研发/示例项目', CHOSEN = `${PROJECT}/设计`, OPENED = '公司/会议记录/2026-11-01-周会.md';
@@ -495,5 +496,60 @@ export default {
     const back = await settles(bob, s => s.middle.count === last.middle.count && s.upper.count === last.upper.count, Date.now(), 60000);
     const shownAgain = await reviewList(bob, MIDDLE);
     ctx.check('with Identity back the switch shows the same counts again', back.ms !== null && shownAgain.hidden === false, { ms: back.ms, upper: back.state?.upper.count, middle: back.state?.middle.count });
+
+    // 8. A new request for review (`review.request`, api.reviews.request) puts an approved agent page back to 待审阅 in a
+    //    new round; the reviewers and everyone who may edit the page may ask. maint reviews and approves two pages; bob,
+    //    who reviews neither, asks again for the one he may edit (the team's) and for the one he may not (maint's, open to
+    //    its participants). Every result is read back from the files, on both devices.
+    const AGAIN = { open: '知识与指南/审阅测试/再次审阅.md', closed: '知识与指南/审阅测试/不可编辑的页面.md' };
+    const reviewsApi = (host, call, path) => host.eval(async (call, path) => {
+      const api = window.app.plugins.plugins['orbit-identity']?.api;
+      try { return { ok: true, value: call === 'bridge' ? await api.request({ operation: 'review.request', path }) : await api.reviews[call](path) }; }
+      catch (error) { return { ok: false, error: String(error?.message || error) }; }
+    }, call, path);
+    ctx.require(await bob.eval(() => typeof window.app.plugins.plugins['orbit-identity']?.api?.reviews?.request === 'function'), 'Orbit Identity has no api.reviews.request');
+    const todoFor = async (host, path) => { await notifyRefresh(host); return ((await notifyList(host))?.todo || []).find(row => row.targetId === path && String(row.category || '').startsWith('page')) || null; };
+    await maint.eval(async files => { for (const [path, text] of Object.entries(files)) { if (!window.app.vault.getAbstractFileByPath('知识与指南/审阅测试')) await window.app.vault.createFolder('知识与指南/审阅测试').catch(() => {}); await window.app.vault.create(path, text); } return true; },
+      { [AGAIN.open]: reviewPage({ reviewers: ['maint'] }), [AGAIN.closed]: reviewPage({ reviewers: ['maint'], more: ['orbit_owner: maint', 'orbit_permission: participants', 'orbit_editors: [maint]'] }) });
+    const firstTodo = await until(() => todoFor(maint, AGAIN.open), 20, 1000);
+    for (const path of Object.values(AGAIN)) {
+      const approved = await until(async () => { const step = await reviewStep(maint, path, 'approved', 'pending'); return step.ok ? step : null; }, 10, 1000);
+      if (!approved) ctx.check(`maint approves ${path}`, false, await reviewStep(maint, path, 'approved', 'pending'));
+    }
+    await syncNow(maint); await syncNow(bob);
+    // bob1 has both pages approved, and the journal record of each page's review decision.
+    const approvedOnBob = await until(() => bob.eval(paths => {
+      const api = window.app.plugins.plugins['orbit-identity']?.api, rows = paths.map(path => { try { return api.reviews.get(path); } catch { return null; } });
+      return rows.every(row => row?.state === 'approved' && row.decisionId && api.get('decision', row.decisionId)) ? rows.map(row => ({ path: row.path, round: row.round, decision: row.decisionId })) : null;
+    }, Object.values(AGAIN)), 20, 1000);
+    ctx.require(approvedOnBob, `bob1 did not receive both approved pages with their review decisions (${JSON.stringify(await bob.eval(paths => paths.map(path => { try { return window.app.plugins.plugins['orbit-identity'].api.reviews.get(path); } catch (error) { return String(error.message); } }), Object.values(AGAIN)))})`);
+    const roundBefore = approvedOnBob[0].round, bobDevice = ctx.device('bob1'), maintDevice = ctx.device('maint');
+    const asked = await reviewsApi(bob, 'request', AGAIN.open);
+    const reopened = await readDisk(bobDevice, AGAIN.open) || '';
+    const banner = reopened.split('\n').find(line => line.startsWith('> [!danger] Agent 撰写')) || '';
+    ctx.check('bob, who may edit the page but is not its reviewer, asks again: it reads pending, one round later, 待 maint 审阅',
+      asked.ok && /^orbit_review: pending$/m.test(reopened) && new RegExp(`^orbit_review_round: ${roundBefore + 1}$`, 'm').test(reopened) && /^status: review$/m.test(reopened) && banner === '> [!danger] Agent 撰写 · 待 maint 审阅',
+      { asked: asked.ok ? asked.value?.state : asked.error, roundBefore, banner, frontMatter: reopened.split('\n---')[0] });
+    await syncNow(bob); await syncNow(maint);
+    const onMaint = await until(async () => { const text = await readDisk(maintDevice, AGAIN.open); return text === reopened ? text : null; }, 10, 1000);
+    ctx.check('the front matter and the banner arrive on maint through Orbit Sync', Boolean(onMaint), { same: Boolean(onMaint) });
+    // The reviewer's 待审阅 count, the review row's `waiting` and Notify's review to-do: a new round is a new to-do.
+    const recounted = await settles(maint, s => sees(s, 'upper', AGAIN.open), Date.now(), 20000);
+    const row = await maint.eval(path => { const found = window.app.plugins.plugins['orbit-identity'].api.reviews.list().find(item => item.path === path); return found ? { state: found.state, round: found.round, waiting: found.waiting } : null; }, AGAIN.open);
+    ctx.check('maint\'s 待审阅 counts the page again and its review row waits for maint', recounted.ms !== null && row?.waiting === true && row.state === 'pending', { ms: recounted.ms, upper: recounted.state?.upper.count, row });
+    const nextTodo = await until(async () => { const todo = await todoFor(maint, AGAIN.open); return todo && todo.id !== firstTodo?.id ? todo : null; }, 20, 1000);
+    ctx.check('Notify on maint shows the page\'s review to-do again, as a new to-do of the new round', Boolean(firstTodo) && Boolean(nextTodo) && !nextTodo.archived,
+      { first: firstTodo && { id: firstTodo.id.slice(0, 12), category: firstTodo.category }, next: nextTodo && { id: nextTodo.id.slice(0, 12), category: nextTodo.category, archived: nextTodo.archived } });
+    // On a page that is already pending, a request (through the API and through the bridge) changes no byte.
+    const pending = await readDisk(bobDevice, AGAIN.open);
+    const again = [await reviewsApi(bob, 'request', AGAIN.open), await reviewsApi(bob, 'bridge', AGAIN.open)];
+    await sleep(1500);
+    ctx.check('asking again while the page is pending changes nothing in the file', again.every(result => result.ok) && (await readDisk(bobDevice, AGAIN.open)) === pending, again.map(result => result.ok ? result.value?.state : result.error));
+    // bob may not edit maint's page: refused with the reviewers' message, and the file stays as it is.
+    const closedBefore = await readDisk(bobDevice, AGAIN.closed);
+    const refused = await reviewsApi(bob, 'request', AGAIN.closed);
+    await sleep(1000);
+    ctx.check('a member who may not edit the page is refused with the reviewers-only message, and the file is unchanged',
+      !refused.ok && /审阅人|reviewers/.test(refused.error) && (await readDisk(bobDevice, AGAIN.closed)) === closedBefore, refused.ok ? refused.value : refused.error);
   },
 };
