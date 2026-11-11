@@ -154,6 +154,8 @@ function settingsFrom(data) {
 class OrbitIdentityPlugin extends Plugin {
   async onload() {
     this.disposed = false;
+    // The changes view (a tab) is shared by the plugins that bundle changes.js: whichever loads first registers it.
+    require("../../orbit-collab-core/changes").registerChangesView(this);
     // Structured diagnostics (diagnostics.js): one sink per app for every suite plugin; Identity gives it the writer.
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-identity", build: this.suiteBuild() }); useGitLogger(this.logger);
     const loadSpan = this.logger.span("plugin.load");

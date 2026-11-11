@@ -12,7 +12,7 @@ const { SelectionToolbar } = require("../../orbit-collab-core/comment-selection"
 const { createCommentsExtension } = require("./editor-extension");
 const { trackReadingSelection, sectionTop } = require("./reading-selection");
 const { readingRail } = require("./margin");
-const { listChanges, movedPaths, openChanges, lastSeen, markSeen } = require("../../orbit-collab-core/changes");
+const { listChanges, movedPaths, openChanges, lastSeen, markSeen, registerChangesView } = require("../../orbit-collab-core/changes");
 const { watchHead, useGitLogger } = require("../../orbit-collab-core/git-history");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { CommentPopover } = require("./popover");
@@ -65,6 +65,8 @@ class OrbitCommentsPlugin extends Plugin {
     try { if (typeof this.loadData === "function") { const data = await this.loadData(); this.settings = { ...settingsFrom(data), ...deviceSettings(this.app, data) }; } } catch { /* Unreadable local data keeps the defaults. */ }
     if (!this.active) return;
     this.registerEditorExtension(createCommentsExtension(this));
+    // The changes view (a tab) is shared by the plugins that bundle changes.js: whichever loads first registers it.
+    registerChangesView(this);
     this.settingsTab = addSettingsTab(this);
     // Orbit Sync's role or policy changed: an open settings tab shows whether the team manages these settings.
     if (typeof this.registerEvent === "function" && typeof this.app.workspace?.on === "function") this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => {

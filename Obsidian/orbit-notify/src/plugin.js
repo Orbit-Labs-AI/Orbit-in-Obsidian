@@ -179,6 +179,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.registerView(VIEW, leaf => new ReminderView(leaf, this));
     // The team's activity board (bulletin.js): a main-area tab; its leaves stay through a plugin reload like the inbox's.
     this.registerView(BULLETIN, leaf => new BulletinView(leaf, this));
+    // The changes view (a tab) is shared by the plugins that bundle changes.js: whichever loads first registers it.
+    require("../../orbit-collab-core/changes").registerChangesView(this);
     this.addCommand({ id: "open-bulletin", name: t("Open team activity"), callback: () => { void this.run(() => this.openBulletin({ focus: true })); } });
     this.registerHoverLinkSource?.(VIEW, { display: t("Orbit notifications"), defaultMod: true });
     this.settingsTab = new NotifySettings(this.app, this); this.addSettingTab(this.settingsTab);
